@@ -1,0 +1,88 @@
+﻿# 四个小游戏：下载与使用说明
+
+整理日期：2026-12-21。此包保存游戏原始内容、所需网页资源及通用启动入口。
+
+## 收录内容
+
+1. 僵尸危机3双人版（Boxhead 2Play Rooms）：games/boxhead_2play.swf。17yy 当前页面返回地区限制；经 17yy 历史页面确认名称后，从原发行赞助站 Crazy Monkey Games 的公开游戏页面下载原版。没有与 17yy 当前文件逐字节比对。
+2. 老爹汉堡店历险记（Papa Louie 2: When Burgers Attack!）：games/papa_louie_2.swf。来自用户给出的 7k7k 页面直接引用的原始 SWF。
+3. 粘液实验室 H5（Slime Laboratory）：h5/slime_laboratory/。包含 4399 原 H5 页面所用的游戏、字体、图像、加载器、SDK 与运行引擎。仅在本地 index.html 中省去固定为 4399.com 的 document.domain 语句；原入口保存在 index.original.html。游戏 SWF、SDK、引擎 JS 均未修改。
+4. 微信飞机大战：legacy/wechat_aircraft/。保留 4399 页面对应的旧 Unity Web Player 原始资源。此款需要兼容该旧格式的运行环境，随包 Ruffle 不适用；本包未提供 Unity 兼容播放器。
+
+## Windows 10 / 11 使用方法
+
+1. 完整解压压缩包，例如放到 D:/Games/小游戏合集。不要在压缩包预览窗口中直接运行。
+2. 双击根目录 start.cmd。它使用 Windows 自带 PowerShell，启动仅绑定本机 127.0.0.1 的静态文件服务，并自动打开游戏目录。
+3. 前三款点击“开始游戏”进入；第四款进入文件与运行说明页。
+4. 游玩期间保留启动器命令窗口；结束后按 Ctrl+C 关闭。
+
+前两款 Flash 游戏也可直接双击 01_Play_Boxhead.cmd、02_Play_Papa_Louie_2.cmd。这两个入口调用随包的 player/windows/ruffle.exe，不需要安装旧 Adobe Flash 插件。可手动打开该播放器，再选择 games 目录内对应 SWF。
+
+本包 Ruffle 为官方 0.8.0 的 Windows 64 位版及 Web 版。32 位 Windows 不能使用此 EXE，可用浏览器入口或自行从 Ruffle 官网下载相应版本。未包含安装程序 MSI。
+
+如果没有自动打开浏览器，复制命令窗口中显示的 http://127.0.0.1:端口/ 地址到 Edge 或 Chrome。默认端口为 8765，遇冲突会尝试其他端口；选择结果保存在 .local-player-port。浏览器存档按地址区分，请尽量使用同一个浏览器和启动地址，且不要在需要保留进度时清除浏览器网站数据。
+
+启动器不修改系统 PowerShell 执行策略，不要求管理员权限，不设置公网监听。serve.ps1 是同等逻辑的可读源码；start.cmd 直接调用普通 PowerShell 命令，不动态加载该 PS1 文件。
+
+## macOS / Linux
+
+若已安装 Python 3，在解压目录运行 python3 serve.py，再使用自动打开的浏览器。随包 Windows EXE 只用于 Windows。浏览器启动器仍无法运行旧 Unity 格式的第四款。
+
+## 操作
+
+### 僵尸危机3双人版
+
+菜单：SINGLE PLAY 为单人；COOPERATIVE 为双人合作；DEATH MATCH 为双人对战；CONTROLS 可查看或调整按键。
+双人玩家 1：方向键移动，/ 射击，, 与 . 切换武器。
+双人玩家 2：WASD 移动，空格射击，Q/E 切换武器。
+单人：方向键移动，空格射击，数字键选择武器。P 暂停。以游戏 CONTROLS 中显示的绑定为准。
+
+### 老爹汉堡店历险记
+
+首次加载可能先出现发行商宣传页，加载结束后点击 Continue，再进入游戏。
+游戏主菜单 Play → New Game → 选择角色 → Continue → Skip。
+方向键左右移动，上键跳跃，下键下蹲，空格攻击。
+
+### 粘液实验室 H5
+
+点击 Play。左右方向键移动，上键跳跃，下键下蹲或甩掉身上的液体。先点击游戏画面，使键盘焦点进入游戏。
+
+### 微信飞机大战
+
+原站说明：鼠标拖动战机移动，空格释放炸弹；游戏加载完后点击“重新开始”。这是原站给出的操作说明，本包未实际运行该旧 Unity 文件。
+
+## 验证范围与限制
+
+两个独立 Flash SWF 及粘液游戏/字体 SWF 均已完成格式、解压长度与文件完整性检查，原始下载文件与最终包内文件一致。
+网页本地引用路径已检查，Ruffle 所需的 WASM 文件已包含。Python 启动器的 GET/HEAD、MIME、404 与路径边界已实际验证。Windows CMD/PowerShell 启动器只完成静态检查，尚未在 Windows 实机双击运行。
+僵尸危机的下载 SWF 已在 Ruffle 官方网页演示播放器显示主菜单并进入关卡。老爹游戏的下载 SWF 已完成加载并显示 Papa Louie 2 主菜单（游戏版本 2.1）；未继续验证关卡。上述运行测试使用 Ruffle 官方网页演示播放器，不等同于 Windows 桌面版实测。最终测试记录见 verification.json。
+粘液 H5 已完成资源和依赖的静态核对，尚未验证本地完整游玩。原站保留的 SDK 中仍有可选广告、统计和字体地址；不保证手机触控、广告分支或所有功能在完全断网时都可用。其主 SWF 依赖 H5 引擎提供的 Poki SDK 桥，请优先使用 H5 入口，不要把这个 SWF 当成独立 Flash 游戏直接打开。
+新增 Unity 游戏已下载原始资源，但未提供能在现代浏览器中直接运行它的转换版或可执行程序。
+此包未完成所有关卡和所有模式的通关测试，也未修改游戏以解除任何保护。
+
+## 来源
+
+用户指定：
+http://www.17yy.com/f/play/59032.html
+https://www.7k7k.com/swf/208677.htm
+https://www.4399.com/flash/232148.htm
+https://www.4399.com/flash/191910_4.htm
+
+僵尸危机对应名称的公开历史快照：
+https://web.archive.org/web/20230515122038/http://www.17yy.com/f/play/59032.html
+原发行页面与文件：
+https://www.crazymonkeygames.com/Boxhead-2Play-Rooms.html
+https://www.crazymonkeygames.com/swf-nr2kjn-jekb/boxhead2play.swf
+
+7k7k 原始游戏文件：
+https://flash.7k7k.com/cms/appgame/2022/0/0169580014631.swf
+开发商游戏介绍：https://www.flipline.com/games/papalouie2/
+
+粘液 H5 原始入口：
+https://sxiao.4399.com/4399swf/upload_swf/ftp41/liuxinyu/20230129/3/index.html
+
+Ruffle 官方下载：https://ruffle.rs/downloads
+Unity Web Player 支持历史说明：https://docs.unity.cn/540/Documentation/Manual/Web.html
+详细来源、文件大小与 SHA-256 见 sources 目录；SHA256SUMS.txt 可用于检查传输完整性。
+
+游戏版权归原作者所有。Ruffle 许可证随运行时保存。本包中的启动脚本和目录页面用于本地组织已下载的游戏。
