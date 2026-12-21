@@ -22,8 +22,6 @@ score('drift',57,'dusk',139,0,'spark','pulse','chorus','race','16731645',
   '5.38-5.3 6.3.8-a. 7.49.7-2 3.57.5-7 8.53.81. a.68.-63 b-84.a86 9-75.2.5');
 score('tanks',55,'dusk',116,.04,'pluck','brass','reed','march','14461751',
   '1-1.53.2 4.6.8-4. 68.64.8. 3--.68.6 5-3.1.38 7-42.74. 5.29-752 1-..5.31');
-score('bastion',57,'tide',109,.105,'reed','pipe','chorus','gallop','14576741',
-  '1-35.8-5 6--.48.6 5-7.9.75 4--.2-47 6-8.a.86 7-9.b-97 8.64.6-2 3---1-..');
 score('kitchen',62,'sunny',115,.22,'wood','pluck','felt','shuffle','14251465',
   '5.31.358 6-4.16-4 2.46.492 5.7.2--- 3.58.9a8 6.46.8b6 a-86.3.6 7-5.2-..');
 score('links',61,'air',91,.08,'glass','felt','velvet','quiet','14635125',
@@ -41,14 +39,11 @@ score('isles',59,'open',86,.19,'pluck','glass','velvet','lagoon','15417451',
 // Rift: a music-box key and its reflected bowed answer, three beats apart.
 score('rift',62,'tide',92,.045,'glass','string','velvet','clock','14736541',
   '1-58.9-5 6--.48-6 7-4.9-72 3---5-a. 8.63.6-8 7-95.2-7 8-64.68- 5---3-1-');
-score('sky',59,'tide',126,.04,'brass','glass','string','soar','14672541',
-  '1.58-53. 4.68.b86 a-6.386. 7-42.4-7 2.49-624 5-7.9-75 6.8b.864 5--.3-1-');
 score('counter',61,'sunny',124,.13,'felt','wood','pluck','hurry','15264125',
   '3.5.31.8 79.52-.. 46.29.64 3.68.a-8 6.48.64- 3.15-853 4.62.496 7-2.5---');
 // Each rhythm has its own bass attacks, steps of the arpeggiator, drum hits,
 // rim accents, and shaker pattern. The timing grid is musical, not wall time.
 const beats={
-  soar:   ['1.581..5','.12.3.21','045','26','1357'],
   hurry:  ['1..58.35','..12.3.1','035','26','12467'],
   clock:  ['1...5...','..1..2.1','','',''],
   hop:    ['1..5.1.3','.2.1..3.','0.5.','26','1357'],
@@ -56,7 +51,6 @@ const beats={
   float:  ['1.......','.1.2.3.1','','',''],
   race:   ['18158158','.3.2.1.2','0246','26','01234567'],
   march:  ['1.5.1.53','..1..12.','0347','26','13'],
-  gallop: ['1..51.85','..1.2..1','046','36','1357'],
   shuffle:['1..31.5.','.1..3.2.','04','26','1357'],
   quiet:  ['1...5...','1.2.3.2.','0','','37'],
   forest: ['1..5..3.','..1.3..2','05','37','1256'],
@@ -278,7 +272,7 @@ function pulse(id,song,m,index,t){
     }
     if(id==='fleet'&&bar%4===0){
       m.noise(t,2.25,.069,410,2420,m.L,.69,.79);m.noise(t+.46,1.76,.037,1200,360,m.R,.58,.64);
-    }else if((id==='crates'||id==='bastion')&&bar%8===1){
+    }else if((id==='crates')&&bar%8===1){
       m.note('pipe',t+.08,1370,.189,.018,1840,m.R);
       m.note('pipe',t+.28,1550,.213,.012,986,m.R);
     }else if(id==='orbit'&&bar%4===1){
@@ -331,10 +325,10 @@ function pulse(id,song,m,index,t){
 // Long-form scores. The four lines of each piece are a call, an answer,
 // a contrasting middle and a cadence. They share a meter so the music can
 // follow gameplay even when the encounter begins in the middle of a line.
-const journeys={lantern:{},sky:{},rift:{},isles:{},kitchen:{}};
+const journeys={lantern:{},rift:{},isles:{},kitchen:{}};
 function journey(id,zone,root,key,bpm,lead,reply,weather,pattern,chords,...lines){
   journeys[id][zone]={kind:id,zone,root,scale:scales[key],pulse:30/bpm,lead,reply,weather,pattern,
-    pixel:id==='lantern',aerial:id==='sky',chords:Array.from(chords,Number),bars:lines.join(' ').split(' ')};
+    pixel:id==='lantern',chords:Array.from(chords,Number),bars:lines.join(' ').split(' ')};
 }
 // 灯影物语 · Plucked strings and a rounded tracker lead. The post station
 // and the eclipse shrine are bookends, with a shared rising three-note call.
@@ -378,36 +372,6 @@ journey('lantern',7,62,'tide',82,'bamboo','koto','eclipse',3,'1471435717344751',
   '6--4.68. 7--.5-3. 2---5-9- 7----.42',
   '3-5.8--- 7---.4.7 a-7-.5-3 4---6--.',
   '8-6.4-6. 7--.2-4- 5---.2.5 1-------');
-
-// 星海双翼 · The dawn launch call is followed by five distinct flight paths.
-journey('sky',0,59,'tide',126,'brass','glass','shore',0,'1467254137416451',
-  themes.sky.bars.join(' '),'7-53.75a 9.74.927 8.6.4-68 5---3.58',
-  'a-8.63.8 6.4-8-64 2-5.9.72 8---5-1-');
-journey('sky',1,62,'open',113,'pluck','pipe','grove',3,'1745472164731421',
-  '5-3.158. 7.4.2-74 6-81.684 5---.725',
-  '4-6.8.46 7-4.2.47 9.6-4-29 8----.35',
-  '6-8.3-86 4.68-.64 7.42.479 a---7-5.',
-  '8-53.158 6-4.1.86 9-62.946 5---3-1-');
-journey('sky',2,56,'dusk',121,'spark','brass','forge',2,'1167147513461741',
-  '1.35-1.5 8-53.815 6-3.68.3 7---4.27',
-  '8.5.3.58 6-84.1.6 2.5-7.92 1---.315',
-  '5.1-3.58 7-53.75a 8-46.8.6 3---6-8.',
-  '8.3.51.5 7.4-2-74 6-8.1-64 3-1---..');
-journey('sky',3,63,'air',102,'glass','flute','frost',1,'1536142562314651',
-  '3-.58--- 9--.7-5. a-7.3.57 8----.63',
-  '5.3-8.53 6--.48.6 9-6.429. 5---7-9.',
-  'a-68.36. 9--.4-6. 7-3.5-7. 8-------',
-  '6-8.4-68 a-8.63.8 9.72.5-7 8-----..');
-journey('sky',4,57,'tide',117,'reed','koto','temple',0,'1473435164714751',
-  '1.1-5.38 6-4.86.4 7.2-4.27 5---3-57',
-  '8-4.6.48 7.53.7-a 9-5.2.57 8---3-5.',
-  '6.38.3-6 8-4.6-8. 7.47.9-7 5----.13',
-  '4.64.8-6 7.2.47.2 5-9.7.52 1-----..');
-journey('sky',5,61,'sunny',124,'pulse','harp','altitude',3,'1645142561354251',
-  '3-58.35. 6.38.6-a 8-64.8.6 5---9-75',
-  '8.35.a-8 6-4.68.b 9.2-4-69 5---.579',
-  'a.8.63.6 5-3.8.15 7.35.a-7 9----.25',
-  '6-48.6-4 2.6.49.6 5.72.9-5 8---5-8-');
 
 // 双厨巡游 · Each restaurant gets two statements and a contrasting middle.
 journey('kitchen',0,62,'sunny',115,'wood','pluck','kitchen',2,'1425146536414251',
@@ -471,10 +435,6 @@ const travellers={
     refrain('17453621','1---.5.8 7--.4-2. 6--.8-4. 5-----..','7--.3-5. 8-.63--- 4--.2-6. 5---3-1-'),
     refrain('63217451','8-.36.8. a---7.5. 6.42--.6 5-----..','2.4-7.9- 8--6.4-6 7---2.5. 3---..1.'),
     refrain('54162451','..257-9. 8-64--.8 5-3---.5 6-------','4--.2-6. 8.6---.4 5--2.7-9 8-----..')
-  ],
-  sky:[
-    refrain('14675341','5-31.58. 6.4-1-86 8-63.6-a 7---.47.','9-52.7.9 a.7-53.7 6.8.4-6. 8---5-1-'),
-    refrain('64152351','8-63.6.8 4-68.6-4 5-3.1.35 7----.52','9-46.92. a.75.3-5 2-5.9-7. 8---3-1-')
   ],
   lantern:[
     refrain('41715321','4--6.8.6 5---31.5 7-4--.27 8-----..','9.52-5.7 a--.7-5- 4-6.4-2. 3-1---..'),
@@ -654,13 +614,13 @@ function storyPulse(part,index,now){
     if(bar%4===3&&j===7){
       for(let i=0;i<3;i++)m.note('triangle',t+q*i/3,231-i*28,.141,.045,114-i*23,i%2?left:right);
     }
-  }else if(lift||duet||song.pattern===2&&partType==='s'||song.aerial&&!quiet&&!breath){
+  }else if(lift||duet||song.pattern===2&&partType==='s'){
     if(j===0||j===5)m.note('sine',t,123,.23,j?.037:.05,61);
     if(j===3||j===7)m.noise(t,.094,.021,4380,2020,left,.011);
   }
 }
 function scheduleStory(part,now,until){
-  const stride=part.song.aerial?{explore:1,battle:.93,boss:.87,quiet:1.24}:{explore:1,battle:.82,boss:.73,quiet:1.12};
+  const stride={explore:1,battle:.82,boss:.73,quiet:1.12};
   const target=part.song.pulse*stride[part.mood];
   // Preserve the beat through tempo changes. Skip stale grid positions after
   // a delayed WebView frame instead of playing a burst of queued hits.
@@ -705,7 +665,7 @@ function effect(m,name,t,id,count,localSong,chain=0,trim=1){
     // Nearby rewards form one short rising phrase in the actual room key.
     const cafe=id==='kitchen'||id==='counter',step=[0,2,4,5,7][chain];
     const tune=name==='good'?[1+step,3+step,5+step]:[5+step,8+step];
-    const voice=cafe?'wood':id==='hockey'||id==='bastion'?'pluck':id==='lantern'?'koto':'glass';
+    const voice=cafe?'wood':id==='hockey'?'pluck':id==='lantern'?'koto':'glass';
     run(tune.map(d=>pitch(song,d)),cafe?.052:.064,voice,name==='good'?.095:.078,.284);
     if(cafe)note('sine',285*detune,.086,.044,352,.032);
     if(chain===4)note('sine',hz(pitch(song,8)),.49,.046,0,.152,m.R);
@@ -769,10 +729,6 @@ function effect(m,name,t,id,count,localSong,chain=0,trim=1){
   }
   if(id==='crates'&&name==='tap'){block(399,.56);return;}
   if(id==='realm'&&name==='hit')name='sword';
-  if((id==='bastion'||id==='sky')&&name==='shoot'){
-    noise(.262,.1,4120,880,0,.041);note('glass',1186,.199,.067,493);
-    note('sine',127,.225,.101,294);return;
-  }
   switch(name){
     case 'tap':note('felt',672*detune,.083,.124,466);noise(.037,.031,4610,2400);break;
     case 'tick':note('wood',1084,.055,.09,767);break;
@@ -868,7 +824,7 @@ function weatherCall(m,chapter,t,j,span){
   const side=j%2?m.L:m.R,far=j%2?m.R:m.L;
   const draw=turn(j,song.root+song.pattern),variation=.941+(draw%119)/1000;
   const fought=mood==='battle'||mood==='boss';
-  const v=(fought?.59:mood==='quiet'?.65:1)*(song.aerial?.7:1);
+  const v=(fought?.59:mood==='quiet'?.65:1);
   // Distant tonal sounds use the local tonic and its fifth. They belong to
   // the effects bus along with wind and water, independently of the score.
   const tonic=hz(song.root);
@@ -1128,8 +1084,7 @@ class Motor{
   }
 }
 const islandModes=['ocean','forest','night','boss'];
-// environment('sky:0'), environment('sky:battle') keeps the sky theme,
-// environment('sky:0:quiet'), environment('lantern:3:boss'). Chapter IDs
+// environment('lantern:3:boss'). Chapter IDs
 // are zero based. A bare region selects exploration. Unknown hints do nothing.
 function readChapter(id,label,current){
   if(id==='isles'&&Object.hasOwn(airSettings,label)){
@@ -1331,7 +1286,7 @@ export class SoundDesk{
       else this._clearTimer();
     };
   }
-  _externalGame(){return this._id==='beat'||this._id==='rift'||this._id==='conquest'||this._id==='blade'||this._id==='ice';}
+  _externalGame(){return this._id==='air'||this._id==='beat'||this._id==='rift'||this._id==='blade'||this._id==='ice'||this._id==='box'||this._id==='papa'||this._id==='slime';}
   unlock(){
     if(this._asleep)return;
     if(!this._ctx||this._ctx.state==='closed'){
@@ -1481,7 +1436,7 @@ export class SoundDesk{
   }
   scene(id){
     if(typeof id!=='string')return;
-    if(!Object.hasOwn(themes,id)&&!Object.hasOwn(journeys,id)&&id!=='beat'&&id!=='rift'&&id!=='conquest'&&id!=='blade'&&id!=='ice')id='silent';
+    if(!Object.hasOwn(themes,id)&&!Object.hasOwn(journeys,id)&&id!=='beat'&&id!=='rift'&&id!=='blade'&&id!=='ice'&&id!=='air'&&id!=='box'&&id!=='papa'&&id!=='slime')id='silent';
     if(id===this._id)return;
     const retiringOutput=this._externalGame();
     this._id=id;this._drive=null;this._mode='ocean';

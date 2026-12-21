@@ -6,7 +6,7 @@ def init(p):
  p.goto('http://127.0.0.1:4315/')
  p.locator('[data-action=me]').last.tap()
  p.locator('[data-action=studio]').tap()
- expect(p.locator('.cut')).to_have_count(24)
+ expect(p.locator('.cut')).to_have_count(6)
 def check(p):
  t=lambda k:p.locator(f'button[data-track="{k}"]').first
  shot=lambda name:p.screenshot(path=f'inspections/studio-{name}.png')
@@ -27,11 +27,11 @@ def check(p):
  assert int(p.locator('#needle').input_value())==660
  t('listen').tap()
  expect(p.locator('.spinning')).to_be_visible()
- t('@sky').tap()
- t('sky-0-0').tap()
+ t('@all').tap()
+ t('menu-0-1').tap()
  expect(p.locator('.spinning')).to_be_visible()
  t('like').tap()
- shot('sky')
+ shot('meadow')
  t('@heart').tap()
  expect(p.locator('.cut')).to_have_count(2)
  t('next').tap()

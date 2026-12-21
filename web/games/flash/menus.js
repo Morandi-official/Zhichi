@@ -41,6 +41,10 @@ function identify(id,m,screen){
  return best<14&&second-best>2?win:''
 }
 export function assist(id,m,frame,now,solo){
+ // A WebGL -> CPU readback can block the whole game. Once Ice leaves
+ // the selection screens, only re-check on menu navigation, never for
+ // joystick/button input. A fresh selection still supports guest picks.
+ if(id==='ice'&&m.entered&&!m.menu&&now>(m.scanUntil||0))return;
  if(now<(m.testAt||0))return;
  m.testAt=now+180;
  const menu=identify(id,m,frame);

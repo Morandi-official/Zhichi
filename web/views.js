@@ -1,4 +1,5 @@
 import {icon as I,esc as E,logo} from './platform.js';
+import {keyboardHelp} from './games/flash/keyboard.js';
 import {studioCard} from './studio.js';
 export {studio} from './studio.js';
 import {life,badges,trophies} from './progress.js';
@@ -8,9 +9,9 @@ import {practiceSlot} from './runtime.js';
 import {volumeSliders} from './calls/volume.js';
 
 const highlights={
+ air:['空中支援','掩护同伴，击落首领，组合强化'],
  blade:['横版共斗','背靠背击退神话中的妖兽'],
- ice:['像素迷宫','一起造冰封路，抢收水果'],
- conquest:['双人战役','各领一军，合围敌城']
+ ice:['像素迷宫','一起造冰封路，抢收水果']
 };
 const order=Object.keys(games);
 const categories=[['all','全部'],['coop','合作'],['versus','对战'],['classic','经典'],['fav','收藏']];
@@ -23,11 +24,11 @@ export {portrait};
 export const button=(action,label,cls='',extra='')=>'<button data-action="'+action+'" class="'+cls+'" '+extra+'>'+label+'</button>';
 const actionIcon=(a,icon,name,size=22,cls='')=>button(a,I(icon,size),'round '+cls,'aria-label="'+name+'"');
 const fav=(s,g)=>button('favorite/'+g,I('heart',19,s.fav.includes(g)),'fav '+(s.fav.includes(g)?'on':''),'aria-label="收藏"');
-const kind=g=>I(g.coop?'people':'swords',14)+(g.coop?'合作':'对战');
+const kind=g=>g.single?I('cast',14)+'单人观战':I(g.coop?'people':'swords',14)+(g.coop?'合作':'对战');
 const one=(value,label)=>'<div><strong>'+value+'</strong><span>'+label+'</span></div>';
 const info=g=>'<div class="facts"><span>'+kind(g)+'</span><span>'+I('time',15)+E(g.duration)+'</span><span>'+I('pad',16)+(g.landscape?'横屏':'竖屏')+'</span></div>';
 export function filter(s){
- return order.filter(k=>games[k]&&(s.cat==='all'||s.cat==='fav'&&s.fav.includes(k)||s.cat==='coop'&&games[k].coop||s.cat==='versus'&&!games[k].coop||s.cat==='classic'&&Object.hasOwn(highlights,k)))
+ return order.filter(k=>games[k]&&(s.cat==='all'||s.cat==='fav'&&s.fav.includes(k)||s.cat==='coop'&&games[k].coop||s.cat==='versus'&&!games[k].coop&&!games[k].single||s.cat==='classic'&&(games[k].flash||Object.hasOwn(highlights,k))))
 }
 export const linkText=s=>s.net==='online'?'<i class="dot ok"></i>'+(s.ping==null?'已连接':s.ping+' ms'):s.net==='connecting'?'<i class="dot pending"></i>连接中':'<i class="dot"></i>离线';
 function top(s,title,back,action){
@@ -107,7 +108,7 @@ export function home(s){
  const tabs='<div class="tabs">'+categories.map(([a,b])=>button('cat/'+a,b,s.cat===a?'on':'','aria-pressed="'+(s.cat===a)+'"')).join('')+'</div>';
  return '<main class="scroll library">'+title+cinemaEntry(s,'home')+'<div class="collection"><h2>双人游戏 <small>'+filtered.length+'</small></h2><div class="signal" data-net>'+linkText(s)+'</div></div>'+spotlight(s)+tabs+
  (filtered.length?'<div class="grid">'+filtered.map(k=>{
-   const g=games[k],summary=k==='conquest'?'24 关':g.duration.replace(/^原版 · |^约 /,'');
+   const g=games[k],summary=g.duration.replace(/^原版 · |^约 /,'');
    return '<article>'+button('detail/'+k,img(k)+'<span class="cardmode '+(g.coop?'co':'vs')+'">'+kind(g)+'</span><div class="meta"><h3>'+g.name+'</h3><small>'+g.genre+'<em></em>'+summary+'</small></div>','tile')+fav(s,k)+'</article>'
  }).join('')+'</div>':'<p class="empty">'+I('heart',37)+'<br>点游戏封面上的心形收藏</p>')+'</main>'+nav(s);
 }
@@ -120,9 +121,10 @@ const myths=[
  ["美杜莎与铜盾", "谁与蛇发女妖美杜莎对视，谁就会变成石头。英雄珀耳修斯背过身去，把擦亮的铜盾当作镜子，盯着她的倒影一步步靠近。"],
  ["独眼巨人与“无人”", "《奥德赛》里，奥德修斯骗独眼巨人说自己名叫“无人”。巨人受伤后高喊“无人害我”，赶来帮忙的同伴一听，又都走了。"]
 ];
-const bladeTools=g=>g.id!=='blade'?'':'<div class="blade-links">'+
+const bladeTools=(g,keyboard=false)=>!g.flash?'':'<div class="blade-links">'+
  button('arrange',I('game',19)+'按键布局','button')+
- button('myths/0',I('swords',18)+'神话小记','button')+'</div>';
+ (keyboard?button('keyboard',I('pad',18)+'辅助键盘','button'):'')+
+ (g.id==='blade'?button('myths/0',I('swords',18)+'神话小记','button'):'')+'</div>';
 function mythPage(arg){
  const n=Math.max(0,Math.min(myths.length-1,Number(arg)||0));
  const [title,story]=myths[n],last=n===myths.length-1;
@@ -130,14 +132,14 @@ function mythPage(arg){
  '<div class="myth-nav">'+(n?button('myths/'+(n-1),I('back',17)+'上一篇','link'):button('close','返回','link'))+
  button(last?'close':'myths/'+(n+1),last?'读完了':myths[n+1][0]+I('arrow',17),'button mini')+'</div>'
 }
-const how=g=>'<ol class="how">'+g.rules.map(v=>'<li>'+E(v)+'</li>').join('')+'</ol>';
-const stills=(g,n)=>'<img width="'+(g.flash?550:g.landscape?1280:720)+'" height="'+(g.flash?(g.id==='blade'?400:550):g.landscape?720:1000)+'" src="previews/'+g.id+'-'+n+'.webp" alt="'+g.name+' · 游戏画面 '+(n+1)+'" decoding="sync" draggable="false">'
+const how=g=>'<ol class="how">'+[...g.rules,...keyboardHelp(g.id),...(g.flash?['单人或房主可从左上角菜单打开「辅助键盘」，直接发送原作按键。']:[])].map(v=>'<li>'+E(v)+'</li>').join('')+'</ol>';
+const stills=(g,n)=>'<img width="'+(g.stage?.[0]||(g.flash?550:g.landscape?1280:720))+'" height="'+(g.stage?.[1]||(g.flash?(g.id==='blade'?400:550):g.landscape?720:1000))+'" src="previews/'+g.id+'-'+n+'.webp" alt="'+g.name+' · 游戏画面 '+(n+1)+'" decoding="sync" draggable="false">'
 const screenshots=g=>'<div class="rowtitle"><h3>游戏画面</h3><small>点按放大</small></div><div class="snaprow '+(g.flash?g.id:g.landscape?'along':'')+'">'+[0,1,2].map(n=>button('picture/'+n,stills(g,n),'framethumb')).join('')+'</div>'
 export function detail(s){
  const g=games[s.detail],saved=practiceSlot(g),rs=life().games[g.id];
  return '<main class="scroll detail"><div class="detail-cover"><div class="wall">'+img(g.id)+'<div class="coverfade"></div>'+actionIcon('home','back','返回',24,'backfloat')+fav(s,g.id)+'</div><section class="intro"><h1>'+g.name+'</h1><p>'+g.tagline+'</p>'+info(g)+'</section>'+bladeTools(g)+'</div>'+
  '<div class="detail-manual">'+screenshots(g)+'<div class="rowtitle"><h3>怎么玩</h3>'+(rs?'<span class="muted">已玩 '+rs.count+' 局</span>':'')+'</div>'+how(g)+(g.save?'<div class="note">'+I('save',19)+'<span>联机进度跟随房主。练习进度另存于本机。</span></div>':'')+'</div></main><div class="actions">'+
- (s.room?button('choose/'+g.id,I('check')+'换成这款游戏','button primary'):button('practice/'+g.id,I('game',20)+(saved?'继续练习':'单人练习'),'button')+button('create/'+g.id,I('people',20)+'创建双人房','button primary'))+
+ (s.room?button('choose/'+g.id,I('check')+'换成这款游戏','button primary'):button('practice/'+g.id,I('game',20)+(saved?'继续练习':'单人练习'),'button')+button('create/'+g.id,I('people',20)+(g.single?'创建观战房':'创建双人房'),'button primary'))+
  '</div>'
 }
 export const tabsHtml=(s)=>nav(s);
@@ -158,13 +160,14 @@ export function lobby(s){
  (p?(!p.online?'重连中':p.ready?'已准备':i===r.host?'房主':'已加入'):'分享房间码邀请')+'</small></div>').join('');
  return '<main class="scroll duo-room">'+top(s,'双人房','home','<span class="signal" data-net>'+linkText(s)+'</span>')+
  '<div class="room-code">'+button('copy','<span>房间码</span><strong>'+r.code+'</strong>'+I('copy',20),'copycode')+'<small>点按复制，私发给好友</small></div>'+
- '<div class="lineup">'+cards+'<span class="pair">'+I(g.coop?'heart':'swords',22,true)+'</span></div>'+
+ '<div class="lineup">'+cards+'<span class="pair">'+I(g.single?'cast':g.coop?'heart':'swords',22,true)+'</span></div>'+
  phoneKey(together?'游戏和观影时也能聊':'等好友加入后通话')+cinemaEntry(s,'room')+
  '<div class="panel roomcard">'+button('chooseNew',img(g.id,'thumb')+'<div><b>'+g.name+'</b><small>'+g.genre+' · '+g.duration+'</small></div><span>换游戏 '+I('right',16)+'</span>','change')+
  (g.save&&r.save?'<div class="checkpoint">'+I('save',18)+'<div><b>'+E(r.save)+'</b><small>'+(r.restore?'继续房主进度':'新开一局会替换此进度')+'</small></div>'+(r.seat===r.host?button('saveMode',r.restore?'新开':'继续','link'):'')+'</div>':'')+
  '<div class="glance">'+E(g.hint)+button('how','玩法','link')+'</div></div>'+
- '<div class="muted center statusline">'+(!together?'好友加入后，双方准备即可进入游戏':me?.ready?'已准备，等待好友':'双方准备后自动开始游戏')+'</div><div class="rowacts">'+button('quit','退出房间','button')+
- button('ready',I('check',20)+(me?.ready?'取消准备':'准备好了'),'button primary')+'</div></main>'+nav(s);
+ button('practice/'+g.id,I('play',17,true)+'单人游玩 · 可邀请观战','button full live-practice')+
+ '<div class="muted center statusline">'+(g.single?'一人进入单人游戏，在右上角邀请好友观看':!together?'好友加入后，双方准备即可进入游戏':me?.ready?'已准备，等待好友':'双方准备后自动开始游戏')+'</div><div class="rowacts">'+button('quit','退出房间','button')+
+ (g.single?button('chooseNew','换款游戏','button primary'):button('ready',I('check',20)+(me?.ready?'取消准备':'准备好了'),'button primary'))+'</div></main>'+nav(s);
 }
 function spanTime(n){
  if(n<60)return n+'秒';
@@ -174,7 +177,7 @@ function spanTime(n){
 function memory(x){
  const g=games[x.id],watch=x.id==='watch',day=x.day.split('-');
  const art=g?img(x.id,'thumb'):'<i class="thumb together-icon">'+I(watch?'play':'heart',24)+'</i>';
- const title=g?g.name:watch?'一起看':'语音与视频通话';
+ const title=g?g.name:watch?'一起看':x.id==='call'?'语音与视频通话':'曾一起玩过';
  const line=art+'<div><b>'+title+'</b><small>'+day[1]+' 月 '+day[2]+' 日</small></div><span>'+spanTime(x.seconds)+'</span>';
  return g?button('detail/'+x.id,line,'change'):'<div class="change">'+line+'</div>'
 }
@@ -185,6 +188,7 @@ export function my(s){
  button('profile',portrait(p.avatar,77)+'<div><h2>'+E(p.name)+I('edit',16)+'</h2><p>等级 '+d.level+' · 星光 '+pass+' / '+delta+'</p><div class="strip"><b style="width:'+pass/delta*100+'%"></b></div></div>','profile')+
  '<div class="numbers">'+one(spanTime(b.seconds),'相伴时光')+one(b.days,'相聚天数')+one(Object.keys(b.by).length,'共同体验')+'</div>'+
  studioCard()+
+ button('storage','<i>'+I('bag',22)+'</i><span><b>存储空间</b><small>查看占用，管理本机存档与缓存</small></span>'+I('right',20),'device-link')+
  '<div class="rowtitle"><h3>旅程徽章</h3><small>'+d.badges.length+' / '+badges.length+'</small></div>'+
  '<div class="medals">'+badges.map(([a,b,c],j)=>button('badge/'+j,'<i>'+I(c,26)+'</i>'+a,d.badges.includes(j)?'lit':'')).join('')+'</div>'+
  '<div class="rowtitle"><h3>一起走过</h3></div><p class="record-hint">一起玩、一起看或通话，每分钟收获 4 颗星光。同时进行只计一次。</p>'+
@@ -194,9 +198,9 @@ export function my(s){
 export function play(s){
  const g=games[s.room.game],wide=g.landscape;
  const net=s.room.solo?'练习':'<span data-net>'+linkText(s)+'</span>';
- const head=wide?'':'<div class="playhead">'+actionIcon('menu','dots','菜单')+'<b>'+g.name+'</b><small>'+net+'</small>'+actionIcon('emotes','chat','快捷语')+'</div>';
+ const head=wide?'':'<div class="playhead">'+actionIcon('menu','dots','菜单')+'<b>'+g.name+'</b><small>'+net+'</small>'+(s.room.solo?actionIcon('emotes','cast','邀请好友观战'):actionIcon('emotes','chat','快捷语'))+'</div>';
  return '<div id="stage" class="'+(wide?'land':'port')+'" style="--accent:'+g.accent+'">'+head+
- '<div id="arena"><canvas id="board"></canvas>'+(wide?actionIcon('menu','dots','菜单',23,'menu')+actionIcon('emotes','chat','快捷语',21,'emote'):'')+
+ '<div id="arena"><canvas id="board"></canvas>'+(wide?actionIcon('menu','dots','菜单',23,'menu')+(s.room.solo?actionIcon('emotes','cast','邀请好友观战',22,'emote'):actionIcon('emotes','chat','快捷语',21,'emote')):'')+
  '<div id="count" hidden></div><div id="reaction" hidden></div><div id="pause" hidden></div></div>'+
  (wide?'':'<div class="footerhint">'+E(g.hint)+'</div>')+'</div>'
 }
@@ -205,7 +209,7 @@ const tiers=[['low','流畅','标准分辨率，适合发热或卡顿时使用']
 const settings=s=>{
  const quality=s.prefs.quality||'auto';
  const toggle=checkSetting(s,'music','背景音乐')+checkSetting(s,'sfx','游戏音效')+checkSetting(s,'haptic','触感反馈')+checkSetting(s,'reduce','减少画面震动')+checkSetting(s,'fps30','节电模式 · 30 帧');
- return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div><p class="build-label">智齿组合 · 版本 1.5.1</p>'
+ return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div><p class="build-label">智齿组合 · 版本 1.5.2</p>'
 };
 function avatarGrid(s){
  const gifts=trophies();
@@ -228,9 +232,10 @@ export function dialog(s,kind,arg){
  let body='',title='',cls='',wide=s.page==='play'&&g?.landscape;
  const submit=(k,t)=>button(k,t,'button primary full');
  switch(kind){
- case 'arrange':return '<div id="bladeArrange" role="dialog" aria-label="按键布局"><div class="ba-box"><canvas></canvas>'+
+ case 'arrange':if(arg&&arg!=='blade')return '<div id="flashArrange" role="dialog" aria-label="按键布局"></div>';
+ return '<div id="bladeArrange" role="dialog" aria-label="按键布局"><div class="ba-box"><canvas></canvas>'+
   '<section class="ba-tools"><header><h2>按键布局</h2><button class="ba-try" aria-pressed="false">试手感</button></header>'+
-  '<div class="ba-options">'+['摇杆','攻击','跳跃','必杀'].map((name,i)=>'<button data-control="'+[3,0,1,2][i]+'">'+name+'</button>').join('')+'</div>'+
+  '<div class="ba-options">'+['摇杆','攻击','跳跃','必杀','暂停','声音'].map((name,i)=>'<button data-control="'+[3,0,1,2,4,5][i]+'">'+name+'</button>').join('')+'</div>'+
   '<div class="ba-size"><button class="ba-less" aria-label="缩小 5%">−</button>'+
   '<input type="range" class="ba-range" min="60" max="160" step="1" aria-label="按键大小">'+
   '<button class="ba-more" aria-label="放大 5%">＋</button><output></output></div>'+
@@ -253,8 +258,9 @@ export function dialog(s,kind,arg){
  }
  case 'practice':{
    const m=games[arg];
-   if(m.flash){title='原版单人模式';body='<p class="muted">单人使用一号手柄。和朋友一起玩，请返回并创建双人房。</p>'+submit('solo0/'+arg,'单人开始');break}
-   title='单人练习';body='<p class="muted">练习搭档会操控另一个角色</p>'+
+   if(m.id==='air'){title='单机起飞';body='<p class="muted">独自挑战八个空域。点右上角直播图标，可以邀请好友观看。</p>'+submit('solo0/air','单人开始');break}
+   if(m.flash){title='原版单人模式';body='<p class="muted">单人使用一号手柄。点游戏右上角的直播图标，可邀请一位好友观看。</p>'+submit('solo0/'+arg,'单人开始');break}
+   title='单人练习';body='<p class="muted">另一位角色由电脑操控。点游戏右上角的直播图标，可邀请好友观看。</p>'+
    (practiceSlot(m)?submit('soloResume/'+arg,'继续 · '+E(practiceSlot(m).label))+'<p class="muted">新开练习将替换上次进度</p>':'')+
    '<div class="pairbuttons">'+button('solo0/'+arg,'一号位','button')+button('solo1/'+arg,'二号位','button')+'</div>';break
  }
@@ -264,7 +270,7 @@ export function dialog(s,kind,arg){
  case 'menu':
    title=g.name;
    body='<div class="menurow"><span>'+(r.solo?'练习已暂停':'房间 '+r.code+' · 联机仍在进行')+'</span>'+(r.solo?'':'<span data-net>'+linkText(s)+'</span>')+'</div>'+
-    (r.solo?'':phoneKey())+bladeTools(g)+'<div class="menuactions">'+button('how',I('help',19)+'玩法','button')+button('settings',I('settings',19)+'设置','button')+button('quit',I('leave',19)+'退出','button')+'</div>'+submit('close','继续游戏');break;
+    (r.solo?button('emotes',I('cast',19)+'好友观战与通话','button full live-practice'):phoneKey())+bladeTools(g,r.solo||r.host===r.seat)+'<div class="menuactions">'+button('how',I('help',19)+'玩法','button')+button('settings',I('settings',19)+'设置','button')+button('quit',I('leave',19)+'退出','button')+'</div>'+submit('close','继续游戏');break;
  case 'emotes':title='快捷语';body='<div class="chatgrid">'+emotions.map((a,i)=>button('say/'+i,a,'button')).join('')+'</div>';break;
  case 'resume':title='回到上次的房间';body='<p class="muted">房间码 '+E(s.code)+'</p>'+submit('resume','重新连接')+button('escape','放弃重连','button full');break;
  case 'error':title='本局已中断';body='<p>画面加载失败。可以退回大厅后重试。</p>'+submit('leave','回到大厅');break;

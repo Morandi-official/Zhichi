@@ -3,7 +3,7 @@ import sys,base64
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 # Flash versions use their authored menus. Campaign has its own gallery.
-stills={'sky':[23,200,491], 'drift':[17,64,125], 'bastion':[25,260,495]}
+stills={'drift':[17,64,125]}
 out=Path('web/previews')
 out.mkdir(exist_ok=True)
 with sync_playwright() as pl:

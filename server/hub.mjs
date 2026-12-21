@@ -1,11 +1,14 @@
 import {SnapWriter,standardFrame} from '../web/wire.js';
 import {randomBytes,randomInt} from 'node:crypto';
 import {Vault} from './vault.mjs';
-const fast=new Set(['drift','sky','conquest']);
-const flash=new Set(['blade','ice']);
+const fast=new Set(['drift','air']);
+const single=new Set(['papa','slime']);
+const extra=id=>id==='air'||id==='box'||single.has(id);
+const flash=new Set(['blade','ice','box']);
+const available=(games,id)=>(fast.has(id)||flash.has(id)||single.has(id))&&Object.hasOwn(games,id);
 export const maxMedia=98304;
 export const maxPayload=17+116*1024;
-const stories=new Set(['bastion','sky','conquest']);
+const stories=new Set();
 const validName=s=>typeof s==='string'?Array.from(s.normalize('NFC').replace(/[^\p{L}\p{N}_. -]/gu,'').trim()).slice(0,10).join(''):'';
 const num=(x,hi)=>Number.isSafeInteger(x)&&x>=0&&x<=hi;
 const each=(arr,run)=>arr.forEach((x,i)=>{if(x)run(x,i)});
@@ -13,6 +16,68 @@ const emit=(peer,msg)=>{if(peer?.ws?.readyState===1)peer.ws.send(JSON.stringify(
 function error(p,code,text){emit(p,{t:'err',code,text})}
 function newPeer(ws){return {ws,ready:false,key:null,room:null,last:Date.now(),hello:false,budget:80,menu:16,sent:0,ack:0}}
 const markOnline=p=>!!(p&&p.ws?.readyState===1&&!p.hidden);
+// A solo stream belongs to two present seats, not to the selected game,
+// campaign or host. Never store a frame or expose the session in snapshots.
+function closeSpectate(r){
+ if(!r.spectate)return;
+ const {sid}=r.spectate;
+ r.spectate=null;r.created=Date.now();
+ each(r.p,p=>emit(p,{t:'spectate',op:'end',sid}));
+}
+// Coalesce rapid toggles, keeping the final resume instead of dropping it.
+function sendPause(r,live,now){
+ if(live.paused===live.sentPause||now<live.nextPause)return;
+ live.sentPause=live.paused;live.nextPause=now+125;
+ emit(r.p[1-live.seat],{t:'spectate',op:'pause',sid:live.sid,on:live.paused})
+}
+function spectate(hub,p,{op,sid,game,vp,on},now){
+ if(!p.hello)return;
+ const r=p.room;
+ if(r?.spectate&&!r.spectate.active&&now>=r.spectate.expires)closeSpectate(r);
+ const live=r?.spectate;
+ if(op==='invite'){
+   const reject=text=>emit(p,{t:'spectate',op:'error',text});
+   if(!r||r.phase!=='lobby'||r.p[p.seat]!==p)return reject('请在双人大厅发起观战邀请');
+   if(!available(hub.games,game))return reject('这款游戏暂不支持观战');
+   if(!r.p.every(markOnline))return reject('等搭档上线后再邀请');
+   if(!r.p.every(x=>x.spectate))return reject('双方均需更新到支持观战的版本');
+   if(r.cinema)return reject('请先结束一起看');
+   if(live)return reject('已有观战邀请或正在直播');
+   p.liveInvites=Math.min(4,(p.liveInvites??4)+Math.max(0,now-(p.liveAt??now))/5000);
+   p.liveAt=now;
+   if(p.liveInvites<1)return reject('邀请太频繁，请稍后重试');
+   p.liveInvites--;
+   // F packets have one 16-bit identifier. Never reuse the previous
+   // stream or an adjacent game round when switching modes.
+   do sid=randomInt(1,65536);
+   while(sid===r.lastStream||sid===(r.round&65535)||sid===((r.round+1)&65535));
+   r.lastStream=sid;
+   const seat=p.seat;
+   r.spectate={sid,game,seat,active:false,expires:now+45000,paused:false,sentPause:false,nextPause:0};
+   if(r.p.some(x=>x.ready)){
+     each(r.p,x=>{x.ready=false});
+     hub.info(r,now)
+   }
+   hub.tell(r,{t:'spectate',op,sid,game,seat});return
+ }
+ if(!live||sid!==live.sid||r.p[p.seat]!==p)return;
+ if(op==='end'){closeSpectate(r);return}
+ if(r.phase!=='lobby'||r.cinema||!r.p.every(markOnline)){closeSpectate(r);return}
+ if(p.seat===live.seat){
+   if(live.active&&op==='pause'&&typeof on==='boolean'){
+     live.paused=on;sendPause(r,live,now)
+   }
+   return
+ }
+ if(!num(vp,1))return;
+ if(op==='accept'&&!live.active){
+   live.active=true;
+   hub.tell(r,{t:'spectate',op:'start',sid,game:live.game,seat:live.seat,vp})
+ }else if(op==='refresh'&&live.active&&now-(live.refreshAt??0)>=250){
+   live.refreshAt=now;
+   emit(r.p[live.seat],{t:'spectate',op,sid,vp})
+ }
+}
 const maxSDP=48*1024;
 const maxCinema=12*1024;
 const guestKinds=new Set(['status','sync','ready','report']);
@@ -50,6 +115,7 @@ function cinema(hub,p,{op,sid,d},now){
    if(!r||r.phase!=='lobby'||p.seat!==r.host)return reject('请由房主在大厅发起观影');
    if(!r.p.every(markOnline))return reject('等伙伴上线后再邀请');
    if(!r.p.every(x=>x.cinema))return reject('双方需更新智齿组合到 1.5.0 或以上版本');
+   if(r.spectate)return reject('请先结束观战');
    if(current)return reject('已有观影邀请或正在一起看');
    p.filmInvites=Math.min(4,(p.filmInvites??4)+Math.max(0,now-(p.filmInviteAt??now))/5000);
    p.filmInviteAt=now;
@@ -175,10 +241,10 @@ function callMedia(p,b){
  p[bucket]-=b.length;
  dst.send(b,{binary:true,compress:false})
 }
-// 8-byte header: 'F', type (still, audio, VP8 key or delta), round u16,
+// 8-byte header: 'F', type (still, audio, VP8 key or delta), round or stream id u16,
 // sequence u32. Keep media out of the JSON queue and never retain frames.
 function media(p,b){
- if(!p.flash){p.ws.close(1008);return}
+ if(!p.flash&&!p.spectate){p.ws.close(1008);return}
  // Limit packets and bytes separately so small audio blocks do not use
  // up a disproportionate share of the video budget.
  const now=Date.now(),dt=Math.max(0,now-(p.mediaAt??now)),cap=maxMedia*2;
@@ -190,9 +256,12 @@ function media(p,b){
  if(p.packets<0||p.bytes<b.length)return;
  p.bytes-=b.length;
  const r=p.room;
- if(!r||!flash.has(r.game)||r.phase!=='play'||r.paused||r.p[r.host]!==p||!r.p.every(markOnline))return;
- if(b.length<=8||b.length>maxMedia||b[0]!==0x46||b[1]<1||b[1]>4||b.readUInt16BE(2)!==(r.round&65535))return;
- const dst=r.p[1-r.host].ws;
+ if(!r||!r.p.every(markOnline)||b.length<=8||b.length>maxMedia||b[0]!==0x46||b[1]<1||b[1]>4)return;
+ const id=b.readUInt16BE(2),live=r.spectate;
+ if(live){
+   if(!live.active||r.phase!=='lobby'||r.cinema||r.p[live.seat]!==p||id!==live.sid)return;
+ }else if(!p.flash||!flash.has(r.game)||r.phase!=='play'||r.paused||r.p[r.host]!==p||id!==(r.round&65535))return;
+ const dst=r.p[1-p.seat].ws;
  if(dst.bufferedAmount>maxMedia/2)return;
  dst.send(b,{binary:true,compress:false});
 }
@@ -236,12 +305,16 @@ export class Hub {
      if(m.t==='call'){signal(peer,m,Date.now(),b.length);return}
      const now=Date.now(),dt=Math.max(0,now-peer.last);peer.last=now;
      if(m.t==='cinema'){cinema(this,peer,m,now);return}
+     // Never throttle stopping the stream, even after a burst of input.
+     if(m.t==='spectate'&&m.op==='end'){spectate(this,peer,m,now);return}
+     if(peer.room?.spectate&&(m.t==='leave'||m.t==='hide'&&m.on===true))closeSpectate(peer.room);
      // A pair of thumbs may each send 40 motion updates per second.
      // Discrete actions and releases need headroom over the combined stream.
      const rate=peer.room?.phase==='play'&&!peer.hidden ? .110 : .060;
      peer.budget=Math.min(80,peer.budget+dt*rate)-1;
      if(peer.budget < -35){ws.close(1008);return}
      if(peer.budget<0)return;
+     if(m.t==='spectate'){spectate(this,peer,m,now);return}
      if(m.t!=='i'&&m.t!=='ping'){
        peer.menu=Math.min(16,peer.menu+(now-(peer.opTime||now))*.004)-1;peer.opTime=now;
        if(peer.menu<0){error(peer,'slow','操作太快，请稍等');return}
@@ -264,7 +337,7 @@ export class Hub {
  }
  tell(r,m){each(r.p,x=>emit(x,m))}
  info(r,now=Date.now()) {
-   const players=r.p.map(x=>x?{name:x.name,avatar:x.avatar,ready:x.ready,online:markOnline(x),call:x.call?1:0,cinema:x.cinema?1:0}:null);
+   const players=r.p.map(x=>x?{name:x.name,avatar:x.avatar,ready:x.ready,online:markOnline(x),call:x.call?1:0,cinema:x.cinema?1:0,spectate:x.spectate?1:0}:null);
    each(r.p,(x,i)=>emit(x,{t:'room',code:r.code,seat:i,host:r.host,game:r.game,players,phase:r.phase,round:r.round,
      paused:r.paused,tally:r.tally,wait:r.phase==='count'?Math.max(0,Math.ceil(r.begin-now)):0,
      save:r.saveLabel||null,restore:r.restore}));
@@ -297,6 +370,7 @@ export class Hub {
    } catch {this.stats.errors++;this.tell(r,{t:'err',code:'save',text:'本次进度未能保存'})}
  }
  reset(r) {
+   closeSpectate(r);
    r.phase='lobby';r.created=Date.now();r.paused=false;r.data=null;r.owner='';r.tick=0;
    each(r.p,x=>{x.ready=false;x.ack=0;x.prev=''});
  }
@@ -305,6 +379,7 @@ export class Hub {
    if(!r){if(explicit)emit(peer,{t:'left'});return}
    this.save(r);
    closeCinema(r);
+   closeSpectate(r);
    closeCall(r,'left');
    clearKeys(r);
    r.p[peer.seat]=null;peer.room=null;peer.ready=false;peer.hidden=false;peer.goneAt=0;
@@ -318,7 +393,7 @@ export class Hub {
    r.p[i]=peer;
  }
  connection(r) {
-   if(!r.p.every(markOnline))closeCall(r,'offline');
+   if(!r.p.every(markOnline)){closeSpectate(r);closeCall(r,'offline')}
    if(r.phase==='play'||r.phase==='count'){
      const paused=!r.p.every(markOnline);
      if(paused&&!r.paused&&r.phase==='count')r.delay=Math.max(200,r.begin-Date.now());
@@ -336,12 +411,7 @@ export class Hub {
    if(r.restore&&(!s||s.result)){
      this.reset(r);this.prepareSave(r);this.info(r);this.tell(r,{t:'err',code:'save',text:'这份进度暂时无法继续，请重新选择'});return
    }
-   if(!s||s.result)s=mod.create(randomInt(0x100000000),r.game==='conquest'||flash.has(r.game)?r.host:undefined);
-   if(r.game==='conquest'&&s.host!==r.host){
-     // Keep the campaign owner's loadout when ownership changes seats.
-     s.host=r.host;s.p.reverse();s.h.medals.reverse();
-     for(const chapter of s.h.record)chapter.reverse()
-   }
+   if(!s||s.result)s=mod.create(randomInt(0x100000000),flash.has(r.game)?r.host:undefined);
    r.owner=owner;r.data=s;r.tick=0;r.round++;r.phase='count';r.paused=false;r.begin=now+this.countdown;
    r.created=now;r.emote=0;
    each(r.p,x=>{x.ack=0;x.prev='';x.lastSnap=0});
@@ -375,7 +445,8 @@ export class Hub {
      if(m.v!==1){error(p,'version','需要安装新版应用');return}
      if(typeof m.key!=='string'||!(/^[0-9a-f]{32}$/).test(m.key)){p.ws.close(1008);return}
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
-     p.watch=m.watch===1;p.conquest=m.conquest===3;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;
+     p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;
+     p.spectate=m.spectate===1;
      p.stream=m.delta===1?new SnapWriter():null;
      p.hello=true;emit(p,{t:'hello',v:1,delta:p.stream?1:0});return;
    }
@@ -386,8 +457,12 @@ export class Hub {
    // Refresh a waiting room without starting a shared session or
    // sending the other seat any information about the host's screen.
    if(m.t==='keepRoom'){
-     if(r?.phase==='lobby'&&p.cinema&&r.p[r.host]===p&&markOnline(p)&&!r.cinema)r.created=now;
+     if(r?.phase==='lobby'&&markOnline(p)&&!r.cinema&&!r.spectate&&
+       (p.spectate||p.cinema&&r.p[r.host]===p))r.created=now;
      return
+   }
+   if(r?.spectate&&['choose','mode','ready','again'].includes(m.t)){
+     error(p,'spectate','请先结束观战再切换游戏或准备');return
    }
    if(r?.cinema&&['choose','mode','ready','again'].includes(m.t)){
      error(p,'cinema','请先结束观影再切换游戏或准备');return
@@ -395,14 +470,14 @@ export class Hub {
    if(m.t==='create'||m.t==='choose'){
      // Older v1 clients still list retired games. Reject before resetting any
      // readiness, scores, campaign, or call belonging to the current room.
-     if(typeof m.game!=='string'||!Object.hasOwn(this.games,m.game)){
+     if(!available(this.games,m.game)){
        error(p,'game','这款游戏已下架，请更新智齿组合并选择其他游戏');return
+     }
+     if(extra(m.game)&&(!p.spectate||r?.p.some(x=>x&&!x.spectate))){
+       error(p,'game','新游戏需要双方更新至 1.5.2');return
      }
      if(flash.has(m.game)&&(!p.flash||r?.p.some(x=>x&&!x.flash))){
        error(p,'game','这款游戏需要双方更新智齿组合至 1.3.0');return
-     }
-     if(m.game==='conquest'&&(!p.conquest||r?.p.some(x=>x&&!x.conquest))){
-       error(p,'game','城邦争霸需要双方更新智齿组合至 1.2.1');return
      }
    }
    if(!r){
@@ -415,11 +490,12 @@ export class Hub {
      }else if(m.t==='join'){
        const room=typeof m.code==='string'&&this.rooms.get(m.code);
        if(!room){error(p,'missing','房间不存在或已结束');return}
+       if(extra(room.game)&&!p.spectate){error(p,'game','请更新到 1.5.2 再加入这个房间');return}
        if(flash.has(room.game)&&!p.flash){error(p,'game','请更新智齿组合至 1.3.0 再加入房间');return}
-       if(room.game==='conquest'&&!p.conquest){error(p,'game','请更新智齿组合至 1.2.1 再加入城邦争霸');return}
        const slot=room.p.findIndex(x=>x?.key===p.key);
        if(slot>=0){
          closeCinema(room);
+         closeSpectate(room);
          closeCall(room,'replaced');
          clearKeys(room);
          const old=room.p[slot];old.room=null;
@@ -474,6 +550,7 @@ export class Hub {
    } else if(m.t==='mode'&&r.phase==='lobby'&&p.seat===r.host&&r.saveLabel){
      r.restore=!!m.restore;each(r.p,x=>x.ready=false);this.info(r);
    } else if(m.t==='ready'||m.t==='again'){
+     if(single.has(r.game)){error(p,'game','这款游戏由一人游玩，可邀请好友观战');return}
      p.ready=m.t==='again'?m.on!==false:m.on===true;
      r.created=now;
      if(r.p.every(x=>x?.ready&&markOnline(x)))this.start(r,now);
@@ -484,6 +561,7 @@ export class Hub {
    for(const r of this.rooms.values()){
      if(r.paused)continue;
      try{
+       if(r.spectate?.active)sendPause(r,r.spectate,now);
        if(r.phase==='count'&&now>=r.begin){r.phase='play';this.info(r,now);this.snapshot(r,true)}
        if(r.phase!=='play')continue;
        const game=this.games[r.game];r.tick++;
@@ -502,9 +580,10 @@ export class Hub {
    for(const r of this.rooms.values()){
      if(r.call&&!r.call.active&&now>=r.call.expires)closeCall(r,'timeout');
      if(r.cinema&&!r.cinema.active&&now>=r.cinema.expires)closeCinema(r);
+     if(r.spectate&&!r.spectate.active&&now>=r.spectate.expires)closeSpectate(r);
      each(r.p,p=>{
        if(p.goneAt&&now-p.goneAt>this.grace)this.leave(p,!!p.ws);
-       else if(!r.call&&!r.cinema&&(r.phase==='lobby'||r.phase==='end')&&now-r.created>45*60*1000){error(p,'expired','房间已超时，请重新创建');this.leave(p)}
+       else if(!r.call&&!r.cinema&&!r.spectate&&(r.phase==='lobby'||r.phase==='end')&&now-r.created>45*60*1000){error(p,'expired','房间已超时，请重新创建');this.leave(p)}
      });
    }
    for(const p of this.clients){
@@ -512,5 +591,5 @@ export class Hub {
       if(now-p.last>(watching?6900:p.hello?36000:8000))p.ws?.terminate();
    }
  }
- shutdown(){for(const r of this.rooms.values()){closeCinema(r);closeCall(r,'shutdown');this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
+ shutdown(){for(const r of this.rooms.values()){closeCinema(r);closeSpectate(r);closeCall(r,'shutdown');this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
 }

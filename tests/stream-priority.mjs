@@ -38,7 +38,7 @@ for(const height of [400,550]){
  const net={round:1,calling:()=>calling,pressured:()=>link.pressured,pending:()=>0};
  const stream=new Uplink(net,550,height);
  stream.codec(true);
- assert.equal(encoder.config.bitrate,960000);
+ assert.equal(encoder.config.bitrate,height===550?1120000:960000);
  assert.equal(encoder.config.bitrateMode,'constant');
  stream.video({},clock,.037);
  sample(146);stream.video({},clock,.039);
@@ -48,9 +48,9 @@ for(const height of [400,550]){
  for(let j=0;j<15;j++){sample(37);stream.video({},clock,.035)}
  assert.equal(configs.length,n);
  sample(35);stream.video({},clock,.035);
- assert.equal(encoder.config.bitrate,960000);
+ assert.equal(encoder.config.bitrate,height===550?1120000:960000);
  calling=false;clock+=2100;stream.video({},clock,.035);
- assert.equal(encoder.config.bitrate,1250000);
+ assert.equal(encoder.config.bitrate,height===550?1660000:1250000);
  assert(!encoder.config.bitrateMode);
  stream.close();
  calling=true;

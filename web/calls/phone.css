@@ -123,3 +123,8 @@
   #duocall.cw-live:not(.cw-mini) .cw-stage.cw-horizontal{width:100%;height:auto;aspect-ratio:16/9}
  }
 }
+
+/* Keep both ends of the portrait game header reachable during a call. */
+@media (orientation:portrait) {
+ .cw-play.cw-mini .cw-shell{width:98px;height:69px;top:max(6px,env(safe-area-inset-top));right:calc(50% - 49px)}
+}

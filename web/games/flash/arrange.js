@@ -1,4 +1,4 @@
-import {layout,paint,overprint,fitAction,fitStick,positions,fits,press,reset,scaleMax,sizeControl} from './pad.js';
+import {layout,paint,overprint,fitAction,fitStick,fitUtility,alignUtilities,positions,fits,press,reset,scaleMax,sizeControl} from './pad.js';
 
 // All positions are in the same 720-high coordinates used during play.
 // The editor owns its draft, including any neighbouring buttons moved
@@ -9,11 +9,11 @@ export function arrange(root,initial,session,save){
  const slider=find('.ba-range'),out=find('output'),trial=find('.ba-try');
  const less=find('.ba-less'),more=find('.ba-more'),tabs=[...root.querySelectorAll('[data-control]')];
  const fx={mem:{},solo:session?.solo??true},backdrop=new Image();
- let draft=initial,drag=null,l,turn,invalid=false,testing=false,selected=3;
- const control=i=>i===3?l.stick:l.action[i];
+ let draft=initial,drag=null,l,turn,invalid=false,testing=false,selected=3,sound=true;
+ const control=i=>i===3?l.stick:i===4?l.pause:i===5?l.sound:l.action[i];
  const percent=()=>Math.round(control(selected).r*100/l.base[selected].r);
  const warn='按键太近，请拉开距离';
- const config=()=>({action:l.action.slice(),stick:l.stick});
+ const config=()=>({action:l.action.slice(),stick:l.stick,pause:l.pause,sound:l.sound});
  function zone(x,y,w,h,focus){
   ctx.fillStyle=focus?'#ffcb681c':'#f9d48209';ctx.fillRect(x,y,w,h);
   ctx.setLineDash([8,8]);ctx.strokeStyle=focus?'#fbd58f':'#edd2b285';ctx.lineWidth=2;
@@ -22,12 +22,13 @@ export function arrange(root,initial,session,save){
  function render(){
   if(!l)return;
   const {zone:z}=l;
-  paint(ctx,'blade',fx,l,{host:true,latency:0,sound:true});
+  paint(ctx,'blade',fx,l,{host:true,latency:0,sound});
   if(backdrop.naturalWidth)ctx.drawImage(backdrop,l.x,l.y,l.w,l.h);
   ctx.fillStyle='#09071888';ctx.fillRect(0,0,board.width,board.height);
   if(!testing){
-   zone(z.left+3,z.joyTop,z.end-z.left-4,z.bottom-z.joyTop,selected===3);
-   zone(z.start,z.top,z.right-z.start-2,z.bottom-z.top,selected!==3)
+   const leftTop=selected===5?l.top:z.joyTop,rightTop=selected===4?l.top:z.top;
+   zone(z.left+3,leftTop,z.end-z.left-4,z.bottom-leftTop,selected===3||selected===5);
+   zone(z.start,rightTop,z.right-z.start-2,z.bottom-rightTop,selected<3||selected===4)
   }
   overprint(ctx,l,fx,true);
   if(!testing){
@@ -72,7 +73,8 @@ export function arrange(root,initial,session,save){
  }
  function test(e,type){
   const [x,y]=point(e);
-  press('blade',fx,l,{id:e.pointerId,type,x,y});render()
+  if(press('blade',fx,l,{id:e.pointerId,type,x,y})==='sound')sound=!sound;
+  render()
  }
  function adjust(value){
   if(drag||testing)return;
@@ -90,7 +92,7 @@ export function arrange(root,initial,session,save){
    board.setPointerCapture(id);
    drag.pinch={id,x,y,distance,size:percent(),before:config()};return
   }
-  const i=[3,0,1,2].find(i=>{
+  const i=[4,5,3,0,1,2].find(i=>{
    const a=control(i);return Math.hypot(x-a.x,y-a.y)<a.r+7
   });
   if(i===undefined)return;
@@ -111,9 +113,13 @@ export function arrange(root,initial,session,save){
    invalid=!sizeControl(l,selected,Math.round(length*pinch.size/pinch.distance))
   }else{
    const a=control(selected),cx=x-drag.dx,cy=y-drag.dy;
-   if(selected===3)l.stick=fitStick(l,a,cx,cy);
-   else l.action[selected]=fitAction(l,a,cx,cy);
-   invalid=!fits(l.action)
+   if(selected>=4)invalid=!fitUtility(l,selected,cx,cy);
+   else{
+    if(selected===3)l.stick=fitStick(l,a,cx,cy);
+    else l.action[selected]=fitAction(l,a,cx,cy);
+    invalid=!fits(l.action);
+    if(!invalid)alignUtilities(l)
+   }
   }
   render()
  };

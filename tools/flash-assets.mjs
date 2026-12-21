@@ -36,6 +36,18 @@ export function packageFlash(dest){
   fs.writeFileSync(dir+'/blade.swf',blade);
   fs.writeFileSync(dir+'/ice.swf',ice);
   const translate=(tool,input,output)=>execFileSync('python3',['-B','tools/zh/'+tool+'/build.py',dir+'/'+input,dir+'/'+output],{stdio:'inherit'});
+  for(const [name,hash] of [
+    ['box','34ff145d96891ddea20278700c8b1fb6fd6273ca0e71b73d8bdf0df183fdbece'],
+    ['papa','8b3ac80fe6dbbaaccb0cfa649453a883f771ca5366680a029d8e551da1aa8490'],
+    ['slime','a96508cb354cc9bef2a7bd8965c7af213dfcb25a26c90206ac7ebb99fc4180c5']
+  ]){
+    const file=name+'.swf';
+    const src=fs.readFileSync('lab/extra/'+file);
+    assert.equal(createHash('sha256').update(src).digest('hex'),hash,file);
+    fs.writeFileSync(dir+'/'+file,src);
+    translate(name,file,name+'-zh.swf');
+    add(dir+'/'+name+'-zh.swf',file)
+  }
   translate('blade','blade.swf','story.swf');
   translate('bladeui','story.swf','warriors.swf');
   translate('ice','ice.swf','frost.swf');
