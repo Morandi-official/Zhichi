@@ -1,11 +1,11 @@
 import {applyCustom} from './custom.js';
 
-// Defaults leave the entire movie clear. Each device can move and scale
-// its own controls without changing the movie or the transmitted image.
+// Each device can move and scale its own controls without changing the
+// movie or the transmitted image. The stick can extend over the movie.
 const data={
- box:[640,480,'#ff935e','#482026','街机战场', [['射击',16],['下一个',32],['上一个',64]]],
+ box:[640,480,'#ff935e','#482026','街机战场', [['射击',16],['下一武器',32],['上一武器',64]]],
  papa:[700,416,'#ffcb64','#502f25','美食冒险', [['攻击',16],['跳跃',1],['下蹲',2]]],
- slime:[640,480,'#a9f364','#153d3d','实验基地', [['跳跃',1],['下蹲',2],['继续',16]]]
+ slime:[640,480,'#a9f364','#153d3d','实验基地', [['跳跃',1],['压扁',2],['恢复',16]]]
 };
 function fit(W,H,safe,custom){
  const u=H/720,L=W/u;
@@ -38,19 +38,22 @@ function paint(c,l,p,info,fx){
  c.stroke();
  c.fillStyle=this.tint+'c0';c.fillRect(l.x/u-3,l.y/u-3,l.w/u+6,l.h/u+6);
  c.fillStyle='#111827';c.fillRect(l.x/u,l.y/u,l.w/u,l.h/u);
- const cx=l.left+l.side/2;
+ const cx=l.left+l.side/2,cy=Math.min(272,l.stick.y-l.stick.r-60);
  c.textAlign='center';c.textBaseline='middle';
- const coversLabel=a=>a.x-a.r<l.left+l.side&&a.y-a.r<326&&a.y+a.r>254;
- if(!coversLabel(p.floating||l.stick)&&!l.buttons.some(coversLabel)){
+ const coversLabel=a=>a.x-a.r<l.left+l.side&&a.y-a.r<cy+54&&a.y+a.r>cy-18;
+ if(cy>l.safe.top+120&&!coversLabel(p.floating||l.stick)&&!l.buttons.some(coversLabel)){
   c.fillStyle=this.tint;c.font='bold 26px sans-serif';
-  c.fillText(this.name,cx,272,l.side-10);
+  c.fillText(this.name,cx,cy,l.side-10);
   c.fillStyle='#f3f6fe';c.font='bold 21px sans-serif';
-  c.fillText(fx.solo?'单人':info.host?'房主 · 一号位':'搭档 · 二号位',cx,310,l.side-8)
+  c.fillText(fx.solo?'单人':info.host?'房主 · 一号位':'搭档 · 二号位',cx,cy+38,l.side-8)
  }
  c.restore()
 }
 function disk(c,x,y,r,ink,down){
- c.beginPath();c.arc(x,y+6,r,0,Math.PI*2);c.fillStyle='#070a13';c.fill();
+ // A second full disc behind a translucent control obscures the movie.
+ if(c.globalAlpha===1){
+  c.beginPath();c.arc(x,y+6,r,0,Math.PI*2);c.fillStyle='#070a13';c.fill()
+ }
  const h=c.createLinearGradient(x,y-r,x,y+r);
  h.addColorStop(0,down?ink:'#4c5364');h.addColorStop(.52,down?ink:'#252d40');h.addColorStop(1,down?ink:'#121722');
  c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=h;c.fill();c.strokeStyle=ink;c.lineWidth=3;c.stroke();
@@ -62,14 +65,17 @@ function crossesMovie(l,x,y,r){
 function controls(c,l,p,fx,editing=false){
  c.save();c.scale(l.unit,l.unit);c.textBaseline='middle';c.textAlign='center';
  const {x,y,r}=p.floating||l.stick;
- if(!editing&&crossesMovie(l,x,y,r))c.globalAlpha=p.floating ? .56 : .7;
+ const over=!editing&&crossesMovie(l,x,y,r);
+ if(over)c.globalAlpha=p.floating ? .54 : .4;
  disk(c,x,y,r,this.tint,false);
+ if(over)c.globalAlpha=.76;
  for(let i=0;i<4;i++){
+  if(this.id==='slime'&&!(i%2))continue;
   c.save();c.translate(x,y);c.rotate(i*Math.PI/2);
   c.strokeStyle=p.mask&[1,8,2,4][i]?'#fff':this.tint;c.lineJoin='round';c.lineWidth=r*.065;
   c.beginPath();c.moveTo(-r*.14,-r*.65);c.lineTo(0,-r*.79);c.lineTo(r*.14,-r*.65);c.stroke();c.restore()
  }
- disk(c,x+(p.dx||0)*r*.45,y+(p.dy||0)*r*.45,r*.42,this.tint,p.mask&15);
+ disk(c,x+(p.dx||0)*r*.7,y+(p.dy||0)*r*.7,r*.32,this.tint,p.dx||p.dy);
  for(const {x,y,r,k,text} of l.buttons){
   if(k===128&&!p.host&&!editing)continue;
   c.globalAlpha=!editing&&crossesMovie(l,x,y,r) ? .76 : 1;
@@ -91,7 +97,8 @@ function buttonAt(l,x,y,host,onStage){
  }
  return found
 }
-function steer(p,t,x,y,down,stick){
+function steer(p,t,x,y,down,l){
+ const {stick,panel}=l;
  const f=p.floating;
  let dx=x-f.x,dy=y-f.y,d=Math.hypot(dx,dy);
  const dead=Math.min(14,Math.max(7,f.r*.12));
@@ -99,19 +106,33 @@ function steer(p,t,x,y,down,stick){
  // the thumb drags, all motion is relative to the initial contact.
  if(down&&!t.stage){
   const radius=Math.hypot(x-stick.x,y-stick.y);
-  if(radius>=stick.r*.64&&radius<=stick.r){
+  const hasArrow=panel.id!=='slime'||Math.abs(x-stick.x)>.9*Math.abs(y-stick.y);
+  if(hasArrow&&radius>=stick.r*.64&&radius<=stick.r){
    t.ring=true;dx=x-stick.x;dy=y-stick.y;d=radius
   }
  }else if(t.ring){
   if(d<dead)return;
   t.ring=false
  }
- if(d<dead*(t.key ? .68 : 1)){t.key=p.dx=p.dy=0;return}
+ if(d>=dead)t.moved=true;
  const ax=Math.abs(dx),ay=Math.abs(dy);
- const h=ax>ay*(t.key&12 ? .36 : .45),v=ay>ax*(t.key&3 ? .36 : .45);
+ if(panel.id==='slime'){
+  // Down immediately consumes all growth. Use only the dedicated
+  // vertical buttons; thumb drift must never shrink a full slime.
+  dy=0;d=ax
+ }else if(panel.id==='papa'){
+  // A running diagonal must not start a jump. Keep deliberate vertical
+  // strokes for ladders and picking up items, with a wider exit angle.
+  const vertical=t.key&3;
+  if(ay>ax*(vertical?1.22:1.85)){
+   dx=0;d=(vertical||ay>=dead*1.55)?ay:0
+  }else{dy=0;d=ax}
+ }
+ if(d<dead*(t.key ? .68 : 1)){t.key=p.dx=p.dy=0;return}
+ const h=Math.abs(dx)>Math.abs(dy)*(t.key&12 ? .36 : .45);
+ const v=Math.abs(dy)>Math.abs(dx)*(t.key&3 ? .36 : .45);
  t.key=(h?(dx<0?4:8):0)|(v?(dy<0?1:2):0);
- t.moved=true;
- const travel=Math.max(d,f.r*.52);
+ const travel=Math.max(d,f.r*.75);
  p.dx=dx/travel;p.dy=dy/travel
 }
 function touch(fx,l,e){
@@ -143,14 +164,21 @@ function touch(fx,l,e){
    if(t.stage&&!t.moved&&e.type==='up')return 'tap'
   }
  }else if(t.joy){
-  steer(p,t,x,y,e.type==='down',l.stick)
+  steer(p,t,x,y,e.type==='down',l)
  }
- let keys=0,stick=0;
+ let keys=0,joy;
  for(const item of p.touches.values()){
-  if(item.joy)stick=item.key;
+  if(item.joy)joy=item;
   else keys=item.key&3?(keys&~3)|item.key:keys|item.key
  }
- // An explicit jump or crouch overrides diagonal stick drift.
+ let stick=joy?.key||0;
+ // Once a face button takes over the ladder direction, don't latch
+ // it again on release. Each new jump tap can then break out of cheese.
+ if(joy&&l.panel.id==='papa'){
+  if(keys&3)joy.blocked=stick&3;
+  if(stick!==joy.blocked)joy.blocked=0;
+  if(joy.blocked)stick=0
+ }
  const bits=keys|((keys&3)?stick&~3:stick);
  if(p.mask===bits)return t.stage&&e.type==='down'?'defer':undefined;
  if(bits&~p.mask)fx.buzz?.(bits&16?10:4);

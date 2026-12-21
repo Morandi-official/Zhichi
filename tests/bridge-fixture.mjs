@@ -13,8 +13,9 @@ export async function load(game){
   }
   now=time
  }
+ const api={async load(){},suspend(){},resume(){}};
  const player={
-  focus(){},remove(){},ruffle:()=>({async load(){},suspend(){},resume(){}}),
+  focus(){},remove(){},ruffle:()=>api,
   dispatchEvent(e){events.push([now,e.type,e.code])}
  };
  const env={
@@ -28,5 +29,5 @@ export async function load(game){
  vm.runInNewContext(bridge,env);
  env.RufflePlayer.newest=()=>({createPlayer:()=>player});
  await env.duoMovie.load(game);
- return {events,advance,...env.duoMovie}
+ return {events,advance,trace:message=>api.traceObserver(message),...env.duoMovie}
 }

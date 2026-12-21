@@ -2,7 +2,7 @@ import {layout,paint,press,reset,overprint} from './pad.js';
 import {Uplink,Downlink} from './media.js';
 import {cabinet} from './cabinet.js';
 import {bindKeyboard,mergeKeys} from './keyboard.js';
-import {assist} from './menus.js';
+import {assist,flavourTap,cancelFlavour} from './menus.js';
 
 const merged=fx=>mergeKeys(fx.net?.game,fx.mem.pad?.mask||0,fx.mem.keyboard?.mask||0);
 const mask=fx=>merged(fx)|(fx.mem.downlink?.decoder?256:0);
@@ -13,7 +13,7 @@ function applyInput(id,fx,cancel){
  m.sent=bits;
  if(id==='blade'&&m.menu!=='pause'){
   if((bits&64)&&!(old&64))m.movie?.tap(486,12);
-  bits&=63
+  bits&=191
  }
  if(id==='papa'){
   // In the supplied movie P is declared but only the HUD opens the menu.
@@ -65,7 +65,7 @@ function begin(id,s,fx,now){
  m.freeze=stop=>{
   if(m.frozen===stop)return;
   m.frozen=stop;m.movie?.freeze(stop);
-  if(stop){m.keyboard?.reset();reset(fx);m.remote=m.sent=0}
+  if(stop){cancelFlavour(m);m.lastStatus=undefined;m.keyboard?.reset();reset(fx);m.remote=m.sent=0}
   else{m.up?.refresh();m.downlink?.refresh();m.repeat=0}
  };
  if(m.host){
@@ -77,10 +77,10 @@ function begin(id,s,fx,now){
    const pick=msg.k&255;
    // Never interpret a late flavour selection as an up/down key.
    if(id==='ice'&&pick>=129&&pick<=131){
-    if(m.menu==='flavour')m.movie?.tap([343,396,448][pick-129],175);
+    flavourTap(m,[343,396,448][pick-129],175);
     return
    }
-   m.lastPad=performance.now();m.remote=msg.k&(id==='box'?127:63);
+   m.lastPad=performance.now();m.remote=msg.k&(id==='box'?127:id==='blade'?191:63);
    m.movie?.pad(1,m.remote)
   };
   mount(id,m,fx)
@@ -127,13 +127,36 @@ export function draw(id,c,s,fx){
  }else if(m.remote&&now-m.lastPad>2000){
   m.movie?.pad(1,0);m.remote=0
  }
+ // The host never sends physical controls over its own seat. Reuse
+ // that snapshot field for the remote HUD, independent of guest input.
+ if(id==='blade'){
+  if(m.host&&m.loaded){
+   m.statue=m.movie.statue(0);
+   const status=m.movie.statue(1);
+   if(!fx.solo&&m.lastStatus!==status){
+    m.lastStatus=status;fx.net.act({k:256+status})
+   }
+  }else if(d){
+   const val=s.keys?.[s.host];
+   m.statue=val===257?1:val===258?2:0
+  }
+ }
+ if(ice){
+  if(m.host&&m.loaded){
+   m.popup=m.movie.popup();
+   const status=m.popup?1:0;
+   if(!fx.solo&&m.lastStatus!==status){
+    fx.net.act({k:256+status});m.lastStatus=status
+   }
+  }else if(d)m.popup=s.keys?.[s.host]===257?'guest':''
+ }
  const raw=d?d.image:m.loaded&&m.movie?.surface();
  const img=raw;
  // A 120 Hz display should service touch immediately, without copying
  // an identical 30 Hz texture four times. Never skip networking above.
  if(ice&&img&&!m.error&&(d||now-m.presented<100)){
   const p=m.pad,stamp=d?d.lastAt:m.presented;
-  const hud=[p?.mask,Math.round(p?.dx*34),Math.round(p?.dy*34),m.mute,info.latency,
+  const hud=[m.popup,p?.mask,Math.round(p?.dx*34),Math.round(p?.dy*34),m.mute,info.latency,
    c.canvas.width,c.canvas.height,now<m.noteUntil,d&&now-d.lastAt>1450].join('/');
   if(stamp===m.drawn&&m.drawLayout===l&&m.hud===hud&&now-m.drawAt<95)return;
   m.drawn=stamp;m.drawLayout=l;m.hud=hud;m.drawAt=now
@@ -152,10 +175,12 @@ export function draw(id,c,s,fx){
   // Timed path for Canvas, and a watchdog for WebViews without
   // per-frame WebGL notifications or a temporarily static screen.
   if(!m.presented||now-m.presented>100)(m.up||m.liveUp)?.video(img,now,fx.rtt);
-  if(!panel)assist(id,m,img,now,fx.solo)
+  if(!panel)assist(id,m,img,now,fx.solo);
+  if(id==='blade'&&['map','bladeTitle','bladeCount'].includes(m.menu)&&
+    (m.statue||m.lastStatus))m.movie.clearStatues()
  }
  if(d&&now-d.lastAt>1450)banner(c,l,l.y+l.h/2,'正在恢复画面…',ice);
- else if(now<m.noteUntil)banner(c,l,l.y+42,'房主负责菜单与选关',ice)
+ else if(now<m.noteUntil)banner(c,l,l.y+42,m.popup==='guest'?'等待房主确认':'房主负责菜单与选关',ice)
 }
 export function touch(id,s,e,fx){
  const m=fx.mem,l=m.layout;
@@ -175,14 +200,17 @@ export function touch(id,s,e,fx){
    mount(id,m,fx);return
   }
   if(m.menu==='bladeCount'||m.menu==='iceCount')m.manual=true;
-  if(id==='ice')m.scanUntil=performance.now()+1800;
+  if(id==='ice'){
+   m.scanUntil=performance.now()+1800;
+   if(!fx.solo&&flavourTap(m,x,y))return
+  }
   m.movie?.tap(x,y)
  }else if(id==='ice'&&x>=306&&x<=486&&y>=99&&y<=251){
   return {k:(mask(fx)&256)+129+(x<370?0:x<422?1:2)}
  }else m.noteUntil=performance.now()+1550
 }
 export function dispose(fx){
- const m=fx.mem;m.done=true;m.keyboard?.dispose();reset(fx);
+ const m=fx.mem;m.done=true;cancelFlavour(m);m.keyboard?.dispose();reset(fx);
  m.up?.close();m.downlink?.close();
  try{m.movie?.end()}finally{m.frame?.remove()}
 }

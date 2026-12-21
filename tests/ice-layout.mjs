@@ -5,7 +5,7 @@ import {customPositions,freeControl} from '../web/games/flash/custom.js';
 import {touch} from '../web/games/flash/screen.js';
 
 const custom={v:3,items:{
- stick:[.36,.67,1.2],16:[.64,.68,.78],64:[.63,.24,1.4],sound:[.37,.23,.8]
+ stick:[.34,.63,1.15],16:[.64,.68,.78],64:[.63,.24,1.4],sound:[.37,.23,.8]
 }};
 const close=(a,b)=>assert.ok(Math.abs(a-b)<.001,`${a} != ${b}`);
 const event=(l,a,type='down',dx=0,dy=0,id=1)=>({
@@ -61,7 +61,7 @@ for(const [w,h] of [[844,390],[1280,720],[2400,1080],[2800,1260],[1024,768]]){
   stick:[.82,.6,1.6],16:[.15,.63,.6],sound:[.88,.17,1.6],64:[.12,.17,.6]
  }});
  const fx={mem:{}},s=l.stick,a=l.action[0];
- close(s.r,151*1.6);close(a.r,136*.6);
+ close(s.r,188*1.6);close(a.r,136*.6);
  assert.equal(press('ice',fx,l,event(l,s,'down',16/s.r)),8);
  assert.equal(press('ice',fx,l,event(l,a,'down',0,0,2)),24);
  assert.equal(press('ice',fx,l,event(l,s,'up')),16);

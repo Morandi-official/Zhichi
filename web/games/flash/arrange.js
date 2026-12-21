@@ -1,3 +1,4 @@
+import {stickSize,stickLevel} from './custom.js';
 import {layout,paint,overprint,fitAction,fitStick,fitUtility,alignUtilities,positions,fits,press,reset,scaleMax,sizeControl} from './pad.js';
 
 // All positions are in the same 720-high coordinates used during play.
@@ -11,7 +12,8 @@ export function arrange(root,initial,session,save){
  const fx={mem:{},solo:session?.solo??true},backdrop=new Image();
  let draft=initial,drag=null,l,turn,invalid=false,testing=false,selected=3,sound=true;
  const control=i=>i===3?l.stick:i===4?l.pause:i===5?l.sound:l.action[i];
- const percent=()=>Math.round(control(selected).r*100/l.base[selected].r);
+ const actual=()=>control(selected).r*100/l.base[selected].r;
+ const percent=()=>selected===3?stickLevel(actual(),scaleMax(l,3)):Math.round(actual());
  const warn='按键太近，请拉开距离';
  const config=()=>({action:l.action.slice(),stick:l.stick,pause:l.pause,sound:l.sound});
  function zone(x,y,w,h,focus){
@@ -30,7 +32,7 @@ export function arrange(root,initial,session,save){
    zone(z.left+3,leftTop,z.end-z.left-4,z.bottom-leftTop,selected===3||selected===5);
    zone(z.start,rightTop,z.right-z.start-2,z.bottom-rightTop,selected<3||selected===4)
   }
-  overprint(ctx,l,fx,true);
+  overprint(ctx,l,fx,!testing);
   if(!testing){
    const a=control(selected);
    ctx.beginPath();ctx.arc(a.x,a.y,a.r+8,0,2*Math.PI);ctx.lineWidth=4;
@@ -41,13 +43,13 @@ export function arrange(root,initial,session,save){
     ctx.beginPath();ctx.arc(a.x+(a.r+8)*Math.cos(angle),a.y+(a.r+8)*Math.sin(angle),6,0,2*Math.PI);ctx.fill()
    }
   }
-  const value=percent(),max=scaleMax(l,selected);
+  const value=percent(),min=selected===3?0:60,max=selected===3?100:scaleMax(l,selected);
   for(const tab of tabs)tab.setAttribute('aria-pressed',+tab.dataset.control===selected);
-  slider.max=max;slider.value=value;slider.setAttribute('aria-valuetext',value+'%');
-  slider.style.setProperty('--fill',100*(value-60)/(max-60)+'%');
-  out.textContent=value+'%';less.disabled=value<=60;more.disabled=value>=max;
+  slider.min=min;slider.max=max;slider.value=value;slider.setAttribute('aria-valuetext',value+'%');
+  slider.style.setProperty('--fill',100*(value-min)/(max-min)+'%');
+  out.textContent=value+'%';less.disabled=value<=min;more.disabled=value>=max;
   tip.textContent=invalid?warn:testing?'按住左侧试摇杆，同时点按右侧按键':
-    selected===3?'拖动摇杆调整待机位置，实战落指定位':'拖动调整位置，双指或滑杆调大小';
+    selected===3?'50% 为默认大小，实战落指固定中心':'拖动调整位置，双指或滑杆调大小';
   tip.classList.toggle('bad',invalid);
   tools.classList.toggle('testing',testing);
   trial.setAttribute('aria-pressed',testing);
@@ -78,7 +80,7 @@ export function arrange(root,initial,session,save){
  }
  function adjust(value){
   if(drag||testing)return;
-  invalid=!sizeControl(l,selected,+value);
+  invalid=!sizeControl(l,selected,selected===3?stickSize(+value,scaleMax(l,3)):+value);
   if(!invalid)draft=positions(l);
   render()
  }
@@ -90,7 +92,7 @@ export function arrange(root,initial,session,save){
    const distance=Math.hypot(drag.x-x,drag.y-y);
    if(distance<14)return;
    board.setPointerCapture(id);
-   drag.pinch={id,x,y,distance,size:percent(),before:config()};return
+   drag.pinch={id,x,y,distance,size:actual(),before:config()};return
   }
   const i=[4,5,3,0,1,2].find(i=>{
    const a=control(i);return Math.hypot(x-a.x,y-a.y)<a.r+7

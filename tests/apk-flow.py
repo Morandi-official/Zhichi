@@ -270,8 +270,9 @@ async def blade_controls(b,p):
   await p.mouse.move(x2,y2,steps=6);await p.mouse.up()
  async def keys():
   return await p.evaluate("JSON.parse(localStorage.getItem('duo_prefs')||'{}').bladeKeys||null")
+ assert await p.locator('.ba-tools output').inner_text()=='50%'
  await shot(p,'blade-editor')
- await drag(77,260,143,223)
+ await drag(106,260,137,223)
  await p.locator('.ba-range').fill('80')
  await p.locator('.ba-less').tap()
  assert await p.locator('.ba-tools output').inner_text()=='75%'
@@ -290,7 +291,7 @@ async def blade_controls(b,p):
  await p.locator('.ba-save').tap()
  saved=await keys()
  assert saved and saved['v']==2 and len(saved['keys'])==3 and saved['keys'][0][0]<.45,saved
- assert .54<saved['stick'][0]<.63 and abs(saved['stick'][2]-.75)<.001,saved
+ assert .35<saved['stick'][0]<.61 and abs(saved['stick'][2]-1.25)<.012,saved
  assert abs(saved['keys'][0][2]-1.25)<.001,saved
  await p.set_viewport_size({'width':393,'height':852})
  # Recreate the client from persistent storage without copying session state.
@@ -326,6 +327,69 @@ async def blade_controls(b,p):
  await quit(p)
  print('Blade: rotated editor, idle stick, anchored swipe, saved 125% hitbox, cancel and reset OK',flush=True)
 
+async def special_controls(p,q):
+ # Independent mobile contexts in a real room. Inspect the key events
+ # delivered to the host movie, not just the bits sent by the other user.
+ for game in ('blade','ice','box','papa','slime'):
+  both=game in ('blade','ice','box')
+  if both:
+   await lobby(p,q,game)
+  else:
+   await tap(p,'detail/'+game);await tap(p,'practice/'+game)
+   await tap(p,'solo0/'+game);await board(p,game)
+  await movie_ready(p)
+  f=p.frames[1]
+  await f.wait_for_function("typeof duoMovie.statue==='function'")
+  await f.evaluate("""window.edges=[];for(const name of ['keydown','keyup'])window.addEventListener(name,e=>{
+    if(!e.isTrusted)edges.push((name==='keydown'?'+':'-')+e.code)
+  },true)""")
+  async def check(page,x,y,expected):
+   await f.evaluate("edges.length=0")
+   await page.touchscreen.tap(x,y)
+   await f.wait_for_function("keys=>keys.every(k=>edges.includes('+'+k)&&edges.includes('-'+k))",arg=expected,timeout=4300)
+   data=await f.evaluate('edges.slice()')
+   assert not any(v[1:] not in expected for v in data),(game,expected,data)
+  if game=='blade':
+   await check(q,772,297,['KeyG'])
+   await check(q,791,188,['KeyH'])
+   await check(q,740,107,['KeyG','KeyH'])
+   await check(p,740,107,['Comma','Period'])
+  elif game=='box':
+   for device,keys in ((p,['Slash','Period','Comma']),(q,['Space','KeyE','KeyQ'])):
+    for x,y,key in zip([745,781,745],[308,207,118],keys):await check(device,x,y,[key])
+  elif game=='ice':
+   await check(q,731,252,['KeyF'])
+   await check(p,731,252,['Space'])
+  elif game=='papa':
+   await check(p,795,308,['Space'])
+   await check(p,800,207,['ArrowUp'])
+   await check(p,795,118,['ArrowDown'])
+  else:
+   await check(p,745,308,['ArrowUp'])
+   await check(p,781,207,['ArrowDown'])
+   await check(p,745,118,['Space'])
+   await check(p,763,46,['KeyP'])
+  for device in ([p,q] if both else [p]):
+   await f.evaluate('edges.length=0')
+   await device.mouse.move(100,270);await device.mouse.down()
+   await device.mouse.move(203,271,steps=5)
+   await device.mouse.up()
+   code='ArrowRight' if device==p else 'KeyD'
+   await f.wait_for_function("k=>edges.includes('+'+k)&&edges.includes('-'+k)",arg=code,timeout=4400)
+   assert not await f.evaluate("edges.includes('+ArrowDown')||edges.includes('+KeyS')")
+  if both:
+   assert not await q.locator('iframe[src="flash/runtime.html"]').count()
+   await shot(q,'special-'+game+'-guest')
+  await shot(p,'special-'+game)
+  await quit(p)
+  if both:
+   await q.set_viewport_size({'width':393,'height':852})
+   await q.locator('.room-code').wait_for()
+   await tap(q,'quit');await tap(q,'leave')
+   await q.locator('.spot').wait_for()
+  assert not faults,faults[:2]
+  print('Verified movie input',game,'both seats' if both else 'single player',flush=True)
+
 async def flash_controls(p):
  # Open the installed editor in every game, keep a separate save per game.
  assert not await p.locator('[data-action="detail/conquest"]').count()
@@ -334,6 +398,7 @@ async def flash_controls(p):
   await tap(p,'arrange')
   await p.locator('#flashArrange canvas').wait_for()
   await p.set_viewport_size({'width':1500,'height':1060} if idx==2 else {'width':844,'height':390})
+  assert await p.locator('.fa-tools output').inner_text()=='50%'
   await p.locator('.fa-options [data-control="16"]').tap()
   assert await p.locator('.fa-options button').count()==(4 if k=='ice' else 6)
   await p.locator('.fa-range').fill(str(78+idx))
@@ -712,6 +777,7 @@ async def main():
   b=await browser(play)
   try:
    p,q=await asyncio.gather(create(b,0),create(b,1))
+   if '--special-controls' in sys.argv:return await special_controls(p,q)
    if '--flash-controls' in sys.argv:return await flash_controls(p)
    if '--storage' in sys.argv:return await storage(p)
    if '--cinema' in sys.argv:return await cinema(p,q)

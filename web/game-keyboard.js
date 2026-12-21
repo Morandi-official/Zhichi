@@ -6,12 +6,40 @@ const actions={
  papa:['KeyW','KeyA','KeyS','KeyD'],
  slime:['KeyW','KeyA','KeyS','KeyD']
 }
+// The movie always sees the room host as player one, even when the host
+// occupies the room's second seat. A real text field needs literal letters.
+const directions={KeyW:'ArrowUp',KeyA:'ArrowLeft',KeyS:'ArrowDown',KeyD:'ArrowRight'}
+const aliases={
+ blade:{KeyG:'Comma',KeyH:'Period'},
+ ice:{KeyF:'Space'},
+ box:{KeyE:'Period',KeyQ:'Comma',Space:'Slash'}
+}
+export function auxiliaryCode(id,code,{solo=false,typing=false,page='main'}={}){
+ if(typing||solo&&page==='letters')return code
+ if(solo&&id==='box'&&(code==='Space'||code==='Slash'))return 'Space'
+ return directions[code]||aliases[id]?.[code]||code
+}
+const hints={
+ blade:{KeyP:'暂停',Space:'继续',Comma:'攻击',Period:'跳跃'},
+ ice:{KeyP:'暂停',Space:'造/破冰'},
+ box:{KeyP:'暂停',Escape:'取消',Comma:'上一把',Period:'下一把',Slash:'射击',Space:'射击'},
+ papa:{KeyP:'菜单',Space:'攻击',ArrowUp:'跳跃',ArrowDown:'下蹲'},
+ slime:{KeyP:'暂停',Space:'恢复',ArrowUp:'跳跃',ArrowDown:'压扁'}
+}
+const arrows={ArrowUp:'上',ArrowDown:'下',ArrowLeft:'左',ArrowRight:'右'}
+const weapons=['磁轨枪','手枪','微冲','霰弹枪','油桶','手雷','路障','地雷','火箭筒','炸药包']
+export function auxiliaryHint(id,code,page,solo){
+ if(page==='digits'&&id==='box'&&solo&&/^Digit\d$/.test(code))return weapons[+code[5]]
+ if(page!=='main'||code==='Enter')return ''
+ const key=auxiliaryCode(id,code,{solo,page})
+ return hints[id]?.[key]||(key!==code&&arrows[key])||''
+}
 const symbols={
  Enter:'Enter',Space:'空格',KeyP:'P',Escape:'Esc',Tab:'Tab',ShiftLeft:'Shift',ControlLeft:'Ctrl',
  ArrowLeft:'←',ArrowRight:'→',ArrowUp:'↑',ArrowDown:'↓',Backspace:'⌫',Comma:',',Period:'.',Slash:'/'
 }
 const spoken={
- Enter:'回车确认',Space:'空格',Escape:'Esc',Backspace:'退格',ArrowUp:'向上',ArrowDown:'向下',
+ Enter:'回车',Space:'空格',Escape:'Esc',Backspace:'退格',ArrowUp:'向上',ArrowDown:'向下',
  ArrowLeft:'向左',ArrowRight:'向右',Comma:'逗号',Period:'句号',Slash:'斜杠'
 }
 const glyph={
@@ -24,7 +52,7 @@ const button=(attr,title,content)=>'<button type="button" tabindex="-1" '+attr+'
 const clamp=(value,lo,hi)=>Math.max(lo,Math.min(value,hi))
 let activeClose
 
-export function openGameKeyboard(id,send,closed){
+export function openGameKeyboard(id,send,closed,{solo=false,typing=()=>false}={}){
  activeClose?.()
  const stage=document.getElementById('stage')||document.body
  const panel=document.createElement('aside')
@@ -37,8 +65,7 @@ export function openGameKeyboard(id,send,closed){
   letters:[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c=>'Key'+c).concat(['ShiftLeft','Space','Backspace','Enter'])
  }
  const pages={main:'常用',digits:'数字',letters:'ABC'}
- const hint={Enter:'确认',[id==='blade'?'Space':'KeyP']:'暂停'}
- const touches=new Map(),keys=new Map(),off=[]
+ const touches=new Map(),held=new Map(),keys=new Map(),off=[]
  let page='main',folded=false,dead=false,dispatching=false,drag=null,side=0,heightRatio=0,observer
  let x=0,y=0,bounds,resizeFrame=0
  function on(el,type,fn,opts){
@@ -47,9 +74,9 @@ export function openGameKeyboard(id,send,closed){
  }
  function keycap(code){
   const legend=symbols[code]||code.replace(/^(Key|Digit)/,'')
-  const badge=page==='main'?hint[code]:''
+  const badge=auxiliaryHint(id,code,page,solo)
   const style=code==='Enter'?'go':/^Arrow/.test(code)?'arrow':/^(Backspace|Comma|Period|Slash)$/.test(code)?'symbol':''
-  return button('data-code="'+code+'" class="'+style+'"',spoken[code]||legend,
+  return button('data-code="'+code+'" class="'+style+'"',(spoken[code]||legend)+(badge?' '+badge:''),
    '<span>'+legend+'</span>'+(badge?'<small>'+badge+'</small>':''))
  }
  function render(){
@@ -96,7 +123,12 @@ export function openGameKeyboard(id,send,closed){
   return bounds.turned?[e.clientY-rect.top,rect.right-e.clientX]:[e.clientX-rect.left,e.clientY-rect.top]
  }
  function press(b){
-  const k=b.dataset.code,n=keys.get(k)||0
+  // Pin the destination until release. The game may change focus in
+  // response to a press, and multiple buttons can share one action.
+  const prev=held.get(b)
+  if(prev){prev.count++;return}
+  const k=auxiliaryCode(id,b.dataset.code,{solo,typing:typing(),page}),n=keys.get(k)||0
+  held.set(b,{k,count:1})
   keys.set(k,n+1)
   b.classList.add('gk-down')
   if(!n){
@@ -107,19 +139,21 @@ export function openGameKeyboard(id,send,closed){
   }
  }
  function release(b){
-  const k=b.dataset.code,n=keys.get(k)
-  if(!n)return
+  const down=held.get(b)
+  if(!down||--down.count)return
+  const {k}=down,n=keys.get(k)
+  held.delete(b)
+  b.classList.remove('gk-down')
   if(n>1){keys.set(k,n-1);return}
   keys.delete(k)
-  b.classList.remove('gk-down')
   send(k,false)
  }
  function reset(){
   drag=null
-  const held=[...keys.keys()]
-  touches.clear();keys.clear()
+  const releaseKeys=[...keys.keys()]
+  touches.clear();held.clear();keys.clear()
   for(const b of panel.querySelectorAll('.gk-down'))b.classList.remove('gk-down')
-  for(const k of held)send(k,false)
+  for(const k of releaseKeys)send(k,false)
  }
  function close(){
   if(dead)return

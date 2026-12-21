@@ -53,8 +53,10 @@ export function packageFlash(dest){
   translate('ice','ice.swf','frost.swf');
   translate('blademobile','warriors.swf','touch.swf');
   translate('bladehit','touch.swf','reach.swf');
-  add(dir+'/reach.swf','blade.swf');
-  add(dir+'/frost.swf','ice.swf');
+  translate('blademobile/statues','reach.swf','statue.swf');
+  add(dir+'/statue.swf','blade.swf');
+  translate('ice/popup','frost.swf','popup.swf');
+  add(dir+'/popup.swf','ice.swf');
   add('tools/zh/blade/OFL.txt','fonts/OFL.txt');
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
  for(const file of fs.readdirSync(runtime))if(file==='ruffle.js'||file.endsWith('.wasm')||file.startsWith('LICENSE_')){

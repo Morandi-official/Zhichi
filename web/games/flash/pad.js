@@ -18,7 +18,7 @@ export function layout(id,W,H,safe,custom){
  const a=x-left,b=x-right,broad=a>=204,wide=b>=204;
  const cx=left+Math.min(a/2,221),rx=L-right-Math.min(b/2,221);
  const r=ice?Math.min(a*.449,(broad?151:102)*v):Math.min(a*.47,143*v);
- const stick=circle(cx,at(ice?488:480),r,0);
+ const stick=circle(cx,at(ice?488:480),ice?r:Math.min(196*v,Math.max(116*v,r*1.6)),0);
  const action=[];
  if(ice)action.push(circle(rx,at(465),Math.min(136*v,b*.38),16));
  else{
@@ -30,7 +30,7 @@ export function layout(id,W,H,safe,custom){
  const sound=circle(broad?left+Math.min(a-55,216):cx,at(broad?61:652),Math.min(35,a*.39),'sound');
  const pause=circle(wide?L-right-Math.min(b-55,216):rx,at(wide?61:132),Math.min(wide?35:29,b*.39),64);
  const zone={left,right:L-right,top:at(wide?113:176),bottom:at(710),
-   start:L-x-Math.min(163,slot*.155),end:Math.max(x,Math.min(L*.29,x+164)),joyTop:at(119)};
+   start:L-x-Math.min(163,slot*.155),end:Math.max(x,Math.min(L*.445,x+368)),joyTop:at(119)};
  const l={x:x*unit,y:(H-h)/2,w,h,unit,L,edge:L-x,side:x,broad,cx,ice,stick,action,pause,sound,zone,
    rx,a,b,top,v,fitKey:[L,left,right,top,bottom].join('/')};
  if(ice){
@@ -44,6 +44,7 @@ export function layout(id,W,H,safe,custom){
  // Keep the first three keys in the original order. Older saves have
  // only those three [x,y] positions, with no size or idle stick.
  l.base=[...action,stick,pause,sound];
+ l.stick=fitStick(l,stick,stick.x,stick.y);
  l.safe={left,right,top,bottom};
  const legacy=Array.isArray(custom),keys=legacy?custom:custom?.keys;
  const pair=(p,n)=>Array.isArray(p)&&p.length===n&&p.every(Number.isFinite);
@@ -173,6 +174,9 @@ function iceTarget(l,p,x,y){
   }
  }
  const s=l.stick,d=near(s,x,y);
+ // An enlarged default ring can cross into the movie on a tablet.
+ // A menu tap in that overlap still belongs to the original stage.
+ if(!outside&&s.x<l.side&&x-s.x>s.r*.38)return target;
  if(d<=s.r&&d/s.r<best)return s;
  if(!target&&outside&&Math.abs(x-s.x)<s.r+34&&Math.abs(y-s.y)<s.r+40)return s;
  return target
@@ -181,7 +185,7 @@ function direction(ice,dx,dy,old){
  const x=Math.abs(dx),y=Math.abs(dy);
  // Let a small flick from the center start a step. Keep a smaller
  // release radius so thumb jitter at the threshold cannot chatter.
- const dead2=ice?(old ? .0049 : .010):(old ? .010 : .022);
+ const dead2=ice?(old ? .005776 : .010):(old ? .010 : .022);
  if(x*x+y*y<dead2)return 0;
  const h=dx<0?4:8,v=dy<0?1:2;
  if(ice)return x>y*(old&12 ? .84 : old&3 ? 1.19 : 1)?h:v;
@@ -222,13 +226,19 @@ export function press(id,fx,l,e){
   // the display. Only the thumb cap is limited to its travel radius.
   const radius=l.ice?Math.min(s.r,151):67;
   const dx=(x-origin.x)/radius,dy=(y-origin.y)/radius;
-  const m=Math.max(.65,Math.hypot(dx,dy));
+  // Use the old fixed dead zone for a prompt start. The cap follows
+  // a much longer stroke, independent of the direction threshold.
+  const m=Math.max(s.r*.75/radius,Math.hypot(dx,dy));
   t.key=direction(l.ice,dx,dy,t.key);
   if(t.key)t.moved=true;
   p.dx=t.key?dx/m:0;p.dy=t.key?dy/m:0;
   if(e.type==='down'&&t.stage)return 'defer'
  }else if(t.kind==='face'){
-  t.key=faceAt(l,x,y,26)
+  const key=faceAt(l,x,y,26);
+  if(!l.ice&&key===48&&fx.mem.statue)t.rescue=true;
+  // Keep the release paired with the original face, even if its label
+  // returns to 必杀 while this finger is still touching the screen.
+  t.key=t.rescue?(key===48?128:0):key
  }
  let mask=0;
  for(const held of p.touches.values())mask|=held.key;
@@ -444,12 +454,12 @@ function body(c,l,host){
 function controls(c,l,p,fx,info,left){
  if(left){
   status(c,l,p,fx,info);
-  if(!l.ice&&l.broad&&!p.floating&&l.stick.y+l.stick.r<l.top+630*l.v)label(c,'左右拨动挣脱',l.cx,l.top+650*l.v,22,'#ffe1a4',Math.min(183,l.a-20),'#421b13')
+
  }
 }
 function bezel(c,l,p,fx,info){
  const {side,L,edge}=l,host=p.host;
- if(!p.art||p.art.fitKey!==l.fitKey||p.art.host!==host||p.art.ice!==l.ice){
+ if(!p.art||p.art.stick!==l.stick||p.art.fitKey!==l.fitKey||p.art.host!==host||p.art.ice!==l.ice){
   const el=globalThis.document?.createElement?.('canvas');
   if(!el){body(c,l,host);controls(c,l,p,fx,info,true);controls(c,l,p,fx,info,false);return}
   const w=Math.ceil(side),layer=document.createElement('canvas');
@@ -457,7 +467,7 @@ function bezel(c,l,p,fx,info){
   const g=el.getContext('2d');
   g.save();g.beginPath();g.rect(0,0,w,720);g.clip();body(g,l,host);g.restore();
   g.save();g.beginPath();g.rect(w,0,w,720);g.clip();g.translate(w-edge,0);body(g,l,host);g.restore();
-  p.art={el,layer,fitKey:l.fitKey,host,w,ice:l.ice}
+  p.art={el,layer,stick:l.stick,fitKey:l.fitKey,host,w,ice:l.ice}
  }
  // Cache each hand separately. Moving the stick need not rasterize all the
  // embossed buttons or icons, and a held input costs just two small blits.
@@ -465,7 +475,7 @@ function bezel(c,l,p,fx,info){
  for(const left of [true,false]){
   const ox=left?0:w,x=left?0:edge;
   const key=l.ice?(left?[Math.round(info.latency||0),fx.solo].join('/'):0):
-   left?[p.mask&15,!!p.floating,Math.round(p.dx*34),Math.round(p.dy*34),Math.round(info.latency||0),info.sound,fx.solo].join('/'):p.mask&112;
+   left?[p.mask&15,!!p.floating,Math.round(p.dx*90),Math.round(p.dy*90),Math.round(info.latency||0),info.sound,fx.solo].join('/'):p.mask&112;
   if(p.art[left]!==key){
    const g=layer.getContext('2d');
    g.save();g.beginPath();g.rect(ox,0,w,720);g.clip();
@@ -479,8 +489,15 @@ function bezel(c,l,p,fx,info){
 function status(c,l,p,fx,info){
  const {cx,ice,broad}=l,host=p.host,x=cx,y=l.top+l.v*(broad?255:240);
  const z=clamp(l.a-26,62,204),color=ice?'#ddffff':'#ffdf8a',dark=ice?'#0c2352':'#27111b';
+ const compact=!fx.solo&&z>=92&&l.stick.y-l.stick.r<y+76;
  const title=fx.solo?'单人 · 一号':host?'房主 · 一号':'搭档 · 二号';
  oct(c,x-z/2,y-24,z,48,ice?8:20,dark,ice?'#9debff':'#c5884d',2);
+ if(compact){
+  const n=Math.round(info.latency||0);
+  label(c,host?'一号':'二号',x-z*.239,y,24,color,z*.39);
+  label(c,n>0?Math.min(n,999)+' ms':'联机',x+z*.19,y+1,22,n<86?'#91f7bd':n<160?'#ffdc6e':'#ff948c',z*.47);
+  return
+ }
  label(c,z<92?(host?'一号':'二号'):title,x,y,26,color,z-14);
  if(!fx.solo&&z>=92){
   const n=Math.round(info.latency||0),col=n<=85?'#91f7bd':n<160?'#ffdc6e':'#ff948c';
@@ -542,7 +559,7 @@ function joystick(c,l,p){
  if(!ice)for(let n=0;n<4;n++){
   c.rotate(TAU/4);disc(c,70,-70,4,p.mask&[10,6,5,9][n]?'#eda64d':'#945632')
  }
- c.translate(p.dx*34,p.dy*34);
+ c.translate(p.dx*90,p.dy*90);c.scale(.8,.8);
  disc(c,0,6,49,'#15132bb8');
  disc(c,0,0,49,rim,dark,4);
  disc(c,0,-1,40,ramp(c,-41,80,...(ice?['#cffdff','#4ac8fd','#248fdc']:['#d39f58','#83422b','#53211d'])),dark,2.5);
@@ -571,8 +588,9 @@ function insignia(c,key){
   }
  }else path(c,'M12 -45L-32 9L-6 7L-15 46L31 -10L5 -8L17 -45Z','#fffe99','#75372d',3)
 }
-function bronze(c,a,mask){
- const down=(mask&a.k)===a.k;
+function bronze(c,a,mask,mode){
+ const rescue=a.k===48&&mode;
+ const down=rescue?!!(mask&128):(mask&a.k)===a.k;
  c.save();c.translate(a.x,a.y);
  const scale=a.r/100;c.scale(scale,scale);
  const colors=a.k===16?['#ffc477','#de3c23','#8e1d1a','#621520']:a.k===32?['#86f6ff','#279bac','#136078','#112a4d']:['#e5afff','#9f56ab','#67216b','#43183c'];
@@ -588,11 +606,16 @@ function bronze(c,a,mask){
  disc(c,0,0,r,down?'#ffe365':ramp(c,-r,r*2,...colors),'#26131a',3);
  disc(c,0,0,r-7,null,down?'#ffaa28':'#ffefb364',2.2);
  path(c,'M-54 -46Q-15 -89 44 -54Q-17 -77 -54 -46','#fff2bdc2');
+ if(rescue){
+  label(c,'长按',0,-27,32,'#fff6cb',113,dark);
+  label(c,'挣脱',0,24,47,'#fffbee',131,dark);
+  c.restore();return
+ }
  c.save();c.translate(0,-21);c.scale(.99,.88);insignia(c,a.k);c.restore();
  label(c,a.k===16?'攻击':a.k===32?'跳跃':'必杀',0,38,a.k===16?30:34,down?'#581c0e':'#fffbde',128,down?null:dark);
  c.restore()
 }
-function iceKey(c,a,mask){
+function iceKey(c,a,mask,mode){
  const pressed=mask&16;
  c.save();c.translate(a.x,a.y);c.scale(a.r/132,a.r/132);
  oct(c,-124,-108,248,244,43,'#092553','#091637',4);
@@ -601,6 +624,13 @@ function iceKey(c,a,mask){
  c.translate(0,pressed?7:-4);
  oct(c,-107,-104,214,209,34,pressed?'#ffbe3e':ramp(c,-104,209,'#ffafab','#f74577','#bc2566'),'#54234f',4);
  rect(c,-74,-100,148,7,'#fff2ddac');rect(c,-94,-76,7,36,'#fff8daa0');
+ if(mode){
+  const next=['complete','1p_win','2p_win','draw'].includes(mode);
+  const text=mode==='guest'?'等房主确认':mode==='failed'?'重试':next?'下一关':'继续';
+  path(c,'M-41 -26L-14 0L39 -59',null,'#84243f',25);
+  path(c,'M-41 -30L-14 -4L39 -63',null,'#fff7c8',17);
+  label(c,text,0,42,46,'#fffbee',174,'#83234e');c.restore();return
+ }
  c.translate(0,-24);const dark='#151e47';
  path(c,'M-54 -36L0 -60L54 -36V34L0 57L-54 34Z','#1b8ce3',dark,6);
  shape(c,[-50,-33,0,-53,50,-33,0,-12],'#dffffa');
@@ -695,11 +725,11 @@ export function overprint(c,l,fx,editing=false){
  const p=state(fx);c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
  // Draw the idle stick here too. It may now extend beyond the bezel.
  const f=p.floating||l.stick;
- const half=Math.ceil(f.r*1.12);
- c.globalAlpha=!editing&&f.x+f.r>l.side+40&&f.x-f.r<l.edge?(p.floating ? .58 : .72):1;
+ const half=Math.ceil(f.r*1.13);
+ c.globalAlpha=!editing&&f.x+f.r>l.side&&f.x-f.r<l.edge?(p.floating ? .46 : .54):1;
  if(globalThis.document?.createElement){
   if(!p.joyImage)p.joyImage=document.createElement('canvas');
-  const key=[l.ice,f.r,p.mask&15,Math.round(p.dx*34),Math.round(p.dy*34)].join('/');
+  const key=[l.ice,f.r,p.mask&15,Math.round(p.dx*90),Math.round(p.dy*90)].join('/');
   if(key!==p.joyKey){
    if(p.joyImage.width!==half*2||p.joyImage.height!==half*2)
     p.joyImage.width=p.joyImage.height=half*2;
@@ -707,23 +737,32 @@ export function overprint(c,l,fx,editing=false){
    g.clearRect(0,0,half*2,half*2);g.lineJoin='round';
    joystick(g,{...l,stick:{...f,x:half,y:half}},p);p.joyKey=key
   }
-  c.drawImage(p.joyImage,f.x-half,f.y-half)
+  // Retain an opaque bezel outside the stage. Fade only the part
+  // over the game, so enlarging the stick never hides an enemy.
+  if(c.globalAlpha<1){
+   c.save();c.globalAlpha=1;c.beginPath();
+   c.rect(0,0,l.side,720);c.rect(l.edge,0,l.L-l.edge,720);c.clip();
+   c.drawImage(p.joyImage,f.x-half,f.y-half);c.restore();
+   c.save();c.beginPath();c.rect(l.side,0,l.edge-l.side,720);c.clip();
+   c.drawImage(p.joyImage,f.x-half,f.y-half);c.restore()
+  }else c.drawImage(p.joyImage,f.x-half,f.y-half)
  }else joystick(c,{...l,stick:f},p);
  c.globalAlpha=1;
  // Cache the button artwork, independent of its center.
  const iconSize=l.action.map(a=>a.r).join('/'),drawKey=l.ice?iceKey:bronze;
  if(!p.icons||p.iconSize!==iconSize){p.icons={};p.iconSize=iconSize}
  for(const a of l.action){
-  const key=a.k+':'+((p.mask&a.k)===a.k);
+  const mode=editing?0:l.ice?fx.mem.popup:fx.mem.statue;
+  const key=[a.k,mode,!!(p.mask&128),(p.mask&a.k)===a.k].join(':');
   const size=Math.ceil(a.r*1.16);
   if(!p.icons[key]&&globalThis.document?.createElement){
    const image=document.createElement('canvas');image.width=image.height=size*2;
    const g=image.getContext('2d');g.lineJoin='round';
-   drawKey(g,{...a,x:size,y:size},p.mask);p.icons[key]=image
+   drawKey(g,{...a,x:size,y:size},p.mask,mode);p.icons[key]=image
   }
   c.globalAlpha=!editing&&a.x-a.r<l.edge&&a.x+a.r>l.side ? .8 : 1;
   if(p.icons[key])c.drawImage(p.icons[key],Math.round(a.x)-size,Math.round(a.y)-size);
-  else drawKey(c,a,p.mask)
+  else drawKey(c,a,p.mask,mode)
  }
  c.globalAlpha=1;compact(c,l,p,p.sound,editing);
  c.restore()
