@@ -449,42 +449,36 @@ function body(c,l,host){
   crystal(c,0,34,34,'#efffff','#67eafe');c.restore()
  }
 }
-// The backgrounds are rendered to side-sized textures once. The live SWF
-// occupies the center and never has to be read back to cache the controls.
-function controls(c,l,p,fx,info,left){
- if(left){
-  status(c,l,p,fx,info);
-
- }
-}
+// Only the two margins are stored. The movie, stick, buttons and latency
+// badge change independently and never invalidate these textures.
 function bezel(c,l,p,fx,info){
- const {side,L,edge}=l,host=p.host;
- if(!p.art||p.art.stick!==l.stick||p.art.fitKey!==l.fitKey||p.art.host!==host||p.art.ice!==l.ice){
+ const {side,edge}=l,host=p.host;
+ let a=p.art;
+ if(!a||a.fitKey!==l.fitKey||a.host!==host||a.ice!==l.ice){
   const el=globalThis.document?.createElement?.('canvas');
-  if(!el){body(c,l,host);controls(c,l,p,fx,info,true);controls(c,l,p,fx,info,false);return}
-  const w=Math.ceil(side),layer=document.createElement('canvas');
-  el.width=layer.width=w*2;el.height=layer.height=720;
+  if(!el){body(c,l,host);status(c,l,p,fx,info);return}
+  const w=Math.ceil(side);
+  el.width=w*2;el.height=720;
   const g=el.getContext('2d');
-  g.save();g.beginPath();g.rect(0,0,w,720);g.clip();body(g,l,host);g.restore();
-  g.save();g.beginPath();g.rect(w,0,w,720);g.clip();g.translate(w-edge,0);body(g,l,host);g.restore();
-  p.art={el,layer,stick:l.stick,fitKey:l.fitKey,host,w,ice:l.ice}
+  g.lineJoin='round';
+  body(g,{...l,edge:w,rx:l.rx-edge+w},host);
+  const badge=document.createElement('canvas');
+  badge.width=218;badge.height=116;
+  a=p.art={el,badge,fitKey:l.fitKey,host,w,ice:l.ice}
  }
- // Cache each hand separately. Moving the stick need not rasterize all the
- // embossed buttons or icons, and a held input costs just two small blits.
- const {el,layer,w}=p.art;
- for(const left of [true,false]){
-  const ox=left?0:w,x=left?0:edge;
-  const key=l.ice?(left?[Math.round(info.latency||0),fx.solo].join('/'):0):
-   left?[p.mask&15,!!p.floating,Math.round(p.dx*90),Math.round(p.dy*90),Math.round(info.latency||0),info.sound,fx.solo].join('/'):p.mask&112;
-  if(p.art[left]!==key){
-   const g=layer.getContext('2d');
-   g.save();g.beginPath();g.rect(ox,0,w,720);g.clip();
-   g.drawImage(el,ox,0,w,720,ox,0,w,720);
-   g.translate(ox-x,0);g.lineJoin='round';controls(g,l,p,fx,info,left);g.restore();
-   p.art[left]=key
-  }
-  c.drawImage(layer,ox,0,side,720,x,0,side,720)
+ c.drawImage(a.el,0,0,side,720,0,0,side,720);
+ c.drawImage(a.el,a.w,0,side,720,edge,0,side,720);
+ const x=l.cx-109,y=l.top+l.v*(l.broad?255:240)-32;
+ const ping=fx.solo?0:Math.round(info.latency||0);
+ const compact=l.stick.y-l.stick.r<y+108;
+ if(a.ping!==ping||a.solo!==fx.solo||a.compact!==compact){
+  const g=a.badge.getContext('2d');
+  g.clearRect(0,0,a.badge.width,a.badge.height);
+  g.save();g.translate(-x,-y);g.lineJoin='round';
+  status(g,l,p,fx,info);g.restore();
+  a.ping=ping;a.solo=fx.solo;a.compact=compact
  }
+ c.drawImage(a.badge,x,y)
 }
 function status(c,l,p,fx,info){
  const {cx,ice,broad}=l,host=p.host,x=cx,y=l.top+l.v*(broad?255:240);
@@ -507,69 +501,99 @@ function status(c,l,p,fx,info){
   label(c,n>0?Math.min(n,999)+' ms':'联机',x+13,baseline+5,21,'#fff8ed',z-39,dark)
  }
 }
-function compact(c,l,p,soundOn,editing=false){
+function utility(c,b,ice,sound,active){
+ c.save();c.translate(b.x,b.y);
+ disc(c,0,0,b.r,active&&!sound?'#f8d17a':ice?'#132c57':'#28181c',ice?'#8ddfff':'#d59450',2.5);
+ c.scale(b.r/35,b.r/35);
+ const f=active&&!sound?'#351521':ice?'#dcf9ff':'#ffe5a6';
+ if(sound){
+  path(c,'M-12 13V-12L14 -18V4H9V-9L-7 -5V13Z',f);
+  disc(c,6,6,8,f);disc(c,-15,13,8,f);
+  if(active)path(c,'M-22 -21L21 22',null,'#ff5d70',6)
+ }else{
+  rect(c,-11,-13,8,26,f);rect(c,3,-13,8,26,f)
+ }
+ c.restore()
+}
+function compact(c,l,p,editing){
  for(const b of [l.sound,l.pause]){
   const sound=b===l.sound;
   if(!sound&&!p.host&&!editing)continue;
-  c.save();c.translate(b.x,b.y);
-  if(!editing&&b.x+b.r>l.side&&b.x-b.r<l.edge)c.globalAlpha=.8;
-  const active=!sound&&!!(p.mask&64);
-  disc(c,0,0,b.r,active?'#f8d17a':l.ice?'#132c57':'#28181c',l.ice?'#8ddfff':'#d59450',2.5);
-  c.scale(b.r/35,b.r/35);
-  const f=active?'#351521':l.ice?'#dcf9ff':'#ffe5a6';
-  if(sound){
-   path(c,'M-12 13V-12L14 -18V4H9V-9L-7 -5V13Z',f);
-   disc(c,6,6,8,f);disc(c,-15,13,8,f);
-   if(!soundOn)path(c,'M-22 -21L21 22',null,'#ff5d70',6)
-  }else{
-   rect(c,-11,-13,8,26,f);rect(c,3,-13,8,26,f)
+  const active=sound?!p.sound:!!(p.mask&64);
+  const key=sound?'music':'pause';
+  c.globalAlpha=!editing&&b.x+b.r>l.side&&b.x-b.r<l.edge ? .76:1;
+  let icon=p[key];
+  if(!icon||icon.r!==b.r||icon.ice!==l.ice){
+   icon=p[key]={r:b.r,ice:l.ice,size:Math.ceil(b.r+4)}
   }
-  c.restore()
+  if(!icon[active]&&globalThis.document?.createElement){
+   const img=document.createElement('canvas'),size=icon.size;
+   img.width=img.height=size*2;
+   utility(img.getContext('2d'),{x:size,y:size,r:b.r},l.ice,sound,active);
+   icon[active]=img
+  }
+  if(icon[active])c.drawImage(icon[active],b.x-icon.size,b.y-icon.size);
+  else utility(c,b,l.ice,sound,active)
  }
 }
 function rivet(c,x,y){
  disc(c,x,y,5,'#5b3424','#eaba68');disc(c,x-.5,y-1,3,'#fac778');
  path(c,'M'+(x-2)+' '+(y+1)+'l4 -3',null,'#81452e',1.3)
 }
-function joystick(c,l,p){
- const {x,y,r}=l.stick,ice=l.ice,s=r/130;
- c.save();c.translate(x,y);c.scale(s,s);
- const dark=ice?'#152352':'#241319',rim=ice?'#b1f7ff':gold(c,0,130);
- disc(c,0,6,129,dark,'#190c1844',7);
- disc(c,0,0,128,rim,dark,4);
- disc(c,0,0,118,ice?'#2185b5':'#643627',dark,2);
- disc(c,0,0,111,ramp(c,-110,220,...(ice?['#173d77','#1d5c93']:['#230f15','#4b2416'])),'#0007',2);
- for(let n=0;n<4;n++){
-  const key=[1,8,2,4][n],down=p.mask&key;
-  c.save();c.rotate(n*TAU/4);
-  if(!ice)rivet(c,85.5,-85.5);
-  const fg=down?ice?'#fff5dc':'#fff3ad':ice?'#a4edff':'#efb667';
-  if(ice){
-   oct(c,-36,-107,72,76,10,down?'#d14e83':'#2674b9','#102c59',3);
-   rect(c,-26,-105,52,5,down?'#ffabba':'#76e3ff');
-   rect(c,-32,-97,5,60,'#ffffff38')
-  }else{
-   path(c,'M-66 -82 Q0 -135 66 -82 L26 -34 Q0 -51 -26 -34Z',
-    ramp(c,-109,75,...(down?['#fb9943','#b83f19']:['#80502d','#381e1a'])),'#201116',3);
-   path(c,'M-59 -81 Q0 -126 59 -81',null,down?'#ffe688':'#cf8a4c',2.5)
+// Two fine contrasting strokes keep the cue legible over both snow and
+// shadows. Neither the stationary ring nor the travelling cap has a fill.
+function outline(c,ink,width){
+ c.lineWidth=width+2.8;c.strokeStyle='#090f22bc';c.stroke();
+ c.lineWidth=width;c.strokeStyle=ink;c.stroke()
+}
+function chevrons(c,r,mask,ink,w){
+ c.beginPath();
+ for(let i=0;i<4;i++){
+  if(!(mask&[1,8,2,4][i]))continue;
+  c.save();c.rotate(i*TAU/4);
+  c.moveTo(-r*.085,-r*.756);
+  c.lineTo(0,-r*.834);
+  c.lineTo(r*.085,-r*.756);
+  c.restore()
+ }
+ outline(c,ink,w)
+}
+function ring(c,r,mask,ink,w){
+ c.lineCap=c.lineJoin='round';
+ c.beginPath();c.arc(0,0,r,0,TAU);outline(c,ink,w);
+ chevrons(c,r,mask,ink,w+1)
+}
+export function drawStick(c,l,p,editing){
+ const {x,y,r}=p.floating||l.stick;
+ const ink=l.panel?.tint||(l.ice?'#c1f9ff':'#ffdb93');
+ const dirs=l.panel?.id==='slime'?12:15;
+ const w=clamp(r*.015,1.9,2.8),active=!!(p.floating||p.dx||p.dy);
+ c.save();c.translate(x,y);c.lineCap=c.lineJoin='round';
+ c.globalAlpha=editing ? .94 : active ? .74 : .52;
+ // The base moves with the first contact only. Cap motion does not
+ // rasterize another large canvas, even when the direction changes.
+ if(globalThis.document?.createElement){
+  let base=p.ring;
+  if(!base||base.r!==r||base.ink!==ink||base.dirs!==dirs){
+   const img=base?.img||document.createElement('canvas'),size=Math.ceil(r+6);
+   img.width=img.height=size*2;
+   const g=img.getContext('2d');
+   g.translate(size,size);ring(g,r,dirs,ink,w);
+   base=p.ring={img,size,r,ink,dirs}
   }
-  if(down)c.translate(0,-4);
-  shape(c,[-22,-68,0,-92,22,-68,12,-62,0,-74,-12,-62],fg,dark,2);c.restore()
+  c.drawImage(base.img,-base.size,-base.size)
+ }else ring(c,r,dirs,ink,w);
+ // Papa's jump and duck buttons share direction bits with the ladder.
+ // A simultaneous button press must not light an extra stick arrow.
+ const held=(p.dx<0?4:p.dx>0?8:0)|(p.dy<0?1:p.dy>0?2:0);
+ const selected=held&p.mask&dirs;
+ if(selected){
+  c.globalAlpha=.98;chevrons(c,r,selected,'#fff',w+1.8)
  }
- if(!ice)for(let n=0;n<4;n++){
-  c.rotate(TAU/4);disc(c,70,-70,4,p.mask&[10,6,5,9][n]?'#eda64d':'#945632')
- }
- c.translate(p.dx*90,p.dy*90);c.scale(.8,.8);
- disc(c,0,6,49,'#15132bb8');
- disc(c,0,0,49,rim,dark,4);
- disc(c,0,-1,40,ramp(c,-41,80,...(ice?['#cffdff','#4ac8fd','#248fdc']:['#d39f58','#83422b','#53211d'])),dark,2.5);
- if(ice)crystal(c,0,-1,28,'#d9f7ff','#efffff');
- else{
-  for(let n=0;n<8;n++){
-   c.rotate(TAU/8);shape(c,[-4,-11,0,-32,4,-11,0,-14],'#f6c97a')
-  }
-  disc(c,0,0,13,rim,dark,2);disc(c,0,0,7,'#b4401b')
- }
+ c.globalAlpha=editing||active ? .94 : .72;
+ const travel=r*(l.panel ? .7 : 90/130),cap=r*(l.panel ? .32 : 39.2/130);
+ c.beginPath();c.arc((p.dx||0)*travel,(p.dy||0)*travel,cap,0,TAU);
+ outline(c,active?'#fff':ink,w+1);
  c.restore()
 }
 function insignia(c,key){
@@ -723,47 +747,29 @@ export function paint(c,id,fx,l,info){
 export function overprint(c,l,fx,editing=false){
  if(l.panel)return l.panel.controls(c,l,state(fx),fx,editing);
  const p=state(fx);c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
- // Draw the idle stick here too. It may now extend beyond the bezel.
- const f=p.floating||l.stick;
- const half=Math.ceil(f.r*1.13);
- c.globalAlpha=!editing&&f.x+f.r>l.side&&f.x-f.r<l.edge?(p.floating ? .46 : .54):1;
- if(globalThis.document?.createElement){
-  if(!p.joyImage)p.joyImage=document.createElement('canvas');
-  const key=[l.ice,f.r,p.mask&15,Math.round(p.dx*90),Math.round(p.dy*90)].join('/');
-  if(key!==p.joyKey){
-   if(p.joyImage.width!==half*2||p.joyImage.height!==half*2)
-    p.joyImage.width=p.joyImage.height=half*2;
-   const g=p.joyImage.getContext('2d');
-   g.clearRect(0,0,half*2,half*2);g.lineJoin='round';
-   joystick(g,{...l,stick:{...f,x:half,y:half}},p);p.joyKey=key
-  }
-  // Retain an opaque bezel outside the stage. Fade only the part
-  // over the game, so enlarging the stick never hides an enemy.
-  if(c.globalAlpha<1){
-   c.save();c.globalAlpha=1;c.beginPath();
-   c.rect(0,0,l.side,720);c.rect(l.edge,0,l.L-l.edge,720);c.clip();
-   c.drawImage(p.joyImage,f.x-half,f.y-half);c.restore();
-   c.save();c.beginPath();c.rect(l.side,0,l.edge-l.side,720);c.clip();
-   c.drawImage(p.joyImage,f.x-half,f.y-half);c.restore()
-  }else c.drawImage(p.joyImage,f.x-half,f.y-half)
- }else joystick(c,{...l,stick:f},p);
- c.globalAlpha=1;
+ drawStick(c,l,p,editing);
  // Cache the button artwork, independent of its center.
- const iconSize=l.action.map(a=>a.r).join('/'),drawKey=l.ice?iceKey:bronze;
- if(!p.icons||p.iconSize!==iconSize){p.icons={};p.iconSize=iconSize}
+ const drawKey=l.ice?iceKey:bronze;
+ p.icons??={};
  for(const a of l.action){
-  const mode=editing?0:l.ice?fx.mem.popup:fx.mem.statue;
-  const key=[a.k,mode,!!(p.mask&128),(p.mask&a.k)===a.k].join(':');
-  const size=Math.ceil(a.r*1.16);
-  if(!p.icons[key]&&globalThis.document?.createElement){
-   const image=document.createElement('canvas');image.width=image.height=size*2;
-   const g=image.getContext('2d');g.lineJoin='round';
-   drawKey(g,{...a,x:size,y:size},p.mask,mode);p.icons[key]=image
+  const special=!editing&&!l.ice&&a.k===48&&!!fx.mem.statue;
+  const mode=l.ice&&!editing?fx.mem.popup||'':special;
+  const pressed=special?!!(p.mask&128):(p.mask&a.k)===a.k;
+  let icon=p.icons[a.k];
+  if(!icon||icon.r!==a.r||icon.mode!==mode){
+   icon=p.icons[a.k]={r:a.r,mode,size:Math.ceil(a.r*1.16)}
   }
-  c.globalAlpha=!editing&&a.x-a.r<l.edge&&a.x+a.r>l.side ? .8 : 1;
-  if(p.icons[key])c.drawImage(p.icons[key],Math.round(a.x)-size,Math.round(a.y)-size);
+  if(!icon[pressed]&&globalThis.document?.createElement){
+   const image=document.createElement('canvas'),size=icon.size;
+   image.width=image.height=size*2;
+   const g=image.getContext('2d');g.lineJoin='round';
+   drawKey(g,{...a,x:size,y:size},p.mask,mode);
+   icon[pressed]=image
+  }
+  c.globalAlpha=!editing&&a.x-a.r<l.edge&&a.x+a.r>l.side ? (pressed ? .86 : .74) : 1;
+  if(icon[pressed])c.drawImage(icon[pressed],Math.round(a.x)-icon.size,Math.round(a.y)-icon.size);
   else drawKey(c,a,p.mask,mode)
  }
- c.globalAlpha=1;compact(c,l,p,p.sound,editing);
+ compact(c,l,p,editing);
  c.restore()
 }

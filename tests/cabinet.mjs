@@ -61,9 +61,10 @@ for(const [w,h] of [[844,390],[873,402],[3000,2120],[1280,720]]){
 // rendering, full cap travel and that only the host sees Pause.
 for(const host of [true,false]){
  const c=cabinet.box,l=c.fit(844,390,{}),s=l.stick;
- const arcs=[],labels=[],noop=()=>{};
+ const arcs=[],labels=[],translations=[],noop=()=>{};
  const ctx={
-  globalAlpha:1,save:noop,restore:noop,scale:noop,translate:noop,rotate:noop,
+  globalAlpha:1,save:noop,restore:noop,scale:noop,rotate:noop,
+  translate:(x,y)=>translations.push([x,y]),strokeText:noop,
   beginPath:noop,moveTo:noop,lineTo:noop,stroke:noop,fill:noop,fillRect:noop,
   createLinearGradient:()=>({addColorStop:noop}),
   arc(x,y,r){arcs.push({x,y,r,alpha:this.globalAlpha})},
@@ -73,7 +74,8 @@ for(const host of [true,false]){
  c.paint(ctx,l,pad,{host},fx);
  c.controls(ctx,l,pad,fx);
  assert(arcs.some(a=>a.r===s.r&&a.alpha<1));
- assert(arcs.some(a=>a.r===s.r*.32&&a.x===s.x+.7*s.r&&a.y===s.y));
+ assert.deepEqual(translations[0],[s.x,s.y]);
+ assert(arcs.some(a=>a.r===s.r*.32&&a.x===.7*s.r&&a.y===0));
  assert(labels.includes(host?'房主 · 一号位':'搭档 · 二号位'));
  assert.equal(labels.includes('暂停'),host);
  assert(labels.includes('下一武器')&&labels.includes('上一武器'))

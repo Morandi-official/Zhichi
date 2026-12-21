@@ -222,14 +222,25 @@ function signal(p,m,now,bytes){
 // 10-byte fallback header: 'C', JPEG/PCM/VP8-key/VP8-delta/Opus, 8-byte
 // session id. Use independent budgets so video cannot displace audio, input,
 // or the separate Flash stream. A congested receiver drops pictures first.
+// A cellular handover can release several seconds of audio/video in
+// one TCP burst. Drop excess immediately; disconnect only persistent
+// senders. The forwarding budget never incurs a multi-second debt.
+function admit(p,key,rate,dt){
+ const guard=key+'Guard';
+ p[guard]=Math.min(360,(p[guard]??360)+dt*rate)-1;
+ if(p[guard]<0){p.ws.close(1008);return false}
+ p[key]=Math.min(48,(p[key]??48)+dt*rate);
+ if(p[key]<1)return false;
+ p[key]--;
+ return true
+}
 function callMedia(p,b){
  if(!p.call){p.ws.close(1008);return}
  const now=Date.now(),dt=Math.max(0,now-(p.callMediaAt??now));
  p.callMediaAt=now;
- p.callPackets=Math.min(48,(p.callPackets??48)+dt*.16)-1;
- if(p.callPackets < -96){p.ws.close(1008);return}
+ if(!admit(p,'callPackets',.16,dt))return;
  const r=p.room;
- if(p.callPackets<0||!r?.call?.active||r.p[p.seat]!==p||!r.p.every(x=>x?.call&&markOnline(x)))return;
+ if(!r?.call?.active||r.p[p.seat]!==p||!r.p.every(x=>x?.call&&markOnline(x)))return;
  if(b.length<=10||b.length>maxMedia||b[1]<1||b[1]>5||b.toString('hex',2,10)!==r.call.id)return;
  const audio=b[1]===2||b[1]===5;
  const dst=r.p[1-p.seat].ws;
@@ -249,11 +260,10 @@ function media(p,b){
  // up a disproportionate share of the video budget.
  const now=Date.now(),dt=Math.max(0,now-(p.mediaAt??now)),cap=maxMedia*2;
  p.mediaAt=now;
- p.packets=Math.min(48,(p.packets??48)+dt*.22)-1;
- if(p.packets < -96){p.ws.close(1008);return}
+ if(!admit(p,'packets',.22,dt))return;
  // At most 1,400,000 bytes plus one two-frame burst per second.
  p.bytes=Math.min(cap,(p.bytes??cap)+dt*1400);
- if(p.packets<0||p.bytes<b.length)return;
+ if(p.bytes<b.length)return;
  p.bytes-=b.length;
  const r=p.room;
  if(!r||!r.p.every(markOnline)||b.length<=8||b.length>maxMedia||b[0]!==0x46||b[1]<1||b[1]>4)return;
@@ -266,7 +276,20 @@ function media(p,b){
  dst.send(b,{binary:true,compress:false});
 }
 function clearKeys(r){
- if(!flash.has(r.game)||!r.data)return;
+ if(!r.data)return;
+ // Cancels sent by the clients arrive after the room has paused and are
+ // ignored. Neutralise both seats here without advancing the simulation.
+ if(r.game==='drift'){
+  for(const p of r.data.p){
+   p.turn=p.hold=p.tap=0;p.slide=false
+  }
+  return
+ }
+ if(r.game==='air'){
+  for(const p of r.data.p){p.tx=p.x;p.ty=p.y}
+  return
+ }
+ if(!flash.has(r.game))return;
  r.data.keys.fill(0);
  emit(r.p[r.host],{t:'pad',round:r.round,k:0});
 }
@@ -534,7 +557,7 @@ export class Hub {
        }
        if(!num(m.a.k,511))return;
        // Do not coalesce a press and release into a single snapshot.
-       if(p.seat!==r.host)emit(r.p[r.host],{t:'pad',round:r.round,k:m.a.k});
+       if(p.seat!==r.host)emit(r.p[r.host],{t:'pad',round:r.round,k:m.a.k,...(m.a.slow===1?{slow:1}:{})});
      }
      p.ack=m.q;
      this.stats.input++;

@@ -5,7 +5,7 @@ import {Link} from '../web/relay.js';
 import {assist} from '../web/games/flash/menus.js';
 let clock=0;
 Object.defineProperty(globalThis,'performance',{value:{now:()=>clock},configurable:true});
-const link=Object.assign(Object.create(Link.prototype),{ev:{iceStream:()=>true},match:true,history:[39,38,35,40]});
+const link=Object.assign(Object.create(Link.prototype),{ev:{gameStream:()=>true},match:true,history:[39,38,35,40]});
 link.resetMedia();link.observe(140);assert(link.pressured);
 clock=8500;assert(!link.pressured);
 const packets=[];

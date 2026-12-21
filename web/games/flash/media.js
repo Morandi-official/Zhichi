@@ -12,11 +12,11 @@ function packet(round,type,seq,size){
 export class Uplink{
  constructor(net,W,H){
   this.net=net;this.width=W;this.height=H;this.seq=0;this.audioSeq=0;
-  this.ice=H===550&&W===550;this.drops=0;this.wantKey=true;this.due=0;this.sinceKey=0;this.jpegQuality=.79;this.busyUntil=0;this.recheck=0;
+  this.ice=H===550&&W===550;this.drops=0;this.waitKey=true;this.wantKey=true;this.due=0;this.sinceKey=0;this.jpegQuality=.79;this.busyUntil=0;this.recheck=0;
  }
  refresh(remote=false){
   this.wantKey=true;
-  if(remote&&this.ice){
+  if(remote){
    const now=performance.now();
    // A single refresh also occurs on join. A burst during gameplay
    // indicates missing reference frames on the other player's link.
@@ -46,19 +46,23 @@ export class Uplink{
      if(this.closed||this.vp!==vp)return;
      const key=chunk.type==='key';
      if(chunk.byteLength+8>LIMIT||this.net.pending()>39000){
-      this.wantKey=true;this.busyUntil=performance.now()+4000;
+      this.waitKey=this.wantKey=true;this.busyUntil=performance.now()+4000;
       if(key&&chunk.byteLength+8>LIMIT&&++this.drops>=3)this.fallback();
       return
      }
      if(key)this.drops=0;
-     if(!key&&this.wantKey)return;
+     // encodeQueueSize can be zero with outputs still in flight.
+     // A queued key request cannot repair missing references until
+     // its bytes have actually been written to the connection.
+     if(!key&&this.waitKey)return;
      const out=packet(this.net.round,key?3:4,++this.seq,chunk.byteLength);
      chunk.copyTo(out.subarray(8));
-     if(!this.net.write(out))this.wantKey=true
+     if(!this.net.write(out))this.waitKey=this.wantKey=true;
+     else if(key)this.waitKey=false
     },
     error:()=>{if(this.vp===vp)this.encoderError()}
    });
-   this.vp=vp;this.wantKey=true;
+   this.vp=vp;this.waitKey=this.wantKey=true;
    this.configure(this.rate(this.net.calling?.(),false))
   }catch{this.encoderError()}
  }
@@ -93,7 +97,7 @@ export class Uplink{
   // small bursts from continuously resetting the encoder.
   if(queue>24000||rtt>.17)this.busyUntil=now+4000;
   if(queue>32000)return;
-  const pressure=!!this.net.pressured?.();
+  const pressure=!!this.net.pressured?.()||now<this.peerUntil;
   const busy=pressure||now<this.busyUntil,calling=!!this.net.calling?.();
   const rate=this.rate(calling,busy);
   if(this.vp){
@@ -156,7 +160,7 @@ export class Downlink{
    try{
     const decoder=new VideoDecoder({
      output:frame=>{
-      if(this.decoder!==decoder||this.need||this.still)frame.close();
+      if(this.decoder!==decoder||this.need||this.still||frame.timestamp<this.floor)frame.close();
       else this.put(frame)
      },
      error:()=>{if(this.decoder===decoder&&!this.closed)this.fallback()}
@@ -174,11 +178,13 @@ export class Downlink{
   try{this.decoder?.close()}catch{}
   this.decoder=null;this.need=true
  }
- refresh(){
-  this.need=true;
+ // The stall watchdog may run many times before a key finishes
+ // decoding. It must not invalidate that frame on every display tick.
+ requestKey(){
   const now=performance.now();
-  if(now-(this.request||0)>340){this.net.sync();this.request=now}
+  if(now-(this.request??-Infinity)>340){this.net.sync();this.request=now}
  }
+ refresh(){this.need=true;this.requestKey()}
  sound(view){
   const bus=this.fx.audio,c=bus?.ctx;
   if(this.fx.mem.mute||!c||c.state!=='running'||view.byteLength<12||view.byteLength>8202||view.byteLength%2)return;
@@ -230,9 +236,17 @@ export class Downlink{
   if(kind===1){this.stillFrame(data);return}
   if(!this.decoder||kind!==3&&kind!==4)return;
   const key=kind===3;
-  if(!key&&(this.need||seq!==this.seq+1)||this.decoder.decodeQueueSize>2){this.refresh();return}
+  const overloaded=this.decoder.decodeQueueSize>2;
+  if(!key&&(this.need||seq!==this.seq+1||overloaded)){this.refresh();return}
   if(key){
    if(data.length<10||!this.validSize(v.getUint16(14,true)&16383,v.getUint16(16,true)&16383))return;
+   if(overloaded&&this.decoder.reset){
+    try{
+     this.decoder.reset();
+     this.decoder.configure({codec,optimizeForLatency:true})
+    }catch{this.fallback();return}
+   }
+   if(this.need||overloaded||seq!==this.seq+1)this.floor=seq*33333;
    this.need=false;this.still=false;this.latest=this.activeJob=null;
   }
   this.seq=seq;

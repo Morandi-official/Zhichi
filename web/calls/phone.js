@@ -23,8 +23,10 @@ export class Phone{
   if(!s)return;
   if(!r||r.solo||r.code!==s.code||!r.players[1-r.seat]?.online){this.finish('通话已结束');return}
   const play=['count','play'].includes(r.phase);
-  if(s.playing!==play&&s.phase==='talk'){s.mini=true;s.details=false}
+  const changed=s.playing!==play&&s.phase==='talk';
+  if(changed){s.mini=true;s.details=false}
   s.playing=play;s.game=r.game;
+  if(changed)this.tune(s);
   this.draw()
  }
  get ready(){return this.s?.phase==='talk'}
@@ -79,10 +81,18 @@ export class Phone{
    s.camera.onended=()=>{if(this.s===s)this.video(s,false)}
   }else video.srcObject=null
  }
+ // The relay can shed mode messages while the receiver is congested.
+ // Repeat only a changed status, using the latest state, on the existing
+ // tuning interval. Nothing is queued across calls or camera switches.
+ announce(s){
+  this.send(s,'mode',info(s));
+  s.repeatMode=performance.now()+1300;s.modeRetries=2
+ }
  async video(s,on,flip=false){
   if(s.changing)return;
   s.changing=true;
   const old=s.camera;hangup(old);s.camera=null;
+  s.relay?.resetVideo();
   this.preview(s);this.send(s,'mode',info(s));this.draw();
   if(flip)s.front=!s.front;
   try{
@@ -99,7 +109,7 @@ export class Phone{
    else this.notice('摄像头不可用，语音仍可使用')
   }finally{
    if(this.s===s){
-    s.changing=false;this.send(s,'mode',info(s));this.draw();this.tune(s,true)
+    s.changing=false;this.announce(s);this.draw();this.tune(s,true)
    }
   }
  }
@@ -120,7 +130,7 @@ export class Phone{
    case 'more':if(!this.ready||s.mini)return;s.details=!s.details;break;
    case 'mic':
     if(!this.ready)return;
-    s.muted=!s.muted;s.mic.enabled=!s.muted;this.send(s,'mode',info(s));break;
+    s.muted=!s.muted;s.mic.enabled=!s.muted;this.announce(s);break;
    case 'listen':s.quiet=!s.quiet;this.playback();break;
    case 'camera':case 'flip':if(this.ready)this.video(s,cmd==='flip'||!s.camera,cmd==='flip');return;
    default:
@@ -142,10 +152,19 @@ export class Phone{
   if(op==='accept'&&s.phase==='wait'&&s.caller){s.peer=data;this.connect(s);return}
   if(!this.ready)return;
   if(op==='mode'){
-   if(data.noVP===true)s.peer.vp=false;
+   if(data.requestKey===true)s.relay?.requestKey();
+   if(data.slow===true&&s.camera){
+    const now=performance.now(),fresh=!(s.slowUntil>now);
+    s.slowUntil=now+5100;
+    if(fresh)this.tune(s)
+   }
+   if(data.noVP===true&&s.peer.vp){s.peer.vp=false;s.relay?.resetVideo()}
    if(data.noOpus===true)s.peer.opus=false;
-   if(typeof data.video==='boolean'){s.peer.video=data.video;s.peer.mute=!!data.mute}
-   if(!s.peer.video)s.picture=false;
+   // Transport feedback must not replace the on-screen controls mid-touch.
+   if(typeof data.video!=='boolean')return;
+   if(s.peer.video===data.video&&!!s.peer.mute===!!data.mute)return;
+   s.peer.video=data.video;s.peer.mute=!!data.mute;
+   if(!s.peer.video){s.picture=false;s.relay?.resetPicture()}
    else if(s.pc&&this.view.remote.readyState>=2)s.picture=true;
    this.draw();return
   }
@@ -178,7 +197,7 @@ export class Phone{
  connect(s){
   clearTimeout(s.timer);
   s.output=s.ctx.createGain();s.output.gain.value=volume('call');s.output.connect(s.ctx.destination);
-  s.phase='talk';s.since=performance.now();s.mini=s.playing;s.clean=0;
+  s.phase='talk';s.since=performance.now();s.mini=s.playing;
   this.mix(true);native?.callActive?.(true);this.draw();
   this.tune(s,true);s.tick=setInterval(()=>this.tune(s),1000);
   this.rtc(s).catch(()=>this.fallback(s))
@@ -228,34 +247,68 @@ export class Phone{
   if(notify)this.send(s,'fallback');
   const relay=s.relay=new CallRelay({
    id:s.id,ctx:s.ctx,output:s.output,cap:s.peer,mic:s.mic,local:this.view.me,remote:this.view.canvas,
-   camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,
+   camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,playing:()=>s.playing,
    queued:()=>this.link.ws?.bufferedAmount??Infinity,
    send:bytes=>this.s===s&&this.link.media(bytes),
+   requestKey:()=>{
+    const now=performance.now(),repeated=now-s.lastRequest<1900;
+    s.lastRequest=now;
+    this.feedback(s,true,repeated)
+   },
    fail:k=>this.send(s,'mode',k==='vp'?{noVP:true}:{noOpus:true}),
    painted:()=>{if(this.s===s&&!s.picture){s.picture=true;this.draw()}}
   });
   try{relay.start();this.draw();this.tune(s,true)}catch{this.finish('当前设备无法转接通话',true)}
  }
  receive(bytes){this.s?.relay?.receive(bytes)}
+ feedback(s,requestKey,slow){
+  const now=performance.now();
+  if(!s.peer.video||this.s!==s)return;
+  const data={};
+  if(requestKey)data.requestKey=true;
+  if(slow&&now>=(s.nextSlow||0)){data.slow=true;s.nextSlow=now+3800}
+  if(data.slow||requestKey)this.send(s,'mode',data)
+ }
  tune(s,force=false){
   if(s!==this.s)return;
-  const congested=this.link.ws?.bufferedAmount>14000||this.link.ping>180;
-  const cap=s.playing&&['blade','ice'].includes(s.game)?1:s.playing?2:3;
-  s.clean=congested?0:(s.clean||0)+1;
-  // Save the selected quality. Yield camera bandwidth to gameplay only
-  // while the measured path is congested, then restore the user's limit.
-  const q=this.link.pressured?0:s.tier?s.tier-1:Math.min(cap,congested?Math.max(0,s.quality-1):s.clean>=5?Math.min(s.quality+1,cap):s.quality);
+  const now=performance.now(),queue=this.link.ws?.bufferedAmount||0;
+  if(s.modeRetries&&!s.changing&&now>=s.repeatMode&&queue<8192){
+   if(this.send(s,'mode',info(s)))s.modeRetries--;
+   s.repeatMode=now+3200
+  }
+  const severe=this.link.pressured||queue>32000||now<s.slowUntil||now<s.relay?.slowUntil;
+  const busy=severe||queue>14000||this.link.ping>180;
+  // Only report *our* measured congestion. Echoing the peer's feedback
+  // would pin both cameras to the lowest tier for the rest of a call.
+  if(this.link.pressured)this.feedback(s,false,true);
+  // The playing flag covers every game and both sides of solo spectating.
+  // A manual tier is a ceiling, never overwritten by temporary adaptation.
+  const cap=s.tier?s.tier-1:s.playing?1:3;
+  const chosen=s.tier&&s.tier!==s.lastTier;
+  s.lastTier=s.tier;
+  let q=Math.min(cap,s.quality);
+  if(busy){
+   if(severe)q=0;
+   else if(now>=(s.reduceAt||0)){q=Math.max(0,q-1);s.reduceAt=now+1500}
+   s.raiseAt=s.holdUntil=now+3200
+  }else{
+   if(chosen&&now>=(s.holdUntil||0))q=cap;
+   else if(now>=s.raiseAt)q=Math.min(cap,q+1);
+   if(s.raiseAt==null||q!==s.quality||now>=s.raiseAt)s.raiseAt=now+(s.tier?2400:5000)
+  }
   if(force||q!==s.quality){
-   s.quality=q;s.clean=0;
+   s.quality=q;
    const v=s.sender,plan=profiles[q];
    if(v&&s.camera){
     try{
      const p=v.getParameters(),dims=s.camera.getSettings();
      if(p.encodings?.length){
       const a=p.encodings[0];
-      a.maxBitrate=plan.rate;a.maxFramerate=plan.fps;
-      a.scaleResolutionDownBy=Math.max(1,Math.min(dims.width||720,dims.height||720)/plan.height);
-      v.setParameters(p).catch(()=>{})
+      const scale=Math.max(1,Math.min(dims.width||720,dims.height||720)/plan.height);
+      if(a.maxBitrate!==plan.rate||a.maxFramerate!==plan.fps||a.scaleResolutionDownBy!==scale){
+       a.maxBitrate=plan.rate;a.maxFramerate=plan.fps;a.scaleResolutionDownBy=scale;
+       v.setParameters(p).catch(()=>{})
+      }
      }
     }catch{}
    }

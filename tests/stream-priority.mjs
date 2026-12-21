@@ -6,7 +6,7 @@ import {Uplink} from '../web/games/flash/media.js';
 let clock=0,active=true;
 Object.defineProperty(globalThis,'performance',{value:{now:()=>clock},configurable:true});
 const link=Object.create(Link.prototype);
-Object.assign(link,{ev:{dualVideo:()=>active},match:true,history:[44,39,45,40,47,43,42]});
+Object.assign(link,{ev:{gameStream:()=>active},match:true,history:[44,39,45,40,47,43,42]});
 link.resetMedia();
 function sample(ms){
  clock+=500;link.observe(ms);

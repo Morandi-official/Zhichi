@@ -277,8 +277,7 @@ function frame(m){
 }
 const link=new Link(self,{frame,signal,clock:(...args)=>cinema.clock.probe(...args),
  broadcast:()=>live.active,
- iceStream:()=>session?.g.id==='ice'&&!session.solo,
- dualVideo:()=>session?.g.flash&&phone.ready&&(phone.s.camera||phone.s.peer.video),
+ gameStream:()=>!!session&&!session.solo,
  media:b=>{
  if(new Uint8Array(b)[0]===87)cinema.frame(b);
  else if(new Uint8Array(b)[0]===67)phone.receive(b);

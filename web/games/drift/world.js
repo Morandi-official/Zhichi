@@ -1,3 +1,4 @@
+import {remoteBlend} from '../air/remote.js'
 import {route,tracks,clamp,TAU,bridge,tunnel,marker,conditions,level} from './race.js'
 import {paint,rect,poly,line,dot,ellipse,chip,text,light,coupe,item,gate} from './paint.js'
 import {H,Y,R,backdrop,objects,weather} from './sky.js'
@@ -167,7 +168,20 @@ function vehicle(g,x,y,k,p,seat,t,id,quiet){
  coupe(g,0,-airborne*97+bump,1+airborne*.037,seat,yaw,boost,p.slide,p.impact,t,id,level(p),p.kit)
  g.restore()
 }
+// Sample the gap rather than absolute mileage: the camera is attached to
+// our own car, which still responds immediately to steering and boost.
+export function rivalPose(s,seat,fx,p,other){
+ const old=fx.prev
+ if(fx.solo||s.result||s.phase!=='race'||old?.phase!=='race'||old.stage!==s.stage)return other
+ const f=remoteBlend(fx,s.clock,old.clock)
+ if(f===fx.alpha)return other
+ const a=old.p[1-seat],b=s.p[1-seat]
+ const gap=a.d-old.p[seat].d,end=b.d-s.p[seat].d
+ return {...other,x:a.x+(b.x-a.x)*f,dx:a.dx+(b.dx-a.dx)*f,
+  v:a.v+(b.v-a.v)*f,d:p.d+gap+(end-gap)*f}
+}
 export function scene(g,s,seat,fx,p,other,preview=false){
+ if(!preview)other=rivalPose(s,seat,fx,p,other)
  const id=s.id,rd=route(s.seed,id),tr=tracks[id],d=p.d,env=conditions(id,d)
  const low=fx.quality==='low'||preview,quiet=fx.reduceMotion||preview
  const t=quiet?0:fx.now,origin=rd.x(d),dx=rd.dx(d+4)
