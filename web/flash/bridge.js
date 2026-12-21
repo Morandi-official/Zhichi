@@ -86,10 +86,13 @@
   const [code,keyCode]=table[k>>3][k&7]||[];if(!code||!player)return;
   const target=container();
   if(!target)return;
+  held.set(k,on);edges.set(k,performance.now());
+  // Touch and the optional keyboard may hold the same physical key.
+  // Only the first press and last release belong to the movie.
+  if(rawDown.has(code))return;
   const key=code.startsWith('Key')?code[3].toLowerCase():({Space:' ',Comma:',',Period:'.',Slash:'/'}[code]||code);
   if(on)target.focus({preventScroll:true});
   target.dispatchEvent(new KeyboardEvent(on?'keydown':'keyup',{bubbles:true,composed:true,cancelable:true,key,code,keyCode,which:keyCode,charCode:0}));
-  held.set(k,on);edges.set(k,performance.now())
  }
  function drain(k){
   const q=pending.get(k);if(!q||!q.length)return;
@@ -105,7 +108,12 @@
   const stick=steer[side*2+axis],old=stick.key;
   const next=dirs?side*8+31-Math.clz32(dirs&-dirs):-1;
   if(next===old){
-   if(stick.timer){clearTimeout(stick.timer);stick.timer=0}
+   if(stick.timer){
+    clearTimeout(stick.timer);stick.timer=0;
+    // Both platformers use KEY_DOWN for jumps. Preserve a deliberate
+    // second press inside the release timer (double jump / sticky cheese).
+    if(!axis&&(game==='papa'||game==='slime')){send(old,false);send(old,true)}
+   }
    return
   }
   if(old!==-1){
@@ -122,8 +130,55 @@
   stick.key=next;
   if(next!==-1)send(next,true)
  }
+ // 128 is an explicit hold on the local '挣脱' face. It never turns
+ // into an attack after recovery, even with delayed guest packets.
+ const statues=[0,0],rescue=[null,null];
+ let popup='';
+ function stopRescue(side){
+  const task=rescue[side];if(!task)return;
+  clearTimeout(task.timer);rescue[side]=null;
+  direction(side,1,0,true)
+ }
+ function struggle(side,bits,cancel){
+  if(cancel||!(bits&128)||!statues[side]){
+   stopRescue(side);return bits&127
+  }
+  if(rescue[side])return null;
+  const task=rescue[side]={dir:4};
+  const tick=()=>{
+   if(rescue[side]!==task||!statues[side]||!ready||halt)return;
+   direction(side,1,task.dir,true);task.dir^=12;
+   task.timer=setTimeout(tick,94)
+  };
+  // Release attack and jump before alternating. No network repeat
+  // cadence is needed, even when the other phone is using cellular.
+  task.timer=setTimeout(tick,0);
+  return bits&64
+ }
+ function clearStatues(){
+  for(let i=0;i<2;i++){statues[i]=0;stopRescue(i)}
+ }
+ function observe(line){
+  if(!ready||typeof line!=='string')return;
+  if(game==='ice'){
+   const event=/^popupType (paused|help|hint[1-4]|failed|complete|1p_win|2p_win|draw|close)$/.exec(line);
+   if(event)popup=event[1]==='close'?'':event[1];
+   return
+  }
+  if(game!=='blade')return;
+  const event=/^unstatuefyness ([12]) ([012])$/.exec(line);
+  if(!event)return;
+  const side=Number(event[1])-1;
+  statues[side]=Number(event[2]);
+  // Avoid key dispatch re-entering AVM2 during an ActionScript trace.
+  if(!statues[side]&&rescue[side])setTimeout(()=>{if(!statues[side])stopRescue(side)},0)
+ }
  function pad(side,bits,cancel=false){
   if(!ready||halt||!table[side])return;
+  if(game==='blade'){
+   bits=struggle(side,bits,cancel);
+   if(bits===null)return
+  }
   if(game==='ice')direction(side,0,bits&15,cancel);
   else{
    direction(side,0,bits&3,cancel);
@@ -149,19 +204,19 @@
    Period:[190,'.'],Slash:[191,'/'],ArrowLeft:[37],ArrowUp:[38],ArrowRight:[39],ArrowDown:[40]};
   const digit=/^Digit[0-9]$/.test(code),letter=/^Key[A-Z]$/.test(code);
   if(!digit&&!letter&&!Object.hasOwn(fixed,code))return;
-  const held=rawDown.get(code);
-  if(on&&held?.timer)rawKey(code,false,true);
+  const raw=rawDown.get(code);
+  if(on&&raw?.timer)rawKey(code,false,true);
   if(rawDown.has(code)===!!on)return;
   // Some original controls poll key state once per movie tick. A short
   // touch still needs one tick. A second press always has its own edge.
   if(!on&&!immediate){
-   const left=58-(performance.now()-held.at);
+   const left=58-(performance.now()-raw.at);
    if(left>0){
-    held.timer??=setTimeout(()=>rawKey(code,false,true),left);
+    raw.timer??=setTimeout(()=>rawKey(code,false,true),left);
     return
    }
   }
-  if(!on&&held.timer)clearTimeout(held.timer);
+  if(!on&&raw.timer)clearTimeout(raw.timer);
   const shift=rawDown.has('ShiftLeft');
   const [keyCode,key]=letter||digit?[code.charCodeAt(code.length-1),shift?code.slice(-1):code.slice(-1).toLowerCase()]:fixed[code];
   if(on&&game==='papa'&&code==='KeyP'&&!player.shadowRoot?.activeElement?.matches?.('input')){
@@ -169,6 +224,7 @@
    return
   }
   if(on){rawDown.set(code,{at:performance.now()});wake()}else rawDown.delete(code);
+  for(const [k,down] of held)if(down&&table[k>>3][k&7]?.[0]===code)return;
   const target=container();
   if(!target)return;
   if(on&&!player.shadowRoot?.activeElement?.matches?.('input'))target.focus({preventScroll:true});
@@ -176,6 +232,7 @@
    code,key:key??code,keyCode,which:keyCode,shiftKey:rawDown.has('ShiftLeft'),ctrlKey:rawDown.has('ControlLeft')}))
  }
  function clear(){
+  stopRescue(0);stopRescue(1);
   for(const code of rawDown.keys())rawKey(code,false,true);
   for(const stick of steer){clearTimeout(stick.timer);stick.timer=0;stick.key=-1}
   pending.clear();
@@ -214,6 +271,7 @@
   document.body.appendChild(player);api=player.ruffle();
   await api.load({url:id+'.swf',...config,preferredRenderer:id==='blade'?'canvas':'wgpu-webgl'});
   ready=true;
+  if(game==='blade'||game==='ice')api.traceObserver=observe;
   if(halt)api.suspend();
   return !!surface()
  }
@@ -234,5 +292,6 @@
   if(audio?.state!=='closed')audio?.close().catch(()=>{});
   canvas=api=player=null
  }
- window.duoMovie={load,share,pad,rawKey,tap:tapAt,surface,wake,freeze,mute,volume,clear,end};
+ const typing=()=>!!player?.shadowRoot?.activeElement?.matches?.('input,textarea,[contenteditable="true"]');
+ window.duoMovie={load,share,pad,rawKey,typing,popup:()=>popup,statue:side=>statues[side],clearStatues,tap:tapAt,surface,wake,freeze,mute,volume,clear,end};
 })();

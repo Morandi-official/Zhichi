@@ -114,7 +114,7 @@ export function home(s){
 }
 const myths=[
  ["两位勇士的远行", "荷马史诗《奥德赛》讲的是奥德修斯在特洛伊战争后，漂泊十年才回到故乡的故事。《双刃战士》把多则希腊神话串成了两个人的冒险。"],
- ["迈达斯的点金手", "国王迈达斯向酒神许愿，想让碰到的一切都变成黄金。直到面包和酒都变成金子，他才后悔。游戏里若被点成金像，反复左右拨动摇杆就能挣脱。"],
+ ["迈达斯的点金手", "国王迈达斯向酒神许愿，想让碰到的一切都变成黄金。直到面包和酒都变成金子，他才后悔。若被点成金像，长按「挣脱」或反复左右拨动摇杆。"],
  ["塔洛斯的脚踝", "青铜巨人塔洛斯每天绕克里特岛巡行三圈，向靠岸的船只投掷巨石。传说他全身只有一条血脉，封口就在脚踝上。"],
  ["走出牛头怪的迷宫", "牛头人身的米诺陶洛斯住在迷宫深处。英雄忒修斯带着公主阿里阿德涅送的线团，边走边放线，才找得到回去的路。"],
  ["大力神的十二项苦役", "赫拉克勒斯的第一项苦役，是对付刀枪不入的涅墨亚狮子。他只好扔下武器，徒手制服猛狮，后来还把狮皮披在身上。"],
@@ -132,7 +132,7 @@ function mythPage(arg){
  '<div class="myth-nav">'+(n?button('myths/'+(n-1),I('back',17)+'上一篇','link'):button('close','返回','link'))+
  button(last?'close':'myths/'+(n+1),last?'读完了':myths[n+1][0]+I('arrow',17),'button mini')+'</div>'
 }
-const how=g=>'<ol class="how">'+[...g.rules,...keyboardHelp(g.id),...(g.flash?['单人或房主可从左上角菜单打开「辅助键盘」，直接发送原作按键。']:[])].map(v=>'<li>'+E(v)+'</li>').join('')+'</ol>';
+const how=g=>'<ol class="how">'+[...g.rules,...keyboardHelp(g.id),...(g.flash?['在「按键布局」中拖动或缩放触控键。摇杆默认档位为 50%，可先试手感再保存。']:[])].map(v=>'<li>'+E(v)+'</li>').join('')+'</ol>';
 const stills=(g,n)=>'<img width="'+(g.stage?.[0]||(g.flash?550:g.landscape?1280:720))+'" height="'+(g.stage?.[1]||(g.flash?(g.id==='blade'?400:550):g.landscape?720:1000))+'" src="previews/'+g.id+'-'+n+'.webp" alt="'+g.name+' · 游戏画面 '+(n+1)+'" decoding="sync" draggable="false">'
 const screenshots=g=>'<div class="rowtitle"><h3>游戏画面</h3><small>点按放大</small></div><div class="snaprow '+(g.flash?g.id:g.landscape?'along':'')+'">'+[0,1,2].map(n=>button('picture/'+n,stills(g,n),'framethumb')).join('')+'</div>'
 export function detail(s){

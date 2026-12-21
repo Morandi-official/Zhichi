@@ -4,6 +4,15 @@ const clamp=(x,min,max)=>Math.min(max,Math.max(min,x));
 const controls=l=>[l.stick,...l.buttons];
 export const controlKey=(l,b)=>b===l.stick?'stick':String(b.k);
 
+// The stick uses a comfort slider: 50 is the enlarged neutral preset.
+// Button labels remain true scale percentages. Saved layouts keep ratios.
+export function stickSize(value,max=160){
+ const t=clamp(value,0,100)-50;
+ return 100+t*(t<0?40:max-100)/50
+}
+export function stickLevel(percent,max=160){
+ return clamp(Math.round(50+50*(percent-100)/(percent<100?40:Math.max(1,max-100))),0,100)
+}
 export function customPositions(l){
  const items={};
  for(const b of controls(l))
@@ -77,6 +86,11 @@ export function scaleControl(l,b,percent){
 }
 
 export function applyCustom(l,custom){
+ // Keep the centre reachable and the ring clear of the screen edges.
+ // Allow the translucent edge to overlap the movie on narrow tablets.
+ const s=l.stick;
+ s.r=Math.min(l.ice?188:186,s.r*1.6,213*(720-l.safe.top-l.safe.bottom)/720);
+ s.y=Math.min(s.y,720-l.safe.bottom-s.r-10);
  const buttons=controls(l),items=custom?.v===3?custom.items:null;
  const defaults=buttons.map(b=>({x:b.x,y:b.y,r:b.r}));
  for(const b of buttons){

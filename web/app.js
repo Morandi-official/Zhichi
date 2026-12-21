@@ -370,9 +370,16 @@ function handle(a,arg){
    const m=session?.fx.mem;
    if(!session?.g.flash||!m?.host||!m.loaded||!m.movie)return notice('请等待游戏载入');
    clearDialog();
-   closeKeys=openGameKeyboard(session.g.id,(code,on)=>{
-     if(!m.done&&(!on||!m.frozen))m.movie?.rawKey(code,on)
-   },()=>{closeKeys=null});
+   const game=session.g.id,typing=()=>!!m.movie?.typing?.();
+   closeKeys=openGameKeyboard(game,(code,on)=>{
+     if(m.done||(on&&m.frozen))return;
+     if(on&&game==='blade'&&code==='KeyP'&&!typing()){
+       if(m.menu==='pause')m.movie?.tap(210,210);
+       else m.movie?.tap(486,12);
+       return
+     }
+     m.movie?.rawKey(code,on)
+   },()=>{closeKeys=null},{solo:!!session.solo,typing});
    break
  }
  case 'arrange':{

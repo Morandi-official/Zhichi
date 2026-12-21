@@ -18,6 +18,52 @@ const next={
  bladeTitle:[273,228],bladeCount:[438,355],
  lick:[275,490],iceTitle:[275,301],iceCount:[395,205,145,205]
 };
+export function cancelFlavour(m){
+ const q=m.flavourQueue;
+ if(!q)return;
+ clearTimeout(q.timer);
+ m.flavourQueue=null
+}
+// The two PlayerSelection clips share one Flash mouse. bridge.tap() moves
+// immediately, presses after 64 ms and releases 90 ms later. A second move
+// during that gesture would cancel or redirect the first player's click.
+export function flavourTap(m,x,y){
+ if(m.menu!=='flavour'||m.done||m.frozen||!m.movie?.tap){
+  cancelFlavour(m);return false
+ }
+ // Both clips are at y=218. Their three hit boxes span 169.8 pixels.
+ // Never enqueue Back or a click elsewhere in the underlying movie.
+ const seat=x>=69&&x<=240?1:x>=310&&x<=481?2:0;
+ if(!seat||!(y>=119&&y<=219)){cancelFlavour(m);return false}
+ if(m.flavourQueue&&m.flavourQueue.movie!==m.movie)cancelFlavour(m);
+ const active=m.flavourQueue;
+ if(active){
+  // One slot only, for the other column. A local proxy selection and
+  // a simultaneous remote choice for the same column are one gesture.
+  if(!(active.seen&seat)){
+   active.seen|=seat;
+   active.next={x,y}
+  }
+  return true
+ }
+ const q=m.flavourQueue={movie:m.movie,seen:seat,next:null};
+ function click(x,y){
+  q.movie.tap(x,y);
+  // Mirror the two phases of bridge.tap, so a delayed mouse-down gets
+  // its entire hold interval even if the main thread stalls at first.
+  q.timer=setTimeout(()=>{
+   q.timer=setTimeout(()=>{
+    if(m.flavourQueue!==q)return;
+    if(!q.next||m.menu!=='flavour'||m.frozen||m.done||q.movie!==m.movie){
+     cancelFlavour(m);return
+    }
+    const point=q.next;q.next=null;click(point.x,point.y)
+   },110)
+  },70)
+ }
+ click(x,y);
+ return true
+}
 function identify(id,m,screen){
  if(!m.test){
   const tiny=document.createElement('canvas');
@@ -49,6 +95,7 @@ export function assist(id,m,frame,now,solo){
  m.testAt=now+180;
  const menu=identify(id,m,frame);
  if(menu!==m.menu){
+  cancelFlavour(m);
   m.menu=menu;m.since=now;m.tries=0;
 
   if(menu==='map'||menu==='levels'||menu==='flavour'||menu==='pause')m.entered=true;

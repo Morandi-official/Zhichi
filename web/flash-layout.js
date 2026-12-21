@@ -1,7 +1,7 @@
 import {icon} from './platform.js';
 import {cabinet} from './games/flash/cabinet.js';
 import {layout,paint,overprint,press,reset} from './games/flash/pad.js';
-import {controlKey,corners,customPositions,freeControl,moveControl,scaleControl} from './games/flash/custom.js';
+import {stickLevel,stickSize,controlKey,corners,customPositions,freeControl,moveControl,scaleControl} from './games/flash/custom.js';
 
 // This preview has its own pad, audio state and editable copy of the
 // preferences. No trial inputs can reach a running movie or the network.
@@ -34,7 +34,8 @@ export function arrangeFlash(root,id,initial,session,save){
  const slider=find('.fa-range'),out=find('output'),less=find('.fa-less'),more=find('.fa-more');
  let draft=initial,l,turn,W,H,zoom,buttons,selected='stick',drag=null,testing=false,issue='';
  const current=()=>buttons.find(b=>controlKey(l,b)===selected);
- const percent=()=>Math.round(100*current().r/current().baseR);
+ const actual=()=>100*current().r/current().baseR;
+ const percent=()=>selected==='stick'?stickLevel(actual()):Math.round(actual());
  const warning='位置重叠了，请把按键移开';
  function tabs(){
   for(const b of buttons){
@@ -93,16 +94,17 @@ export function arrangeFlash(root,id,initial,session,save){
  }
  function render(redock=true){
   draw();
-  const pct=percent();
+  const pct=percent(),min=selected==='stick'?0:60;
+  slider.min=min;slider.max=min+100;
   slider.value=pct;out.textContent=pct+'%';
-  slider.style.setProperty('--fill',(pct-60)+'%');
+  slider.style.setProperty('--fill',(pct-min)+'%');
   slider.setAttribute('aria-valuetext',current().text+' '+pct+'%');
-  less.disabled=pct<=60;more.disabled=pct>=160;
+  less.disabled=pct<=min;more.disabled=pct>=min+100;
   for(const tab of options.children)tab.setAttribute('aria-pressed',tab.dataset.control===selected);
   tools.classList.toggle('testing',testing);
   trial.setAttribute('aria-pressed',testing);
   trial.textContent=testing?'继续调整':'试手感';
-  tip.textContent=issue||'拖动改位置，双指或滑杆调大小';
+  tip.textContent=issue||(selected==='stick'?'50% 为默认大小，拖动可调整位置':'拖动改位置，双指或滑杆调大小');
   tip.classList.toggle('bad',!!issue);
   if(redock)dock()
  }
@@ -160,7 +162,7 @@ export function arrangeFlash(root,id,initial,session,save){
    const distance=Math.hypot(drag.x-x,drag.y-y);
    if(distance<16)return;
    board.setPointerCapture(pid);
-   drag.pinch={pid,x,y,distance,size:percent(),before:{...current()}};
+   drag.pinch={pid,x,y,distance,size:actual(),before:{...current()}};
    tools.classList.add('moving');return
   }
   const b=hit(x,y);if(!b)return;
@@ -197,7 +199,7 @@ export function arrangeFlash(root,id,initial,session,save){
  };
  function scale(value,redock=true){
   if(testing||drag)return;
-  issue=scaleControl(l,current(),value)?'':warning;
+  issue=scaleControl(l,current(),selected==='stick'?stickSize(value):value)?'':warning;
   if(!issue)draft=customPositions(l);
   render(redock)
  }

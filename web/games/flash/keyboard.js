@@ -13,7 +13,7 @@ const actions={
  ice:'空格、回车、F 或 J 造冰与破冰。换向时优先使用最后按下的方向。',
  box:'空格、斜杠或 J 射击。逗号或 Q 切到上一把，句号或 E 切到下一把。',
  papa:'空格或 J 攻击，↑、W 或 K 跳跃，↓ 或 S 下蹲。按 P 打开菜单，点画面中的继续返回游戏。',
- slime:'↑、W 或 J 跳跃，↓、S 或 K 下蹲。按空格继续或重试，按 P 暂停。'
+ slime:'↑、W 或 J 跳跃，↓、S 或 K 压扁。按空格从暂停或画质设置恢复，按 P 暂停。'
 };
 export function keyboardHelp(id){
  if(!Object.hasOwn(actions,id))return [];
