@@ -613,6 +613,7 @@ function templeTrim(c,l,p){
 
 export function paint(c,id,fx,l,info){
  const p=state(fx);p.host=!!(info.host||fx.solo);
+ if(l.panel)return l.panel.paint(c,l,p,info,fx);
  c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
  rect(c,0,0,l.L,720,l.ice?'#0d1d3c':'#1c1219');
  templeTrim(c,l,p);
@@ -623,6 +624,7 @@ export function paint(c,id,fx,l,info){
 // Draw Blade's movable controls last so the SWF cannot cover a repositioned
 // button. The surface sent over the network never includes either local HUD.
 export function overprint(c,l,fx,editing=false){
+ if(l.panel)return l.panel.controls(c,l,state(fx),fx);
  if(l.ice)return;
  const p=state(fx);c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
  // Draw the idle stick here too. It may now extend beyond the bezel.

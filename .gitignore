@@ -20,3 +20,9 @@ inspections/
 tests/*.png
 web/flash/*.swf
 web/flash/ruffle/
+web/art/air/
+web/previews/air-*.webp
+web/previews/papa-*.webp
+web/previews/box-*.webp
+web/previews/slime-*.webp
+四个小游戏合集*.zip

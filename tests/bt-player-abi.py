@@ -1,4 +1,4 @@
-"""Check the actual public player API used by BtPlayer in a built APK.
+"""Check the public player and cover image loader APIs in a BT or combined APK.
 
 Run after sourcing tools/emu.env, passing the APK path. The script does
 not execute any Android code, unpack assets or print application content.
@@ -26,6 +26,11 @@ def verify(apk, dexdump):
         'a.ZH': {'a': 'float'},
         'a.gl': {'w': 'a.sw'},
         'a.sw': {'a': 'java.lang.Thread', 'h': 'boolean'},
+        'com.bumptech.glide.a': {'n': 'a.Sp'},
+        'a.gN': {'a': 'a.Y8'},
+        'a.Y8': {'l': 'java.lang.Object'},
+        'a.e9': {'l': 'java.lang.Object'},
+        'a.gC': {'c': 'a.EB'},
     }
     methods = {
         'a.BF': {
@@ -47,10 +52,20 @@ def verify(apk, dexdump):
             'g': ('boolean',), 'j': ('void',), 'i': ('void',),
             'l': ('void', 'long', 'int'), 'q': ('void', 'float'),
         },
+        'com.bumptech.glide.a': {'b': ('com.bumptech.glide.a', 'android.content.Context')},
+        'a.Sp': {'b': ('a.gN',)},
+        'a.gN': {'c': ('void', 'java.lang.Class', 'java.lang.Class', 'a.EB')},
+        'a.e9': {'p': ('a.DB', 'java.lang.Class', 'java.lang.Class')},
+        'a.EB': {'O': ('a.DB', 'a.e9')},
+        'a.DB': {
+            'a': ('boolean', 'java.lang.Object'),
+            'b': ('a.CB', 'java.lang.Object', 'int', 'int', 'a.UF'),
+        },
     }
+    constructors = {'a.Yp': {'Yp': ('a.Yp', 'java.lang.String')}}
 
     api = subprocess.check_output([dexdump, '-l', 'xml', str(apk.resolve())])
-    needed = set(fields) | set(methods)
+    needed = set(fields) | set(methods) | set(constructors) | {'a.CB', 'a.UF'}
     classes = {}
     for package in ET.fromstring(api).iter('package'):
         for item in package.findall('class'):
@@ -69,20 +84,25 @@ def verify(apk, dexdump):
             m.get('return') != 'void' for m in listener.findall('method')):
         raise ValueError('Unexpected playback listener contract')
 
-    for kind, contract in [('field', fields), ('method', methods)]:
+    for kind, contract in [('field', fields), ('method', methods), ('constructor', constructors)]:
         for name, required in contract.items():
             observed = set()
             for item in classes[name].findall(kind):
-                static = 'true' if name == 'a.BF' else 'false'
+                static = 'true' if kind == 'method' and name in ('a.BF', 'com.bumptech.glide.a') else 'false'
                 if item.get('visibility') != 'public' or item.get('static') != static:
                     continue
                 signature = item.get('type') if kind == 'field' else (
-                    item.get('return'), *(p.get('type') for p in item.findall('parameter')))
+                    item.get('type' if kind == 'constructor' else 'return'),
+                    *(p.get('type') for p in item.findall('parameter')))
                 observed.add((item.get('name'), signature))
+            # A dynamic proxy must handle the complete loader/factory interface.
+            if name in ('a.EB', 'a.DB') and (
+                    classes[name].get('interface') != 'true' or observed != set(required.items())):
+                raise ValueError(f'Unexpected cover loader interface {name}')
             for key, value in required.items():
                 if (key, value) not in observed:
                     raise ValueError(f'Unexpected {kind} {name}.{key}')
-    print('BT public player, download index and event ABI verified for VOD, episodes and live rooms.')
+    print('BT public player, download index, event and cover loader ABI verified.')
 
 
 if __name__ == '__main__':

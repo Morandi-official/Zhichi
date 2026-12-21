@@ -3,6 +3,7 @@ package cn.twoplay.arcade;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -62,6 +63,10 @@ public final class MainActivity extends Activity {
     private final CallMedia calls = new CallMedia(this);
     private Runnable removeBackHandler;
     private long lastBuzz, lastCopy;
+    // Only a fresh, unobscured interaction on the foreground app can arm
+    // storage actions. The JS interface also exists in the game iframe.
+    private volatile WebView storageOwner;
+    private volatile long storageTap;
     private static final AudioAttributes TOUCH = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
@@ -173,6 +178,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        if (!focused) storageOwner=null;
         if (focused) { immersive(); calls.resume(); }
     }
 
@@ -243,6 +249,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
                 if (game!=v)return;
+                storageOwner=null;
                 calls.end();
                 if (!LocalSite.isStart(url)) {v.stopLoading(); failed(v);}
             }
@@ -275,6 +282,7 @@ public final class MainActivity extends Activity {
     private void failed(final WebView broken) {
         if (game==broken)cinema.close();
         if (game!=broken)return;
+        storageOwner=null;
         calls.end();
         game=null;
         stage.removeView(broken);
@@ -312,12 +320,24 @@ public final class MainActivity extends Activity {
     private void cinemaCommand(WebView owner,String sid,String action,String arg){
         if(!trusted(owner))return;
         if("begin".equals(action)){
+            storageOwner=null;
             if(foreground && hasWindowFocus())cinema.begin(owner,sid,arg);
             else owner.evaluateJavascript("window.duoBT&&window.duoBT("+org.json.JSONObject.quote(sid)+",'fail',null)",null);
         }else cinema.command(sid,action,arg);
     }
+    private void storageInteraction() {
+        if (foreground && hasWindowFocus() && !cinema.active() && !edgeToEdge && !playingFast &&
+                trusted(game) && game.getParent()==stage) {
+            storageTap=SystemClock.uptimeMillis();
+            storageOwner=game;
+        } else storageOwner=null;
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         int action=event.getActionMasked();
+        int obscured=MotionEvent.FLAG_WINDOW_IS_OBSCURED;
+        if(Build.VERSION.SDK_INT>=29)obscured|=MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED;
+        if((event.getFlags()&obscured)!=0 || action==MotionEvent.ACTION_CANCEL)storageOwner=null;
+        else if(action==MotionEvent.ACTION_UP)storageInteraction();
         if ((action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP)
                 && (event.getFlags() & MotionEvent.FLAG_WINDOW_IS_OBSCURED)==0)calls.interaction();
         return super.dispatchTouchEvent(event);
@@ -326,12 +346,39 @@ public final class MainActivity extends Activity {
         int code=event.getKeyCode();
         if (event.getAction()==KeyEvent.ACTION_UP &&
                 (code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_CENTER
-                ||code==KeyEvent.KEYCODE_SPACE))calls.interaction();
+                ||code==KeyEvent.KEYCODE_SPACE)){calls.interaction();storageInteraction();}
         return super.dispatchKeyEvent(event);
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] results) {
         super.onRequestPermissionsResult(code,names,results);
         calls.result(code,names,results);
+    }
+    private boolean playingFast;
+    private void gameRefresh() {
+        // Ask Android for a supported, same-resolution mode. A multiple
+        // of 30 avoids fractional cadence for the two original movies.
+        // The OS retains final control over thermal and power limits.
+        try {
+            Window window=getWindow();
+            WindowManager.LayoutParams layout=window.getAttributes();
+            float hz=0;
+            android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
+            if(playingFast && foreground && power!=null && !power.isPowerSaveMode()) {
+                android.view.Display display=getWindowManager().getDefaultDisplay();
+                android.view.Display.Mode current=display.getMode();
+                for(android.view.Display.Mode mode:display.getSupportedModes()) {
+                    if(mode.getPhysicalWidth()!=current.getPhysicalWidth() ||
+                            mode.getPhysicalHeight()!=current.getPhysicalHeight())continue;
+                    float rate=mode.getRefreshRate();
+                    if(rate>hz && (Math.abs(rate-90)<1 || Math.abs(rate-120)<1))hz=rate;
+                }
+                if(current.getRefreshRate()>hz+1)hz=0;
+            }
+            if(layout.preferredRefreshRate!=hz) {
+                layout.preferredRefreshRate=hz;
+                window.setAttributes(layout);
+            }
+        } catch(RuntimeException ignored) { /* use the system display mode */ }
     }
     private void visibility(boolean hidden) {
         if (trusted(game)) game.evaluateJavascript(
@@ -339,7 +386,7 @@ public final class MainActivity extends Activity {
                       :"if(typeof window.duoVisibility==='function')window.duoVisibility(false)",null);
     }
     @Override protected void onResume() {
-        super.onResume();foreground=true;paused=false;
+        super.onResume();foreground=true;paused=false;gameRefresh();
         if(game!=null){game.onResume();visibility(false);}
         calls.resume();
         immersive();
@@ -351,7 +398,8 @@ public final class MainActivity extends Activity {
         if(game!=null){visibility(true);game.onPause();}
     }
     @Override protected void onPause() {
-        foreground=false;
+        storageOwner=null;
+        foreground=false;gameRefresh();
         // A runtime permission sheet can pause the host activity. Keep the
         // existing room and tracks until the user responds or truly leaves.
         if(cinema.active())cinema.leaving();
@@ -402,8 +450,34 @@ public final class MainActivity extends Activity {
     // live, visible document again on the UI thread before each native action.
     public final class NativeActions {
         private final WebView owner;
+        private final StorageStats storage=new StorageStats();
+        private long reportedAt;
         NativeActions(WebView view){owner=view;}
         private boolean enabled(){return foreground&&trusted(owner);}
+        @JavascriptInterface public String storageStats(){
+            if(storageOwner!=owner)return "{}";
+            reportedAt=SystemClock.uptimeMillis();
+            return storage.read(getApplicationContext());
+        }
+        private boolean storageAction(){
+            if(storageOwner!=owner||reportedAt==0||storageTap<=reportedAt||
+                    SystemClock.uptimeMillis()-storageTap>1500)return false;
+            reportedAt=SystemClock.uptimeMillis();
+            return true;
+        }
+        @JavascriptInterface public long clearGameCache(){
+            return storageAction()?storage.clear(getApplicationContext()):0;
+        }
+        @JavascriptInterface public void appStorage(){
+            if(!storageAction())return;
+            runOnUiThread(()->{
+                if(!enabled()||storageOwner!=owner||!hasWindowFocus()||cinema.active())return;
+                try{
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package",getPackageName(),null)));
+                }catch(RuntimeException unavailable){ /* System settings may be restricted. */ }
+            });
+        }
         @JavascriptInterface public boolean cinemaReady(){return cinema.setupDone();}
         @JavascriptInterface public void cinema(final String sid, final String action, final String arg) {
             if (sid==null||!sid.matches("[a-f0-9]{32}")||action==null||action.length()>12||arg==null||arg.length()>3072)return;
@@ -413,6 +487,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(new Runnable(){
                 @Override public void run(){
                     if(!trusted(owner)||edgeToEdge==on)return;
+                    if(on)storageOwner=null;
                     edgeToEdge=on;
                     lastInsets=null;
                     stage.requestApplyInsets();
@@ -447,6 +522,14 @@ public final class MainActivity extends Activity {
                         mode==2?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:lobbyOrientation();
                     if(getRequestedOrientation()!=target)setRequestedOrientation(target);
                 }
+            });
+        }
+        @JavascriptInterface public void gameRefresh(final boolean enable) {
+            runOnUiThread(()->{
+                if(!trusted(owner)||playingFast==enable)return;
+                if(enable)storageOwner=null;
+                playingFast=enable;
+                MainActivity.this.gameRefresh();
             });
         }
         @JavascriptInterface public void buzz(final int ms){

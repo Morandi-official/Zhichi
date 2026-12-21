@@ -120,6 +120,9 @@ public final class CinemaApplication extends Application {
             Class<?> type = Class.forName(TV + "BTApp");
             Application app = Instrumentation.newApplication(type, getBaseContext());
             app.onCreate();
+            if (!CoverImages.install(app)) {
+                android.util.Log.w("DuoBT", "Cover image adapter unavailable");
+            }
             callbacks = (ActivityLifecycleCallbacks) Class.forName("a.g5")
                 .getConstructor(type).newInstance(app);
             return callbacks;

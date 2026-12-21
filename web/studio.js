@@ -4,10 +4,9 @@ import {suites} from './score-index.js'
 import {timing} from './timings.js'
 const library=Object.entries(timing).flatMap(([room,[name,title,times]])=>{
  const [id,n]=room.split('-'),zone=Number(n)
- if((id!=='menu'&&id!=='sky')||!suites[room])return []
+ if(id!=='menu'||!suites[room])return []
  return suites[room].map((song,serial)=>({id,zone,serial,name,title,song,len:times[serial],room,key:room+'-'+serial}))
 })
-const sets=[...new Set(library.map(x=>x.id))]
 const dict=Object.fromEntries(library.map(q=>[q.key,q]))
 const sum=library.reduce((t,x)=>t+x.len,0)
 const time=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')
@@ -37,9 +36,8 @@ function fadeOut(voice){
 const headButton=(a,g,t,style='',filled=false)=>'<button class="'+style+'" aria-label="'+t+'" data-track="'+a+'">'+I(g,24,filled)+'</button>'
 const colours=['钢琴与长笛','拨弦与木管','单簧管与大提琴','竖琴与双簧管','圆号与长笛','钢琴与竖琴']
 const under=(x)=>x.id==='menu'?'旷野组曲 · '+colours[x.serial]:x.name+' · '+x.title
-const cover=x=>x.id==='sky'?'previews/sky-0.webp':'art/studio/0.webp'
 export function studioCard(){
- return '<button class="musicpass" data-action="studio"><div>'+I('headphones',24)+'</div><span><b>音乐阁</b><small>旷野与星海 · '+library.length+' 首</small></span>'+I('right',22)+'</button>'
+ return '<button class="musicpass" data-action="studio"><div>'+I('headphones',24)+'</div><span><b>音乐阁</b><small>旷野组曲 · '+library.length+' 首</small></span>'+I('right',22)+'</button>'
 }
 export function studio(){
  return '<main class="scroll studio"><header><button class="round" data-action="me" aria-label="返回">'+I('back')+'</button><h1>音乐阁</h1><small>'+library.length+' 首　'+Math.round(sum/60)+' 分钟</small></header>'+
@@ -63,8 +61,8 @@ export function mountStudio(desk,notice){
  const bus=desk.studio(true)
  let sheet='all',playing='all',node=null,request=null,buffer=null,generation=0,drag=false,closed=false,loading=false,decoding=Promise.resolve(),history=[]
  const range=id('needle')
- const listOf=code=>code==='all'?library:code==='heart'?Array.from(fav,k=>dict[k]).reverse():library.filter(x=>x.id===code)
- const nameOf=code=>code==='all'?'全部':code==='heart'?'收藏':code==='menu'?'旷野组曲':listOf(code)[0].name
+ const listOf=code=>code==='all'?library:Array.from(fav,k=>dict[k]).reverse()
+ const nameOf=code=>code==='all'?'全部':'收藏'
  const position=()=>node?Math.max(0,bus.ctx.currentTime-start):offset
  function save(){store('last_track',{mode,key:track.key,at:Math.round(position()*10)/10})}
  function update(){
@@ -79,8 +77,7 @@ export function mountStudio(desk,notice){
    if(closed)return
    const liked=fav.has(track.key)
    const art=id('songArt')
-   art.style.backgroundImage='url("'+cover(track)+'")'
-   art.classList.toggle('ships',track.id==='sky')
+   art.style.backgroundImage='url("art/studio/0.webp")'
    id('tune').textContent=track.song
    id('where').textContent=under(track)
    id('likeTrack').innerHTML=I('heart',25,liked)
@@ -100,11 +97,11 @@ export function mountStudio(desk,notice){
  function list(scroll=false){
    const tracks=listOf(sheet)
    const tabs=id('playlists'),prior=tabs.scrollLeft
-   tabs.innerHTML=['all','heart',...sets].map(k=>'<button data-track="@'+k+'" class="'+(k===sheet?'active':'')+'">'+(k==='heart'?I('heart',14,true)+' ':'')+nameOf(k)+'</button>').join('')
+   tabs.innerHTML=['all','heart'].map(k=>'<button data-track="@'+k+'" class="'+(k===sheet?'active':'')+'">'+(k==='heart'?I('heart',14,true)+' ':'')+nameOf(k)+'</button>').join('')
    tabs.scrollLeft=prior
    const el=tabs.querySelector('.active')
    if(el.offsetLeft-tabs.scrollLeft<0 || el.offsetLeft+el.offsetWidth>tabs.scrollLeft+tabs.clientWidth)tabs.scrollLeft=el.offsetLeft-9
-   id('mixname').textContent=sheet==='all'?'全部原声':sheet==='heart'?'我的收藏':nameOf(sheet)
+   id('mixname').textContent=sheet==='all'?'旷野组曲':'我的收藏'
    id('mixmeta').textContent=tracks.length+' 首'
    id('cuts').innerHTML=tracks.length?tracks.map((x,i)=>'<button class="cut'+(x===track?' current':'')+'" data-track="'+x.key+'"><span class="cutnumber">'+String(i+1).padStart(2,'0')+'</span><i class="levels"><i></i><i></i><i></i><i></i></i><span><b>'+x.song+'</b><small>'+under(x)+'</small></span>'+(fav.has(x.key)?I('heart',15,true):'')+'<small>'+time(x.len)+'</small></button>').join(''):'<p class="empty small">点亮歌名旁的爱心，收藏喜欢的曲目</p>'
    if(scroll)page.scrollTop=0
@@ -199,7 +196,7 @@ export function mountStudio(desk,notice){
    }
    if(key==='next'||key==='prev'){if(sheet!==playing&&listOf(sheet).length){history=[];playing=sheet}next(key==='next'?1:-1)}
    if(key==='locate'){
-     if(!listOf(sheet).includes(track)){sheet=track.id;list()}
+     if(!listOf(sheet).includes(track)){sheet='all';list()}
      const el=page.querySelector('[data-track="'+track.key+'"]')
      if(el)page.scrollTop=el.offsetTop-id('playlists').offsetHeight-12
    }

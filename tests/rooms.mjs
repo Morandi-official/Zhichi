@@ -10,7 +10,7 @@ await new Promise(r=>srv.once('listening',r));
 const url='ws://127.0.0.1:'+srv.address().port+'/v1/play';
 class Client{
   constructor(){this.key=randomBytes(16).toString('hex');this.msg=[];}
-  connect(features={conquest:3,flash:1}){
+  connect(features={conquest:3,flash:1,spectate:1}){
     this.ws=new WebSocket(url);
     this.ws.on('message',data=>{const m=JSON.parse(data);this.msg.push(m);if(m.t==='room')this.room=m;if(m.t==='snap')this.snap=m});
     this.ws.on('open',()=>this.send('hello',{key:this.key,name:'拾光✨',avatar:4,v:1,...features}));
@@ -28,7 +28,7 @@ class Client{
 }
 const a=new Client(),b=new Client(),c=new Client();
 async function legacy(){
- const retired='isles rift lantern kitchen hockey crates tanks orbit fleet pairs counter links beat realm'.split(' ');
+ const retired='sky bastion isles rift lantern kitchen hockey crates tanks orbit fleet pairs counter links beat realm'.split(' ');
  const host=new Client(),guest=new Client();
  try{
    await Promise.all([host.connect({}),guest.connect({})]);
@@ -37,16 +37,17 @@ async function legacy(){
      const m=await p.until(x=>x.t==='err');
      assert.equal(m.code,'game');assert.match(m.text,/已下架/);
    }
-   for(const game of retired)await reject(guest,'create',game);
+   for(const [i,game] of retired.entries())await reject(i%2?guest:host,'create',game);
    assert.equal(hub.rooms.size,0);
    host.send('create',{game:'drift'});
    const {code}=await host.until(x=>x.t==='room');
    host.send('ready',{on:true});await host.until(x=>x.t==='room'&&x.players[0].ready);
-   for(const game of retired.slice(0,12))await reject(host,'choose',game);
+   for(const game of retired.slice(0,4))await reject(host,'choose',game);
    guest.send('join',{code});await guest.until(x=>x.t==='room');
    // Respect the same per-client rate limits as the app before retrying.
-   await sleep(800);
-   for(const game of retired.slice(12))await reject(guest,'choose',game);
+   await sleep(1150);
+   for(const game of retired.slice(4,8))await reject(host,'choose',game);
+   for(const game of retired.slice(8))await reject(guest,'choose',game);
    const room=hub.rooms.get(code);
    assert.equal(room.game,'drift');assert.equal(room.p[0].ready,true);
    for(const p of [host,guest]){p.send('leave');await p.until(m=>m.t==='left')}
@@ -55,7 +56,7 @@ async function legacy(){
 }
 try{
  const all=Object.keys(catalog);
- assert.deepEqual([...all].sort(),['bastion','blade','conquest','drift','ice','sky']);
+ assert.deepEqual([...all].sort(),['air','blade','box','conquest','drift','ice','papa','slime']);
  const health=await fetch('http://127.0.0.1:'+srv.address().port+'/v1/health');
  assert.deepEqual(await health.json(),{service:'duo',protocol:1,games:all});
  await legacy();
@@ -67,6 +68,10 @@ try{
  c.send('join',{code:r.code});assert.equal((await c.until(x=>x.t==='err')).code,'full');
  for(const game of all){
    a.send('choose',{game});await b.until(m=>m.t==='room'&&m.game===game&&m.phase==='lobby');
+   if(catalog[game].single){
+     a.send('ready',{on:true});assert.equal((await a.until(m=>m.t==='err')).code,'game');
+     continue
+   }
    a.send('ready',{on:true});b.send('ready',{on:true});
    const start=m=>m.t==='room'&&m.game===game&&m.phase==='play';
    await Promise.all([a.until(start),b.until(start)]);
@@ -85,7 +90,7 @@ try{
       for(const act of [null,[],{'__proto__':{}},{x:-1e204,y:1e212},'hello',{},42])actor.send('i',{a:act,q:++actor.local|| (actor.local=1),round});
    }
    await sleep(70);assert.equal(hub.stats.errors,0);
-   if(game==='blade'||game==='ice'){
+   if(catalog[game].flash){
      b.send('i',{a:{k:17},q:++b.local,round});
      assert.equal((await a.until(m=>m.t==='pad'&&m.round===round)).k,17);
      b.send('i',{a:{k:0},q:++b.local,round});

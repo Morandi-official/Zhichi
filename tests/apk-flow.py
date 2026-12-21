@@ -17,9 +17,9 @@ csp=constants['CSP']
 flash_csp=constants['FLASH_CSP']
 base='https://appassets.androidplatform.net/ui/'
 dest='wss://games.example.invalid/v1/play'
-games='blade ice conquest sky bastion drift'.split()
-movies=('blade','ice')
-land=['sky','drift','conquest',*movies]
+games='blade ice conquest drift air box papa slime'.split()
+movies=('blade','ice','papa','slime','box')
+land=['drift','conquest',*movies]
 release=zipfile.ZipFile(apk)
 asset={f[7:]:f for f in release.namelist() if f.startswith('assets/')}
 assert set(asset).issuperset(['app.js','style.css','index.html'])
@@ -93,8 +93,9 @@ def start_bridge(route,p):
  route.on_close(lambda *args:queue.put_nowait(None))
  t=asyncio.create_task(bridge(route,p,queue));tasks.add(t);t.add_done_callback(tasks.discard)
 async def browser(play):
+ media=any(flag in sys.argv for flag in ('--calls','--cinema','--spectate'))
  return await play.chromium.launch(executable_path='/usr/bin/chromium',headless=True,
- args=(['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'] if '--calls' in sys.argv else [])+['--no-sandbox','--disable-dev-shm-usage','--disable-background-timer-throttling','--disable-renderer-backgrounding',
+ args=(['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'] if media else [])+['--no-sandbox','--disable-dev-shm-usage','--disable-background-timer-throttling','--disable-renderer-backgrounding',
        '--disable-gpu-compositing','--disable-accelerated-2d-canvas','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required'])
 async def create(b,slot,storage=None):
  p=await b.new_page(storage_state=storage,viewport={'width':393,'height':852},is_mobile=True,has_touch=True,device_scale_factor=1)
@@ -103,6 +104,12 @@ async def create(b,slot,storage=None):
  p.on('pageerror',lambda e:fault(e.stack))
  await p.route("**/*",load)
  await p.route_web_socket(dest,lambda route:start_bridge(route,p))
+ if '--storage' in sys.argv:
+  await p.add_init_script("""window.space={cache:2300000,apk:94000000,blade:5000000,ice:2000000,conquest:27000000,
+    drift:206000,box:2100000,papa:8500000,air:2000000,slime:1400000,music:13000000,shared:14000000,other:18794000}
+   window.Duo={storageStats:()=>JSON.stringify(space),clearGameCache:()=>{const n=space.cache;space.cache=0;return n},
+    appStorage:()=>window.sys=true,buzz(){},landscape(){}}
+  """)
  if '--cinema' in sys.argv:
   await p.add_init_script("""window.br=[];window.prepared=true;window.Duo={cinemaReady:()=>window.prepared,cinema:(s,k,v)=>{window.sessionID=s;br.push({k,v})},buzz(){},landscape(){},edgeToEdge(){},capturePrompt(){return false}};
    window.btOut=[];
@@ -147,7 +154,7 @@ async def movie_ready(p):
  await p.wait_for_function("""() => {
   const frame=document.querySelector('iframe[src="flash/runtime.html"]')
   const canvas=frame?.contentWindow?.duoMovie?.surface()
-  return canvas?.width===550 && [400,550].includes(canvas.height)
+  return ['550x400','550x550','640x480','700x416'].includes(canvas?.width+'x'+canvas?.height)
  }""",timeout=35000)
  await asyncio.sleep(.5)
 async def quit(p):
@@ -202,6 +209,21 @@ async def siege(p,q):
  assert all(any(u[1]==i and u[2]==i+1 and u[3]==0 for u in z['units']) for i in (0,1))
  await shot(q,'conquest-rejoin')
  print('conquest two viewports, independent factions, orders and reconnect OK',flush=True)
+async def air_duo(p,q):
+ # Both seats share one simulation. Verify independent swipes and bombs
+ # using only the public touch surface and the server's serialized views.
+ for page,delta in [(p,65),(q,-68)]:
+  b=await page.locator('#board').bounding_box()
+  x=b['x']+b['width']*.5;y=b['y']+b['height']*.79
+  await page.mouse.move(x,y);await page.mouse.down()
+  await page.mouse.move(x+delta,y-35,steps=6);await page.mouse.up()
+  await page.touchscreen.tap(b['x']+b['width']*.1,b['y']+b['height']*.925)
+ await asyncio.sleep(.35)
+ for page in (p,q):
+  assert len(snapshots[page]['p'])==2 and not snapshots[page]['solo']
+  assert any('x' in a for a in commands[page]) and any(a.get('bomb')==1 for a in commands[page])
+ await shot(q,'air-pair')
+
 async def smoke(p,q,k):
  commands.clear();snapshots.clear()
  before=frames.get(q,0)
@@ -214,6 +236,7 @@ async def smoke(p,q,k):
   assert frames.get(q,0)>before+2,'missing guest video'
   await shot(q,k+'-guest')
  await shot(p,k+'-net')
+ if k=='air':await air_duo(p,q)
  if k=='conquest':await siege(p,q)
  if k=='drift':
   await sockets[q].close()
@@ -248,7 +271,7 @@ async def conquest_checkpoint(p):
 async def practice(p,k,i):
  await tap(p,'detail/'+k)
  await tap(p,'practice/'+k)
- await tap(p,'solo'+str(0 if k in movies else i%2)+'/'+k)
+ await tap(p,'solo'+str(0 if k in movies or k=='air' else i%2)+'/'+k)
  await board(p,k)
  if k in movies:await movie_ready(p)
  await shot(p,k+'-cpu')
@@ -366,6 +389,161 @@ async def blade_controls(b,p):
  await quit(p)
  print('Blade: rotated editor, idle stick, anchored swipe, saved 125% hitbox, cancel and reset OK',flush=True)
 
+async def storage(p):
+ # Only disposable browser data. Verify the APK's UI and the delete allowlist
+ # without touching the user's web storage or an Android cache.
+ prefix='appassets.androidplatform.net/ui/flash/'
+ targets={'duo_slot_conquest':'{"label":"第一章 <test>","data":{"test":1}}',
+          'duo_slot_sky':'old','duo_seat_drift':'1',
+          prefix+'slime.swf/slime_laboratory_005':'slime',prefix+'box.swf/BXHD_2PLAY_6':'box',
+          'appassets.androidplatform.net//PapaLouie2_3':'third','appassets.androidplatform.net//PapaLouie2_1':'first',
+          prefix+'ice.swf/so_badicecream1':'test',prefix+'blade.swf/so_doubleedged1':'test'}
+ keep={prefix+'ice.swf/so_badicecream':'sound',prefix+'blade.swf/so_doubleedged2':'other',
+       'appassets.androidplatform.net//PapaLouie2_4':'unknown',prefix+'slime.swf/slime_laboratory_006':'other',
+       'duo_slot_other':'not approved','duo_favorites':'["ice"]'}
+ await p.evaluate('(data)=>Object.assign(localStorage,data)',{**targets,**keep})
+ keep['duo_self']=await p.evaluate('localStorage.duo_self')
+ async def act(k):await p.locator('[data-store="'+k+'"]').tap()
+ await tap(p,'me');await tap(p,'storage')
+ assert await p.locator('[data-store^=item-]').count()==len(targets)
+ assert not await p.locator('test').count()
+ assert await p.get_by_role('button',name='删除老爹汉堡店历险记存档位 3',exact=True).count()==1
+ await shot(p,'storage')
+ await p.set_viewport_size({'width':1500,'height':1060})
+ await shot(p,'storage-tablet')
+ await act('cache');await act('cancel')
+ assert await p.evaluate('space.cache')==2300000
+ await act('cache');await act('confirm')
+ assert await p.evaluate('space.cache')==0
+ await act('item-0');await p.evaluate('duoBack()')
+ assert not await p.locator('dialog').is_visible()
+ await p.get_by_role('button',name='删除城邦争霸练习存档',exact=True).tap()
+ await p.evaluate("localStorage.duo_slot_conquest='changed'")
+ await act('confirm')
+ assert await p.evaluate('localStorage.duo_slot_conquest')=='changed'
+ assert await p.locator('[data-store^=item-]').count()==len(targets)
+ for _ in targets:
+  await act('item-0');await act('confirm')
+ assert not await p.locator('[data-store^=item-]').count()
+ for k,v in keep.items():assert await p.evaluate('(k)=>localStorage.getItem(k)',k)==v
+ await act('system');assert await p.evaluate('window.sys===true')
+ await p.evaluate('duoBack()');await p.locator('.my-profile').wait_for()
+ assert not faults,faults[:2]
+ print('Storage: 9 local entries, selective removal, change guard, cancel, profile/other data and cache UI OK',flush=True)
+
+async def private_live(p,q):
+ # Launch completely locally. Add a room to this round, do not replace it.
+ await tap(p,'detail/drift');await tap(p,'practice/drift');await tap(p,'solo0/drift')
+ await board(p,'drift')
+ source=await p.locator('#board').element_handle()
+ async def live(j,k):await j.locator('[data-live="'+k+'"]:visible').first.tap()
+ await tap(p,'emotes');await live(p,'create')
+ code=await p.locator('[data-live=copy] b').inner_text()
+ await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
+ await live(p,'invite');await live(q,'accept')
+ await q.locator('#live-board[data-ready="1"]').wait_for()
+ await tap(p,'menu')
+ await q.locator('.live-status').filter(has_text='好友已暂停').wait_for()
+ await tap(p,'close');await q.locator('.live-status').wait_for(state='hidden')
+ await tap(p,'emotes');await live(p,'stop')
+ await q.locator('#live-board').wait_for(state='hidden')
+ assert await source.evaluate("c=>c.isConnected")
+ await tap(p,'menu');await tap(p,'quit');await tap(p,'leave')
+ await p.set_viewport_size({'width':393,'height':852})
+ await p.locator('.room-code').wait_for()
+ # Broadcast from the other seat and terminate consent on background.
+ await tap(q,'practice/drift');await tap(q,'solo1/drift');await board(q,'drift')
+ await tap(q,'emotes');await live(q,'invite');await live(p,'accept')
+ await p.locator('#live-board[data-ready="1"]').wait_for()
+ await p.evaluate('duoVisibility(true)')
+ await q.locator('.on-air').wait_for(state='hidden')
+ assert not await p.locator('#live-board').count()
+ assert await q.locator('#board').is_visible()
+ assert not faults,faults[:2]
+ print('Live: create mid-round, same canvas, pause and resume, switch sides, end on hide OK',flush=True)
+
+async def spectate(p,q):
+ # Run all eight solo games in a single two-person lobby. By default retain an
+ # audio call; --calls requests video as well and --silent skips the call.
+ mode=None if '--silent' in sys.argv else 'video' if '--calls' in sys.argv else 'voice'
+ async def live(j,k):
+  await j.locator('[data-live="'+k+'"]:visible').first.tap()
+ async def call(j,k):
+  await j.locator('[data-cmd="'+k+'"]:visible').first.tap()
+ async def same_room(j):
+  await j.locator('.room-code').wait_for()
+  assert await j.locator('.copycode strong').inner_text()==code
+  await j.locator('.lineup .absent').wait_for(state='hidden')
+ async def check_call():
+  if not mode:return
+  for j in (p,q):
+   assert await j.locator('#duocall.cw-live').is_visible(), 'call ended during solo play'
+  for _ in range(80):
+   if all(call_audio.get(j,0)>0 and (mode!='video' or call_video.get(j,0)>0) for j in (p,q)):return
+   await asyncio.sleep(.1)
+  raise AssertionError('missing call media while watching')
+ await tap(p,'detail/'+games[0]);await tap(p,'create/'+games[0])
+ code=await p.locator('.copycode strong').inner_text()
+ await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
+ await asyncio.gather(same_room(p),same_room(q))
+ if mode:
+  await tap(p,'call');await call(p,mode);await call(q,mode)
+  for j in (p,q):
+   await j.locator('#duocall.cw-live').wait_for()
+   await call(j,'close')
+ for i,k in enumerate(games):
+  if i:
+   await tap(p,'chooseNew');await tap(p,'detail/'+k);await tap(p,'choose/'+k)
+  await tap(p,'practice/'+k);await tap(p,'solo0/'+k)
+  await board(p,k)
+  if k in movies:await movie_ready(p)
+  source=await p.locator('#board').element_handle()
+  await same_room(q)
+  assert not await q.locator('#board:visible,#live-board:visible').count()
+  await tap(p,'emotes');await live(p,'invite')
+  await q.locator('[data-live=accept]:visible').first.wait_for()
+  assert not await q.locator('#live-board').is_visible(), 'watch started before acceptance'
+  await live(q,'accept')
+  if k!='air':await q.set_viewport_size({'width':873,'height':402})
+  await q.wait_for_function("""()=>{
+    const c=document.querySelector('canvas#live-board');
+    if(c?.dataset.ready!=='1'||!c.offsetWidth||c.width<64||c.height<36)return false;
+    const sample=document.createElement('canvas');sample.width=16;sample.height=9;
+    const ctx=sample.getContext('2d');ctx.drawImage(c,0,0,16,9);
+    return new Set(new Uint32Array(ctx.getImageData(0,0,16,9).data.buffer)).size>3
+  }""",polling=200,timeout=35000)
+  assert not await q.locator('#board').is_visible()
+  assert not await q.locator('iframe[src="flash/runtime.html"]').count()
+  # Only the source owns the game. A tap on the viewer must not dispatch
+  # gameplay input or cause the viewer to enter a second game session.
+  commands.clear();call_audio.clear();call_video.clear()
+  rect=await q.locator('#live-board').bounding_box()
+  await q.touchscreen.tap(rect['x']+rect['width']*.5,rect['y']+rect['height']*.56)
+  await shot(q,k+'-spectator')
+  if k=='air':assert await q.evaluate('document.querySelector("#live-board").height>document.querySelector("#live-board").width')
+  await check_call()
+  assert not commands.get(q),commands.get(q)
+  assert await q.locator('#live-board').is_visible()
+  if not await q.locator('[data-live=stop]').is_visible():
+   await q.touchscreen.tap(rect['x']+rect['width']*.5,rect['y']+rect['height']*.56)
+  await live(q,'stop')
+  await q.locator('#live-board').wait_for(state='hidden')
+  await q.set_viewport_size({'width':393,'height':852})
+  await same_room(q)
+  await p.locator('#pause').wait_for(state='hidden')
+  assert await source.evaluate("c=>c.isConnected && c===document.querySelector('#board') && c.offsetWidth>0")
+  await tap(p,'menu');await tap(p,'quit');await tap(p,'leave')
+  await p.set_viewport_size({'width':393,'height':852})
+  await p.locator('#board').wait_for(state='hidden')
+  await asyncio.gather(same_room(p),same_room(q))
+  if mode:
+   for j in (p,q):assert await j.locator('#duocall.cw-live').is_visible()
+  print('spectate',k,mode or 'silent','OK',flush=True)
+ if mode:
+  await q.locator('.cw-move').tap();await call(q,'end')
+  for j in (p,q):await j.locator('#duocall').wait_for(state='hidden')
+ assert not faults,faults[:2]
+
 async def cinema(p,q):
  # The bridge reports Android player samples and a synthetic browsing image.
  # WebView UI, signed application assets, calls, protocol and relay are real.
@@ -373,6 +551,21 @@ async def cinema(p,q):
   await j.locator('[data-bt="'+name+'"]:visible').first.tap()
  async def inject(j,name,value):
   await j.evaluate('([k,v])=>window.duoBT(sessionID,k,k==="sample"?{...v,stamp:Date.now()}:v)',[name,value])
+ async def dock(j,edge,glass):
+  # The Android Glass hit area must move and shrink with the status bar.
+  await j.wait_for_function("""({edge,glass})=>{
+   const d=document.querySelector('.bt-controls');
+   if(!d||document.querySelector('.bt-expanded')||(d.dataset.edge||'')!==edge)return false;
+   const r=d.getBoundingClientRect();
+   if(!r.width||!r.height||r.left<0||r.top<0||r.right>innerWidth||r.bottom>innerHeight)return false;
+   if(edge ? r.width>56 : r.width<75)return false;
+   if(!glass)return true;
+   const msg=br.filter(m=>m.k==='rects').at(-1);
+   if(!msg)return false;
+   const boxes=JSON.parse(msg.v),b=boxes[0];
+   return b&&[r.left/innerWidth,r.top/innerHeight,r.right/innerWidth,r.bottom/innerHeight]
+    .every((v,i)=>Math.abs(v-b[i])<.001)&&boxes.every(([l,t,r,b])=>l>.5||r<.5||t>.5||b<.5)
+  }""",arg={'edge':edge,'glass':glass},timeout=6000)
  await p.evaluate('window.prepared=false')
  await tap(p,'cinema');await shot(p,'cinema-first')
  assert await p.locator('[data-bt=local]').is_visible()
@@ -389,6 +582,14 @@ async def cinema(p,q):
  await inject(p,'surface',True)
  assert await p.evaluate('btOut.length===1&&btOut[0].t==="keepRoom"&&Object.keys(btOut[0]).length===1')
  assert not await p.locator('[data-bt=keys],.bt-arrows,[data-bt=share]').count()
+ await dock(p,'',True)
+ bar=await p.locator('.bt-badge').bounding_box()
+ await p.mouse.move(bar['x']+bar['width']/2,bar['y']+bar['height']/2)
+ await p.mouse.down();await p.mouse.move(389,537,steps=8);await p.mouse.up()
+ await dock(p,'right',True)
+ assert await p.locator('.bt-private .bt-badge').filter(has_text='仅自己可见').is_visible()
+ await bt(p,'menu');await dock(p,'',True)
+ assert await p.evaluate('btOut.length===1&&btOut[0].t==="keepRoom"')
  await p.evaluate('duoBack()')
  assert await p.evaluate('br.some(v=>v.k==="back") && !br.some(v=>v.k==="key")')
  await inject(p,'returned',None)
@@ -441,6 +642,12 @@ async def cinema(p,q):
  for j in (p,q):
   assert not await j.locator('[data-bt=keys],.bt-arrows,[data-bt^=k]').count()
   assert await j.evaluate('!br.some(v=>v.k==="key")')
+ # Shared host and browsing guest both retain their own dock preference.
+ for j,edge in ((p,'right'),(q,'left')):
+  await bt(j,'menu');await bt(j,'fold');await dock(j,edge,j==p)
+  assert not await j.locator('#cinema.bt-private').count()
+  await bt(j,'menu');await dock(j,'',j==p)
+  await bt(j,'menu');await bt(j,'shrink');await dock(j,'',j==p)
  for color in ('#3a4593','#45bac8','#eab032'):
   frame=await p.evaluate("""color=>{
    const c=document.createElement('canvas');c.width=1024;c.height=480;
@@ -510,7 +717,7 @@ async def cinema(p,q):
  await bt(p,'menu');await bt(p,'end')
  for j in (p,q):await j.locator('#cinema').wait_for(state='hidden')
  assert not faults,faults[:2]
- print('Cinema: solo room, private playback, consent, invitation without reopening, touch controls, call, shield, seek/pause and exit OK.')
+ print('Cinema: solo room, private playback, consent, invitation without reopening, draggable dock, touch controls, call, shield, seek/pause and exit OK.')
 
 
 async def main():
@@ -518,12 +725,15 @@ async def main():
   b=await browser(play)
   try:
    p,q=await asyncio.gather(create(b,0),create(b,1))
+   if '--storage' in sys.argv:return await storage(p)
    if '--cinema' in sys.argv:return await cinema(p,q)
+   if '--private-live' in sys.argv:return await private_live(p,q)
+   if '--spectate' in sys.argv:return await spectate(p,q)
    if '--calls' in sys.argv:return await talk(p,q)
    if '--blade-controls' in sys.argv:return await blade_controls(b,p)
    await shot(p,'home')
    for k in sys.argv[1:] or games:
-    await smoke(p,q,k)
+    if k not in ('papa','slime'):await smoke(p,q,k)
    if 'conquest' in sys.argv[1:]:await conquest_checkpoint(p)
    if not sys.argv[1:]:
     for idx,k in enumerate(games):await practice(p,k,idx)

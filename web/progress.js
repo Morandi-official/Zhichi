@@ -12,6 +12,9 @@ function loadProgress(){
  }
  if(d.duels>0)owns.add(10);
  if(d.games.drift?.wins>=3)owns.add(15);
+ // Awards unlocked by participating in retired games remain available.
+ if(d.games.sky?.count>0)owns.add(11);
+ if(d.games.bastion?.count>0)owns.add(12);
  if(won('sky'))owns.add(16);
  if(won('bastion'))owns.add(17);
  if(won('sky')&&won('bastion'))owns.add(18);
@@ -31,7 +34,7 @@ export const life=()=>({...data,level:level(data.xp),need:xpAt(level(data.xp)+1)
 const variety=d=>Object.keys(d.bond.by).length;
 export const badges=[
  ['初次相逢','和伙伴一起度过第一分钟','people',d=>d.online>0||d.bond.seconds>=60],
- ['合拍搭档','与伙伴一起玩满 10 分钟','heart',d=>Object.entries(d.bond.by).reduce((n,[k,v])=>n+(catalog[k]?v:0),0)>=600],
+ ['合拍搭档','与伙伴一起玩满 10 分钟','heart',d=>Object.entries(d.bond.by).reduce((n,[k,v])=>n+(['watch','call'].includes(k)?0:v),0)>=600],
  ['游乐达人','一起体验四种活动','game',d=>variety(d)>=4],
  ['如约而至','在三个不同的日子相聚','cup',d=>d.bond.days>=3],
  ['掌间星海','与伙伴累计相伴一小时','star',d=>d.bond.seconds>=3600],
@@ -43,8 +46,8 @@ const masks=[
  ['浪花水手','和伙伴相伴一分钟',d=>d.online>0||d.bond.seconds>=60],
  ['星星队长','累计获得 160 颗星光',d=>d.xp>=160],
  ['林间骑士','一起体验两种活动',d=>variety(d)>=2],
- ['金羽乐手','完成一局星海双翼',d=>d.games.sky?.count>0],
- ['柴犬主厨','完成一局双人守塔',d=>d.games.bastion?.count>0],
+ ['金羽乐手','一起玩双刃战士满 1 分钟',d=>d.bond.by.blade>=60],
+ ['柴犬主厨','一起玩坏蛋冰淇淋满 1 分钟',d=>d.bond.by.ice>=60],
  ['月影蝶','完成一局漂移竞速',d=>d.games.drift?.count>0],
  ['灯丸','完成一局城邦争霸',d=>d.games.conquest?.count>0],
  ['蓝湾信使','一起玩漂移竞速满 5 分钟',d=>d.bond.by.drift>=300],

@@ -1,11 +1,12 @@
 import {layout,paint,press,reset,overprint} from './pad.js';
 import {Uplink,Downlink} from './media.js';
+import {cabinet} from './cabinet.js';
 import {assist} from './menus.js';
 
 const mask=fx=>(fx.mem.pad?.mask||0)|(fx.mem.downlink?.decoder?256:0);
 function mount(id,m,fx){
  const frame=document.createElement('iframe');
- frame.width=550;frame.height=m.height;frame.tabIndex=-1;
+ frame.width=m.width;frame.height=m.height;frame.tabIndex=-1;
  frame.setAttribute('aria-hidden','true');frame.setAttribute('allow',"camera 'none'; microphone 'none'");
  frame.style.cssText='position:fixed;left:0;top:0;border:none;pointer-events:none;opacity:0.001;z-index:-10';
  m.frame=frame;
@@ -15,7 +16,11 @@ function mount(id,m,fx){
    const movie=m.movie=frame.contentWindow.duoMovie;
    movie.mute(m.mute);movie.volume(fx.net.gameVolume?.()??1);
    movie.freeze(m.frozen);
-   await movie.load(id,m.up?(v,r)=>m.up.sound(v,r):null);
+   await movie.load(id,m.up||m.liveUp?(v,r)=>(m.up||m.liveUp)?.sound(v,r):null,id==='ice'?surface=>{
+    if(m.done||m.frozen||m.frame!==frame||!m.loaded)return;
+    m.presented=performance.now();
+    (m.up||m.liveUp)?.video(surface,m.presented,fx.rtt,true)
+   }:null,!!fx.solo);
    if(m.done||m.frame!==frame)return;
    m.loaded=true;
    movie.wake()
@@ -26,7 +31,8 @@ function mount(id,m,fx){
 }
 function begin(id,s,fx,now){
  const m=fx.mem;m.host=fx.solo||s.host===fx.seat;m.start=now;
- m.height=id==='ice'?550:400;
+ const shell=cabinet[id];
+ m.width=shell?.width||550;m.height=shell?.height||(id==='ice'?550:400);
  m.mute=fx.net.prefs.music===false;m.frozen=false;
  m.freeze=stop=>{
   if(m.frozen===stop)return;
@@ -35,9 +41,9 @@ function begin(id,s,fx,now){
   else{m.up?.refresh();m.downlink?.refresh();m.repeat=0}
  };
  if(m.host){
-  if(!fx.solo)m.up=new Uplink(fx.net,550,m.height);
+  if(!fx.solo)m.up=new Uplink(fx.net,m.width,m.height);
   m.netInput=msg=>{
-   if(msg.t==='refresh'){m.up?.refresh();return}
+   if(msg.t==='refresh'){m.up?.refresh(true);return}
    if(m.frozen||!Number.isInteger(msg.k))return;
    m.up?.codec(!!(msg.k&256));
    const pick=msg.k&255;
@@ -46,7 +52,7 @@ function begin(id,s,fx,now){
     if(m.menu==='flavour')m.movie?.tap([343,396,448][pick-129],175);
     return
    }
-   m.lastPad=performance.now();m.remote=msg.k&63;
+   m.lastPad=performance.now();m.remote=msg.k&(id==='box'?127:63);
    m.movie?.pad(1,m.remote)
   };
   mount(id,m,fx)
@@ -69,16 +75,17 @@ function banner(c,l,y,message,ice){
 export function draw(id,c,s,fx){
  const m=fx.mem,now=performance.now(),ice=id==='ice';
  const W=fx.width||1280,H=fx.height||720,safe=fx.safe,keys=fx.net.prefs.bladeKeys;
+ const panel=cabinet[id];
  const prev=m.geom;
  if(!prev||W!==prev.W||H!==prev.H||keys!==prev.keys||safe?.left!==prev.left||
     safe?.right!==prev.right||safe?.top!==prev.top||safe?.bottom!==prev.bottom){
-  m.layout=layout(id,W,H,safe,keys);
+  m.layout=panel?panel.fit(W,H,safe):layout(id,W,H,safe,keys);
   m.geom={W,H,keys,...safe}
  }
  const l=m.layout;
  if(!m.start&&fx.running)begin(id,s,fx,now);
- paint(c,id,fx,l,{host:s.host===fx.seat,latency:fx.rtt*1000,sound:!m.mute});
- if(!m.start){overprint(c,l,fx);return}
+ const info={host:s.host===fx.seat,latency:fx.rtt*1000,sound:!m.mute};
+ if(!m.start){paint(c,id,fx,l,info);overprint(c,l,fx);return}
  const d=m.downlink;
  if(d){
   // Keep the capability bit and held keys fresh after reconnection.
@@ -92,7 +99,18 @@ export function draw(id,c,s,fx){
  }else if(m.remote&&now-m.lastPad>2000){
   m.movie?.pad(1,0);m.remote=0
  }
- const img=d?d.image:m.loaded&&m.movie?.surface();
+ const raw=d?d.image:m.loaded&&m.movie?.surface();
+ const img=raw;
+ // A 120 Hz display should service touch immediately, without copying
+ // an identical 30 Hz texture four times. Never skip networking above.
+ if(ice&&img&&!m.error&&(d||now-m.presented<100)){
+  const p=m.pad,stamp=d?d.lastAt:m.presented;
+  const hud=[p?.mask,Math.round(p?.dx*34),Math.round(p?.dy*34),m.mute,info.latency,
+   c.canvas.width,c.canvas.height,now<m.noteUntil,d&&now-d.lastAt>1450].join('/');
+  if(stamp===m.drawn&&m.drawLayout===l&&m.hud===hud&&now-m.drawAt<95)return;
+  m.drawn=stamp;m.drawLayout=l;m.hud=hud;m.drawAt=now
+ }
+ paint(c,id,fx,l,info);
  if(m.error||!img){
   if(!d&&now-m.start>22000)m.error=true;
   overprint(c,l,fx);
@@ -103,8 +121,10 @@ export function draw(id,c,s,fx){
  c.drawImage(img,l.x,l.y,l.w,l.h);
  overprint(c,l,fx);
  if(m.host){
-  m.up?.video(img,now,fx.rtt);
-  assist(id,m,img,now,fx.solo)
+  // Timed path for Canvas, and a watchdog for WebViews without
+  // per-frame WebGL notifications or a temporarily static screen.
+  if(!m.presented||now-m.presented>100)(m.up||m.liveUp)?.video(img,now,fx.rtt);
+  if(!panel)assist(id,m,img,now,fx.solo)
  }
  if(d&&now-d.lastAt>1450)banner(c,l,l.y+l.h/2,'正在恢复画面…',ice);
  else if(now<m.noteUntil)banner(c,l,l.y+42,'房主负责菜单与选关',ice)
@@ -114,7 +134,7 @@ export function touch(id,s,e,fx){
  if(!l||!m.start||m.frozen)return;
  if(e.type==='down')m.movie?.wake();
  const old=m.pad?.mask||0;
- const bits=press(id,fx,l,e);
+ const bits=l.panel?l.panel.touch(fx,l,e):press(id,fx,l,e);
  if(bits==='sound'){m.mute=!m.mute;m.movie?.mute(m.mute);return}
  if(bits==='defer')return;
  if(bits!==undefined&&bits!=='tap'){
@@ -126,13 +146,14 @@ export function touch(id,s,e,fx){
   return {k:mask(fx)}
  }
  if((e.type!=='down'&&bits!=='tap')||e.x<l.x||e.x>l.x+l.w||e.y<l.y||e.y>l.y+l.h)return;
- const x=(e.x-l.x)/l.w*550,y=(e.y-l.y)/l.h*m.height;
+ const x=(e.x-l.x)/l.w*m.width,y=(e.y-l.y)/l.h*m.height;
  if(m.host){
   if(m.error){
    m.movie?.end();m.frame.remove();m.start=performance.now();m.loaded=false;m.error=false;
    mount(id,m,fx);return
   }
   if(m.menu==='bladeCount'||m.menu==='iceCount')m.manual=true;
+  if(id==='ice')m.scanUntil=performance.now()+1800;
   m.movie?.tap(x,y)
  }else if(id==='ice'&&x>=306&&x<=486&&y>=99&&y<=251){
   return {k:(mask(fx)&256)+129+(x<370?0:x<422?1:2)}

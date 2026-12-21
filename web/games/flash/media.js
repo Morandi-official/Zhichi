@@ -12,9 +12,27 @@ function packet(round,type,seq,size){
 export class Uplink{
  constructor(net,W,H){
   this.net=net;this.width=W;this.height=H;this.seq=0;this.audioSeq=0;
-  this.wantKey=true;this.due=0;this.sinceKey=0;this.jpegQuality=.79;this.busyUntil=0;this.recheck=0;
+  this.ice=H===550&&W===550;this.drops=0;this.wantKey=true;this.due=0;this.sinceKey=0;this.jpegQuality=.79;this.busyUntil=0;this.recheck=0;
  }
- refresh(){this.wantKey=true}
+ refresh(remote=false){
+  this.wantKey=true;
+  if(remote&&this.ice){
+   const now=performance.now();
+   // A single refresh also occurs on join. A burst during gameplay
+   // indicates missing reference frames on the other player's link.
+   if(this.seq>8&&now-(this.requestAt??-Infinity)<2000)this.busyUntil=now+6000;
+   this.requestAt=now
+  }
+ }
+ rate(calling,busy){
+  if(this.net.board)return busy?880000:calling?1750000:2900000;
+  if(busy)return 620000;
+  // Preserve the pixel-art edges of the larger square stage. Keep
+  // bandwidth headroom for calls; back off on either side's congestion.
+  if(this.width>=640)return calling?1250000:1850000;
+  if(this.ice)return calling?1120000:1660000;
+  return calling?960000:1250000
+ }
  codec(on){
   if(this.failed||this.closed)return;
   if(!on){
@@ -27,7 +45,12 @@ export class Uplink{
     output:chunk=>{
      if(this.closed||this.vp!==vp)return;
      const key=chunk.type==='key';
-     if(chunk.byteLength+8>LIMIT||this.net.pending()>39000){this.wantKey=true;return}
+     if(chunk.byteLength+8>LIMIT||this.net.pending()>39000){
+      this.wantKey=true;this.busyUntil=performance.now()+4000;
+      if(key&&chunk.byteLength+8>LIMIT&&++this.drops>=3)this.fallback();
+      return
+     }
+     if(key)this.drops=0;
      if(!key&&this.wantKey)return;
      const out=packet(this.net.round,key?3:4,++this.seq,chunk.byteLength);
      chunk.copyTo(out.subarray(8));
@@ -36,7 +59,7 @@ export class Uplink{
     error:()=>{if(this.vp===vp)this.encoderError()}
    });
    this.vp=vp;this.wantKey=true;
-   this.configure(this.net.calling?.()?960000:1250000)
+   this.configure(this.rate(this.net.calling?.(),false))
   }catch{this.encoderError()}
  }
  encoderError(){
@@ -60,8 +83,11 @@ export class Uplink{
   this.vp.configure(config);
   this.bitrate=bitrate;this.wantKey=true
  }
- video(surface,now,rtt=0){
-  if(this.closed||now<this.due-2)return;
+ video(surface,now,rtt=0,presented=false){
+  // Real 30 Hz frames straddle either side of vsync. Allow a little
+  // jitter without dropping every second frame or accumulating debt.
+  const slack=presented?12:2;
+  if(this.closed||now<this.due-slack)return;
   const queue=this.net.pending();
   // Shed video load first. Hold the lower rate after a backlog to keep
   // small bursts from continuously resetting the encoder.
@@ -69,7 +95,7 @@ export class Uplink{
   if(queue>32000)return;
   const pressure=!!this.net.pressured?.();
   const busy=pressure||now<this.busyUntil,calling=!!this.net.calling?.();
-  const rate=busy?620000:calling?960000:1250000;
+  const rate=this.rate(calling,busy);
   if(this.vp){
    const vp=this.vp;
    if(vp.encodeQueueSize>0)return;
@@ -83,12 +109,14 @@ export class Uplink{
    let frame;
    try{
     frame=new VideoFrame(surface,{timestamp:Math.round(now*1000)});
-    vp.encode(frame,{keyFrame:key});this.due=Math.max(now+hz*.75,this.due+hz);return
+    vp.encode(frame,{keyFrame:key});this.due=Math.max(now+hz*(presented?.55:.75),this.due+hz);return
    }catch{this.encoderError()}finally{frame?.close()}
   }
   if(this.capturing)return;
   this.capturing=true;
-  this.due=now+1000/24;
+  const period=1000/24;
+  // A 30 Hz renderer may deliver the closest 24 Hz slot up to 33 ms late.
+  this.due=now>this.due+period?now+period:this.due+period;
   surface.toBlob(async blob=>{
    try{
     if(!blob||this.closed||this.vp)return;
@@ -126,10 +154,14 @@ export class Downlink{
   this.voices=new Set();this.playAt=0;
   if(globalThis.VideoDecoder&&globalThis.EncodedVideoChunk){
    try{
-    this.decoder=new VideoDecoder({
-     output:frame=>{this.put(frame);if(!this.closed)this.need=false},
-     error:()=>{if(this.vp===vp)this.encoderError()}
+    const decoder=new VideoDecoder({
+     output:frame=>{
+      if(this.decoder!==decoder||this.need||this.still)frame.close();
+      else this.put(frame)
+     },
+     error:()=>{if(this.decoder===decoder&&!this.closed)this.fallback()}
     });
+    this.decoder=decoder;
     this.decoder.configure({codec,optimizeForLatency:true})
    }catch{this.fallback()}
   }
@@ -161,6 +193,33 @@ export class Downlink{
   if(this.playAt<c.currentTime+.004)this.playAt=c.currentTime+.026;
   source.start(this.playAt);this.playAt+=buf.duration
  }
+ // JPEG decoding is asynchronous. Bound the backlog to one newest
+ // frame and never paint a stale decode after a switch back to VP8.
+ validSize(w,h){
+  return this.net.board?w>=160&&w<=(this.net.game==='air'?720:1280)&&h>=120&&h<=(this.net.game==='air'?1000:720)&&(w>=h||this.net.game==='air')&&!(w%2||h%2):
+   this.net.game==='papa'?w===700&&h===416:['box','slime'].includes(this.net.game)?w===640&&h===480:
+   w===550&&(h===550||h===400)
+ }
+ stillFrame(data){
+  this.still=true;this.need=true;
+  const job={data};this.latest=job;
+  if(this.decoding)return;
+  this.decodeStill()
+ }
+ async decodeStill(){
+  this.decoding=true;
+  try{
+   while(!this.closed&&this.latest){
+    const job=this.latest;this.latest=null;this.activeJob=job;
+    try{
+     const pic=await createImageBitmap(new Blob([job.data],{type:'image/jpeg'}));
+     if(this.activeJob===job&&this.still&&this.validSize(pic.width,pic.height))this.put(pic);
+     else pic.close()
+    }catch{}
+    this.activeJob=null
+   }
+  }finally{this.decoding=false}
+ }
  receive(bytes){
   if(this.closed||bytes.byteLength<=8||bytes.byteLength>LIMIT)return;
   const v=new DataView(bytes),kind=v.getUint8(1);
@@ -168,26 +227,19 @@ export class Downlink{
   if(kind===2){this.sound(v);return}
   if(!this.firstVideo)this.firstVideo=performance.now();
   const seq=v.getUint32(4),data=new Uint8Array(bytes,8);
-  if(kind===1){
-   if(this.decoding)return;
-   this.decoding=true;
-   createImageBitmap(new Blob([data],{type:'image/jpeg'})).then(pic=>{
-    if(pic.width===550&&(pic.height===550||pic.height===400))this.put(pic);else pic.close()
-   }).catch(()=>{}).finally(()=>{this.decoding=false});
-   return
-  }
+  if(kind===1){this.stillFrame(data);return}
   if(!this.decoder||kind!==3&&kind!==4)return;
   const key=kind===3;
   if(!key&&(this.need||seq!==this.seq+1)||this.decoder.decodeQueueSize>2){this.refresh();return}
   if(key){
-   if(data.length<10||(v.getUint16(14,true)&16383)!==550||![400,550].includes(v.getUint16(16,true)&16383))return;
-   this.need=false;
+   if(data.length<10||!this.validSize(v.getUint16(14,true)&16383,v.getUint16(16,true)&16383))return;
+   this.need=false;this.still=false;this.latest=this.activeJob=null;
   }
   this.seq=seq;
   try{this.decoder.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:seq*33333,data}))}catch{this.fallback()}
  }
  close(){
-  this.closed=true;this.fallback();this.image?.close();this.image=null;
+  this.closed=true;this.latest=this.activeJob=null;this.fallback();this.image?.close();this.image=null;
   for(const a of this.voices){try{a.stop()}catch{}}
  }
 }

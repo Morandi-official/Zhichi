@@ -25,7 +25,7 @@ export class Session{
    this.count=-1;this.startAt=now()+room.wait;
    this.fx={seat:this.h,now:now()*.001,dt:0,mem:{},alpha:1,prev:null,age:0,rtt:0,reduceMotion:!!opt.prefs.reduce,
      sound:name=>this.sound.play(name),buzz:ms=>opt.buzz(ms),audio:null,solo:this.solo,ack:0,quality:opt.prefs.quality||'auto'};
-   if(game.flash)this.fx.net={calling:opt.calling,pressured:opt.pressured,gameVolume:()=>this.sound.gameVolume?.()??1,round:room.round,pending:opt.pending,write:opt.binary,sync:()=>this.action({sync:1}),act:a=>this.action(a),prefs:opt.prefs};
+   if(game.flash)this.fx.net={game:game.id,calling:opt.calling,pressured:opt.pressured,gameVolume:()=>this.sound.gameVolume?.()??1,round:room.round,pending:opt.pending,write:opt.binary,sync:()=>this.action({sync:1}),act:a=>this.action(a),prefs:opt.prefs};
    this.onPointer=e=>this.pointer(e);
  }
  start(canvas){
@@ -37,7 +37,7 @@ export class Session{
    if(this.solo){
      const data=this.room.restore?practiceSlot(g)?.data:null;
      this.state=data&&g.restore?g.restore(data):null;
-     if(!this.state||this.state.result)this.state=g.create(crypto.getRandomValues(new Uint32Array(1))[0],g.adaptive?this.h:undefined);
+     if(!this.state||this.state.result)this.state=g.create(crypto.getRandomValues(new Uint32Array(1))[0],g.id==='air'?true:g.adaptive?this.h:undefined);
      this.snap({s:g.view(this.state,this.h),n:0,q:0});
    }
    this.sound.scene(g.id);
@@ -164,14 +164,19 @@ export class Session{
    const tier=this.opt.prefs.quality||'auto';
    const hold=this.opt.prefs.fps30;
    const switching=tier!==this.tier;
-   const target=tier==='low'?1:tier==='high'?1.5:devicePixelRatio>=1.8?1.25:1;
+   // One 550px Ice frame -> exactly 1100 canvas pixels on tall phone
+   // displays. Avoid uneven nearest-neighbour pixel widths. Auto can
+   // still drop this tier on an overloaded device.
+   const iceScale=this.g.id==='ice'&&this.H===720&&!hold&&
+     Math.min(globalThis.innerWidth||0,globalThis.innerHeight||0)*devicePixelRatio>=1040;
+   const target=tier==='low'?1:iceScale?1100/720:tier==='high'?1.5:devicePixelRatio>=1.8?1.25:1;
    let scale=switching?target:this.scale;
    if(!switching&&tier==='auto'&&dt>0){
      const slow=dt>(hold?.054:.041),fast=dt<(hold?.039:.024);
      this.jank=Math.max(0,this.jank+(slow?3:-1));
      this.smooth=!fast?0:this.smooth+1;
-     if(time-this.scaledAt>3800&&this.jank>=28&&scale>1)scale-=.25;
-     if(time-this.scaledAt>9200&&this.smooth>156&&scale<target)scale+=.25
+     if(time-this.scaledAt>3800&&this.jank>=28&&scale>1)scale=scale>1.5?1.25:Math.max(1,scale-.25);
+     if(time-this.scaledAt>9200&&this.smooth>156&&scale<target)scale=scale>=1.25?target:Math.min(target,scale+.25)
    }
    if(switching||this.scale!==scale){
      this.scale=scale;this.tier=tier;this.scaledAt=time;this.jank=this.smooth=0;
@@ -183,7 +188,7 @@ export class Session{
    }
  }
  render(time){
-   if(this.g.flash)this.freezeMovie();
+   if(this.g.flash||this.g.id==='air')this.freezeMovie();
    if(this.hidden)return;
    const room=this.room,fx=this.fx;
    const limit=this.opt.prefs.fps30?32:0;
@@ -227,6 +232,10 @@ export class Session{
    ctx.save();
    try{this.g.draw(ctx,this.view,fx)}finally{ctx.restore()}
    this.lastPaint=this.view;
+   if(this.caster){
+     // Encoding is optional. A failing graphics driver must not end the game.
+     try{this.caster.afterDraw(time)}catch{this.opt.castError?.()}
+   }
    if(fx.mem.environment)this.sound.environment(fx.mem.environment);
  }
  close(){

@@ -16,34 +16,64 @@
  // Avoid rendering a pixel-art movie at 3-4x resolution and reading it back
  // at that resolution. Keep WebGL color after present for the video encoder.
  try{Object.defineProperty(window,'devicePixelRatio',{value:1})}catch{}
+ // Present an Ice frame as soon as Ruffle finishes its WebGL work.
+ // The parent document's animation callback usually runs before this
+ // iframe. Waiting for the next parent paint can cost a full display frame.
+ let present=null,queued=false;
+ function observed(gl){
+  if(!gl||!gl.flush||gl.__duoNotifies)return;
+  const flush=gl.flush;
+  gl.flush=function(){
+   const result=flush.apply(this,arguments);
+   if(present&&!queued&&ready&&!halt&&this.canvas===canvas){
+    queued=true;
+    Promise.resolve().then(()=>{
+     queued=false;
+     if(present&&ready&&!halt&&canvas)present(canvas)
+    })
+   }
+   return result
+  };
+  gl.__duoNotifies=true
+ }
  const context=HTMLCanvasElement.prototype.getContext;
  HTMLCanvasElement.prototype.getContext=function(type,opts){
-  return context.call(this,type,/webgl/.test(type)?{...opts,preserveDrawingBuffer:true}:opts)
+  const gl=context.call(this,type,/webgl/.test(type)?{...opts,preserveDrawingBuffer:true}:opts);
+  if(present&&/webgl/.test(type))try{observed(gl)}catch{} // older WebViews use timed capture
+  return gl
  };
  const connect=AudioNode.prototype.connect;
  let level=1,audio,output,graph,tap,muted=false,halt=false,player,api,canvas,game,ready=false;
- let sample=null;
+ let sample=null,width=550,height=400;
  AudioNode.prototype.connect=function(dest,...rest){
   if(dest instanceof AudioDestinationNode&&this!==output&&this!==tap){
    if(!graph){
     audio=dest.context;graph=audio.createGain();output=audio.createGain();
     output.gain.value=muted?0:level;
     connect.call(graph,output);connect.call(output,dest);
-    // Split the original mix before applying local mute. ScriptProcessor is
-    // used for compatibility with Android WebViews without AudioWorklet.
-    if(sample&&audio.createScriptProcessor){
-     tap=audio.createScriptProcessor(1024,1,1);
-     tap.onaudioprocess=e=>{
-      if(!sample||halt)return;
-      sample(e.inputBuffer.getChannelData(0),audio.sampleRate)
-     };
-     connect.call(graph,tap);connect.call(tap,dest)
-    }
+    share(sample)
    }
    connect.call(this,graph,...rest);return
   }
   return connect.call(this,dest,...rest)
  };
+ // A solo session can add or remove its game-only tap mid-level.
+ function share(sink){
+  sample=sink;
+  if(!sample&&tap){
+   tap.onaudioprocess=null;
+   try{graph.disconnect(tap);tap.disconnect()}catch{}
+   tap=null
+  }
+  if(!sample||tap||!graph||!audio.createScriptProcessor)return;
+  try{
+   tap=audio.createScriptProcessor(1024,1,1);
+   tap.onaudioprocess=e=>{
+    if(sample&&!halt)sample(e.inputBuffer.getChannelData(0),audio.sampleRate)
+   };
+   connect.call(graph,tap);connect.call(tap,audio.destination)
+  }catch{tap=null}
+ }
  function container(){return player?.shadowRoot?.querySelector('#container')||player}
  function surface(){return canvas||=player?.shadowRoot?.querySelector('canvas')}
  function wake(){if(audio?.state==='suspended'&&!halt)audio.resume().catch(()=>{})}
@@ -56,7 +86,7 @@
   const [code,keyCode]=table[k>>3][k&7]||[];if(!code||!player)return;
   const target=container();
   if(!target)return;
-  const key=code.startsWith('Key')?code[3].toLowerCase():({Space:' ',Comma:',',Period:'.'}[code]||code);
+  const key=code.startsWith('Key')?code[3].toLowerCase():({Space:' ',Comma:',',Period:'.',Slash:'/'}[code]||code);
   target.focus({preventScroll:true});
   target.dispatchEvent(new KeyboardEvent(on?'keydown':'keyup',{bubbles:true,composed:true,cancelable:true,key,code,keyCode,which:keyCode,charCode:0}));
   held.set(k,on);edges.set(k,performance.now())
@@ -79,7 +109,7 @@
    return
   }
   if(old!==-1){
-   const left=(game==='ice'?36:65)-(performance.now()-edges.get(old));
+   const left=(game==='blade'?65:game==='box'?24:36)-(performance.now()-edges.get(old));
    if(next===-1&&!cancel&&left>0){
     if(!stick.timer)stick.timer=setTimeout(()=>{
      stick.timer=0;stick.key=-1;send(old,false)
@@ -99,7 +129,7 @@
    direction(side,0,bits&3,cancel);
    direction(side,1,bits&12,cancel)
   }
-  for(let j=4;j<7;j++){
+  for(let j=4;j<8;j++){
    if(!table[side]?.[j])continue;
    const k=side*8+j,on=!!(bits&(1<<j));
    let q=pending.get(k);if(!q){q=[];pending.set(k,q)}
@@ -119,7 +149,7 @@
   const screen=surface();if(!screen||!ready)return;
   const rect=screen.getBoundingClientRect(),down=type==='pointerdown';
   const opts={bubbles:true,composed:true,cancelable:true,view:window,pointerType:'mouse',pointerId:1,isPrimary:true,
-   button:0,buttons:down?1:0,clientX:rect.left+x*rect.width/550,clientY:rect.top+y*rect.height/(game==='ice'?550:400)};
+   button:0,buttons:down?1:0,clientX:rect.left+x*rect.width/width,clientY:rect.top+y*rect.height/height};
   screen.dispatchEvent(new PointerEvent(type,opts))
  }
  let click=0;
@@ -130,14 +160,22 @@
    setTimeout(()=>{cursor('pointerup',x,y)},90)
   },64)
  }
- async function load(id,sink){
-  if(player||!['blade','ice'].includes(id))throw Error('Unexpected movie');
-  game=id;sample=sink;
+ async function load(id,sink,onFrame,solo=false){
+  if(player||!['blade','ice','papa','slime','box'].includes(id))throw Error('Unexpected movie');
+  game=id;sample=sink;present=id==='ice'&&onFrame;
+  [width,height]=id==='papa'?[700,416]:id==='blade'?[550,400]:id==='ice'?[550,550]:[640,480];
+  const pause=['KeyP',80],space=['Space',32];
+  if(id==='box'){
+   table.push([...arrows,solo?space:['Slash',191],['Period',190],['Comma',188],pause]);
+   table.push([...wasd,space,['KeyE',69],['KeyQ',81]])
+  }else if(id==='papa'||id==='slime')table.push([...arrows,space,null,null,pause]);
+  else{
   table.push(id==='blade'?[...arrows,['Comma',188],['Period',190],['Space',32]]:[...arrows,['Space',32],null,['KeyP',80]]);
   table.push(id==='blade'?[...wasd,['KeyG',71],['KeyH',72]]:[...wasd,['KeyF',70]]);
+  }
   player=window.RufflePlayer.newest().createPlayer();
   document.body.appendChild(player);api=player.ruffle();
-  await api.load({url:id+'.swf',...config,preferredRenderer:id==='ice'?'wgpu-webgl':'canvas'});
+  await api.load({url:id+'.swf',...config,preferredRenderer:id==='blade'?'canvas':'wgpu-webgl'});
   ready=true;
   if(halt)api.suspend();
   return !!surface()
@@ -153,11 +191,11 @@
   muted=on;if(output)output.gain.value=muted?0:level
  }
  function end(){
-  sample=null;clear();halt=true;ready=false;
+  sample=present=null;clear();halt=true;ready=false;
   if(tap)tap.onaudioprocess=null;
   try{api?.suspend();player?.remove()}catch{}
   if(audio?.state!=='closed')audio?.close().catch(()=>{});
   canvas=api=player=null
  }
- window.duoMovie={load,pad,tap:tapAt,surface,wake,freeze,mute,volume,clear,end};
+ window.duoMovie={load,share,pad,tap:tapAt,surface,wake,freeze,mute,volume,clear,end};
 })();

@@ -64,15 +64,15 @@ def check(p,q):
  tap(p,'me');tap(p,'profile')
  assert p.locator('.pick.locked').count()<=10
  tap(p,'avatar/11')
- assert '节奏' in p.locator('#avatar-hint').inner_text()
- tap(p,'avatar/10')
+ assert '双刃战士' in p.locator('#avatar-hint').inner_text()
+ tap(p,'avatar/13')
  p.screenshot(path='inspections/mask-progression.png')
  p.locator('#profile-form button').tap()
  p.locator('.dot.ok').first.wait_for(state='attached',timeout=3500) if p.locator('.dot.ok').count() else None
  tap(p,'home')
  p.locator('.dot.ok').first.wait_for()
  code=join(p,q)
- assert q.evaluate('arcadeQA.room.players[0].avatar')==10
+ assert q.evaluate('arcadeQA.room.players[0].avatar')==13
  assert p.evaluate("JSON.parse(localStorage.duo_life).online")==3
  assert json.loads(reply('status'))['errors']==0
  print('rematch, cancel, change, leave, 3 game rewards, upload chosen mask, network OK')

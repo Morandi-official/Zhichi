@@ -7,6 +7,7 @@ Usage: python3 tools/zh/ice/build.py INPUT.swf OUTPUT.swf
 The game stores dynamic text in custom bitmaps. Append one glyph per translated
 phrase to the original sprite font and retarget display-string instructions.
 Adjust four walk guards in Player.keyUpdate for first-frame touch movement.
+Reuse only the unchanged, repeating poses of five stationary fruit sprites.
 Retain the control frames, tile collision rules, portal checks and sounds.
 Fixed instructional DefineText labels are replaced by matching bitmap shapes.
 """
@@ -191,6 +192,90 @@ def patch_walk_guards(d):
     return result
 
 
+def patch_fruit_cache(d):
+    """Cache the original Normal poses without changing the movie's timeline.
+
+    On this exact build, five static collectible classes have one 16-frame
+    child, four pictures held for four ticks each. The original renderer
+    interleaves BitmapData.draw with copyPixels, forcing WebGL readbacks in
+    each row. Cache that child's rendered picture, then reuse the game's own
+    copyPixels path. Appearance, collection, shadows and moving fruit still
+    run the original renderer.
+    """
+    # Renderable.render, method 1723, stack 13, locals 3, scope 10..11.
+    # Reuse its two spare locals. Keep its prologue, visibility check,
+    # original branch targets, and trailing empty exception/trait lists.
+    header = bytes.fromhex('bb 0d 0d 03 0a 0b 9b 01')
+    if d.count(header) != 1:
+        raise ValueError("unexpected Renderable.render method")
+    start = d.index(header) + len(header)
+    end = start + 155
+    old = d[start:end]
+    signature = 'f80c5959a9b0be7bb2e674bc3c3defc8faabaae16ef12e43bd60587e2b8743a8'
+    if hashlib.sha256(old).hexdigest() != signature or d[end:end+2] != b'\0\0':
+        raise ValueError("unexpected Renderable.render body")
+
+    out = bytearray(old[:9])
+    labels, branches = {}, []
+
+    def emit(instructions):
+        out.extend(bytes.fromhex(instructions))
+
+    def jump(op, name):
+        out.append(op)
+        branches.append((len(out), name))
+        out.extend(b'\0\0\0')
+
+    # The pinned ABC names are Grapes, Lemon, Bananas, Orange, Watermelon.
+    # Dictionary keys in the existing class cache are Class objects.
+    # Our integer slots cannot alias those objects. At most 20 * 64² * 4 B.
+    for n, cls in enumerate((733, 763, 781, 796, 784)):
+        emit('d0 b2')                         # this is <class>
+        out.extend(vu(cls))
+        jump(0x12, n)                        # iffalse, try the next class
+        out.extend((0x24, 64 + 8*n, 0xd5))   # local1 = class base
+        jump(0x10, 'normal')
+        labels[n] = len(out)
+    jump(0x10, 'original')
+
+    labels['normal'] = len(out)
+    emit('60 9b 01 2c ae 07')                # currentLabel == "Normal"
+    jump(0x14, 'original')
+    emit('60 fc 03 24 01')                   # exactly one child
+    jump(0x14, 'original')
+    emit('60 f2 04 24 01')                   # unmodified alpha
+    jump(0x14, 'original')
+    emit('d0 24 00 46 d1 03 01 d6 d2 b2 05') # local2 = getChildAt(0), is MovieClip
+    jump(0x12, 'original')                   # child can be null on entry
+    emit('d2 66 0d 24 01')                   # 1 <= child.currentFrame <= 16
+    jump(0x15, 'original')
+    emit('d2 66 0d 24 10')
+    jump(0x17, 'original')
+    emit('d1 d2 66 0d 24 01 c6 24 02 a6 c5 d5')  # key += (frame - 1) >> 2
+    emit('60 8e 03 d1 66 f2 11 80 2a d6 d2')     # local2 = bitmaps[key]
+    jump(0x11, 'cached')
+
+    # All five sprites fit inside [-12,52) x [-20,44). Render with the same
+    # integer translation as the original. Do not touch their fastRender,
+    # bitmap or position fields, so the next animation can switch immediately.
+    emit('5d 2a 24 40 24 40 26 24 00 4a 2a 04 d6')   # BitmapData(64,64,true,0)
+    emit('d2 d0 5d a0 01 24 01 24 00 2a 24 01 24 0c 24 14 4a a0 01 06 4f 6c 02')
+    emit('60 8e 03 d1 d2 61 f2 11')                   # bitmaps[key] = local2
+    labels['cached'] = len(out)
+    blit = old[16:old.index(bytes.fromhex('10 40 00 00'))]
+    for operand, replacement in (('60 e1 01', 'd2'),       # local2 instead of bitmap
+                                 ('60 88 04', '24 f4'),    # x + cameraX - 12
+                                 ('60 ad 04', '24 ec')):   # y + cameraY - 20
+        blit = blit.replace(bytes.fromhex(operand), bytes.fromhex(replacement))
+    out.extend(blit)
+    out.append(0x47)                          # returnvoid
+    labels['original'] = len(out)
+    out.extend(old[9:])
+    for at, name in branches:
+        out[at:at+3] = (labels[name] - at - 3).to_bytes(3, 'little', signed=True)
+    return d[:start-2] + vu(len(out)) + bytes(out) + d[end:]
+
+
 def patch_abc(d, phrases):
     st, count, pos, tail = parse_abc(d)
     additions = bytearray()
@@ -223,7 +308,8 @@ def patch_abc(d, phrases):
             matched += 1
         if not matched:
             raise ValueError(f"missing display string {old!r}")
-    return d[:count] + vu(len(st)) + d[pos:tail] + additions + dest[tail:]
+    localized = d[:count] + vu(len(st)) + d[pos:tail] + additions + dest[tail:]
+    return patch_fruit_cache(localized)
 
 
 def u16(d, i=0):
