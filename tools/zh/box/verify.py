@@ -74,7 +74,12 @@ def verify(source, output):
             # Compare all bytes outside the original AVM1 literal slots.
             check(old[i+1][0] == 59, 'Unexpected action payload')
             k = u16(old[i+1][1])
-            if k == 812:
+            if k == 775:
+                check(len(b)==len(a)==5022, 'CInput offsets')
+                check(b[2029:2058] == bytes.fromhex('8e 0e 00 00 02 00 04 29 00 03 69 00 02 63 00 41 00 96 06 00 04 03 08 24 04 02 21 21 26'), 'RegisterKey notification')
+                check(b[2119:2148] == bytes.fromhex('8e 0e 00 00 02 00 03 2a 00 01 6b 00 02 63 00 16 00 96 08 00 00 62 6f 78 3a 31 70 00 26'), 'Single player notification')
+                b=b[:2029]+a[2029:2058]+b[2058:2119]+a[2119:2148]+b[2148:]
+            elif k == 812:
                 check(b[978] == 90 and b[2178:2182] == bytes.fromhex('1674f600') and
                       double(b[2183:2191]) == 1.5, 'Bullet stroke')
                 b = b[:978]+a[978:979]+b[979:2178]+a[2178:2182]+b[2182:2183]+a[2183:2191]+b[2191:]
@@ -94,8 +99,8 @@ def verify(source, output):
         else:
             raise ValueError(f'Unexpected edit in tag {i}, type {t}, ID {k}')
         edits.add(k)
-    check(edits == {812,823,674,675,676,677,679,680,681,682,683,685,686}, 'Missing visual edits')
-    print('Verified 2 shot styles and 4 muzzle effects. Timing, endpoints and gameplay scripts unchanged.')
+    check(edits == {775,812,823,674,675,676,677,679,680,681,682,683,685,686}, 'Missing visual edits')
+    print('Verified both input notifications, 2 shot styles and 4 muzzle effects. Timing, endpoints and gameplay scripts unchanged.')
 
 
 if __name__ == '__main__':

@@ -59,6 +59,35 @@ def replace_exact(data, old, new, count=1):
         raise ValueError('Unexpected Boxhead display data')
     return data.replace(old,new)
 
+def report_controls(rows):
+    """Let the input bridge follow the game's own saved bindings on map load.
+
+    CInput uses register parameters, so shorten only the unused parameter
+    names to make room for a trace. Preserve the original bodies, action
+    offsets, key lookup and saved game data. No calls on the per-frame path.
+    """
+    for i, (k, typ, payload) in enumerate(rows):
+        if typ != 59 or k != 775:
+            continue
+        prev, kind, data = rows[i-1]
+        if kind != 253 or len(data) != 5022:
+            raise ValueError('Unexpected 2Play CInput')
+        # RegisterKey: trace(tKeyID + "P" + tKeycode). "P" is constant 36.
+        data = replace_exact(data,
+            bytes.fromhex('8e 1a 00 00 02 00 04 29 00 03')+b'tKeyID\0\x02tKeycode\0\x35\0',
+            bytes.fromhex('8e 0e 00 00 02 00 04 29 00 03')+b'i\0\x02c\0\x41\0'+
+            bytes.fromhex('96 06 00 04 03 08 24 04 02 21 21 26'))
+        # AddAdditionKeyCode only runs for the single-player Space alias.
+        data = replace_exact(data,
+            bytes.fromhex('8e 1a 00 00 02 00 03 2a 00 01')+b'tKey\0\x02tKeycode_1\0\x0a\0',
+            bytes.fromhex('8e 0e 00 00 02 00 03 2a 00 01')+b'k\0\x02c\0\x16\0'+
+            bytes.fromhex('96 08 00 00')+b'box:1p\0\x26')
+        if len(data) != 5022:
+            raise ValueError('CInput action offsets changed')
+        rows[i-1] = (prev, kind, data)
+        return
+    raise ValueError('Missing 2Play CInput')
+
 def brighten_shots(rows):
     """Edit the existing Draw calls and cached muzzle artwork only.
 
@@ -225,6 +254,7 @@ def build(source,dest,path='/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
         rows.append((k,t,b))
         i=p+n
     brighten_shots(rows)
+    report_controls(rows)
     font,cmap=make_font(path)
     found=set()
     for k,t,b in rows:

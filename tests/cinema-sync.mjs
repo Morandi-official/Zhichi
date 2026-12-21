@@ -246,3 +246,74 @@ for(const [i,trial] of cached.entries()){
  assert(trial.steadyP95<results[i].steadyP95 && trial.allP95<results[i].allP95);
  assert.equal(trial.controlP95,results[i].controlP95);
 }
+
+// Exercise both ends of the actual protocol without Android or a network.
+// Simulate the DOM, native callbacks, clock and packet delivery.
+async function sessionRecovery(){
+ let t=1000,frames=0,requests=0;
+ globalThis.window={};
+ globalThis.CanvasRenderingContext2D=class {};
+ globalThis.performance={now:()=>t};
+ const {Cinema}=await import('../web/cinema.js');
+ const seat=host=>Object.assign(Object.create(Cinema.prototype),{
+  host,active:true,mode:'browse',link:{ping:70,probe(){},pingAt:0},clock:{offset:0,at:()=>null},
+  status(){},ack:'',uploaded:'',shown:'',bytes:new Uint8Array(16),flying:new Map(),
+  nextPictureRequest:0,image:{removeAttribute(){}},spinner:{},follow:new Follower(),
+  room:()=>null,expand(){},openAfter:0
+ });
+ const host=seat(true),guest=seat(false);
+ host.link.ws={readyState:1,bufferedAmount:0,send(b){
+  frames++;guest.frame(b.buffer);guest.image.onload()
+ }};
+ host.data=(kind,v)=>{guest.incoming({kind,...v});return true};
+ guest.data=(kind,v)=>{
+  if(kind==='sync'&&++requests===1)return false; // still congested
+  host.incoming({kind,...v});return true
+ };
+ const page=Buffer.from('ffd8ffe000ffd9','hex').toString('base64');
+ host.upload(page);
+ const picture=guest.shown;
+ assert(picture&&picture===host.ack);
+ t+=5500;guest.heartbeat();
+ assert(guest.image.hidden);assert.equal(requests,1);
+ host.refreshHost();host.refreshHost();
+ assert.equal(requests,1,'do not flood the relay with retries');
+ t+=1900;host.refreshHost();host.upload(page);
+ assert.equal(requests,2);assert.equal(frames,2);
+ assert(!guest.image.hidden);assert.equal(guest.shown,picture);
+ for(let i=0;i<10;i++){
+  t+=1900;host.refreshHost();host.upload(page);guest.heartbeat()
+ }
+ assert.equal(frames,2,'resume deduplication after the new receipt');
+ assert(!guest.image.hidden);
+ host.hide=true;host.refreshHost();
+ t+=6000;guest.heartbeat();host.upload(page);
+ assert(guest.image.hidden);assert.equal(requests,2);assert.equal(frames,2);
+
+ // The native player must stay visible during retry. Its replacement
+ // arrives while an unnecessary close would still be in progress.
+ const calls=[];
+ guest.call=op=>{calls.push(op);guest.surface=op==='open'};
+ host.hide=false;host.mode='player';host.sample({...vod});
+ assert.deepEqual(calls,['open']);
+ t+=2000;host.sample({...vod});guest.command('retry');
+ t+=35;host.sample({...vod});
+ assert.deepEqual(calls,['open','open']);
+ assert.equal(requests,3);
+
+ // A voluntarily closed video must not reopen after a missing sample.
+ guest.surface=false;guest.receive('returned');
+ t+=2500;guest.heartbeat();host.data('loading');host.sample({...vod});
+ assert.equal(requests,3);assert.equal(guest.skipped,vod.id);
+ assert.deepEqual(calls,['open','open']);
+ host.sample({...live});assert.equal(guest.opened,live.id);
+ host.hide=true;host.refreshHost();
+ assert.deepEqual(calls,['open','open','open','browse'])
+}
+const realClock=globalThis.performance;
+try{await sessionRecovery()}
+finally{
+ globalThis.performance=realClock;
+ delete globalThis.window;
+ delete globalThis.CanvasRenderingContext2D
+}

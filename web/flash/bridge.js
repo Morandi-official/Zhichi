@@ -98,6 +98,53 @@
  const arrows=[['ArrowUp',38],['ArrowDown',40],['ArrowLeft',37],['ArrowRight',39]];
  const wasd=[['KeyW',87],['KeyS',83],['KeyA',65],['KeyD',68]];
  const table=[],held=new Map(),pending=new Map(),edges=new Map();
+ // A room may be in practice while the movie is in a two-player map.
+ // Only the movie knows when Space is an extra P1 key instead of P2 fire.
+ const boxActions=['UP','DOWN','LEFT','RIGHT','FIRE','NEXT_WEAPON','PREV_WEAPON'];
+ const boxKeys=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Slash','Period','Comma'];
+ const punctuation={Space:' ',Comma:',',Period:'.',Slash:'/',Backslash:'\\',Minus:'-',Equal:'='};
+ let singleMap=false,bindings=null;
+ function boxBinding(n){
+  if(n>=65&&n<=90)return ['Key'+String.fromCharCode(n),n];
+  if(n>=96&&n<=105)return ['Numpad'+(n-96),n];
+  const code=({32:'Space',37:'ArrowLeft',38:'ArrowUp',39:'ArrowRight',40:'ArrowDown',
+   188:'Comma',190:'Period',191:'Slash',220:'Backslash',189:'Minus',187:'Equal'})[n];
+  return code?[code,n]:null
+ }
+ function boxControl(line){
+  if(line==='box:1p'){
+   singleMap=true;
+   // Release any P2 input held over from map selection. Never dispatch
+   // keyboard events synchronously from inside an ActionScript callback.
+   Promise.resolve().then(()=>{if(ready&&singleMap)clear()});
+   return
+  }
+  if(line==='KEY_PAUSEP80'&&bindings){
+   const rows=bindings;
+   bindings=null;
+   const keys=rows.flat();
+   // Never commit part of a remap. Flash normally enforces uniqueness.
+   if(keys.length!==14||keys.some(v=>!v||v[1]===80)||new Set(keys.map(v=>v[1])).size!==14)return;
+   singleMap=false;
+   Promise.resolve().then(()=>{
+    if(!ready)return;
+    clear();
+    table[0]=[...rows[0],['KeyP',80]];table[1]=rows[1]
+   });
+   return
+  }
+  const m=/^KEY_(UP|DOWN|LEFT|RIGHT|FIRE|NEXT_WEAPON|PREV_WEAPON)(2?)P(\d{2,3})$/.exec(line);
+  if(!m)return;
+  if(m[1]==='UP'&&!m[2])bindings=[[],[]];
+  if(bindings)bindings[m[2]?1:0][boxActions.indexOf(m[1])]=boxBinding(+m[3])
+ }
+ // The auxiliary panel maps aliases to P1 actions before calling this.
+ function hostKey(code){
+  if(game!=='box'||typing())return code;
+  const index=boxKeys.indexOf(code);
+  if(index>=0)return table[0][index][0];
+  return table[1].some(key=>key[0]===code)?null:code
+ }
  function send(k,on){
   const [code,keyCode]=table[k>>3][k&7]||[];if(!code||!player)return;
   const target=container();
@@ -106,7 +153,7 @@
   // Touch and the optional keyboard may hold the same physical key.
   // Only the first press and last release belong to the movie.
   if(rawDown.has(code))return;
-  const key=code.startsWith('Key')?code[3].toLowerCase():({Space:' ',Comma:',',Period:'.',Slash:'/'}[code]||code);
+  const key=code.startsWith('Key')?code[3].toLowerCase():(punctuation[code]??(code.startsWith('Numpad')?code.slice(-1):code));
   if(on)target.focus({preventScroll:true});
   target.dispatchEvent(new KeyboardEvent(on?'keydown':'keyup',{bubbles:true,composed:true,cancelable:true,key,code,keyCode,which:keyCode,charCode:0}));
  }
@@ -176,6 +223,7 @@
  }
  function observe(line){
   if(!ready||typeof line!=='string')return;
+  if(game==='box'){boxControl(line);return}
   if(game==='ice'){
    const event=/^popupType (paused|help|hint[1-4]|failed|complete|1p_win|2p_win|draw|close)$/.exec(line);
    if(event)popup=event[1]==='close'?'':event[1];
@@ -190,7 +238,7 @@
   if(!statues[side]&&rescue[side])setTimeout(()=>{if(!statues[side])stopRescue(side)},0)
  }
  function pad(side,bits,cancel=false){
-  if(!ready||halt||!table[side])return;
+  if(!ready||halt||!table[side]||side===1&&singleMap)return;
   if(game==='blade'){
    bits=struggle(side,bits,cancel);
    if(bits===null)return
@@ -214,11 +262,12 @@
  // the local movie. Keep either an open text field or the movie focused.
  const rawDown=new Map();
  function rawKey(code,on,immediate=false){
-  if(!player||!ready||halt&&on)return;
+  if(!player||!ready||!code||halt&&on)return;
   const fixed={Enter:[13],Backspace:[8],Space:[32,' '],Escape:[27],Tab:[9],
    ShiftLeft:[16,'Shift'],ControlLeft:[17,'Control'],Comma:[188,','],
-   Period:[190,'.'],Slash:[191,'/'],ArrowLeft:[37],ArrowUp:[38],ArrowRight:[39],ArrowDown:[40]};
+   Period:[190,'.'],Slash:[191,'/'],Minus:[189,'-'],Equal:[187,'='],Backslash:[220,'\\'],ArrowLeft:[37],ArrowUp:[38],ArrowRight:[39],ArrowDown:[40]};
   const digit=/^Digit[0-9]$/.test(code),letter=/^Key[A-Z]$/.test(code);
+  if(/^Numpad[0-9]$/.test(code))fixed[code]=[96+Number(code[6]),code[6]];
   if(!digit&&!letter&&!Object.hasOwn(fixed,code))return;
   const raw=rawDown.get(code);
   if(on&&raw?.timer)rawKey(code,false,true);
@@ -270,13 +319,13 @@
    setTimeout(()=>{cursor('pointerup',x,y)},90)
   },64)
  }
- async function load(id,sink,onFrame,solo=false){
+ async function load(id,sink,onFrame){
   if(player||!['blade','ice','papa','slime','box'].includes(id))throw Error('Unexpected movie');
   game=id;sample=sink;present=id!=='blade'&&onFrame;
   [width,height]=id==='papa'?[700,416]:id==='blade'?[550,400]:id==='ice'?[550,550]:[640,480];
   const pause=['KeyP',80],space=['Space',32];
   if(id==='box'){
-   table.push([...arrows,solo?space:['Slash',191],['Period',190],['Comma',188],pause]);
+   table.push([...arrows,['Slash',191],['Period',190],['Comma',188],pause]);
    table.push([...wasd,space,['KeyE',69],['KeyQ',81]])
   }else if(id==='papa'||id==='slime')table.push([...arrows,space,null,null,pause]);
   else{
@@ -287,7 +336,7 @@
   document.body.appendChild(player);api=player.ruffle();
   await api.load({url:id+'.swf',...config,preferredRenderer:id==='blade'?'canvas':'wgpu-webgl'});
   ready=true;
-  if(game==='blade'||game==='ice')api.traceObserver=observe;
+  if(game==='blade'||game==='ice'||game==='box')api.traceObserver=observe;
   if(halt)api.suspend();
   return !!surface()
  }
@@ -309,5 +358,5 @@
   canvas=api=player=null
  }
  const typing=()=>!!player?.shadowRoot?.activeElement?.matches?.('input,textarea,[contenteditable="true"]');
- window.duoMovie={load,share,pad,rawKey,typing,popup:()=>popup,statue:side=>statues[side],clearStatues,tap:tapAt,surface,wake,freeze,mute,volume,clear,end};
+ window.duoMovie={load,share,pad,rawKey,hostKey,typing,popup:()=>popup,statue:side=>statues[side],clearStatues,tap:tapAt,surface,wake,freeze,mute,volume,clear,end};
 })();

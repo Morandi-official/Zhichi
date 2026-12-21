@@ -205,7 +205,7 @@ export class Cinema {
   this.pending=null;this.privateState='';this.canCall=false;this.keepAt=0;
   this.hide=false;this.protected=false;this.busy=false;this.lastStatus='';this.statusAt=0;
   this.sent=null;this.opened=null;this.skipped=null;this.recent=null;this.openAfter=0;this.lastPeer=0;this.displayAt=0;this.lastImage=0;
-  this.shown=this.ack=this.uploaded='';this.flying=new Map();
+  this.shown=this.ack=this.uploaded='';this.flying=new Map();this.nextPictureRequest=0;
   this.bytes=ident(this.sid);this.follow.reset();
   this.quiet(true);
   if(this.phone.ready)this.phone.action('close');
@@ -318,13 +318,23 @@ export class Cinema {
    if(this.mode==='player'&&!this.hide&&this.sent&&t-this.sent.at>2200)this.sent=null
   }else{
    const ref=this.follow.ref;
-   if(ref&&t-ref.received>2400){
+   if(ref&&this.skipped!==ref.id&&t-ref.received>2400){
     this.status('正在校准进度');this.data('sync')
    }
    if(this.mode==='browse'&&this.lastImage&&t-this.lastImage>5200){
-    this.clearImage();this.status('正在接收画面')
+    this.clearImage();this.requestPicture()
    }
   }
+ }
+ requestPicture(){
+  // The host stops sending an unchanged page after our first receipt.
+  // Invalidate that receipt when we no longer have its image. Further
+  // heartbeats carrying the old receipt let us retry after congestion.
+  this.status('正在接收画面');
+  const t=now();
+  if(t<this.nextPictureRequest)return;
+  this.nextPictureRequest=t+1500;
+  this.data('sync')
  }
  refreshHost(){
   if(this.local)return;
@@ -454,13 +464,18 @@ export class Cinema {
    return
   }
   if(!['hidden','browse','loading','unavailable'].includes(d.kind))return;
-  if(d.kind==='loading'&&this.mode==='player'&&this.opened)return;
+  // A sync request gets a loading marker before the next playhead sample.
+  // Let Android replace a visible player directly on retry. Closing it here
+  // can drop the next open during the activity transition. Also preserve
+  // a guest's explicit exit until a new video or a deliberate retry.
+  if(d.kind==='loading'&&this.mode==='player'&&(this.opened||this.surface||this.skipped))return;
   const changed=this.mode!==d.kind;
   if(d.kind==='browse'&&this.shown&&d.picture===this.shown)this.lastImage=now();
   this.mode=d.kind;
   if(d.kind!=='browse'||changed)this.clearImage();
   if(this.opened||this.surface){this.opened=null;this.call('browse')}
   this.skipped=null;this.recent=null;this.follow.reset();
+  if(d.kind==='browse'&&d.picture&&!this.url)return this.requestPicture();
   this.status(d.kind==='browse'?'跟随房主浏览':d.kind==='hidden'?'房主已暂停共享':d.kind==='loading'?'房主正在打开视频':'该内容暂不支持同步')
  }
  upload(value){

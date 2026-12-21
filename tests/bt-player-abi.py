@@ -11,7 +11,17 @@ import xml.etree.ElementTree as ET
 
 def verify(apk, dexdump):
     activities = 'com.chinasoul.bt.'
+    space = activities + 'UpSpaceActivity'
+    text, data = 'java.lang.String', 'org.json.JSONObject'
     fields = {
+        space: {'o': 'long', 'l': 'android.os.Handler', 'E': text, 'O': 'boolean', 'P': 'int',
+                'j0': 'a.vZ', 'S': 'boolean', 'w': 'android.widget.ProgressBar', 'x': 'java.util.ArrayList'},
+        'a.xs': {'l': 'int', 'm': 'a.SM', 'n': 'int', 'o': 'java.lang.Object',
+                 'p': 'java.io.Serializable', 'q': 'java.lang.Object'},
+        'a.Q4': {'l': 'int', 'm': text, 'n': 'int', 'o': 'java.lang.Object', 'p': 'java.lang.Object'},
+        'a.SM': {'k': 'int'}, 'a.vZ': {'k': 'a.vZ'}, 'a.Z6': {'a': 'a.Z6'},
+        'a.T10': {**dict.fromkeys('abc', text), **dict.fromkeys('fghjl', 'long'), 'i': 'int'},
+        'a.R10': {'s': 'long'},
         activities + 'NativePlayerActivity': {
             'k': 'a.gl', 'I0': 'java.lang.String', 'J0': 'long', 'L0': 'long',
             'M0': 'long', 'Q0': 'long', 'T0': 'java.lang.String',
@@ -33,6 +43,8 @@ def verify(apk, dexdump):
         'a.gC': {'c': 'a.EB'},
     }
     methods = {
+        'a.Z6': {'r2': (data, 'long', text, 'int', text, 'int'),
+                 'Y0': (data, 'long', 'long', text), 'e1': ('a.R10', 'long', text)},
         'a.BF': {
             'c': ('java.io.File', 'android.content.Context'),
             'e': ('java.util.ArrayList', 'android.content.Context', 'java.lang.String', 'long'),
@@ -64,6 +76,10 @@ def verify(apk, dexdump):
     }
     constructors = {'a.Yp': {'Yp': ('a.Yp', 'java.lang.String')}}
 
+    constructors.update({
+        'a.xs': {'xs': ('a.xs', space, 'int', text, data, 'a.SM', 'int')},
+        'a.Q4': {'Q4': ('a.Q4', space, 'int', text, data, 'int')},
+    })
     api = subprocess.check_output([dexdump, '-l', 'xml', str(apk.resolve())])
     needed = set(fields) | set(methods) | set(constructors) | {'a.CB', 'a.UF'}
     classes = {}
@@ -88,7 +104,9 @@ def verify(apk, dexdump):
         for name, required in contract.items():
             observed = set()
             for item in classes[name].findall(kind):
-                static = 'true' if kind == 'method' and name in ('a.BF', 'com.bumptech.glide.a') else 'false'
+                is_static = kind == 'method' and name in ('a.BF', 'com.bumptech.glide.a')
+                is_static |= kind == 'field' and name in ('a.vZ', 'a.Z6')
+                static = 'true' if is_static else 'false'
                 if item.get('visibility') != 'public' or item.get('static') != static:
                     continue
                 signature = item.get('type') if kind == 'field' else (
@@ -102,7 +120,7 @@ def verify(apk, dexdump):
             for key, value in required.items():
                 if (key, value) not in observed:
                     raise ValueError(f'Unexpected {kind} {name}.{key}')
-    print('BT public player, download index, event and cover loader ABI verified.')
+    print('BT public player, download index, event cover loader and author page ABI verified.')
 
 
 if __name__ == '__main__':

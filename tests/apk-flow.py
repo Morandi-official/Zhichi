@@ -424,6 +424,7 @@ async def flash_controls(p):
  await asyncio.sleep(.2)
  await tap(p,'menu');await tap(p,'keyboard')
  await p.locator('#game-keyboard [data-code=Enter]').tap()
+ await p.locator('#game-keyboard [data-code=Space]').tap()
  await p.locator('#game-keyboard [data-set=digits]').tap()
  await p.locator('#game-keyboard [data-code=Digit3]').tap()
  await shot(p,'numeric-keys')
@@ -434,7 +435,8 @@ async def flash_controls(p):
  await p.locator('[data-kb=close]').tap()
  await asyncio.sleep(.17)
  keys=await f.evaluate('traceKeys')
- for code in ['ArrowRight','Enter','Digit3','KeyA']:
+ assert 'keydown-Space' not in keys,keys
+ for code in ['ArrowRight','Enter','Slash','Digit3','ArrowLeft']:
   assert 'keydown-'+code in keys and 'keyup-'+code in keys,(code,keys)
  assert not await p.locator('#game-keyboard').count()
  await quit(p)

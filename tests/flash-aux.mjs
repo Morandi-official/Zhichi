@@ -14,10 +14,12 @@ for(const [game,controls] of Object.entries({
   }
  }
  assert.equal(auxiliaryCode(game,'Enter'),'Enter')
- assert.equal(auxiliaryCode(game,'KeyA',{solo:true,page:'letters'}),'KeyA')
+ assert.equal(auxiliaryCode(game,'KeyA',{solo:true,page:'letters'}),game==='box'?'ArrowLeft':'KeyA')
 }
-assert.equal(auxiliaryCode('box','Space',{solo:true}),'Space')
-assert.equal(auxiliaryCode('box','Slash',{solo:true}),'Space')
+for(const page of ['main','digits','letters'])for(const code of ['Space','Slash']){
+ assert.equal(auxiliaryCode('box',code,{page,solo:true}),'Slash')
+ assert.equal(auxiliaryCode('box',code,{page,solo:true,typing:true}),code)
+}
 assert.equal(auxiliaryHint('blade','KeyG','main',false),'攻击')
 assert.equal(auxiliaryHint('blade','KeyH','main',false),'跳跃')
 assert.equal(auxiliaryHint('ice','KeyF','main',false),'造/破冰')
@@ -72,5 +74,5 @@ const soloClose=open(true)
 tab('digits');assert.match(panel.innerHTML,/data-code="Digit3"/)
 assert.match(panel.innerHTML,/<small>霰弹枪<\/small>/)
 down(1,'Digit3');up(1);tab('letters');down(2,'KeyA');soloClose()
-assert.deepEqual(actions,[['Digit3',true],['Digit3',false],['KeyA',true],['KeyA',false]])
+assert.deepEqual(actions,[['Digit3',true],['Digit3',false],['ArrowLeft',true],['ArrowLeft',false]])
 console.log('Flash auxiliary keyboard: seat aliases, text focus, captions and touch release passed')
