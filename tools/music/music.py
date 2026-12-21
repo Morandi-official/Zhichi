@@ -19,6 +19,9 @@ def manifest():
    m[folder(i)]=[x for x in t.split()]
  (ROOT/'web'/'score-index.js').write_text('export const suites='+json.dumps(m,ensure_ascii=False,indent=1)+';\n')
 def movement(i,v):
+    if i==0:
+        from meadow import landscape
+        return landscape(v)
     r=rooms[i];i=order[i];instrument=scores[i];theme,A,B,C,colours=instrument
     base=r['root'];scale=r['scale'];bpm=r['bpm']
     key=([0,2,4,5,7,9,10]==scale)
@@ -257,7 +260,7 @@ def write(i,v):
  t=time.perf_counter()
  name,path=getscore(i,v)
  bus,mode,bpm=movement(i,v)
- props=export(bus.finish(),path,name)
+ props=export(bus.finish(),path,name,quality=5.25 if i==0 else 9.6)
  print(name,mode,bpm,bus.notes,*[round(n,4) for n in props],round(time.perf_counter()-t,3),flush=True)
 if __name__=='__main__':
  manifest()
@@ -265,7 +268,12 @@ if __name__=='__main__':
    if sys.argv[1]=='all':
       for v in range(9):
         for i in range(len(rooms)):
-           if v<len(titles[i].split()) and not getscore(i,v)[1].exists():write(i,v)
+           if v>=len(titles[i].split()):continue
+           path=getscore(i,v)[1]
+           # The new suite replaces six recordings with the same slot IDs.
+           # Keep resume builds fast while refreshing existing checkouts.
+           if not path.exists() or (i==0 and path.stat().st_mtime<(ROOT/'tools/music/meadow.py').stat().st_mtime):
+              write(i,v)
    else:
      for q in sys.argv[1:]:
         i,v=map(int,q.split('/'));write(i,v)

@@ -69,11 +69,15 @@ export class Follower {
     else if(this.drift>threshold&&Number.isFinite(local.reserve)&&local.reserve>=2400)speed=1.04
    }
   }else{
-   const jump=gap>(!play?64:this.jump?125:this.recovered?260:575);
-   if(jump&&now-this.lastSeek>(play?1450:420)){
+   // Only tighten the loop when both players positively identify an
+   // offline copy of this exact part. Live and mixed sessions stay conservative.
+   const localPair=ref.cached===true&&local.cached===true;
+   const threshold=localPair?(!play?45:this.jump?90:this.recovered?155:360)
+                            :(!play?64:this.jump?125:this.recovered?260:575);
+   if(gap>threshold&&now-this.lastSeek>(play?(localPair?850:1450):420)){
     ms=target;this.lastSeek=now;this.correcting=false
-   }else if(play&&ref.running&&now-this.lastSeek>600){
-    this.correcting=gap>(this.correcting?45:110);
+   }else if(play&&ref.running&&now-this.lastSeek>(localPair?300:600)){
+    this.correcting=gap>(localPair?(this.correcting?28:75):(this.correcting?45:110));
     if(this.correcting)speed=clamp(.125,ref.speed+Math.sign(diff)*(gap>280?.055:.032),5)
    }else this.correcting=false;
    this.jump=false;this.recovered=false
@@ -85,5 +89,5 @@ export class Follower {
 }
 export function publish(last,d,now){
  return !last||last.id!==d.id||last.running!==d.running||last.ready!==d.ready||last.play!==d.play||
-   last.speed!==d.speed||now-last.at>=590||Math.abs(project(last,now)-d.ms)>150
+   last.speed!==d.speed||last.cached!==d.cached||now-last.at>=590||Math.abs(project(last,now)-d.ms)>150
 }

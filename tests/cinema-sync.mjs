@@ -37,6 +37,19 @@ function units(){
   assert(publish(initial,{...initial,ms:10300,...x},300));
  assert(publish(initial,{...initial,ms:11500},1100));
 
+ const cached={...vod,cached:true};
+ assert(publish({...vod,at:0},{...cached,ms:10340},340));
+ assert(!publish({...vod,at:0},{...vod,ms:10340},340));
+ for(const [host,peer,both] of [[cached,cached,true],[vod,cached,false],[cached,vod,false]]){
+  const pair=new Follower();
+  assert(pair.receive(host,200,null,0));
+  assert.equal(pair.adjust(peer,200),null);
+  const fix=pair.adjust({...peer,ms:10020},310);
+  assert.equal(!!fix,both);
+  if(both)assert(fix.speed>1&&fix.ms===-1);
+  const jump=pair.adjust(peer,600);
+  assert.equal(jump?.ms>=0,both)
+ }
  const f=new Follower();
  assert(!f.receive({...vod,when:epoch-4300},200,epoch,0));
  assert(!f.receive({...vod,when:epoch+4300},200,epoch,0));
@@ -82,9 +95,9 @@ const profiles=[
  ['mobile / Wi-Fi',cell,wifi,0],
  ['jitter + stalls',[22,20,24],[86,46,53],390]
 ];
-function simulate([label,h,g,spike],wallSkew=50*60000,events=true){
+function simulate([label,h,g,spike],wallSkew=50*60000,events=true,cached=false){
  const f=new Follower(),clock=[new RoomTime(),new RoomTime()];
- const source={...vod},guest={...vod},queue=new Map(),rtt=[[],[]];
+ const source={...vod,cached},guest={...vod,cached},queue=new Map(),rtt=[[],[]];
  const steady=[],all=[],transit=[],bias=[],actions=[];
  let seed=0x8d01ef27;
  const draw=n=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)>>>8)%(n+1);
@@ -224,3 +237,12 @@ console.table(results.map((result,i)=>({
  scrub:[timerOnly[i].scrub,result.scrub].join(' / '),
  resume:[timerOnly[i].resume,result.resume].join(' / ')
 })));
+// A/B: hold decode delays, network distribution and artificial stalls equal.
+// This measures controller response, not the speed of a particular device.
+const cached=profiles.map(p=>simulate(p,50*60000,true,true));
+console.log('Simulated two cached copies with the same forced stalls and decoder timings');
+console.table(cached);
+for(const [i,trial] of cached.entries()){
+ assert(trial.steadyP95<results[i].steadyP95 && trial.allP95<results[i].allP95);
+ assert.equal(trial.controlP95,results[i].controlP95);
+}

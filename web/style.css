@@ -183,6 +183,10 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
 .big i{width:84px;height:84px;border-radius:30px}
 .record-hint,.build-label{color:#aeafd1;font-size:12px;line-height:1.65}
 .build-label{text-align:center;margin-top:18px}
+.history .together-icon{display:grid;place-items:center;background:#383557;color:#c4b9ff}
+.nick-row{display:flex;align-items:center;justify-content:space-between;color:#c7c2e4;font-size:14px}
+.nick-row .link{display:flex;align-items:center;gap:5px;min-height:40px}
+.my-profile .numbers strong{font-size:clamp(16px,4.6vw,21px)}
 .history .change+.change{border-top:1px solid #ffffff10;margin-top:11px;padding-top:11px}
 .change .win{color:var(--mint)!important}
 #scrim,#veil{position:fixed;inset:0;background:#080a20b8;z-index:8;display:flex;align-items:center;justify-content:center;isolation:isolate;padding:14px}
@@ -282,7 +286,7 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
  header{gap:6px}.button.mini{padding:0 9px;font-size:12px}
  .grid{gap:11px 10px}.meta{padding:6px 9px 8px}.meta h3{font-size:15px}.meta small{font-size:11px}
  .sheet{padding:14px}
- .pick img{width:44px;height:44px}
+ .pick .avatar{width:44px;height:44px}
  .caption p{font-size:11px}
  .caption h2{margin-top:4px;font-size:24px}
  .caption>b{padding-top:2px;padding-bottom:2px}
@@ -424,21 +428,39 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
 .myth-page p{font-size:15px;line-height:1.8;color:#f1dfd2}
 .myth-nav{margin-top:13px;justify-content:space-between}
 .myth-nav .button{font-size:13px;color:#ffe4b8}
-#bladeArrange{position:fixed;inset:0;z-index:12;background:#20141a;overflow:hidden}
+#bladeArrange{position:fixed;top:0;right:0;bottom:0;left:0;z-index:12;background:#20141a;overflow:hidden}
 .ba-box{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);isolation:isolate}
 .ba-box.ba-turned{transform:translate(-50%,-50%) rotate(90deg)}
 .ba-box canvas{width:100%;height:100%;display:block;touch-action:none}
-.ba-tools{position:absolute;top:50%;left:49%;transform:translate(-50%,-50%);padding:15px 12px 11px;text-align:center;
- width:min(39%,300px);min-width:197px;max-width:45%;border-radius:19px;border:1px solid #f4b97688;
- color:#ffefd2;background:linear-gradient(135deg,#422530f5,#1f1520f5);box-shadow:0 9px 30px #17081059}
-.ba-tools h2{font-size:18px}
-.ba-tip{color:#e8c698;font-size:13px;margin:4px 0 10px}
+.ba-tools{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:11px 15px 14px;text-align:center;
+ width:min(38%,310px);min-width:min(208px,44%);max-height:97%;overflow:auto;border-radius:20px;border:1px solid #f4b97694;
+ color:#ffefd2;background:linear-gradient(145deg,#472833fa,#22161ffc);box-shadow:0 12px 38px #17081088}
+.ba-tools header,.ba-tools>div{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.ba-tools header{min-height:38px;padding:0}
+.ba-tools h2{font-size:17px;letter-spacing:1px}
+.ba-tools button{font-size:13px;min-height:36px;border-radius:11px;color:#f5e2ce;white-space:nowrap}
+.ba-tools .ba-try{padding:0 12px;color:#ffda96;border:1px solid #ffe2ab44}
+.ba-tools .ba-options{background:#160f1899;border-radius:12px;gap:2px;padding:3px;margin:10px 0}
+.ba-options button,.ba-footer button{flex:1}
+.ba-options button[aria-pressed=true],.ba-tools .ba-try[aria-pressed=true]{color:#ffda96;background:#724337;font-weight:700;box-shadow:inset 0 0 0 1px #e3a56855}
+.ba-size button{width:36px;font-size:20px;background:#ffffff0f;font-variant-numeric:tabular-nums}
+.ba-size output{font-size:14px;color:#ffdc98;font-weight:700;min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+.ba-range{-webkit-appearance:none;appearance:none;height:37px;flex:1;min-width:0;border:0;margin:0 4px;padding:0;touch-action:none;background:transparent}
+.ba-range::-webkit-slider-runnable-track{height:5px;border-radius:5px;background:linear-gradient(90deg,#ffda96 var(--fill),#ffffff30 var(--fill))}
+.ba-range::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:#ffe2a9;border:2px solid #8c4b24;margin-top:-7.5px;box-shadow:0 2px 5px #12080c99}
+.ba-tip{color:#e8c698;font-size:12px;line-height:18px;margin:6px 0 11px}
 .ba-tip.bad{color:#ff9898}
-.ba-tools>div{justify-content:space-between;gap:3px}
-.ba-tools button{flex:1;font-size:13px;min-height:39px;border-radius:13px;color:#f5e2ce;white-space:nowrap}
-.ba-tools .ba-reset{flex:1.4;background:#FFFFFF12}
+.ba-tools .ba-footer{border-top:1px solid #ffdeb01c;padding-top:11px}
+.ba-tools .ba-reset{flex:1.4;background:#ffffff12}
 .ba-tools .ba-save{font-weight:800;background:#ffda96;color:#411b18}
 .ba-tools .link{justify-content:center;padding:0}
+.ba-tools.testing .ba-options,.ba-tools.testing .ba-size{display:none}
+.ba-tools.testing .ba-tip{margin-top:14px}
+.ba-box.small .ba-tools{padding:6px 8px 9px}
+.ba-box.small .ba-options{margin:4px 0}
+.ba-box.small .ba-tip{margin:4px 0 7px;font-size:11px}
+.ba-box.small .ba-footer{padding-top:6px}
+.ba-box.small .ba-size button{width:30px}
 
 /* The hall pairs the theatre and the games library in one scroll view. */
 .library header h1{line-height:1.25}
@@ -493,4 +515,182 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
  .friend-page .illustrated{height:100px}
  .friend-page .illustrated .avatar{width:64px;height:64px}
  .friend-page .doodles svg:nth-child(2){transform:translateY(37px)}
+}
+
+.detail-cover,.detail-manual{display:contents}
+
+/* Large touch screens. Work in CSS pixels, irrespective of the panel's density.
+   Only page content and sheets scale. The game canvas and draggable overlays
+   keep their native viewport coordinates for hit testing and safe insets. */
+@media (min-width:700px) and (min-height:700px){
+ :root{--tablet-scale:1;--page-limit:910px}
+ .scroll,nav,.actions,.sheet{zoom:var(--tablet-scale)}
+ .scroll,nav,.actions{width:100%;max-width:var(--page-limit)}
+ .scroll{padding-left:28px;padding-right:28px}
+ .sheet{width:100%;max-width:490px;padding:25px}
+ .sheet .avatars .avatar{width:62px;height:62px}
+ .sheet .pick{padding:5px}
+ .scroll header{min-height:80px;gap:13px}
+ .scroll header h1{font-size:25px}
+ .library header>img,.library header .avatar{width:44px;height:44px}
+ .library header .mini{min-height:43px;font-size:15px;padding:0 17px}
+ .library header h1 small{font-size:11px}
+ .scroll header .round,.detail .wall button{height:46px;width:46px}
+ .button{min-height:52px;font-size:16px}
+ .signal,[data-net]{font-size:14px}
+ nav{padding:6px 26px max(8px,env(safe-area-inset-bottom))}
+ nav button{flex-direction:row;gap:10px;font-size:16px;height:48px}
+ nav .present:after{top:7px;left:calc(50% + 49px)}
+ .actions{padding:13px 28px max(14px,env(safe-area-inset-bottom));gap:18px}
+ .actions .button{min-height:54px}
+
+ .cinema-entry.cinema-home{height:168px;border-radius:24px}
+ .cinema-home .cinema-caption b{font-size:32px}
+ .cinema-home .cinema-caption small{font-size:17px}
+ .cinema-home .cinema-scene{height:110%}
+ .library .collection{margin:19px 2px 12px}
+ .collection h2{font-size:22px}
+ .spot,.spotbtn{aspect-ratio:2.58}
+ .spotbtn .caption h2{font-size:42px}
+ .spotbtn .caption p{font-size:17px}
+ .pips{height:40px;right:10px}
+ .pips button{min-width:32px}
+ .library .tabs{gap:12px;margin:15px 0}
+ .tabs button{font-size:16px;min-height:42px;border-radius:24px}
+ .grid{gap:16px}
+ .grid .fav{width:37px;height:37px;top:9px;right:9px}
+ .cardmode{font-size:12px;top:13px;left:11px;padding:4px 10px}
+ .meta{padding:9px 14px 12px}
+ .meta h3{font-size:18px}
+ .meta small{font-size:13px}
+
+ .detail .wall{margin:0 -28px;aspect-ratio:2.34}
+ .intro h1{font-size:34px}
+ .facts span{font-size:14px}
+ .snaprow{margin:0;padding:0;gap:12px}
+ .detail .snaprow .framethumb{flex-basis:calc((100% - 24px)/3)}
+ .how li{font-size:16px;line-height:1.76}
+ .detail .note{font-size:15px}
+ .scroll .blade-links{gap:15px;margin:18px 0}
+ .blade-links button{min-height:48px;font-size:16px}
+
+ .friend-page .illustrated{height:195px}
+ .friend-page .illustrated .avatar{width:108px;height:108px}
+ .friend-page .doodles{width:320px}
+ .friend-page .doodles svg:nth-child(2){transform:translateY(73px)}
+ .friend-page h2{font-size:26px}
+ .friend-page p.muted{font-size:16px}
+ .friend-page .panel,.duo-room .roomcard{padding:24px}
+ .friend-page .panel{max-width:580px;margin:22px auto}
+ .friend-page .code{margin:16px 0}
+ .friend-picks .button{font-size:15px}
+ .duo-room .copycode strong{font-size:39px}
+ .duo-room .lineup{gap:22px;margin:24px 0}
+ .duo-room .player{gap:7px;padding:24px 4px 18px}
+ .duo-room .player .avatar,.duo-room .player .circle{width:102px;height:102px}
+ .player b{font-size:17px}
+ .player small,.duo-room .room-code small{font-size:15px}
+ .duo-room .cw-entry{min-height:60px;font-size:17px;margin-bottom:18px}
+ .duo-room .cw-entry small{font-size:14px}
+ .duo-room .cinema-entry.cinema-room{height:133px}
+ .cinema-room .cinema-caption b{font-size:25px}
+ .cinema-room .cinema-caption small{font-size:15px}
+ .duo-room .roomcard{margin:19px 0}
+ .duo-room .change b,.history .change b{font-size:18px}
+ .duo-room .change small,.duo-room .glance,.duo-room .statusline{font-size:15px}
+ .duo-room .thumb{width:90px;height:62px}
+ .duo-room .rowacts{gap:16px}
+
+ .my-profile .profile .avatar{width:96px;height:96px}
+ .my-profile .profile h2{font-size:24px;overflow-wrap:anywhere}
+ .my-profile .profile p,.my-profile .numbers>div,.my-profile .note{font-size:15px}
+ .my-profile .numbers{padding:22px 14px}
+ .my-profile .numbers strong{font-size:25px}
+ .my-profile .musicpass{min-height:100px;padding:20px 24px}
+ .my-profile .medals{gap:22px;padding:25px 16px}
+ .my-profile .medals i{width:56px;height:56px}
+ .my-profile .medals button{font-size:14px}
+ .my-profile .rowtitle h3{font-size:19px}
+ .my-profile .record-hint{font-size:14px}
+
+ .soundtitle{padding:275px 22px 4px}
+ .studio .transport button:not(#listen){width:48px;height:48px}
+ .studio #listen{width:60px;height:60px}
+ .studio #playlists button{font-size:15px}
+ .studio .cut{padding:13px 8px}
+ .studio .cut b{font-size:16px}
+ .studio .cut small{font-size:14px}
+ #stage.land #arena .round{width:clamp(48px,5vmin,106px);height:clamp(48px,5vmin,106px)}
+ #count>*,#reaction strong,#pause>*,#toast{zoom:var(--tablet-scale)}
+ #stage.land #arena .round svg{width:48%;height:48%}
+}
+
+/* Density fallbacks for system WebViews predating typed CSS arithmetic. */
+@media (min-width:950px) and (min-height:950px){:root{--tablet-scale:1.12}}
+@media (min-width:1040px) and (min-height:1040px){:root{--tablet-scale:1.21}}
+@media (min-width:1120px) and (min-height:1120px){:root{--tablet-scale:1.32}}
+@media (min-width:1250px) and (min-height:1250px){:root{--tablet-scale:1.47}}
+@media (min-width:1400px) and (min-height:1400px){:root{--tablet-scale:1.65}}
+@media (min-width:1600px) and (min-height:1600px){:root{--tablet-scale:1.9}}
+@media (min-width:1850px) and (min-height:1850px){:root{--tablet-scale:2.17}}
+@media (min-width:2050px) and (min-height:2050px){:root{--tablet-scale:2.42}}
+@supports (zoom:calc(1px / 1px)){
+ @media (min-width:700px) and (min-height:700px){
+  :root{--tablet-scale:clamp(1,calc(100vmin / 875px),2.6)}
+ }
+}
+@media (min-width:950px) and (min-height:700px) and (orientation:landscape){
+ :root{--page-limit:1232px}
+ .scroll.library{
+  display:grid;grid-template-columns:minmax(0,.86fr) minmax(0,1fr);
+  grid-template-areas:'head head' 'cinema hero' 'title tabs' 'games games';
+  gap:12px 20px;align-content:start
+ }
+ .library header{grid-area:head;min-height:65px;padding:12px 0 5px}
+ .library .cinema-home{grid-area:cinema;height:auto;min-height:182px;align-self:stretch}
+ .cinema-home .cinema-scene{height:95%}
+ .cinema-home .cinema-caption{text-shadow:0 2px 8px #241349a1}
+ .cinema-home .cinema-caption b{font-size:28px}
+ .cinema-home .cinema-caption small{font-size:15px}
+ .library .spot{grid-area:hero}
+ .spot,.spotbtn{aspect-ratio:2.62}
+ .spotbtn .caption h2{font-size:34px}
+ .spotbtn .caption p{font-size:15px}
+ .spotbtn .smallplay{margin-top:14px;padding:8px 18px}
+ .library .collection{grid-area:title;margin:0;justify-content:flex-start;gap:18px}
+ .library .tabs{grid-area:tabs;margin:0;gap:8px}
+ .library .grid,.library .empty{grid-area:games}
+ .grid{gap:15px 20px}
+ .tile .art{aspect-ratio:2.46}
+ .tile .meta{display:flex;align-items:center;justify-content:space-between;width:100%;gap:6px;padding:11px 14px}
+ .meta small{margin-top:0}
+
+ .detail{
+  display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);
+  column-gap:32px;align-content:start;align-items:start;padding-top:23px
+ }
+ .detail-cover,.detail-manual{display:block}
+ .detail-cover{position:sticky;top:18px}
+ .detail .wall{margin:0;aspect-ratio:1.59;border-radius:24px}
+ .detail .intro{margin:14px 0 0}
+ .detail-manual>.rowtitle:first-child{margin-top:2px}
+ .detail-manual .how li{line-height:1.68;margin-bottom:12px}
+ .detail-manual .note{margin-top:12px}
+ .friend-page,.duo-room{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:22px;max-width:1040px;align-content:start}
+ .friend-page>header,.friend-page>.center,.friend-page>.illustrated,.duo-room>header,.duo-room>.room-code{grid-column:1/-1}
+ .friend-page .panel{margin:15px 0}
+ .duo-room .lineup{grid-column:1;grid-row:3/5;margin:0}
+ .duo-room .cw-entry{grid-column:2;grid-row:3}
+ .duo-room .cinema-room{grid-column:2;grid-row:4}
+ .duo-room .roomcard,.duo-room .statusline,.duo-room .rowacts{grid-column:1/-1}
+ .my-profile{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;column-gap:24px}
+ .my-profile>*{grid-column:1/-1}
+ .my-profile>.profile{grid-column:1;grid-row:2}
+ .my-profile>.numbers{grid-column:2;grid-row:2}
+ .my-profile .medals{grid-template-columns:repeat(8,minmax(0,1fr));margin:0}
+ .studio{display:grid;grid-template-columns:minmax(0,.98fr) minmax(0,1fr);grid-template-rows:auto auto auto auto auto;column-gap:32px;align-content:start;align-items:start}
+ .studio>header{grid-column:1/-1}
+ .studio .soundcard{grid-column:1;grid-row:2/6;position:sticky;top:15px}
+ .studio #playlists,.studio .mixcaption,.studio #cuts,.studio footer{grid-column:2}
+ .studio .soundtitle{padding-top:300px}
 }

@@ -77,6 +77,21 @@ async function verifyEnd(a,b,sid){
  for(const p of [a,b])assert.deepEqual(await p.event('end'),{t:'cinema',op:'end',sid})
 }
 try{
+ // Watching privately while waiting must not expire the room. Only a
+ // visible host can refresh it. No other seat learns of a private visit.
+ const owner=await client(),peer=await client();
+ owner.send('create',{game:'blade'});
+ const solo=main.hub.rooms.get((await owner.take('room')).code);
+ const stale=Date.now()-46*60*1000;
+ solo.created=stale;owner.send('keepRoom');await owner.flush();
+ main.hub.reap();assert(solo.created>stale&&solo.p[0]&&!solo.cinema);
+ peer.send('join',{code:solo.code});await peer.take('room');await owner.take('room');
+ solo.created=stale;peer.send('keepRoom');await peer.flush();assert.equal(solo.created,stale);
+ owner.send('hide',{on:true});owner.send('keepRoom');await owner.flush();assert.equal(solo.created,stale);
+ owner.send('hide',{on:false});owner.send('keepRoom');await owner.flush();
+ assert(solo.created>stale&&!solo.cinema);await quiet(owner,peer);
+ peer.send('leave');await peer.take('left');await owner.take('room');
+ solo.created=stale;main.hub.reap();await owner.take('left');assert(!main.hub.rooms.has(solo.code));
  const [a,b,c,legacy]=await Promise.all([client(),client(),client(),client(0)]);
  const lobby=await room(a,b),other=await room(c,legacy);
  const r=main.hub.rooms.get(lobby.code);

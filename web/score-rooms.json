@@ -5,9 +5,9 @@
   "mood": "explore",
   "game": "智齿组合",
   "title": "智齿组合大厅",
-  "bpm": 101,
-  "key": "C major",
-  "root": 60,
+  "bpm": 63,
+  "key": "D major",
+  "root": 62,
   "scale": [
    0,
    2,

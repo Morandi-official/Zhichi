@@ -68,7 +68,14 @@ function banner(c,l,y,message,ice){
 }
 export function draw(id,c,s,fx){
  const m=fx.mem,now=performance.now(),ice=id==='ice';
- const l=m.layout=layout(id,fx.width||1280,fx.height||720,fx.safe,fx.net.prefs.bladeKeys);
+ const W=fx.width||1280,H=fx.height||720,safe=fx.safe,keys=fx.net.prefs.bladeKeys;
+ const prev=m.geom;
+ if(!prev||W!==prev.W||H!==prev.H||keys!==prev.keys||safe?.left!==prev.left||
+    safe?.right!==prev.right||safe?.top!==prev.top||safe?.bottom!==prev.bottom){
+  m.layout=layout(id,W,H,safe,keys);
+  m.geom={W,H,keys,...safe}
+ }
+ const l=m.layout;
  if(!m.start&&fx.running)begin(id,s,fx,now);
  paint(c,id,fx,l,{host:s.host===fx.seat,latency:fx.rtt*1000,sound:!m.mute});
  if(!m.start){overprint(c,l,fx);return}
