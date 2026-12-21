@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-21",
+  "download_integrity": "SWF signature and full zlib decompressed length verified; copies byte-identical",
+  "boxhead": {
+    "environment": "Ruffle official public web demo with selected local SWF",
+    "main_menu": true,
+    "entered_level": true,
+    "all_modes_or_levels_tested": false
+  },
+  "papa_louie_2": {
+    "environment": "Ruffle official public web demo with selected local SWF",
+    "preloader": true,
+    "level_data_loading_progress": true,
+    "main_menu": true,
+    "full_playthrough": false,
+    "observed_game_version": "2.1",
+    "level_data_loading_complete": true,
+    "entered_level": false
+  },
+  "slime_h5": {
+    "all_core_resources_and_local_paths_verified": true,
+    "runtime_offline_tested": false,
+    "optional_sdk_network_features_not_guaranteed": true
+  },
+  "wechat_aircraft": {
+    "format": "Legacy Unity Web Player",
+    "runtime_tested": false,
+    "file_size_bytes": 742767,
+    "unity_version": "5.3.4f1",
+    "header_and_full_decompression_verified": true
+  },
+  "launcher": {
+    "python_http_tested": true,
+    "windows_actual_runtime_tested": false
+  }
+}
