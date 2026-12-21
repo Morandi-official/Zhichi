@@ -34,6 +34,11 @@ function silence(a,on){
   a.live.clear()
  }
 }
+export function freezeAudio(m,on){
+ m.airFrozen=on
+ const a=m.airAudio
+ if(a)silence(a,on||!a.playing)
+}
 export function tune(fx,s){
  const bus=fx.audio,m=fx.mem
  if(!bus?.ctx||!bus.effects||!bus.out)return
@@ -41,7 +46,6 @@ export function tune(fx,s){
  if(a?.bus!==bus){
   stop(a)
   a=m.airAudio={bus,live:new Set(),offset:0,frozen:!!m.airFrozen,buffers:{},abort:new AbortController()}
-  m.freeze=on=>{m.airFrozen=on;silence(a,on||!a.playing)}
   for(const id of names)fetch('art/air/'+id+'.wav',{signal:a.abort.signal}).then(r=>r.arrayBuffer())
    .then(b=>a.abort.signal.aborted?null:bus.ctx.decodeAudioData(b)).then(b=>{a.buffers[id]=b}).catch(()=>{})
  }

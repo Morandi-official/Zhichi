@@ -1,16 +1,26 @@
 import {ink,paper,crew,light,bound,pen,line,dot,box,text,sky,enemy,plane,sprite} from './ink.js'
 import {CARDS,STAGES,predict} from './rules.js'
-import {cue,tune} from './audio.js'
+import {remoteBlend} from './remote.js'
+import {cue,tune,freezeAudio} from './audio.js'
 export {dispose} from './audio.js'
 
 const scores=[100,500,1500,10000],reward=['双倍火力','炸弹 +1','机体修复']
 const tints=['#166b78','#9a4b29','#515782']
 const slot=n=>229+190*n
 const where=fx=>fx.seat===1?1:0
+function stopMotion(m){
+ m.target=null;m.finger=null;m.visual=null;m.bank=[0,0];m.poses=[]
+}
 function sync(m,s){
+ // Pause can follow a completed flick, when no pointer is left to cancel.
+ // Handle it even before an AudioContext has been unlocked.
+ if(!m.freeze)m.freeze=on=>{
+  if(on&&!m.airFrozen)stopMotion(m)
+  freezeAudio(m,on)
+ }
  const token=s.seed+'/'+s.stage+'/'+(s.phase==='pick')
  if(m.airToken!==token){
-  m.airToken=token;m.pending=null;m.target=null;m.finger=null;m.visual=null;m.bank=[0,0];m.poses=[]
+  m.airToken=token;m.pending=null;stopMotion(m)
  }
 }
 // Dragging is relative, so the plane never teleports under a newly placed
@@ -18,7 +28,7 @@ function sync(m,s){
 export function touch(s,e,fx){
  const m=fx.mem,i=s.solo?0:where(fx),p=s.p[i]
  sync(m,s)
- if(!p||s.result)return
+ if(!p||s.result||m.airFrozen)return
  if(s.phase==='pick'){
   if(e.type!=='down'||p.pick>=0||e.x<51||e.x>669)return
   const k=Math.floor((e.y-slot(0))/190)
@@ -27,7 +37,7 @@ export function touch(s,e,fx){
   m.pending={at:fx.now,k};cue(fx,'button','select');fx.buzz?.(13)
   return {pick:k,stage:s.stage}
  }
- if(p.hp<=0){m.finger=null;return}
+ if(p.hp<=0){stopMotion(m);return}
  if(e.type==='down'){
   if(Math.hypot(e.x-71,e.y-925)<61){
    if(!p.bombs||fx.now-(m.bombAt??-2)<.69){
@@ -37,54 +47,73 @@ export function touch(s,e,fx){
    return {bomb:1}
   }
   if(m.finger)return
-  m.finger={id:e.id,x:e.x,y:e.y}
   const anchor=m.visual||p
-  m.target={x:anchor.x,y:anchor.y}
+  m.finger={id:e.id,x:e.x,y:e.y,tx:anchor.x,ty:anchor.y}
   return
  }
  const f=m.finger
  if(!f||f.id!==e.id)return
- if(e.type==='cancel'){m.finger=null;return}
+ if(e.type==='cancel'){stopMotion(m);return}
  const dx=e.x-f.x,dy=e.y-f.y
  f.x=e.x;f.y=e.y
  if(e.type==='up')m.finger=null
  if(!Number.isFinite(dx+dy)||!dx&&!dy)return
- const a=m.target
- if(!a)return
- a.x=bound(a.x+dx*1.09,34,686);a.y=bound(a.y+dy*1.09,105,927)
- m.lastMotion=fx.now;m.waitAck=(fx.seq||0)+1
- return {x:Math.round(a.x),y:Math.round(a.y)}
+ f.tx=bound(f.tx+dx*1.09,34,686);f.ty=bound(f.ty+dy*1.09,105,927)
+ const x=Math.round(f.tx),y=Math.round(f.ty)
+ m.lastMotion=fx.now
+ m.target={x,y,seq:Math.max(fx.seq||0,fx.ack||0)+1,remaining:Infinity,progress:fx.now}
+ return {x,y}
 }
 export function pulse(s,fx){
  const m=fx.mem
- if(m.finger&&m.target&&s.phase!=='pick'&&fx.now-m.lastMotion>.16&&fx.ack<m.waitAck){
-  return {x:Math.round(m.target.x),y:Math.round(m.target.y)}
+ if(m.finger&&m.target&&s.phase!=='pick'&&fx.now-m.lastMotion>.16&&fx.ack<m.target.seq){
+  return {x:m.target.x,y:m.target.y}
  }
 }
 function mix(a,b,f){
  if(!b||f>=1||Math.abs(a.x-b.x)+Math.abs(a.y-b.y)>150)return a
  return {...a,x:b.x+(a.x-b.x)*f,y:b.y+(a.y-b.y)*f}
 }
-function motion(s,fx,seat){
+// The input acknowledgement confirms the target, not arrival. Continue at
+// simulation speed while the authoritative plane is closing the gap. Stop
+// predicting on a contrary correction, a stalled stream, or a stale command.
+function tracking(q,fx){
+ const m=fx.mem,a=m.target
+ if(!a||fx.now-m.lastMotion>2)return false
+ const rtt=fx.rtt||0
+ if((fx.ack||0)<a.seq)return fx.now-m.lastMotion<bound(2*rtt+.16,.36,1)
+ const left=Math.hypot(q.x-a.x,q.y-a.y)
+ if(!left||left>a.remaining+1)return false
+ if(left<a.remaining){a.remaining=left;a.progress=fx.now}
+ return fx.now-a.progress<bound(rtt+.16,.24,.56)
+}
+export function motion(s,fx,seat){
  const m=fx.mem,f=bound(fx.alpha??1,0,1)
+ sync(m,s)
  if(m.anchor!==fx.prev){
   m.anchor=fx.prev;m.last=new Map()
   if(fx.prev)for(const key of ['enemies','shots','drops']){
    for(const o of fx.prev[key])m.last.set(o.id,o)
   }
  }
- const arr=k=>s[k].map(o=>mix(o,m.last?.get(o.id),f))
+ const remote=s.solo||s.result||s.phase==='pick'||fx.prev?.stage!==s.stage?
+  f:remoteBlend(fx,s.time,fx.prev.time)
+ const arr=k=>s[k].map(o=>mix(o,m.last?.get(o.id),k==='shots'&&o.i===seat?f:remote))
  const p=s.p.map((q,i)=>{
-  let pos=mix(q,fx.prev?.p?.[i],f)
+  let pos=mix(q,fx.prev?.p?.[i],i===seat?f:remote)
   if(i===seat){
-   if(!q.hp){m.finger=null;m.target=null;m.visual=null}
-   const dt=bound(fx.dt||1/60,0,.05),age=fx.now-m.lastMotion
-   const waiting=age<bound((fx.rtt||0)*1.8+.12,.14,.46)&&((fx.ack||0)<m.waitAck||age<.09)
-   if(q.hp&&m.target&&waiting){
-    const z=predict(m.visual||q,m.target.x,m.target.y,dt)
-    pos={...q,...z}
-   }else if(m.visual&&q.hp){
-    pos={...q,...predict(m.visual,q.x,q.y,dt)}
+   if(!q.hp)stopMotion(m)
+   const dt=bound(fx.dt||1/60,0,.05)
+   if(m.target&&!tracking(q,fx)){
+    if(m.finger&&(m.target.x!==q.x||m.target.y!==q.y)){
+     m.finger.tx=q.x;m.finger.ty=q.y
+    }
+    m.target=null
+   }
+   if(!m.visual)pos=q
+   if(q.hp&&(m.target||m.visual)){
+    const goal=m.target||q
+    pos={...q,...predict(m.visual||q,goal.x,goal.y,dt)}
    }
    m.visual=pos
   }
@@ -290,10 +319,10 @@ function supply(g,s,fx,seat){
 }
 export function draw(g,s,fx){
  const m=fx.mem,seat=s.solo?0:where(fx),t=s.time+(s.phase==='pick'?0:Math.min(fx.age||0,.07))
- sync(m,s);tune(fx,s);feedback(s,fx,seat)
+ const v=motion(s,fx,seat)
+ tune(fx,s);feedback(s,fx,seat)
  g.lineCap=g.lineJoin='round'
  sky(g,m,fx.reduceMotion?t*.24:t)
- const v=motion(s,fx,seat)
  g.save()
  const hit=fx.now-(m.hitAt??-5)
  if(hit<.24&&!fx.reduceMotion)g.translate(Math.sin(hit*93)*5*(1-hit/.24),Math.cos(hit*62)*4*(1-hit/.24))

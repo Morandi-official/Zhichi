@@ -5,10 +5,11 @@ import {bindKeyboard,mergeKeys} from './keyboard.js';
 import {assist,flavourTap,cancelFlavour} from './menus.js';
 
 const merged=fx=>mergeKeys(fx.net?.game,fx.mem.pad?.mask||0,fx.mem.keyboard?.mask||0);
+const packet=fx=>fx.net?.pressured?.()?{k:mask(fx),slow:1}:{k:mask(fx)};
 const mask=fx=>merged(fx)|(fx.mem.downlink?.decoder?256:0);
 function applyInput(id,fx,cancel){
  const m=fx.mem;
- if(!m.host)return {k:mask(fx)};
+ if(!m.host)return packet(fx);
  let bits=merged(fx),old=m.sent||0;
  m.sent=bits;
  if(id==='blade'&&m.menu!=='pause'){
@@ -35,11 +36,18 @@ function mount(id,m,fx){
    const movie=m.movie=frame.contentWindow.duoMovie;
    movie.mute(m.mute);movie.volume(fx.net.gameVolume?.()??1);
    movie.freeze(m.frozen);
-   await movie.load(id,m.up||m.liveUp?(v,r)=>(m.up||m.liveUp)?.sound(v,r):null,id==='ice'?surface=>{
+   await movie.load(id,m.up||m.liveUp?(v,r)=>(m.up||m.liveUp)?.sound(v,r):null,surface=>{
     if(m.done||m.frozen||m.frame!==frame||!m.loaded)return;
     m.presented=performance.now();
+    // Child RAF typically finishes after the parent's. Blit now, before
+    // submitting a copy to WebCodecs. No input or session logic runs here.
+    if(m.context&&!fx.net.prefs.fps30){
+     const c=m.context;
+     c.save();
+     try{paintFrame(id,c,fx,surface,m.info,m.presented)}finally{c.restore()}
+    }
     (m.up||m.liveUp)?.video(surface,m.presented,fx.rtt,true)
-   }:null,!!fx.solo);
+   },!!fx.solo);
    if(m.done||m.frame!==frame)return;
    m.loaded=true;
    movie.wake()
@@ -73,6 +81,7 @@ function begin(id,s,fx,now){
   m.netInput=msg=>{
    if(msg.t==='refresh'){m.up?.refresh(true);return}
    if(m.frozen||!Number.isInteger(msg.k))return;
+   if(msg.slow===1&&m.up)m.up.peerUntil=performance.now()+2200;
    m.up?.codec(!!(msg.k&256));
    const pick=msg.k&255;
    // Never interpret a late flavour selection as an up/down key.
@@ -117,11 +126,12 @@ export function draw(id,c,s,fx){
  const d=m.downlink;
  if(d){
   // Keep the capability bit and held keys fresh after reconnection.
-  if(now>=m.repeat||m.vp!==!!d.decoder){
-   m.vp=!!d.decoder;m.repeat=now+750;fx.net.act({k:mask(fx)})
+  const slow=!!fx.net.pressured?.();
+  if(now>=m.repeat||m.vp!==!!d.decoder||slow!==m.slow){
+   m.slow=slow;m.vp=!!d.decoder;m.repeat=now+750;fx.net.act(packet(fx))
   }
   if(now-(d.lastAt||m.start)>1250){
-   d.refresh();
+   d.requestKey();
    if(d.firstVideo&&now-Math.max(d.lastAt,d.firstVideo)>4400&&d.decoder)d.fallback()
   }
  }else if(m.remote&&now-m.lastPad>2000){
@@ -150,13 +160,27 @@ export function draw(id,c,s,fx){
    }
   }else if(d)m.popup=s.keys?.[s.host]===257?'guest':''
  }
- const raw=d?d.image:m.loaded&&m.movie?.surface();
- const img=raw;
- // A 120 Hz display should service touch immediately, without copying
- // an identical 30 Hz texture four times. Never skip networking above.
- if(ice&&img&&!m.error&&(d||now-m.presented<100)){
-  const p=m.pad,stamp=d?d.lastAt:m.presented;
-  const hud=[m.popup,p?.mask,Math.round(p?.dx*34),Math.round(p?.dy*34),m.mute,info.latency,
+ const img=d?d.image:m.loaded&&m.movie?.surface();
+ if(m.host){
+  m.context=c;m.info=info;
+  if(img&&!m.error){
+   // Fallback for Canvas or lost WebGL presentation notifications.
+   if(!m.presented||now-m.presented>100)(m.up||m.liveUp)?.video(img,now,fx.rtt);
+   if(!panel)assist(id,m,img,now,fx.solo);
+   if(id==='blade'&&['map','bladeTitle','bladeCount'].includes(m.menu)&&
+     (m.statue||m.lastStatus))m.movie.clearStatues()
+  }
+ }
+ paintFrame(id,c,fx,img,info,now)
+}
+function paintFrame(id,c,fx,img,info,now){
+ const m=fx.mem,d=m.downlink,l=m.layout,ice=id==='ice';
+ // Do not repaint static game frames at the display refresh rate.
+ // A relocated stick or a touch still gets immediate visual feedback.
+ if(img&&!m.error){
+  const p=m.pad,stamp=d?img:now-m.presented<100?m.presented:Math.floor(now/(1000/60));
+  const hud=[m.popup,m.statue,p?.mask,p?.floating?.x,p?.floating?.y,
+   Math.round((p?.dx||0)*150),Math.round((p?.dy||0)*150),m.mute,info.latency,
    c.canvas.width,c.canvas.height,now<m.noteUntil,d&&now-d.lastAt>1450].join('/');
   if(stamp===m.drawn&&m.drawLayout===l&&m.hud===hud&&now-m.drawAt<95)return;
   m.drawn=stamp;m.drawLayout=l;m.hud=hud;m.drawAt=now
@@ -171,14 +195,6 @@ export function draw(id,c,s,fx){
  c.imageSmoothingEnabled=!ice;
  c.drawImage(img,l.x,l.y,l.w,l.h);
  overprint(c,l,fx);
- if(m.host){
-  // Timed path for Canvas, and a watchdog for WebViews without
-  // per-frame WebGL notifications or a temporarily static screen.
-  if(!m.presented||now-m.presented>100)(m.up||m.liveUp)?.video(img,now,fx.rtt);
-  if(!panel)assist(id,m,img,now,fx.solo);
-  if(id==='blade'&&['map','bladeTitle','bladeCount'].includes(m.menu)&&
-    (m.statue||m.lastStatus))m.movie.clearStatues()
- }
  if(d&&now-d.lastAt>1450)banner(c,l,l.y+l.h/2,'正在恢复画面…',ice);
  else if(now<m.noteUntil)banner(c,l,l.y+42,m.popup==='guest'?'等待房主确认':'房主负责菜单与选关',ice)
 }

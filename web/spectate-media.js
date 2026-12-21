@@ -27,9 +27,6 @@ export class BoardCaster{
  refresh(vp){
   if(this.closed)return;
   if(vp!=null)this.vp=!!vp;
-  const now=performance.now();
-  if(this.up.seq>8&&now-this.requestAt<2000)this.up.busyUntil=now+6000;
-  this.requestAt=now;
   this.up.codec(this.vp);
   this.up.refresh(true);
   this.up.due=0
@@ -145,7 +142,7 @@ export class GameViewer extends Downlink{
    // A broken decoder can still appear configured. Only disable VP8 when
    // packets keep arriving but the decoder cannot produce a picture.
    if(this.decoder&&gap>4400&&now-this.lastVP<STALL)this.fallback();
-   else this.refresh()
+   else this.requestKey()
   }
   if(!this.closed)this.timer=setTimeout(()=>this.watch(),gap>=STALL?720:Math.max(1,STALL-gap))
  }

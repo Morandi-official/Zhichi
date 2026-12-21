@@ -1,4 +1,5 @@
 import {applyCustom} from './custom.js';
+import {drawStick} from './pad.js';
 
 // Each device can move and scale its own controls without changing the
 // movie or the transmitted image. The stick can extend over the movie.
@@ -27,25 +28,44 @@ function fit(W,H,safe,custom){
  applyCustom(l,custom);
  return l
 }
-function paint(c,l,p,info,fx){
- const u=l.unit;
- c.save();c.scale(u,u);
+function stripes(c,panel,width){
  const g=c.createLinearGradient(0,0,0,720);
- g.addColorStop(0,'#101425');g.addColorStop(.64,this.dark);g.addColorStop(1,'#090e1c');
- c.fillStyle=g;c.fillRect(0,0,l.L,720);
- c.strokeStyle=this.tint+'18';c.lineWidth=1.5;c.beginPath();
- for(let i=-700;i<l.L;i+=46){c.moveTo(i,720);c.lineTo(i+610,0)}
- c.stroke();
+ g.addColorStop(0,'#101425');g.addColorStop(.64,panel.dark);g.addColorStop(1,'#090e1c');
+ c.fillStyle=g;c.fillRect(0,0,width,720);
+ c.strokeStyle=panel.tint+'18';c.lineWidth=1.5;c.beginPath();
+ for(let i=-700;i<width+2;i+=46){c.moveTo(i,720);c.lineTo(i+610,0)}
+ c.stroke()
+}
+function nameplate(c,panel,title,x,y,width){
+ c.textAlign='center';c.textBaseline='middle';
+ c.fillStyle=panel.tint;c.font='bold 26px sans-serif';
+ c.fillText(panel.name,x,y,width-10);
+ c.fillStyle='#f3f6fe';c.font='bold 21px sans-serif';
+ c.fillText(title,x,y+38,width-8)
+}
+function paint(c,l,p,info,fx){
+ const u=l.unit,title=fx.solo?'单人':info.host?'房主 · 一号位':'搭档 · 二号位';
+ c.save();c.scale(u,u);
+ // A narrow repeating texture and a small label instead of an extra
+ // full-screen backing canvas. Nothing here contains movie pixels.
+ let plate=p.plate;
+ if(globalThis.document?.createElement&&c.createPattern&&
+   (!plate||plate.panel!==this||plate.title!==title||plate.side!==l.side)){
+  const tile=document.createElement('canvas'),tag=document.createElement('canvas');
+  tile.width=46;tile.height=720;stripes(tile.getContext('2d'),this,tile.width);
+  tag.width=184;tag.height=80;
+  nameplate(tag.getContext('2d'),this,title,92,21,l.side);
+  plate=p.plate={panel:this,title,side:l.side,tag,pattern:c.createPattern(tile,'repeat')}
+ }
+ if(plate?.pattern){c.fillStyle=plate.pattern;c.fillRect(0,0,l.L,720)}
+ else stripes(c,this,l.L);
  c.fillStyle=this.tint+'c0';c.fillRect(l.x/u-3,l.y/u-3,l.w/u+6,l.h/u+6);
  c.fillStyle='#111827';c.fillRect(l.x/u,l.y/u,l.w/u,l.h/u);
  const cx=l.left+l.side/2,cy=Math.min(272,l.stick.y-l.stick.r-60);
- c.textAlign='center';c.textBaseline='middle';
  const coversLabel=a=>a.x-a.r<l.left+l.side&&a.y-a.r<cy+54&&a.y+a.r>cy-18;
  if(cy>l.safe.top+120&&!coversLabel(p.floating||l.stick)&&!l.buttons.some(coversLabel)){
-  c.fillStyle=this.tint;c.font='bold 26px sans-serif';
-  c.fillText(this.name,cx,cy,l.side-10);
-  c.fillStyle='#f3f6fe';c.font='bold 21px sans-serif';
-  c.fillText(fx.solo?'单人':info.host?'房主 · 一号位':'搭档 · 二号位',cx,cy+38,l.side-8)
+  if(plate)c.drawImage(plate.tag,cx-92,cy-21);
+  else nameplate(c,this,title,cx,cy,l.side)
  }
  c.restore()
 }
@@ -62,27 +82,42 @@ function disk(c,x,y,r,ink,down){
 function crossesMovie(l,x,y,r){
  return x+r>l.x/l.unit&&x-r<(l.x+l.w)/l.unit&&y+r>l.y/l.unit&&y-r<(l.y+l.h)/l.unit
 }
-function controls(c,l,p,fx,editing=false){
- c.save();c.scale(l.unit,l.unit);c.textBaseline='middle';c.textAlign='center';
- const {x,y,r}=p.floating||l.stick;
- const over=!editing&&crossesMovie(l,x,y,r);
- if(over)c.globalAlpha=p.floating ? .54 : .4;
- disk(c,x,y,r,this.tint,false);
- if(over)c.globalAlpha=.76;
- for(let i=0;i<4;i++){
-  if(this.id==='slime'&&!(i%2))continue;
-  c.save();c.translate(x,y);c.rotate(i*Math.PI/2);
-  c.strokeStyle=p.mask&[1,8,2,4][i]?'#fff':this.tint;c.lineJoin='round';c.lineWidth=r*.065;
-  c.beginPath();c.moveTo(-r*.14,-r*.65);c.lineTo(0,-r*.79);c.lineTo(r*.14,-r*.65);c.stroke();c.restore()
+function face(c,x,y,b,ink,down,over){
+ const {k,text,r}=b;
+ c.globalAlpha=over?(down ? .72 : .55):1;
+ disk(c,x,y,r,ink,down);
+ c.globalAlpha=1;
+ c.textBaseline='middle';c.textAlign='center';
+ const label=k==='sound'&&down?'静音':text;
+ c.font='bold '+Math.min(35,Math.max(19,r*.46))+'px sans-serif';
+ if(over){
+  c.strokeStyle=down?'#ffffffcb':'#0b1024ec';
+  c.lineWidth=3.5;c.lineJoin='round';c.strokeText(label,x,y+1,1.72*r)
  }
- disk(c,x+(p.dx||0)*r*.7,y+(p.dy||0)*r*.7,r*.32,this.tint,p.dx||p.dy);
- for(const {x,y,r,k,text} of l.buttons){
+ c.fillStyle=down?'#141824':'white';c.fillText(label,x,y+1,1.72*r)
+}
+function controls(c,l,p,fx,editing=false){
+ c.save();c.scale(l.unit,l.unit);
+ drawStick(c,l,p,editing);
+ p.faces??={};
+ for(const b of l.buttons){
+  const {x,y,r,k}=b;
   if(k===128&&!p.host&&!editing)continue;
-  c.globalAlpha=!editing&&crossesMovie(l,x,y,r) ? .76 : 1;
-  const down=k==='sound'?fx.mem.mute:!!(p.mask&k);
-  disk(c,x,y,r,k==='sound'||k===128?'#d1d8e8':this.tint,down);
-  c.fillStyle=down?'#141824':'white';c.font='bold '+Math.min(35,Math.max(19,r*.46))+'px sans-serif';
-  c.fillText(k==='sound'&&down?'静音':text,x,y+1,1.72*r)
+  const over=!editing&&crossesMovie(l,x,y,r);
+  const down=k==='sound'?!!fx.mem.mute:!!(p.mask&k);
+  const ink=k==='sound'||k===128?'#d1d8e8':this.tint;
+  let art=p.faces[k];
+  if(!art||art.b!==b||art.r!==r||art.over!==over){
+   art=p.faces[k]={b,r,over,size:Math.ceil(r+8)}
+  }
+  if(!art[down]&&globalThis.document?.createElement){
+   const img=document.createElement('canvas'),size=art.size;
+   img.width=img.height=size*2;
+   face(img.getContext('2d'),size,size,b,ink,down,over);
+   art[down]=img
+  }
+  if(art[down])c.drawImage(art[down],x-art.size,y-art.size);
+  else face(c,x,y,b,ink,down,over)
  }
  c.restore()
 }

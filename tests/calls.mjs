@@ -159,6 +159,17 @@ try{
  assert(b.frames.length>=1&&b.frames.length<12);
  assert.deepEqual(b.frames.at(-1),video[4]);
  a.clear();b.clear();
+ // A mobile handover can dump seconds of both streams at once. Keep
+ // dropping excess frames, but recover immediately with fresh input/audio.
+ for(let i=0;i<196;i++){a.ws.send(video[4]);a.ws.send(flash)}
+ await a.flush();await b.flush();
+ assert(r.call.active&&b.frames.length<392);
+ b.send('i',{a:{k:16,slow:1},round:1,q:3});b.send('i',{a:{k:0},round:1,q:4});
+ assert.equal((await a.take('pad')).slow,1);assert.equal((await a.take('pad')).k,0);
+ await sleep(85);b.clear();
+ a.ws.send(video[4]);a.ws.send(flash);
+ await a.flush();await b.flush();assert.deepEqual(b.frames,[video[4],flash]);
+ a.clear();b.clear();
  // The original titles have no synthetic result; simulate the normal
  // room's end transition without changing code in those games.
  r.data.result={winner:'both'};main.hub.finish(r);

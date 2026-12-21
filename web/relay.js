@@ -12,14 +12,17 @@ export class Link {
    window.addEventListener('online',()=>this.connect(true));
    window.addEventListener('offline',()=>{this.ws?.close(1000,'offline');this.status('offline')});
  }
- // Ice also watches latency without a call to protect the larger video stream.
+ // Watch both participants during any game, including games without calls.
  // Browser bufferedAmount does not include queues inside the phone's modem.
- get measuring(){return !!(this.ev.broadcast?.()||this.match&&(this.ev.dualVideo?.()||this.ev.iceStream?.()))}
+ get measuring(){return !!(this.ev.broadcast?.()||this.match&&(this.ev.gameStream?.()))}
  get pressured(){return this.measuring&&t()<this.trimUntil}
- resetMedia(){this.trimUntil=0;this.rising=false}
+ resetMedia(){this.trimUntil=0;this.rising=false;this.floor=Infinity}
  observe(sample){
    if(!this.measuring){this.resetMedia();return}
-   const extra=sample-Math.min(sample,...this.history);
+   // Retain a recent low-water mark beyond the seven-sample median.
+   // Age it out gradually as the mobile route changes.
+   this.floor=Math.min(this.floor+1.5,sample,...this.history);
+   const extra=sample-this.floor;
    if(extra>85||(extra>40&&this.rising))this.trimUntil=t()+8000;
    this.rising=extra>40
  }
@@ -32,7 +35,7 @@ export class Link {
    let sock;
    try{sock=new WebSocket(endpoint)}catch{this.retry();return}
    const reader=new SnapReader();
-   sock.binaryType='arraybuffer';this.ws=sock;this.last=t();this.tries++;this.next=0;
+   sock.binaryType='arraybuffer';this.ws=sock;this.last=this.beat=t();this.grace=0;this.tries++;this.next=0;
    sock.onopen=()=>{
      if(sock!==this.ws)return;
      this.last=t();
@@ -41,7 +44,7 @@ export class Link {
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;
-     this.last=t();
+     this.last=t();this.grace=0;
      if(e.data instanceof ArrayBuffer){this.ev.media?.(e.data);return}
      const m=reader.read(JSON.parse(e.data),()=>this.send('sync'));
      if(!m)return;
@@ -58,14 +61,14 @@ export class Link {
      }
      if(m.t==='room'){
        this.match=m.phase==='play'||m.phase==='count';
-       if(!this.match)this.bootGrace=0;
-       else if(!this.bootGrace&&(m.game==='blade'||m.game==='ice'||m.game==='box')){
+       if(!this.match){this.bootGrace=0;if(!this.measuring)this.resetMedia()}
+       else if(!this.bootGrace&&['blade','ice','box','papa','slime'].includes(m.game)){
          // A cold WebView can briefly queue socket events during WASM
          // initialization. Allow one short startup window before timing out.
          this.bootGrace=t()+20000
        }
      }
-     if(m.t==='left'||m.t==='replace'){this.match=false;this.bootGrace=0}
+     if(m.t==='left'||m.t==='replace'){this.match=false;this.bootGrace=0;this.resetMedia()}
      this.ev.frame(m);
    };
    sock.onerror=()=>{};
@@ -91,8 +94,16 @@ export class Link {
  heartbeat(){
    if(this.hidden||this.blocked)return;
    if(!this.ws||this.ws.readyState>=2){this.connect();return}
-   const timeout=this.hello&&this.match?(t()<this.bootGrace?6500:4100):9400;
-   if(t()-this.last>timeout){
+   const now=t(),late=now-this.beat>1400;
+   this.beat=now;
+   const timeout=this.hello&&this.match?(now<this.bootGrace?6500:4100):9400;
+   if(now-this.last>timeout){
+     // A delayed timer may run before already queued socket messages
+     // after WebView startup. Give them just one opportunity to drain.
+     if(late&&!this.grace&&this.hello&&now-this.last<timeout+1600){
+       this.grace=now+800;this.probe();return
+     }
+     if(now<this.grace)return;
      const s=this.ws;this.ws=null;s.close(1000,'heartbeat');this.retry();return;
    }
    if(this.hello&&t()-this.pingAt>(this.measuring?430:this.history.length<3?780:this.match?1720:3570))this.probe();

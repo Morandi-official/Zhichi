@@ -19,6 +19,13 @@ function control(fx,s,repeat=false){
 export function touch(s,e,fx){
  if(s.result)return
  const m=fx.mem,me=fx.seat
+ // The room clears the held controls when either seat goes offline.
+ // Discard the corresponding local prediction before the first resumed frame.
+ if(!m.freeze)m.freeze=on=>{
+   if(!on)return
+   m.finger=m.slideId=m.axle=null;m.steering=[];m.turn=0
+   m.pressed=m.changed=-Infinity;m.boostAt=0
+ }
  if(s.phase==='pick'){
    if(e.type!=='down')return
    for(let i=0;i<tracks.length;i++)if(within(e,cards(i))){

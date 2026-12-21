@@ -82,8 +82,9 @@ try{
  assert.deepEqual(b.frames,valid);
  assert.equal(a.frames.length+c.frames.length+d.frames.length,0);
  // Press and release within a single 30 Hz tick must both reach the host.
- a.act({k:4});b.act({k:511});b.act({k:0});
- assert.equal((await a.take('pad')).k,511);assert.equal((await a.take('pad')).k,0);
+ a.act({k:4});b.act({k:511,slow:1});b.act({k:0,slow:'1'});
+ assert.deepEqual(await a.take('pad'),{t:'pad',round:1,k:511,slow:1});
+ assert.deepEqual(await a.take('pad'),{t:'pad',round:1,k:0});
  assert.equal((await b.take('snap',s=>s.s.keys[0]===4)).s.host,0);
  b.act({k:400},0);b.act({k:512});b.act({k:-1});b.act({k:'1'});
  b.act({sync:1});b.act({sync:1});await b.barrier();

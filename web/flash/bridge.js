@@ -16,12 +16,25 @@
  // Avoid rendering a pixel-art movie at 3-4x resolution and reading it back
  // at that resolution. Keep WebGL color after present for the video encoder.
  try{Object.defineProperty(window,'devicePixelRatio',{value:1})}catch{}
- // Present an Ice frame as soon as Ruffle finishes its WebGL work.
+ // Present a movie frame as soon as Ruffle finishes its WebGL work.
  // The parent document's animation callback usually runs before this
  // iframe. Waiting for the next parent paint can cost a full display frame.
  let present=null,queued=false;
  function observed(gl){
   if(!gl||!gl.flush||gl.__duoNotifies)return;
+  // Box runs its 640x480 software battlefield at half the movie
+  // clock. Track real uploads without reading pixels back from the GPU.
+  // Only coalesce immediate repeats: menus and other renderers must
+  // still present normally when the battlefield is no longer uploading.
+  let board=false,lastBoard=-Infinity;
+  if(game==='box'&&gl.texSubImage2D){
+   const upload=gl.texSubImage2D;
+   gl.texSubImage2D=function(){
+    const result=upload.apply(this,arguments);
+    if(arguments[4]===640&&arguments[5]===480)board=true;
+    return result
+   }
+  }
   const flush=gl.flush;
   gl.flush=function(){
    const result=flush.apply(this,arguments);
@@ -29,7 +42,10 @@
     queued=true;
     Promise.resolve().then(()=>{
      queued=false;
-     if(present&&ready&&!halt&&canvas)present(canvas)
+     if(!present||!ready||halt||!canvas)return;
+     if(board){lastBoard=performance.now();board=false}
+     else if(performance.now()-lastBoard<55)return;
+     present(canvas)
     })
    }
    return result
@@ -256,7 +272,7 @@
  }
  async function load(id,sink,onFrame,solo=false){
   if(player||!['blade','ice','papa','slime','box'].includes(id))throw Error('Unexpected movie');
-  game=id;sample=sink;present=id==='ice'&&onFrame;
+  game=id;sample=sink;present=id!=='blade'&&onFrame;
   [width,height]=id==='papa'?[700,416]:id==='blade'?[550,400]:id==='ice'?[550,550]:[640,480];
   const pause=['KeyP',80],space=['Space',32];
   if(id==='box'){

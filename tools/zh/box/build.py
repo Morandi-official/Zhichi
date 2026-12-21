@@ -54,6 +54,77 @@ def bbox(b):
 def tag(t,b):
     return pack('<HI',t*64+63,len(b))+b
 
+def replace_exact(data, old, new, count=1):
+    if data.count(old)!=count:
+        raise ValueError('Unexpected Boxhead display data')
+    return data.replace(old,new)
+
+def brighten_shots(rows):
+    """Edit the existing Draw calls and cached muzzle artwork only.
+
+    This particular SWF stores the AVM1 bodies in tag 253 immediately
+    before the corresponding DoInitAction. Never relocate their jumps.
+    """
+    def number(v):
+        # ActionPush double: high and low 32-bit words, each little endian.
+        d=pack('<d',v)
+        return b'\x06'+d[4:]+d[:4]
+
+    def rgb(v):
+        return b'\x07'+pack('<I',v)
+
+    # Each projection uses an inner sprite containing one PlaceObject2.
+    # Enlarge this layer, not the outer direction/angle transform. The
+    # original renderer still caches all eight directions on load.
+    projections={675:674,677:676,679:674,680:676,682:674,683:676,685:674,686:676}
+    scale=Bits()
+    scale.write(1,1)
+    scale.write(18,5)
+    for _ in range(2):
+        scale.write(round(1.10*65536),18)
+    scale.write(0,6)  # no skew or translation
+    changed=set()
+    for i,(k,t,b) in enumerate(rows):
+        if t==253 and i+1<len(rows) and rows[i+1][:2] in ((812,59),(823,59)):
+            shot=rows[i+1][0]
+            n=len(b)
+            if shot==812:
+                # CThing_Shot_Bullet: visual alpha, colour and stroke width.
+                # Its two screen positions remain the actual shot endpoints.
+                alpha=bytes.fromhex('96 09 00 04 01 08 18 07')
+                b=replace_exact(b,alpha+pack('<I',75),alpha+pack('<I',90))
+                push=bytes.fromhex('96 16 00')
+                b=replace_exact(b,push+rgb(0xcccccc)+number(.5),
+                                  push+rgb(0xf67416)+number(1.50))
+            else:
+                # CThing_Shot_Railgun: use the same five-byte ActionPush
+                # slot for a fractional width. Keep the original violet hue.
+                push=bytes.fromhex('0c 96 12 00')
+                b=replace_exact(b,number(.75)+push+rgb(0x9966ff)+pack('<BI',7,2),
+                                  number(.86)+push+rgb(0xbb94ff)+pack('<Bf',1,2.35))
+            if len(b)!=n:
+                raise ValueError('AVM1 shot length changed')
+            changed.add(shot)
+        elif t==2 and k in (674,676):
+            # Shared front and top muzzle fills. Keep all outline records.
+            b=replace_exact(b,b'\x01\x00\xff\xff\x00',b'\x01\x00\xff\xff\x68')
+            changed.add(k)
+        elif t==39 and k in projections:
+            placement=pack('<BHH',6,1,projections[k])
+            b=replace_exact(b,tag(26,placement+b'\x00'),tag(26,placement+scale.build()))
+            changed.add(k)
+        elif t==39 and k==681:
+            # Railgun.MuzzleFlash overrides both fills via CXFORMWITHALPHA.
+            # Adjust just its additive red/green terms, preserving alpha.
+            b=replace_exact(b,bytes.fromhex('e8000000040099198ff000'),
+                              bytes.fromhex('e80000000400bb250ff000'),2)
+            changed.add(k)
+        else:
+            continue
+        rows[i]=(k,t,b)
+    if changed!={812,823,674,676,681,*projections}:
+        raise ValueError('Missing Boxhead shot or muzzle layer')
+
 def edit_pool(k,b):
     """Keep every AS2 action size and branch destination exactly as authored."""
     pairs=DYNAMIC[k]
@@ -153,6 +224,7 @@ def build(source,dest,path='/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
             assert len(b)==n
         rows.append((k,t,b))
         i=p+n
+    brighten_shots(rows)
     font,cmap=make_font(path)
     found=set()
     for k,t,b in rows:
