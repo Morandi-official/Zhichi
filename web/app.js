@@ -9,12 +9,13 @@ import {Session,practiceRoom,practiceSlot} from './runtime.js';
 import {listenLevels,volume} from './calls/volume.js';
 import {Phone} from './calls/phone.js';
 import {SoundDesk} from './sound.js';
-import {record,trophies} from './progress.js';
+import {record,trophies,together,activity} from './progress.js';
+import {nickname,heroName} from './friends.js';
 import * as ui from './views.js';
 const createSelf=()=>{
  const v=read('self');if(v&&/^[0-9a-f]{32}$/.test(v.key))return v;
  const n=crypto.getRandomValues(new Uint8Array(1))[0],avatar=n%8;
- const user={avatar,name:['青柠小狐','蜜糖兔','团子熊猫','麦芽小狗','枫叶阿狸','雪山白狼','星夜猫头鹰','草莓奶猫'][avatar],key:key()};
+ const user={avatar,name:nickname(avatar),key:key()};
  store('self',user);return user
 };
 const self=createSelf(),prefs=read('prefs',{music:true,sfx:true,haptic:true,reduce:matchMedia('(prefers-reduced-motion:reduce)').matches,fps30:false,quality:'auto'});
@@ -92,7 +93,8 @@ function goto(page,keep=false){
  clearDialog();s.page=page;
  pages.classList.toggle('playing',page==='play');
  const g=games[s.room?.game];
- if(native)native.landscape(page==='play'&&!!g?.landscape);
+ if(native?.appOrientation)native.appOrientation(page==='play'?(g?.landscape?1:2):0);
+ else native?.landscape(page==='play'&&!!g?.landscape);
  pages.innerHTML=ui[page](s);
  if(page==='home'&&(keep||scroll))pages.firstChild.scrollTop=scroll;
  if(page!=='play')desk.scene('menu');
@@ -112,7 +114,7 @@ function refreshPause(){
  }
 }
 function signal(life,ping){
- if(life==='offline'){phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end()}
+ if(life==='offline'){together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end()}
  s.net=life;s.ping=ping;
  document.querySelectorAll('[data-net]').forEach(n=>{n.innerHTML=ui.linkText(s)});
  if(s.page==='play')refreshPause()
@@ -138,10 +140,9 @@ function activate(room){
      el.hidden=c<0;el.innerHTML=c<0?'':'<b>'+(c||'GO')+'</b><small>'+esc(g.name)+' · '+(g.flash?(room.seat===room.host?1:2):room.seat+1)+' 号位</small>'
    },
    result:outcome=>{
-     s.room.outcome=outcome;s.prize=record(g,s.room,room.solo,session.lastTick);
-     const won=outcome.winner===room.seat||outcome.winner==='both';
-     desk.play(won?'win':outcome.winner==='draw'?'bell':'lose');
-     buzz(won?43:19);
+     s.room.outcome=outcome;s.prize=record(g,s.room,room.solo);
+     desk.play(g.coop&&outcome.winner==='both'?'win':'bell');
+     buzz(27);
      clearTimeout(delayedEnd);
      delayedEnd=setTimeout(()=>{if(session?.finished)modal('end')},510)
    },
@@ -158,6 +159,7 @@ function leaveRoom(){
  goodbye()
 }
 function goodbye(){
+ together();
  phone.finish();
  s.nextRoom=null;s.dispatch=false;closeRunner();s.room=null;saveCode(null);clearDialog();goto('home')
 }
@@ -181,7 +183,7 @@ function refreshSeats(previous,current){
 }
 function frame(m){
  if(m.t==='cinema'){cinema.event(m);return}
- if(!cinema.local&&(m.t==='left'||m.t==='replace'||m.t==='room'&&m.phase!=='lobby'))cinema.end();
+ if((!cinema.local&&(m.t==='left'||m.t==='replace'))||(m.t==='room'&&m.phase!=='lobby'))cinema.end();
  if(m.t==='call'){phone.event(m);return}
  if(m.t==='hello'){
    if(read('leave')){offlineLeave=true;link.send('join',{code:read('leave'),resume:true});return}
@@ -248,6 +250,7 @@ const phone=new Phone(link,()=>s.room,notice,on=>{
 const cinema=new Cinema(link,()=>s.room,phone,notice,handle,on=>{
  if(on){clearDialog();desk.suspend()}else if(!hidden)desk.resume()
 });
+setInterval(()=>together(activity(s,hidden,cinema,phone.ready)),1000);
 listenLevels((k,value)=>{
  if(k==='call')phone.playback();
  else {desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value)}
@@ -295,13 +298,18 @@ function handle(a,arg){
    dialog.resize=arrange(id('bladeArrange'),prefs.bladeKeys,session,value=>{
     if(!store('prefs',{...prefs,bladeKeys:value}))return notice('设备空间不足，未能保存');
     prefs.bladeKeys=value;
-    clearDialog();notice(value?'按键位置已保存':'已使用默认布局')
+    clearDialog();notice(value?'按键布局已保存':'已使用默认布局')
    });
    if(!session)native?.landscape(true);
    break;
  case 'myths':modal('myths',arg);break;
  case 'photo':if(dialog?.kind==='picture')modal('picture',(+dialog.arg+Number(arg)+3)%3);break;
  case 'profile':if(r)return notice('结束房间后可以修改昵称和头像');modal('profile');break;
+ case 'nickname':{
+   const form=id('profile-form');
+   if(form)id('name').value=nickname(+(form.dataset.avatar??self.avatar),id('name').value);
+   break
+ }
  case 'avatar':{
    const f=id('profile-form');if(!f)return;
    const mask=trophies().find(q=>q.id===+arg)
@@ -309,7 +317,7 @@ function handle(a,arg){
      id('avatar-hint').textContent=mask.name+' · '+mask.hint;
      return
    }
-   id('avatar-hint').textContent=mask?mask.name+' · 已解锁':'基础头像';
+   id('avatar-hint').textContent=heroName(+arg)+(mask?' · 已解锁':'');
    f.dataset.avatar=arg;
    document.querySelectorAll('.pick').forEach(b=>b.classList.toggle('chosen',b.dataset.action==='avatar/'+arg));
    break
@@ -394,11 +402,18 @@ document.addEventListener('pointerup',e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='GoBack'){e.preventDefault();back()}});
 function visibility(on){
  if(hidden===!!on)return;hidden=!!on;
- if(hidden){if(!cinema.local)cinema.end('',true);phone.finish('',true)}
+ if(hidden){together();if(!cinema.local)cinema.end('',true);phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();
  link.visibility(hidden,!!s.room&&!s.room.solo);
- if(!on){resize();if(native&&!cinema.active)native.landscape(!!session?.g?.landscape||dialog?.kind==='arrange'||dialog?.kind==='picture'&&!!games[s.detail]?.landscape)}
+ if(!on){
+  resize();
+  if(native&&!cinema.active){
+   const landscape=!!session?.g?.landscape||dialog?.kind==='arrange'||dialog?.kind==='picture'&&!!games[s.detail]?.landscape;
+   if(native.appOrientation)native.appOrientation(landscape?1:session?2:0);
+   else native.landscape(landscape)
+  }
+ }
 }
 document.addEventListener('visibilitychange',()=>{if(cinema.active||document.hidden&&native?.capturePrompt?.())return;visibility(document.hidden)});
 window.addEventListener('pagehide',()=>visibility(true));

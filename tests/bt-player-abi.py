@@ -18,11 +18,20 @@ def verify(apk, dexdump):
             'U0': 'java.lang.String', 'b1': 'boolean',
         },
         activities + 'LivePlayerActivity': {'l': 'a.gl', 'O0': 'int'},
+        'a.AF': {
+            **dict.fromkeys(('a', 'b', 'q', 'w', 'x', 'y', 'A'), 'java.lang.String'),
+            **dict.fromkeys(('c', 'd', 'o', 'p', 'u'), 'long'),
+            'k': 'int', 'n': 'int', 'v': 'boolean', 'z': 'boolean',
+        },
         'a.ZH': {'a': 'float'},
         'a.gl': {'w': 'a.sw'},
         'a.sw': {'a': 'java.lang.Thread', 'h': 'boolean'},
     }
     methods = {
+        'a.BF': {
+            'c': ('java.io.File', 'android.content.Context'),
+            'e': ('java.util.ArrayList', 'android.content.Context', 'java.lang.String', 'long'),
+        },
         activities + 'LivePlayerActivity': {'n': ('long',)},
         'a.gl': {
             'B': ('long',), 'u': ('long',), 'G': ('long',), 'J': ('int',), 'N': ('boolean',),
@@ -64,7 +73,8 @@ def verify(apk, dexdump):
         for name, required in contract.items():
             observed = set()
             for item in classes[name].findall(kind):
-                if item.get('visibility') != 'public' or item.get('static') != 'false':
+                static = 'true' if name == 'a.BF' else 'false'
+                if item.get('visibility') != 'public' or item.get('static') != static:
                     continue
                 signature = item.get('type') if kind == 'field' else (
                     item.get('return'), *(p.get('type') for p in item.findall('parameter')))
@@ -72,7 +82,7 @@ def verify(apk, dexdump):
             for key, value in required.items():
                 if (key, value) not in observed:
                     raise ValueError(f'Unexpected {kind} {name}.{key}')
-    print('BT public player and event ABI verified for VOD, episodes and live rooms.')
+    print('BT public player, download index and event ABI verified for VOD, episodes and live rooms.')
 
 
 if __name__ == '__main__':
