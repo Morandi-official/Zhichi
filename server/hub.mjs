@@ -383,6 +383,12 @@ export class Hub {
    if(m.t==='ping'){if(Number.isFinite(m.time))emit(p,{t:'pong',time:m.time,server:Date.now()});return}
    if(m.t==='leave'){this.leave(p);return}
    const r=p.room;
+   // Refresh a waiting room without starting a shared session or
+   // sending the other seat any information about the host's screen.
+   if(m.t==='keepRoom'){
+     if(r?.phase==='lobby'&&p.cinema&&r.p[r.host]===p&&markOnline(p)&&!r.cinema)r.created=now;
+     return
+   }
    if(r?.cinema&&['choose','mode','ready','again'].includes(m.t)){
      error(p,'cinema','请先结束观影再切换游戏或准备');return
    }

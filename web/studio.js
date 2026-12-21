@@ -35,10 +35,11 @@ function fadeOut(voice){
  try{source.stop(now+fade+.003)}catch{releaseVoice(voice)}
 }
 const headButton=(a,g,t,style='',filled=false)=>'<button class="'+style+'" aria-label="'+t+'" data-track="'+a+'">'+I(g,24,filled)+'</button>'
-const under=(x)=>x.id==='menu'?'大厅':x.name+' · '+x.title
+const colours=['钢琴与长笛','拨弦与木管','单簧管与大提琴','竖琴与双簧管','圆号与长笛','钢琴与竖琴']
+const under=(x)=>x.id==='menu'?'旷野组曲 · '+colours[x.serial]:x.name+' · '+x.title
 const cover=x=>x.id==='sky'?'previews/sky-0.webp':'art/studio/0.webp'
 export function studioCard(){
- return '<button class="musicpass" data-action="studio"><div>'+I('headphones',24)+'</div><span><b>音乐阁</b><small>游戏原声 · '+library.length+' 首</small></span>'+I('right',22)+'</button>'
+ return '<button class="musicpass" data-action="studio"><div>'+I('headphones',24)+'</div><span><b>音乐阁</b><small>旷野与星海 · '+library.length+' 首</small></span>'+I('right',22)+'</button>'
 }
 export function studio(){
  return '<main class="scroll studio"><header><button class="round" data-action="me" aria-label="返回">'+I('back')+'</button><h1>音乐阁</h1><small>'+library.length+' 首　'+Math.round(sum/60)+' 分钟</small></header>'+
@@ -63,7 +64,7 @@ export function mountStudio(desk,notice){
  let sheet='all',playing='all',node=null,request=null,buffer=null,generation=0,drag=false,closed=false,loading=false,decoding=Promise.resolve(),history=[]
  const range=id('needle')
  const listOf=code=>code==='all'?library:code==='heart'?Array.from(fav,k=>dict[k]).reverse():library.filter(x=>x.id===code)
- const nameOf=code=>code==='all'?'全部':code==='heart'?'收藏':code==='menu'?'大厅':listOf(code)[0].name
+ const nameOf=code=>code==='all'?'全部':code==='heart'?'收藏':code==='menu'?'旷野组曲':listOf(code)[0].name
  const position=()=>node?Math.max(0,bus.ctx.currentTime-start):offset
  function save(){store('last_track',{mode,key:track.key,at:Math.round(position()*10)/10})}
  function update(){

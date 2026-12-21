@@ -66,8 +66,14 @@ public final class MainActivity extends Activity {
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
 
+    private int lobbyOrientation() {
+        return getResources().getConfiguration().smallestScreenWidthDp >= 600
+            ? ActivityInfo.SCREEN_ORIENTATION_USER : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getRequestedOrientation()!=lobbyOrientation()) setRequestedOrientation(lobbyOrientation());
         // No URL, script or intent extras are accepted from the launcher.
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         Window window=getWindow();
@@ -429,11 +435,16 @@ public final class MainActivity extends Activity {
             });
         }
         @JavascriptInterface public void landscape(final boolean on){
+            appOrientation(on ? 1 : 0);
+        }
+        // Tablets follow the user's rotation preference in the hall. Only
+        // the actual games and BT have a dedicated play orientation.
+        @JavascriptInterface public void appOrientation(final int mode){
             runOnUiThread(new Runnable(){
                 @Override public void run(){
                     if(!trusted(owner))return;
-                    int target=on?ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                 :ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+                    int target=mode==1?ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
+                        mode==2?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:lobbyOrientation();
                     if(getRequestedOrientation()!=target)setRequestedOrientation(target);
                 }
             });

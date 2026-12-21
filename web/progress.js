@@ -10,7 +10,13 @@ function loadProgress(){
  for(const [id,keys] of [[11,['beat']],[12,['kitchen']],[13,['rift']],[14,['lantern']],[15,['isles']],[18,['crates','links']]]){
    if(keys.every(won))owns.add(id)
  }
+ if(d.duels>0)owns.add(10);
+ if(d.games.drift?.wins>=3)owns.add(15);
+ if(won('sky'))owns.add(16);
+ if(won('bastion'))owns.add(17);
+ if(won('sky')&&won('bastion'))owns.add(18);
  d.avatars=Array.from(owns);
+ d.bond??={seconds:0,days:0,by:{},recent:[]};
  const has=k=>Object.hasOwn(catalog,k);
  d.games=Object.fromEntries(Object.entries(d.games).filter(([k])=>has(k)));
  d.history=d.history.filter(h=>h&&has(h.id));
@@ -22,59 +28,84 @@ const data=loadProgress();
 const level=x=>Math.floor((Math.sqrt(9+x*.1)-3)/2)+1;
 const xpAt=l=>40*(l-1)*(l+2);
 export const life=()=>({...data,level:level(data.xp),need:xpAt(level(data.xp)+1),base:xpAt(level(data.xp))});
+const variety=d=>Object.keys(d.bond.by).length;
 export const badges=[
- ['初次相逢','在线完成第一局','people',d=>d.online>=1],
- ['合拍搭档','在线合作通关三次','heart',d=>d.coop>=3],
- ['游乐达人','完成四款游戏的计分对局','game',d=>Object.keys(d.games).length>=4],
- ['旗开得胜','首次在线对战获胜','cup',d=>d.duels>=1],
- ['掌间星海','在三款不同的合作游戏中获胜','star',d=>Object.values(d.games).filter(g=>g.team>0).length>=3],
- ['远方来信','赢得一次城邦争霸','compass',d=>d.games.conquest?.wins>0],
- ['常胜拍档','在线赢下十场合作挑战','crown',d=>d.coop>=10],
+ ['初次相逢','和伙伴一起度过第一分钟','people',d=>d.online>0||d.bond.seconds>=60],
+ ['合拍搭档','与伙伴一起玩满 10 分钟','heart',d=>Object.entries(d.bond.by).reduce((n,[k,v])=>n+(catalog[k]?v:0),0)>=600],
+ ['游乐达人','一起体验四种活动','game',d=>variety(d)>=4],
+ ['如约而至','在三个不同的日子相聚','cup',d=>d.bond.days>=3],
+ ['掌间星海','与伙伴累计相伴一小时','star',d=>d.bond.seconds>=3600],
+ ['远方来信','一起看或单独通话满 5 分钟','compass',d=>(d.bond.by.watch||0)+(d.bond.by.call||0)>=300],
+ ['长久陪伴','在十个不同的日子相聚','crown',d=>d.bond.days>=10],
  ['星光满载','收获 2000 颗星光','bolt',d=>d.xp>=2000]
 ];
-// First-completion rewards are cosmetics only. They never affect matches.
 const masks=[
- ['浪花水手','在线完成一局',d=>d.online>0],
+ ['浪花水手','和伙伴相伴一分钟',d=>d.online>0||d.bond.seconds>=60],
  ['星星队长','累计获得 160 颗星光',d=>d.xp>=160],
- ['林间骑士','赢得一场在线对战',d=>d.duels>0],
+ ['林间骑士','一起体验两种活动',d=>variety(d)>=2],
  ['金羽乐手','完成一局星海双翼',d=>d.games.sky?.count>0],
  ['柴犬主厨','完成一局双人守塔',d=>d.games.bastion?.count>0],
  ['月影蝶','完成一局漂移竞速',d=>d.games.drift?.count>0],
  ['灯丸','完成一局城邦争霸',d=>d.games.conquest?.count>0],
- ['蓝湾信使','在漂移竞速夺冠三次',d=>d.games.drift?.wins>=3],
- ['青空飞龙','赢得一次星海双翼',d=>d.games.sky?.wins>0],
- ['晨曦狮王','赢得一次双人守塔',d=>d.games.bastion?.wins>0],
- ['谜语法师','星海双翼与双人守塔各获胜一次',d=>d.games.sky?.wins>0&&d.games.bastion?.wins>0],
+ ['蓝湾信使','一起玩漂移竞速满 5 分钟',d=>d.bond.by.drift>=300],
+ ['青空飞龙','与伙伴相伴 20 分钟',d=>d.bond.seconds>=1200],
+ ['晨曦狮王','在两个不同的日子相聚',d=>d.bond.days>=2],
+ ['谜语法师','一起体验三种活动',d=>variety(d)>=3],
  ['花冠兔','集齐八枚旅程徽章',d=>d.badges.length>=badges.length]
-]
-export const trophies=()=>masks.map(([name,hint,test],j)=>({id:8+j,name,hint,open:data.avatars.includes(8+j)||!!test(data)}))
-export function record(game,room,practice,ticks=0){
- const {seat,code,round}=room,summary=room.outcome;
- if(!summary)return null;
+];
+export const trophies=()=>masks.map(([name,hint,test],j)=>({id:8+j,name,hint,open:data.avatars.includes(8+j)||!!test(data)}));
+function award(){
+ const medals=[];
+ badges.forEach((a,j)=>{if(!data.badges.includes(j)&&a[3](data)){data.badges.push(j);medals.push(j)}});
+ return medals
+}
+
+// Only one foreground activity per second. No names, room codes or media IDs.
+export function activity(s,hidden,cinema,calling){
+ const r=s.room;
+ if(hidden||s.net!=='online'||!r||r.solo||!r.players[0]?.online||!r.players[1]?.online)return '';
+ if(r.phase==='play'&&!r.paused&&!r.outcome&&Object.hasOwn(catalog,r.game))return r.game;
+ // While browsing only the host has an Android surface. Wait for a
+ // decoded preview on the guest (or its acknowledgement on the host).
+ const shared=cinema.mode==='browse'?(cinema.host?cinema.ack:cinema.shown):
+   cinema.mode==='player'&&cinema.surface;
+ if(cinema.active&&shared&&!cinema.local&&!cinema.hide&&!cinema.protected)return 'watch';
+ return calling?'call':''
+}
+let previous='',since=0,dirty=0;
+export function together(kind='',now=performance.now(),date=new Date()){
+ if(previous!==kind||now<since||now-since>3500){
+  if(dirty){store('life',data);dirty=0}
+  since=now;previous=kind;return
+ }
+ if(!kind||now-since<1000)return;
+ const n=Math.floor((now-since)/1000),b=data.bond;
+ since+=n*1000;
+ const day=date.getFullYear()+'-'+(date.getMonth()+1)+'-'+date.getDate();
+ if(b.last!==day){b.days++;b.last=day}
+ b.by[kind]=(b.by[kind]||0)+n;
+ let row=b.recent.find(r=>r.day===day&&r.id===kind);
+ if(!row)row={day,id:kind,seconds:0};
+ if(row!==b.recent[0])b.recent=[row,...b.recent.filter(r=>r!==row)].slice(0,8);
+ row.seconds+=n;
+ data.xp+=4*(Math.floor((b.seconds+n)/60)-Math.floor(b.seconds/60));
+ b.seconds+=n;dirty+=n;
+ if(award().length||dirty>=12){store('life',data);dirty=0}
+}
+export function record(game,room,practice){
+ const {code,round}=room;
+ if(!room.outcome)return null;
  const ref=(practice?'solo-':'net-')+code+'-'+round+'-'+game.id;
  if(data.recent.includes(ref))return data.last?.ref===ref?data.last:null;
- const won=summary.winner===seat||summary.winner==='both',draw=summary.winner==='draw';
- const before=trophies();
- const score=summary.score?.[seat]||0;
- const extra=Math.min(280,Math.floor(Math.max(0,ticks)/1800)*4);
- let xp=extra+(practice?12:28)+(won?22:draw?8:0);
- const slot=data.games[game.id]||{count:0,wins:0,best:null,team:0};
- const best=slot.best!=null&&score>slot.best;
- if(best)xp+=8;
- if(!slot.count)xp+=12;
- const old=level(data.xp);
- slot.count++;if(won){slot.wins++;if(game.coop)slot.team++}
- slot.best=slot.best===null?score:Math.max(slot.best,score);data.games[game.id]=slot;
- if(!practice){
-   data.online=(data.online||0)+1;
-   if(won){let k=game.coop?'coop':'duels';data[k]=(data[k]||0)+1}
- }
+ const before=trophies(),old=level(data.xp);
+ const slot=data.games[game.id]||{count:0};
+ const xp=(practice?12:28)+(slot.count?0:12);
+ slot.count++;data.games[game.id]=slot;
+ if(!practice)data.online=(data.online||0)+1;
  data.xp+=xp;
- let medals=[];
- badges.forEach((a,j)=>{if(!data.badges.includes(j)&&a[3](data)){data.badges.push(j);medals.push(j)}});
+ const medals=award();
  data.recent=[ref,...data.recent].slice(0,32);
- data.history=[{id:game.id,score,won,draw,practice,date:Date.now()},...data.history].slice(0,17);
  const unlocked=trophies().filter((q,j)=>q.open&&!before[j].open).map(q=>q.id);
- data.last={ref,xp,extra,unlocked,newLevel:level(data.xp)>old?level(data.xp):null,medals,best};
+ data.last={ref,xp,unlocked,newLevel:level(data.xp)>old?level(data.xp):null,medals};
  store('life',data);return data.last;
 }

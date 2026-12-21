@@ -85,3 +85,41 @@
 @media(orientation:portrait) and (max-height:800px){
  .cw-live.cw-more .cw-stage{height:clamp(125px,calc(100vh - 399px),315px)}
 }
+
+/* Keep the draggable call preview in viewport units. Its position and the
+   native BT touch exclusions are both derived from unzoomed offsets. */
+@media (min-width:700px) and (min-height:700px){
+ #duocall:not(.cw-mini) .cw-shell{max-width:510px;padding:24px;zoom:var(--tablet-scale,1)}
+ #duocall:not(.cw-mini) .cw-head button{width:44px;height:44px}
+ .cw-title{font-size:21px;overflow-wrap:anywhere}
+ .cw-state,.cw-message{font-size:14px}
+ .cw-buttons{gap:10px}
+ .cw-buttons button{font-size:14px;min-height:72px}
+ .cw-options,.cw-aux button{font-size:15px}
+ .cw-options select{min-height:44px}
+ .cw-aux button{min-height:44px}
+ .cw-live .duo-faders{padding:6px 14px}
+ .cw-live .duo-faders label,.cw-live .duo-faders output{font-size:14px}
+ .cw-live .duo-faders input[type=range]{height:42px}
+ .cw-mini .cw-shell{width:clamp(126px,16vmin,320px);height:clamp(162px,20vmin,400px);top:10vmin;right:2vmin}
+ .cw-mini .cw-corner{font-size:clamp(11px,1.2vmin,22px)}
+}
+@media (min-width:700px) and (min-height:700px) and (orientation:portrait){
+ #duocall.cw-live:not(.cw-mini) .cw-shell{max-width:588px}
+ .cw-live:not(.cw-mini) .cw-stage{height:min(620px,calc(100vh / var(--tablet-scale) - 240px))}
+ .cw-live.cw-more .cw-stage{height:min(550px,calc(100vh / var(--tablet-scale) - 465px))}
+ .cw-live:not(.cw-mini) .cw-stage.cw-horizontal{height:min(400px,calc(100vh / var(--tablet-scale) - 240px))}
+ .cw-live.cw-more .cw-stage.cw-horizontal{height:min(400px,calc(100vh / var(--tablet-scale) - 465px))}
+}
+@media (min-width:700px) and (min-height:700px) and (orientation:landscape){
+ .cw-mini .cw-shell{width:clamp(140px,18vmin,360px);height:clamp(105px,13.5vmin,270px);top:2vmin;right:9vmin}
+ .cw-play.cw-mini .cw-shell{width:15vmin;height:11vmin;top:1vmin;right:calc(50% - 7.5vmin)}
+ #duocall.cw-live:not(.cw-mini) .cw-shell{max-width:1040px;grid-template-columns:minmax(0,1fr) minmax(310px,.64fr);gap:13px 22px}
+ .cw-live:not(.cw-mini) .cw-stage{height:460px}
+ .cw-live .cw-options{margin:14px 0}
+}
+@supports (aspect-ratio:16/9){
+ @media (min-width:700px) and (min-height:700px){
+  #duocall.cw-live:not(.cw-mini) .cw-stage.cw-horizontal{width:100%;height:auto;aspect-ratio:16/9}
+ }
+}
