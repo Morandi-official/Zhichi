@@ -378,7 +378,7 @@ function handle(a,arg){
        return
      }
      m.movie?.rawKey(code,on)
-   },()=>{closeKeys=null},{solo:!!session.solo,typing});
+   },()=>{closeKeys=null},{solo:!!session.solo,typing,resolve:code=>m.movie.hostKey(code)});
    break
  }
  case 'arrange':{

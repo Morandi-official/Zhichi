@@ -15,8 +15,7 @@ const aliases={
  box:{KeyE:'Period',KeyQ:'Comma',Space:'Slash'}
 }
 export function auxiliaryCode(id,code,{solo=false,typing=false,page='main'}={}){
- if(typing||solo&&page==='letters')return code
- if(solo&&id==='box'&&(code==='Space'||code==='Slash'))return 'Space'
+ if(typing||solo&&page==='letters'&&id!=='box')return code
  return directions[code]||aliases[id]?.[code]||code
 }
 const hints={
@@ -52,7 +51,7 @@ const button=(attr,title,content)=>'<button type="button" tabindex="-1" '+attr+'
 const clamp=(value,lo,hi)=>Math.max(lo,Math.min(value,hi))
 let activeClose
 
-export function openGameKeyboard(id,send,closed,{solo=false,typing=()=>false}={}){
+export function openGameKeyboard(id,send,closed,{solo=false,typing=()=>false,resolve=k=>k}={}){
  activeClose?.()
  const stage=document.getElementById('stage')||document.body
  const panel=document.createElement('aside')
@@ -127,7 +126,9 @@ export function openGameKeyboard(id,send,closed,{solo=false,typing=()=>false}={}
   // response to a press, and multiple buttons can share one action.
   const prev=held.get(b)
   if(prev){prev.count++;return}
-  const k=auxiliaryCode(id,b.dataset.code,{solo,typing:typing(),page}),n=keys.get(k)||0
+  const k=resolve(auxiliaryCode(id,b.dataset.code,{solo,typing:typing(),page}))
+  if(!k)return
+  const n=keys.get(k)||0
   held.set(b,{k,count:1})
   keys.set(k,n+1)
   b.classList.add('gk-down')

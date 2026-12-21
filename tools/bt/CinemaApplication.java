@@ -61,6 +61,7 @@ public final class CinemaApplication extends Application {
             @Override public void onActivityCreated(Activity a, Bundle state) {
                 if (tv(a)) {
                     initialize().onActivityCreated(a, state);
+                    AuthorPages.attach(a);
                     enter(a);
                 }
             }
@@ -86,6 +87,7 @@ public final class CinemaApplication extends Application {
                 if (tv(a)) callbacks.onActivitySaveInstanceState(a, state);
             }
             @Override public void onActivityDestroyed(Activity a) {
+                AuthorPages.detach(a);
                 if (tv(a)) callbacks.onActivityDestroyed(a);
                 if (!a.getClass().getName().equals(TV + "NativePlayerActivity")) return;
                 players.remove(a);

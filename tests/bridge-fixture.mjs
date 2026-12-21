@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 const bridge=readFileSync(new URL('../web/flash/bridge.js',import.meta.url),'utf8');
-export async function load(game){
+export async function load(game,practice=false){
  const events=[],timers=new Map();
  let now=0,seq=0;
  function advance(time){
@@ -28,6 +28,7 @@ export async function load(game){
  env.window=env;
  vm.runInNewContext(bridge,env);
  env.RufflePlayer.newest=()=>({createPlayer:()=>player});
- await env.duoMovie.load(game);
+ // Exercise callers still supplying the former practice argument too.
+ await env.duoMovie.load(game,null,null,practice);
  return {events,advance,trace:message=>api.traceObserver(message),...env.duoMovie}
 }

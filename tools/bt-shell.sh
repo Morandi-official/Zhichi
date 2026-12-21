@@ -36,7 +36,7 @@ aapt2 link -I "$platform" -I "$tv" --rename-manifest-package cn.twoplay.arcade.w
     -0 ogg -0 webp -0 wasm -0 swf -0 webm -A "$assets" --java "$scratch/gen" -o "$scratch/app.apk" "$scratch/res.zip"
 mapfile -d '' sources < <(find android/src/cn/twoplay/arcade "$scratch/gen" -type f -name '*.java' -print0)
 java -Xmx384M -Djava.io.tmpdir="$scratch" -jar tools/ecj.jar -source 8 -target 8 -bootclasspath "$platform:$ANDROID_SDK_ROOT/android-15/core-lambda-stubs.jar" \
-    -proc:none -encoding UTF-8 -g:none -d "$scratch/classes" tools/bt/CinemaApplication.java tools/bt/CoverImages.java "${sources[@]}"
+    -proc:none -encoding UTF-8 -g:none -d "$scratch/classes" tools/bt/CinemaApplication.java tools/bt/CoverImages.java tools/bt/AuthorPages.java "${sources[@]}"
 mapfile -d '' classes < <(find "$scratch/classes" -type f -name '*.class' -print0)
 d8 -JXmx384M --release --min-api 26 --lib "$platform" --output "$scratch/dex" "${classes[@]}"
 python3 -I tools/bt/package.py assemble "$scratch" "$tv"

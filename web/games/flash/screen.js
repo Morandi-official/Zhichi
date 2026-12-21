@@ -47,7 +47,7 @@ function mount(id,m,fx){
      try{paintFrame(id,c,fx,surface,m.info,m.presented)}finally{c.restore()}
     }
     (m.up||m.liveUp)?.video(surface,m.presented,fx.rtt,true)
-   },!!fx.solo);
+   });
    if(m.done||m.frame!==frame)return;
    m.loaded=true;
    movie.wake()
