@@ -10,9 +10,10 @@ function score(id,root,key,bpm,swing,lead,counter,back,groove,chords,head) {
   themes[id]={root,scale:scales[key],pulse:30/bpm,swing,lead,counter,back,groove,
     chords:chords.split('').map(Number),bars:head.split(' ')};
 }
-// Menu: felt keys with an answering wooden mallet and a little late swing.
-score('menu',60,'sunny',101,.12,'felt','wood','velvet','hop','16452345',
-  '3-56.5-2 3-18-6.. 6.5-4-21 2--.5.72 4-6.9-86 5.3-7-53 4-6-8-65 2--.7-..');
+// The four-bar links leave room for app sounds. The first two bars echo
+// the paper glider motif in meadow.py, entering after an open fifth.
+score('menu',62,'sunny',63,0,'felt','flute','bow','float','11443322',
+  '....3--. 9-..85-- ...6.8-- .3--5-.. 5-.3..2- ----.... .46.8--- ....5.6-');
 score('hockey',59,'tide',132,.01,'pulse','pluck','chorus','drive','17451745',
   '1.53.158 7-2..57. 4.86.48a 9-5.2.75 8.5.3-58 7.2.5-7. 6-8.46.8 5-..2-75');
 score('orbit',58,'air',76,.03,'glass','pipe','velvet','float','13566451',
@@ -481,8 +482,7 @@ const travellers={
     refrain('14513741','8--5.3.1 4---6.81 2-5.9-7. 8-----..','5-37-a-5 4-2-.4.7 6--.4-6- 3---1---')
   ]
 };
-// The lobby introduces a second movement after the original 32 bars. The
-// opening island and mirror songs retain the original themes from bar one.
+// The lobby alternates a sixteen-bar theme and two eight-bar replies.
 const suites={};
 function suite(id,pattern,reply,chords,first,second,...bridges){
   const head=themes[id];
@@ -491,11 +491,31 @@ function suite(id,pattern,reply,chords,first,second,...bridges){
   if(bridges.length)suites[id]={...score,bridges};
   else journeys[id][0]={...score,zone:0,weather:id==='rift'?'clock':'shore'};
 }
-suite('menu',2,'harp','41563251',
-  '6.8.46-4 5-31.5.8 7.97-5.2 3---.68.',
-  '7.5-3.75 6-42.4.6 7.2.5-9. 8---3-1-',
-  refrain('26413541','2--.46.9 8.6-3.68 4---6-8. 5---3-1.','3.57-.a7 9.5-2-7. 8---6.4. 3-1-----'),
-  refrain('36142541','7.5-3-5. 6--.83-6 5.38-.53 4---.8.6','4-69.4.2 5.79--5. 6--.4-68 5-3.1---'));
+suite('menu',2,'harp','55664411',
+  '9----..7 .5.2---- ...8.5-3 ..6-----',
+  'a---.9.8 ....3--. ...2.3-- 5..1----',
+  refrain('33442255','..3.58-- .....2-. .6--.5.. 8---....','4--.16-- ..8-6-.. 9--.8... 5------.'),
+  refrain('66445511','..8--.6- ..3----- .5.6-.8- ....3--.','...2-15- -.4-.... 3---.2.. 1------.'));
+function meadowPulse(song,m,index,t){
+  const bar=Math.floor(index/8)%32,j=index%8,q=song.pulse;
+  const page=bar<16?song:song.bridges[Math.floor((bar-16)/8)];
+  const row=bar%page.bars.length,root=page.chords[row],line=page.bars[row];
+  const note=degree=>hz(pitch(song,degree));
+  // Wide, staggered voicings with an answer on the opposite side.
+  if(!j&&!(bar%2)){
+    m.note('felt',t,note(root-14),q*9,.071,0,m.L);
+    m.note('harp',t+.115,note(root-10),q*7,.048,0,m.R);
+    if(bar%8===4)m.note('bow',t+.45,note(root-7),q*11,.025,0,m.L);
+  }
+  if(j===3&&bar%4===1)m.note('harp',t+.06,note(root+4),q*4,.034,0,m.R);
+  if(line[j]==='-'||line[j]==='.')return;
+  const wind=bar%8===5||bar%8===6;
+  const d=parseInt(line[j],16);
+  let span=1;
+  while(line[j+span]==='-')span++;
+  m.note(wind?'flute':'felt',t+.034*(1+Math.sin(index*.7)),note(d),
+    q*(span+(wind?.16:2.6)),(wind?.041:.085)*(j%2?.86:1),0,wind?m.R:m.lead);
+}
 suite('isles',3,'pipe','74216541',
   '4--.72.7 6.4-8.64 9--.624. 5----.35','8-63.68. 7-.52--. 6-8.4.6. 5---3-1-');
 suite('rift',1,'glass','37416451',
@@ -1168,7 +1188,7 @@ export class SoundDesk{
       if(this._air){this._air.stop(.047);this._air=null;}
       volume(this._musicGain,0,c.currentTime,.042);
       const output=gain(c,this._main,0);
-      volume(output,1,c.currentTime,.062);
+      volume(output,this._call?.24:1,c.currentTime,.062);
       this._studioBus=Object.freeze({ctx:c,output});
       return this._studioBus;
     }
@@ -1252,6 +1272,13 @@ export class SoundDesk{
   _recordingTick(part,now){
     if(!this._eligible(part)||part.record||this._asleep||now<part.offer)return;
     if(part.ready){
+      // Open the lobby recording after the short pickup, without waiting
+      // 15 seconds for a downbeat. Resume at the next four-bar phrase.
+      if(part.opening){
+        part.opening=false;
+        part.index=Math.ceil(part.index/32)*32;
+        this._cue(part,now+.24);return;
+      }
       const at=part.next??part.epoch+part.index*part.song.pulse;
       if(part.index>0&&part.index%32===0&&at<=now+.39&&at>=now-.026){
         this._cue(part,Math.max(now+.01,at));
@@ -1342,6 +1369,9 @@ export class SoundDesk{
     const orchestra=gain(c,mix,1);
     this._part={song,id:this._id,mix,orchestra,voices:new Voices(c,orchestra,this._bank,true),
       index:0,epoch:c.currentTime+.094,offer:c.currentTime+.92,record:null,ready:null};
+    if(this._id==='menu'){
+      this._part.opening=true;this._part.offer=c.currentTime+.28;
+    }
     this._part.index=this._bookmarks.get(song)||0;
     if(chapter){
       this._part.mood=chapter.mood;this._part.q=song.pulse;
@@ -1375,7 +1405,8 @@ export class SoundDesk{
     while(epoch+q*part.index<until){
       const j=part.index++;
       const t=Math.max(now,epoch+q*j);
-      if(j>=256&&part.suite){
+      if(id==='menu')meadowPulse(part.suite.song,voices,j,t);
+      else if(j>=256&&part.suite){
         part.suite.mood='explore';
         storyPulse(part.suite,j-256,t);
       }else pulse(id,song,voices,j,t);
@@ -1398,6 +1429,7 @@ export class SoundDesk{
   duck(on){
     this._call=on;
     if(this._ctx){
+      if(this._studioBus)volume(this._studioBus.output,on?.24:1,this._ctx.currentTime,.08);
       volume(this._musicGain,this._music&&!this._studioOpen?(on?.24:1):0,this._ctx.currentTime,.08);
       volume(this._effectsGain,this._sfx?(on?.55:1):0,this._ctx.currentTime,.06)
     }

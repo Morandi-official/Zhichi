@@ -31,20 +31,76 @@ export function layout(id,W,H,safe,custom){
    start:L-x-Math.min(163,slot*.155),end:Math.max(x,Math.min(L*.29,x+164)),joyTop:at(119)};
  const l={x:x*unit,y:(H-h)/2,w,h,unit,L,edge:L-x,side:x,broad,cx,ice,stick,action,pause,sound,zone,
    rx,a,b,top,v,fitKey:[L,left,right,top,bottom].join('/')};
- if(!ice&&Array.isArray(custom)&&custom.length===3&&custom.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))){
-  const placed=action.map((a,i)=>fitAction(l,a,zone.start+custom[i][0]*(zone.right-zone.start),zone.top+custom[i][1]*(zone.bottom-zone.top)));
-  if(fits(placed))l.action=placed
+ if(ice)return l;
+ // Keep the first three keys in the original order. Older saves have
+ // only those three [x,y] positions, with no size or idle stick.
+ l.base=[...action,stick];
+ const legacy=Array.isArray(custom),keys=legacy?custom:custom?.keys;
+ const pair=(p,n)=>Array.isArray(p)&&p.length===n&&p.every(Number.isFinite);
+ if(!legacy&&pair(custom?.stick,3)){
+  const [u,t,scale]=custom.stick;
+  l.stick=fitStick(l,sized(l,3,scale),left+u*(zone.end-left),zone.joyTop+t*(zone.bottom-zone.joyTop))
+ }
+ if(Array.isArray(keys)&&keys.length===3&&keys.every(p=>pair(p,legacy?2:3))){
+  const placed=keys.map(([u,t,scale=1],i)=>fitAction(l,sized(l,i,scale),
+   zone.start+u*(zone.right-zone.start),zone.top+t*(zone.bottom-zone.top)));
+  if(fits(placed))l.action=placed;
+  else if(!legacy){
+   // When a cutout or aspect ratio changes, preserve sizes and move
+   // neighbours by the minimum amount needed before falling back.
+   l.action=separate(l,placed)??separate(l,placed.map((a,i)=>({...action[i],r:a.r})))??action
+  }
  }
  return l
 }
 export function fitAction({zone:z},a,x,y){
  return {...a,x:clamp(x,z.start+a.r,z.right-a.r-2),y:clamp(y,z.top+a.r,z.bottom-a.r)}
 }
+function stickFloor(l){
+ return l.broad?l.zone.bottom:Math.min(l.zone.bottom,l.sound.y-l.sound.r-10)
+}
+export function fitStick(l,a,x,y){
+ const z=l.zone;
+ return {...a,x:clamp(x,z.left+a.r,z.end-a.r),y:clamp(y,z.joyTop+a.r,stickFloor(l)-a.r)}
+}
 export function fits(keys){
  return keys.every((a,i)=>keys.every((b,j)=>j===i||near(a,b.x,b.y)>=a.r+b.r-2))
 }
-export function positions({zone:z,action}){
- return action.map(a=>[(a.x-z.start)/(z.right-z.start),(a.y-z.top)/(z.bottom-z.top)])
+export function positions({zone:z,action,stick,base}){
+ return {v:2,stick:[(stick.x-z.left)/(z.end-z.left),(stick.y-z.joyTop)/(z.bottom-z.joyTop),stick.r/base[3].r],
+  keys:action.map((a,i)=>[(a.x-z.start)/(z.right-z.start),(a.y-z.top)/(z.bottom-z.top),a.r/base[i].r])}
+}
+export function scaleMax(l,i){
+ const z=l.zone,space=i===3?Math.min(z.end-z.left,stickFloor(l)-z.joyTop):Math.min(z.right-z.start-2,z.bottom-z.top);
+ return Math.min(160,Math.floor(50*space/l.base[i].r))
+}
+function sized(l,i,scale){
+ const a=l.base[i];
+ return {...a,r:a.r*clamp(scale,.6,scaleMax(l,i)/100)}
+}
+// Only the editor and a change of screen shape need this solver. Clamp
+// after each push so a fixed edge passes the remaining motion to its peer.
+function separate(l,actions){
+ const out=actions.map(a=>fitAction(l,a,a.x,a.y));
+ for(let pass=0;pass<24;++pass){
+  if(fits(out))return out;
+  for(let i=0;i<2;i++)for(let j=i+1;j<3;j++){
+   const a=out[i],b=out[j],d=near(a,b.x,b.y),overlap=a.r+b.r+2-d;
+   if(overlap<=0)continue;
+   const dx=d?(a.x-b.x)/d:0,dy=d?(a.y-b.y)/d:1;
+   out[i]=fitAction(l,a,a.x+dx*overlap/2,a.y+dy*overlap/2);
+   out[j]=fitAction(l,b,b.x-dx*overlap/2,b.y-dy*overlap/2)
+  }
+ }
+ return fits(out)?out:null
+}
+export function sizeControl(l,i,percent){
+ const old=i===3?l.stick:l.action[i],a=sized(l,i,percent/100);
+ if(i===3){l.stick=fitStick(l,a,old.x,old.y);return true}
+ const next=separate(l,l.action.map((x,j)=>j===i?{...old,r:a.r}:x));
+ if(!next)return false;
+ l.action=next;
+ return true
 }
 function state(fx){
  return fx.mem.pad??={touches:new Map(),mask:0,dx:0,dy:0,host:false,art:null}
@@ -87,7 +143,7 @@ export function press(id,fx,l,e){
    t={kind:'joy',key:0};
    if(!l.ice){
     t.stage=x>=l.side;
-    p.floating={x,y,r:Math.min(151,145*l.v)}
+    p.floating={x,y,r:s.r}
    }
   }else if(faceAt(l,x,y,x<l.edge?0:21))t={kind:'face',key:0};
   else return;
@@ -102,16 +158,10 @@ export function press(id,fx,l,e){
   }
  }else if(t.kind==='joy'){
   const origin=p.floating||s;
-  // Move the anchor along with a long swipe. A reversal takes at most
-  // 42 + 10 logical units even after dragging all the way across the screen.
-  let dx=x-origin.x,dy=y-origin.y;
-  const length=Math.hypot(dx,dy);
-  if(!l.ice&&length>42){
-   dx*=42/length;dy*=42/length;
-   origin.x=x-dx;origin.y=y-dy
-  }
+  // One contact owns a single immutable point, even at the edge of
+  // the display. Only the thumb cap is limited to its travel radius.
   const radius=l.ice?s.r:67;
-  dx/=radius;dy/=radius;
+  const dx=(x-origin.x)/radius,dy=(y-origin.y)/radius;
   const m=Math.max(.65,Math.hypot(dx,dy));
   t.key=direction(l.ice,dx,dy,t.key);
   if(t.key)t.moved=true;
@@ -329,8 +379,8 @@ function body(c,l,host){
 function controls(c,l,p,fx,info,left){
  if(left){
   status(c,l,p,fx,info);
-  if(l.ice||!p.floating)joystick(c,l,p);
-  if(!l.ice&&l.broad&&!p.floating)label(c,'左右拨动挣脱',l.cx,l.top+650*l.v,22,'#ffe1a4',Math.min(183,l.a-20),'#421b13')
+  if(l.ice)joystick(c,l,p);
+  if(!l.ice&&l.broad&&!p.floating&&l.stick.y+l.stick.r<l.top+630*l.v)label(c,'左右拨动挣脱',l.cx,l.top+650*l.v,22,'#ffe1a4',Math.min(183,l.a-20),'#421b13')
  }else if(l.ice)iceKey(c,l.action[0],p.mask);
  compact(c,l,p,info,left)
 }
@@ -498,10 +548,74 @@ function iceKey(c,a,mask){
  }
  label(c,'造冰 · 破冰',0,82,29,'#fffbee',157,'#83234e');c.restore()
 }
+// Narrower screens leave space above and below the undistorted 550 × 400
+// movie. Bake the two strips once, outside the SWF and its input rectangle.
+function templeTrim(c,l,p){
+ const h=l.y/l.unit,w=l.edge-l.side;
+ if(l.ice||h<15||!globalThis.document?.createElement)return;
+ const W=Math.ceil(w),H=Math.ceil(h);
+ let art=p.trim;
+ if(!art||art.width!==W||art.height!==H*2){
+  art=p.trim=document.createElement('canvas');
+  art.width=W;art.height=H*2;
+  const g=art.getContext('2d');
+  for(const bottom of [false,true]){
+   g.save();
+   if(bottom){g.translate(0,H*2);g.scale(1,-1)}
+   g.beginPath();g.rect(0,0,W,H);g.clip();
+   rect(g,0,0,W,H,ramp(g,0,H,'#23141c','#442025','#28151a'));
+   glow(g,W/2,H*.62,Math.min(180,W*.29),'#fb883741');
+   for(let k=0;k<W*H/130;k++){
+    rect(g,k*173%W,k*311%H,1+k%5,.85,k%2?'#ffde8b13':'#0000001d')
+   }
+   // A continuous key runs along the outer edge, aligned with the bronze
+   // trim of each side panel. The central crest stays clear of the stage.
+   const band=Math.min(30,H*.46),n=Math.round(W/32),s=W/(n*32);
+   rect(g,0,0,W,band,'#241117');
+   rect(g,0,band,W,1,'#b87139');
+   g.save();g.translate(0,band*.16);g.scale(s,band/30);
+   for(let j=0;j<n;j++){
+    path(g,'M0 16V0H24V12H9V6H16M32 0V20H0',null,'#94532d',3.4);
+    g.translate(32,0)
+   }
+   g.restore();
+   rect(g,0,H-5,W,5,gold(g,H-2,3));
+   rect(g,0,H-6,W,1,'#301613');
+   if(H>38){
+    const y=(H+band-5)/2,r=Math.min(19,(H-band-5)*.38);
+    g.translate(W/2,y);
+    for(const sign of [-1,1]){
+     g.save();g.scale(sign,1);
+     const start=4.5*r;
+     shape(g,[start,0,start+22,-1,W/2-8,0,start+22,1],'#aa6838');
+     g.scale(r/18,r/18);
+     path(g,'M21 5Q47 11 76 -6',null,'#ca8140',1.3);
+     for(let j=0;j<4;j++){
+      const x=27+11*j,t=6-j*j*.67;
+      leaf(g,x,t,1.83-j*.13,.55,'#d28c48');
+      leaf(g,x+4,t+1,2.96-j*.12,.46,'#ad613b')
+     }
+     g.restore()
+    }
+    disc(g,0,0,r,'#2e1516','#c98946',1.7);
+    for(let k=0;k<12;k++){
+     g.rotate(TAU/12);
+     shape(g,[-r*.13,-r*.31,0,-r*(k%2?.68:.88),r*.13,-r*.31],'#e5a95f')
+    }
+    disc(g,0,0,r*.27,gold(g,0,r*.27))
+   }
+   g.restore()
+  }
+ }
+ c.drawImage(art,0,0,W,H,l.side,0,w,h);
+ c.drawImage(art,0,H,W,H,l.side,720-h,w,h)
+}
+
 export function paint(c,id,fx,l,info){
  const p=state(fx);p.host=!!(info.host||fx.solo);
  c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
  rect(c,0,0,l.L,720,l.ice?'#0d1d3c':'#1c1219');
+ templeTrim(c,l,p);
  bezel(c,l,p,fx,info);
  c.restore()
 }
@@ -511,28 +625,26 @@ export function paint(c,id,fx,l,info){
 export function overprint(c,l,fx,editing=false){
  if(l.ice)return;
  const p=state(fx);c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
- if(p.floating){
-  const {zone:z}=l,f=p.floating;
-  const x=clamp(f.x,z.left+45,z.end),y=clamp(f.y,z.joyTop,665);
-  // Composite the entire stick as one translucent layer over the playfield.
-  // Moving the anchor without changing direction reuses the same artwork.
-  if(globalThis.document?.createElement){
-   if(!p.joyImage){
-    p.joyImage=document.createElement('canvas');
-    p.joyImage.width=p.joyImage.height=320
-   }
-   const key=[f.r,p.mask&15,Math.round(p.dx*34),Math.round(p.dy*34)].join('/');
-   if(key!==p.joyKey){
-    const g=p.joyImage.getContext('2d');
-    g.clearRect(0,0,320,320);g.lineJoin='round';
-    joystick(g,{...l,stick:{...f,x:160,y:160}},p);p.joyKey=key
-   }
-   c.globalAlpha=x+f.r>l.side+40 ? .56 : .94;
-   c.drawImage(p.joyImage,Math.round(x)-160,Math.round(y)-160)
-  }else joystick(c,{...l,stick:{...f,x,y}},p)
- }
+ // Draw the idle stick here too. It may now extend beyond the bezel.
+ const f=p.floating||l.stick;
+ const half=Math.ceil(f.r*1.12);
+ c.globalAlpha=!editing&&f.x+f.r>l.side+40?(p.floating ? .58 : .72):1;
+ if(globalThis.document?.createElement){
+  if(!p.joyImage)p.joyImage=document.createElement('canvas');
+  const key=[f.r,p.mask&15,Math.round(p.dx*34),Math.round(p.dy*34)].join('/');
+  if(key!==p.joyKey){
+   if(p.joyImage.width!==half*2||p.joyImage.height!==half*2)
+    p.joyImage.width=p.joyImage.height=half*2;
+   const g=p.joyImage.getContext('2d');
+   g.clearRect(0,0,half*2,half*2);g.lineJoin='round';
+   joystick(g,{...l,stick:{...f,x:half,y:half}},p);p.joyKey=key
+  }
+  c.drawImage(p.joyImage,f.x-half,f.y-half)
+ }else joystick(c,{...l,stick:f},p);
+ c.globalAlpha=1;
  // Cache the button artwork, independent of its center.
- if(!p.icons||p.iconSize!==l.fitKey){p.icons={};p.iconSize=l.fitKey}
+ const iconSize=l.action.map(a=>a.r).join('/');
+ if(!p.icons||p.iconSize!==iconSize){p.icons={};p.iconSize=iconSize}
  for(const a of l.action){
   const key=a.k+':'+((p.mask&a.k)===a.k);
   const size=Math.ceil(a.r*1.16);

@@ -1,12 +1,22 @@
 package cn.twoplay.arcade;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
 
@@ -60,11 +70,149 @@ final class BtPlayer {
         return value != null && !"".equals(value);
     }
 
+    // BT keeps its own download index. Read it only on opening a VOD or
+    // confirming a local activity, never from the UI thread or each tick.
+    private static final Executor lookup = Executors.newSingleThreadExecutor();
+    private static Check check;
+    private static final class Check {
+        final WeakReference<Activity> owner;
+        final String key;
+        volatile Download verified;
+        Check(Activity a, String key) {
+            this.owner = new WeakReference<>(a);
+            this.key = key;
+        }
+    }
+
+    /** The small, local-only projection of BT's completed-download record.
+     * A matching CID is essential: one BV can identify many different parts.
+     * A WebDAV copy, partial stream or incomplete download is never a hit. */
+    private static final class Download {
+        final String bv, key;
+        final long aid, cid, ep;
+        final int quality;
+        private Download(String bv, String key, long aid, long cid, long ep, int quality) {
+            this.bv = bv; this.key = key; this.aid = aid; this.cid = cid;
+            this.ep = ep; this.quality = quality;
+        }
+
+        static Download select(File root, Iterable<?> items, String bv, long aid, long cid,
+                               long ep, String current) throws IOException {
+            File base = root.getCanonicalFile();
+            Download best = null;
+            for (Object item : items) {
+                try {
+                    Class<?> t = item.getClass();
+                    if (!"completed".equals(t.getField("q").get(item))
+                            || t.getField("z").getBoolean(item) || filled(t.getField("A").get(item))
+                            || !bv.equals(t.getField("b").get(item)) || t.getField("d").getLong(item) != cid)
+                        continue;
+                    long av = t.getField("c").getLong(item), episode = t.getField("u").getLong(item);
+                    // When BT opened its own download, ep_id is absent from its
+                    // Intent. For room requests it must always match exactly.
+                    if ((aid != 0 && av != aid) || (episode != ep && (current == null || ep != 0))
+                            || av < 0 || av > MAX_ID || episode < 0 || episode > MAX_ID) continue;
+                    int q = t.getField("k").getInt(item), audioId = t.getField("n").getInt(item);
+                    if (best != null && best.quality >= q) continue;
+                    String key = bv + "_" + cid + "_" + q + "_" + audioId;
+                    if (!key.equals(t.getField("a").get(item)) || (current != null && !current.equals(key))
+                            || !"video.m4s".equals(t.getField("w").get(item))
+                            || !"audio.m4s".equals(t.getField("x").get(item))
+                            || !"offline.mpd".equals(t.getField("y").get(item))) continue;
+                    long total = t.getField("o").getLong(item);
+                    if (total <= 0 || t.getField("p").getLong(item) != total) continue;
+                    File dir = new File(base, key);
+                    if (!dir.equals(dir.getCanonicalFile()) || !present(new File(dir, "meta.json"))) continue;
+                    File video = new File(dir, "video.m4s");
+                    if (!present(video)) continue;
+                    File audio = null;
+                    if (t.getField("v").getBoolean(item)) {
+                        if (total > video.length()) {
+                            audio = new File(dir, "audio.m4s");
+                            if (!present(audio)) continue;
+                        }
+                        if (!localDash(new File(dir, "offline.mpd"), video, audio)) continue;
+                    }
+                    if (total != video.length() + (audio == null ? 0 : audio.length())) continue;
+                    best = new Download(bv, key, av, cid, episode, q);
+                } catch (ReflectiveOperationException | IOException | RuntimeException invalidEntry) {
+                    // A stale or malformed entry must not hide a healthy one.
+                }
+            }
+            return best;
+        }
+
+        private static boolean present(File f) throws IOException {
+            return f.isFile() && f.canRead() && f.length() > 0 && f.equals(f.getCanonicalFile());
+        }
+
+        // The pinned BT writer uses absolute file URIs with an optional
+        // dvb:priority attribute. Never dereference a manifest URI ourselves.
+        private static final Pattern BASE = Pattern.compile(
+                "<BaseURL(?:\\s+dvb:priority=\"[0-9]+\")?>([^<]+)</BaseURL>");
+        private static boolean localDash(File mpd, File video, File audio) throws IOException {
+            if (!present(mpd)) return false;
+            long size = mpd.length();
+            if (size > 128 * 1024) return false;
+            byte[] bytes = new byte[(int) size];
+            try (DataInputStream in = new DataInputStream(new FileInputStream(mpd))) {
+                in.readFully(bytes);
+            }
+            String xml = new String(bytes, StandardCharsets.UTF_8);
+            if (!xml.contains("<MPD") || !xml.trim().endsWith("</MPD>") ||
+                    xml.contains("<!") || xml.contains("ContentProtection") ||
+                    xml.contains("SegmentTemplate") || xml.contains("SegmentList") ||
+                    xml.contains("sourceURL") || xml.contains("xlink:") ||
+                    xml.contains("Location>") || xml.contains("http:") || xml.contains("https:"))
+                return false;
+            String videoUri = video.toURI().toASCIIString();
+            String audioUri = audio == null ? null : audio.toURI().toASCIIString();
+            boolean hasVideo = false, hasAudio = false;
+            Matcher urls = BASE.matcher(xml);
+            int offset = 0;
+            while (urls.find()) {
+                if (xml.indexOf("<BaseURL", offset) != urls.start()) return false;
+                String uri = urls.group(1);
+                if (uri.equals(videoUri)) hasVideo = true;
+                else if (uri.equals(audioUri)) hasAudio = true;
+                else return false;
+                offset = urls.end();
+            }
+            return xml.indexOf("<BaseURL", offset) < 0 && hasVideo && (audio == null || hasAudio);
+        }
+    }
+
+    private static Download find(Context context, String bv, long aid, long cid, long ep, String key) {
+        try {
+            Class<?> index = Class.forName("a.BF", true, context.getClassLoader());
+            Iterable<?> items = (Iterable<?>) index.getMethod("e", Context.class, String.class, long.class)
+                    .invoke(null, context, bv, cid);
+            File root = (File) index.getMethod("c", Context.class).invoke(null, context);
+            return Download.select(root, items, bv, aid, cid, ep, key);
+        } catch (Exception | LinkageError unavailable) {
+            return null;
+        }
+    }
+
     private static boolean publicMedia(Activity a, boolean live) throws ReflectiveOperationException {
         if (live) return true;
         Class<?> type = a.getClass();
-        return !type.getField("b1").getBoolean(a) && type.getField("Q0").getLong(a) == 0 &&
-                !filled(type.getField("U0").get(a)) && !filled(type.getField("T0").get(a));
+        if (type.getField("Q0").getLong(a) != 0 || filled(type.getField("T0").get(a))) return false;
+        String key = (String) type.getField("U0").get(a);
+        if (!type.getField("b1").getBoolean(a)) return !filled(key);
+        String bv = (String) type.getField("I0").get(a);
+        long aid = type.getField("J0").getLong(a), cid = type.getField("L0").getLong(a);
+        long ep = type.getField("M0").getLong(a);
+        if (!filled(key) || bv == null || !BV.matcher(bv).matches() || cid < 1) return false;
+        if (check == null || check.owner.get() != a || !key.equals(check.key)) {
+            Check pending = new Check(a, key);
+            check = pending;
+            Context app = a.getApplicationContext();
+            lookup.execute(() -> pending.verified = find(app, bv, aid, cid, ep, key));
+        }
+        Download local = check.verified;
+        return local != null && local.bv.equals(bv) && local.cid == cid &&
+                local.aid == aid && (ep == 0 || local.ep == ep);
     }
 
     private static Object localPlayer(Activity a, boolean live) throws ReflectiveOperationException {
@@ -203,10 +351,14 @@ final class BtPlayer {
         long aid = live ? 0 : type.getField("J0").getLong(a);
         long cid = live ? 0 : type.getField("L0").getLong(a);
         long ep = live ? 0 : type.getField("M0").getLong(a);
+        boolean cached = !live && type.getField("b1").getBoolean(a);
+        // BT's Downloads screen opens by local key only, omitting ep_id.
+        if (cached) ep = check.verified.ep;
         String id = identity(live, room, bv, aid, cid, ep);
         if (id == null) return null;
         return new JSONObject().put("id", id).put("live", live).put("room", room)
-                .put("bvid", bv).put("aid", aid).put("cid", cid).put("ep", ep);
+                .put("bvid", bv).put("aid", aid).put("cid", cid).put("ep", ep)
+                .put("cached", cached);
     }
 
     // Optional first announcement during BT's network lookup. Send the
@@ -269,7 +421,7 @@ final class BtPlayer {
         return n.doubleValue() == v && v >= 0 && v <= MAX_ID ? v : -1;
     }
 
-    static boolean open(Activity a, JSONObject data) {
+    static boolean resolve(Activity a, JSONObject data, Consumer<Intent> ready) {
         if (a == null || a.isFinishing() || a.isDestroyed() || data == null) return false;
         try {
             if (!(data.opt("live") instanceof Boolean) || !(data.opt("bvid") instanceof String)) return false;
@@ -291,8 +443,19 @@ final class BtPlayer {
                 if (cid != 0) intent.putExtra("cid", cid);
                 if (ep != 0) intent.putExtra("ep_id", ep);
                 if (ms != 0) intent.putExtra("position_ms", ms);
+                if (!bv.isEmpty() && cid > 0) {
+                    Context app = a.getApplicationContext();
+                    lookup.execute(() -> {
+                        Download local = find(app, bv, aid, cid, ep, null);
+                        // Only our own BT index can supply an offline key.
+                        // On a miss keep the normal, locally authorized intent.
+                        if (local != null) intent.putExtra("offline_id", local.key);
+                        a.runOnUiThread(() -> ready.accept(intent));
+                    });
+                    return true;
+                }
             }
-            a.startActivity(intent);
+            ready.accept(intent);
             return true;
         } catch (Exception | LinkageError unavailable) {
             return false;

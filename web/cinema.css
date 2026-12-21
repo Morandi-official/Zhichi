@@ -17,7 +17,7 @@
 .bt-load{display:flex;flex-direction:column;gap:18px;align-items:center;justify-content:center;color:#ddc593}
 body.bt-glass,body.bt-glass .bt-scene{background:transparent!important}
 .bt-glass #pages,.bt-glass #overlays,.bt-glass .bt-screen,.bt-glass .bt-load,.bt-glass #veil,.bt-glass #slow{visibility:hidden}
-.bt-controls,.bt-arrows{position:fixed;bottom:max(10px,env(safe-area-inset-bottom));left:max(16px,env(safe-area-inset-left));font-size:13px;color:white;border-radius:20px;overflow:hidden;background:#17172ddb;box-shadow:0 2px 12px #03031639;border:1px solid #ffffff32}
+.bt-controls{position:fixed;bottom:max(10px,env(safe-area-inset-bottom));left:max(16px,env(safe-area-inset-left));font-size:13px;color:white;border-radius:20px;overflow:hidden;background:#17172ddb;box-shadow:0 2px 12px #03031639;border:1px solid #ffffff32}
 .bt-badge,.bt-tools button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:0 12px}
 .bt-badge i{width:7px;height:7px;border-radius:8px;background:#7df2ba}
 .bt-private .bt-badge i{background:#ffbf7a}
@@ -25,12 +25,21 @@ body.bt-glass,body.bt-glass .bt-scene{background:transparent!important}
 .bt-expanded .bt-tools{display:flex;max-width:90vw;flex-wrap:wrap;gap:2px;padding:4px 6px}
 .bt-tools button{min-height:39px;font-weight:550}
 .bt-tools .bt-stop{color:#ffaaa9}
-.bt-arrows{display:grid;grid-template-columns:repeat(3,44px);grid-template-rows:repeat(3,42px);bottom:max(73px,calc(65px + env(safe-area-inset-bottom)));gap:3px;padding:7px}
-.bt-arrows button{background:#ffffff17;border-radius:12px;font-size:19px}
-.bt-arrows button:first-child{grid-area:1/2}
-.bt-arrows button:nth-child(2){grid-area:2/1}
-.bt-arrows button:nth-child(3){grid-area:2/2;background:#7866df;font-size:13px}
-.bt-arrows button:nth-child(4){grid-area:2/3}
-.bt-arrows button:nth-child(5){grid-area:3/2}
-.bt-arrows button:nth-child(6){grid-area:3/1;font-size:12px}
+.bt-tools .bt-share{color:#a9ffdc}
+.bt-tools .bt-share:disabled{opacity:.65}
 @media(max-height:380px){.bt-box{padding:16px 20px}.bt-actions{margin-top:14px}.bt-box h2{margin-top:5px}}
+
+/* The native viewer keeps the whole screen. Scale only the invitation and
+   the small menu, whose bounds are reported to the native touch dispatcher. */
+@media (min-width:700px) and (min-height:700px){
+ .bt-box{width:480px;max-width:100%;padding:30px;zoom:var(--tablet-scale,1)}
+ .bt-box h2{font-size:23px}
+ .bt-ticket,.bt-notes button{font-size:14px}
+ .bt-box p,.bt-actions button{font-size:16px}
+ .bt-actions button{min-height:52px}
+ .bt-notes button{min-height:43px}
+ .bt-terms{font-size:13px}
+ .bt-controls{zoom:var(--tablet-scale,1);font-size:15px;border-radius:25px;bottom:max(18px,env(safe-area-inset-bottom));left:max(20px,env(safe-area-inset-left))}
+ .bt-badge,.bt-tools button{min-height:46px;padding:0 16px}
+ .bt-expanded .bt-tools{max-width:calc(100vw / var(--tablet-scale) - 60px)}
+}

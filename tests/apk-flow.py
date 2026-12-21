@@ -104,7 +104,16 @@ async def create(b,slot,storage=None):
  await p.route("**/*",load)
  await p.route_web_socket(dest,lambda route:start_bridge(route,p))
  if '--cinema' in sys.argv:
-  await p.add_init_script("""window.br=[];window.prepared=true;window.Duo={cinemaReady:()=>window.prepared,cinema:(s,k,v)=>{window.sessionID=s;br.push({k,v})},buzz(){},landscape(){},edgeToEdge(){},capturePrompt(){return false}}""")
+  await p.add_init_script("""window.br=[];window.prepared=true;window.Duo={cinemaReady:()=>window.prepared,cinema:(s,k,v)=>{window.sessionID=s;br.push({k,v})},buzz(){},landscape(){},edgeToEdge(){},capturePrompt(){return false}};
+   window.btOut=[];
+   const send=WebSocket.prototype.send;
+   WebSocket.prototype.send=function(b){
+    if(typeof b==="string"){
+     const m=JSON.parse(b);
+     if(m.t==="keepRoom"||m.t==="cinema")btOut.push(m)
+    }else if(new Uint8Array(b)[0]===87)btOut.push({t:"picture"});
+    return send.call(this,b)
+   }""")
  await p.goto(base+'index.html')
  await p.locator('.spot').wait_for()
  await p.locator('.dot.ok').first.wait_for()
@@ -301,11 +310,28 @@ async def blade_controls(b,p):
   await p.mouse.move(x2,y2,steps=6);await p.mouse.up()
  async def keys():
   return await p.evaluate("JSON.parse(localStorage.getItem('duo_prefs')||'{}').bladeKeys||null")
+ await shot(p,'blade-editor')
+ await drag(77,260,143,223)
+ await p.locator('.ba-range').fill('80')
+ await p.locator('.ba-less').tap()
+ assert await p.locator('.ba-tools output').inner_text()=='75%'
  await drag(774,298,695,294)
+ await p.locator('.ba-range').fill('125')
+ assert await p.locator('.ba-tools output').inner_text()=='125%'
  await shot(p,'blade-layout')
+ await p.locator('.ba-try').tap()
+ await p.mouse.move(108,215);await p.mouse.down()
+ await p.mouse.move(342,278,steps=5)
+ await shot(p,'blade-anchor')
+ await p.mouse.up()
+ await p.locator('.ba-try').tap()
+ await p.locator('[data-control="3"]').tap()
+ assert await p.locator('.ba-tools output').inner_text()=='75%'
  await p.locator('.ba-save').tap()
  saved=await keys()
- assert saved and len(saved)==3 and saved[0][0]<.45,saved
+ assert saved and saved['v']==2 and len(saved['keys'])==3 and saved['keys'][0][0]<.45,saved
+ assert .54<saved['stick'][0]<.63 and abs(saved['stick'][2]-.75)<.001,saved
+ assert abs(saved['keys'][0][2]-1.25)<.001,saved
  await p.set_viewport_size({'width':393,'height':852})
  # Recreate the client from persistent storage without copying session state.
  state=await p.context.storage_state()
@@ -317,17 +343,28 @@ async def blade_controls(b,p):
  f=p.frames[1]
  await f.wait_for_function("duoMovie.surface()?.width===550")
  await f.evaluate("window.events=[];window.addEventListener('keydown',e=>events.push(e.code),true)")
- await p.touchscreen.tap(695,294)
+ # The original radius is ~49px. Only the scaled hit target reaches 58px
+ # to the left of the centre, inside the movie where no extra slop applies.
+ await p.touchscreen.tap(637,294)
  await asyncio.sleep(.15)
  assert 'Comma' in await f.evaluate('events'), 'saved attack button was inactive'
+ await p.mouse.move(92,222);await p.mouse.down()
+ await p.mouse.move(337,222,steps=5);await p.mouse.move(123,222,steps=4)
+ await asyncio.sleep(.15)
+ assert 'ArrowRight' in await f.evaluate('events') and 'ArrowLeft' not in await f.evaluate('events')
+ await p.mouse.move(57,222)
+ await asyncio.sleep(.1)
+ assert 'ArrowLeft' in await f.evaluate('events')
+ await p.mouse.up()
  await tap(p,'menu');await tap(p,'arrange')
+ assert await p.locator('.ba-tools output').inner_text()=='75%'
  await p.locator('.ba-reset').tap();await tap(p,'close')
  assert await keys()==saved
  await tap(p,'menu');await tap(p,'arrange')
  await p.locator('.ba-reset').tap();await p.locator('.ba-save').tap()
  assert await keys() is None
  await quit(p)
- print('Blade: seven myths, rotated editor, saved hitbox, cancel and reset OK',flush=True)
+ print('Blade: rotated editor, idle stick, anchored swipe, saved 125% hitbox, cancel and reset OK',flush=True)
 
 async def cinema(p,q):
  # The bridge reports Android player samples and a synthetic browsing image.
@@ -345,32 +382,65 @@ async def cinema(p,q):
  await tap(p,'cinema');await shot(p,'cinema-intro')
  await bt(p,'create')
  code=await p.locator('.copycode strong').inner_text()
+ assert '先自己看' in await p.locator('.cinema-entry').inner_text()
+ await shot(p,'cinema-alone')
+ await tap(p,'cinema')
+ await p.wait_for_function('()=>br.some(v=>v.k==="begin"&&v.v==="local")')
+ await inject(p,'surface',True)
+ assert await p.evaluate('btOut.length===1&&btOut[0].t==="keepRoom"&&Object.keys(btOut[0]).length===1')
+ assert not await p.locator('[data-bt=keys],.bt-arrows,[data-bt=share]').count()
+ await p.evaluate('duoBack()')
+ assert await p.evaluate('br.some(v=>v.k==="back") && !br.some(v=>v.k==="key")')
+ await inject(p,'returned',None)
+ await p.locator('#cinema').wait_for(state='hidden')
+ assert code==await p.locator('.copycode strong').inner_text()
+ await p.evaluate('br.length=btOut.length=0')
+ await tap(p,'cinema')
+ await p.set_viewport_size({'width':844,'height':390})
+ await inject(p,'surface',True)
  await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
  await q.locator('.room-code').wait_for()
- await p.locator('.lineup .absent').wait_for(state='hidden')
- await tap(p,'call')
+ await p.wait_for_function('()=>document.querySelector("[data-bt=share]")!==null')
+ await inject(p,'jpeg','/9j/2Q==')
+ await inject(p,'sample',dict(id='vod:BV1xx411c79H:13:0',bvid='BV1xx411c79H',aid=2,cid=13,ep=0,room=0,live=False,
+                              ready=True,speed=1,ms=12000,duration=450000,play=True,running=True))
+ assert await p.evaluate('btOut.length===1&&btOut[0].t==="keepRoom"')
+ assert await q.locator('#cinema').is_hidden()
+ await bt(p,'menu');await shot(p,'cinema-private');await bt(p,'call')
  for j in (p,q):await j.locator('[data-cmd="video"]:visible').first.tap()
  for j in (p,q):
   await j.wait_for_function('() => document.querySelector(".cw-stage canvas").width>100&&document.querySelector(".cw-silhouette").hidden')
   await j.locator('[data-cmd=close]').tap()
+ async def offer():
+  await p.wait_for_function('()=>!!document.querySelector("[data-bt=share]")')
+  if not await p.locator('[data-bt=share]').is_visible():await bt(p,'menu')
+  await bt(p,'share')
  await q.evaluate('window.prepared=false')
- await tap(p,'cinema');await bt(p,'invite')
+ await offer()
  await q.locator('[data-bt=local]').wait_for()
  assert not await q.locator('[data-bt=accept]').count()
  assert await q.evaluate('br.length===0')
  await bt(q,'close')
- await p.locator('#cinema').wait_for(state='hidden')
  await q.evaluate('window.prepared=true')
- await tap(p,'cinema');await shot(p,'cinema-invite')
- await bt(p,'invite');await bt(q,'accept')
- for j,role in ((p,'host'),(q,'guest')):
-  await j.wait_for_function('(name)=>br.some(v=>v.k==="begin"&&v.v===name)',arg=role)
-  await j.set_viewport_size({'width':844,'height':390})
+ await offer()
+ await q.locator('[data-bt=accept]').wait_for()
+ await bt(p,'menu');await bt(p,'cancel')
+ await q.locator('#cinema').wait_for(state='hidden')
+ await offer()
+ await q.locator('[data-bt=accept]').wait_for()
+ assert await p.evaluate('btOut.every(v=>v.t==="keepRoom"||v.op==="invite"||v.op==="end")')
+ assert await p.evaluate('br.every(v=>v.k!=="share"&&v.k!=="end")')
+ await bt(q,'accept')
+ await p.wait_for_function('()=>br.some(v=>v.k==="share")')
+ assert await p.evaluate('br.filter(v=>v.k==="begin").length===1&&br.find(v=>v.k==="begin").v==="local"')
+ await q.wait_for_function('()=>br.some(v=>v.k==="begin"&&v.v==="guest")')
+ await q.set_viewport_size({'width':844,'height':390})
  call_audio.clear();call_video.clear()
  await inject(p,'surface',True);await inject(p,'mode','browse')
  await p.wait_for_function('()=>br.some(v=>v.k==="rects" && JSON.parse(v.v).length===2)')
- await bt(p,'menu');await bt(p,'keys');await bt(p,'k23')
- assert await p.evaluate('br.some(v=>v.k==="key"&&v.v==="23")')
+ for j in (p,q):
+  assert not await j.locator('[data-bt=keys],.bt-arrows,[data-bt^=k]').count()
+  assert await j.evaluate('!br.some(v=>v.k==="key")')
  for color in ('#3a4593','#45bac8','#eab032'):
   frame=await p.evaluate("""color=>{
    const c=document.createElement('canvas');c.width=1024;c.height=480;
@@ -405,6 +475,18 @@ async def cinema(p,q):
   await inject(q,'sample',dict(s,ms=12400+115*n))
   if await q.evaluate('br.some(v=>v.k==="adjust" && JSON.parse(v.v).ms===28000 && !JSON.parse(v.v).play)'):break
  else:raise AssertionError('Missing pause/seek command')
+ # Only two matching local copies enable the tight loop. UI reflects the
+ # native samples in both directions, and the open command has no paths.
+ cached=dict(s,ms=28000,play=False,running=False,cached=True)
+ await inject(p,'sample',cached)
+ await p.wait_for_function('()=>btOut.some(v=>v.d?.kind==="media"&&v.d.cached===true)')
+ for n in range(16):
+  await inject(q,'sample',cached)
+  if await p.locator('.bt-badge').filter(has_text='双端缓存').count():break
+  await asyncio.sleep(.12)
+ else:raise AssertionError('Missing dual cache acknowledgement')
+ await q.locator('.bt-badge').filter(has_text='房主已暂停').wait_for()
+ assert await q.evaluate('br.filter(v=>v.k==="open").every(v=>Object.keys(JSON.parse(v.v)).every(k=>["id","live","room","bvid","aid","cid","ep","ms"].includes(k)))')
  await inject(p,'mode','browse')
  await q.wait_for_function('()=>br.some(v=>v.k==="browse")')
  await inject(q,'surface',False)
@@ -417,7 +499,18 @@ async def cinema(p,q):
  await q.locator('.cw-move').tap();await q.locator('[data-cmd=end]').first.tap()
  await p.locator('#duocall').wait_for(state='hidden')
  assert not faults,faults[:2]
- print('Cinema: two consenting clients, concurrent call, screen changes, shield, remote, follow, seek/pause and exit OK.')
+ # A fresh invitation from the lobby must still start a normal host session.
+ for j in (p,q):
+  await j.set_viewport_size({'width':393,'height':852})
+  await j.evaluate('br.length=btOut.length=0')
+ await tap(p,'cinema');await shot(p,'cinema-invite')
+ await bt(p,'invite');await bt(q,'accept')
+ for j,role in ((p,'host'),(q,'guest')):
+  await j.wait_for_function('(name)=>br.some(v=>v.k==="begin"&&v.v===name)',arg=role)
+ await bt(p,'menu');await bt(p,'end')
+ for j in (p,q):await j.locator('#cinema').wait_for(state='hidden')
+ assert not faults,faults[:2]
+ print('Cinema: solo room, private playback, consent, invitation without reopening, touch controls, call, shield, seek/pause and exit OK.')
 
 
 async def main():

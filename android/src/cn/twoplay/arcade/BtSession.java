@@ -8,7 +8,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.webkit.WebView;
@@ -35,6 +34,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private boolean host, privateVisit, covered, inPlayer, reported, preview;
     private long openedAt;
     private String opening;
+    private Object pendingOpen;
     private String sid;
     private int tick;
     private Runnable unlisten;
@@ -131,23 +131,41 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 else if(sharing())browse.bind(front);
                 else if(inPlayer&&front!=null)changed.run();
                 break;
-            case "key":
-                if (front==null || !(host||privateVisit) || !visible())return;
-                int k=Integer.parseInt(value);
-                if(k==4) {front.onBackPressed();break;}
-                if(k<19 || k>23)return;
-                front.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,k));
-                front.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,k));break;
+            case "back":
+                if ((host||privateVisit) && visible())front.onBackPressed();
+                break;
+            case "share":
+                // The local owner invited the peer, who has now accepted.
+                // Attach only now so the preceding private session is never sampled.
+                if (!privateVisit)break;
+                if (!visible() || !setupDone()) {failed();return;}
+                privateVisit=false;host=true;
+                syncSource();
+                break;
             case "open":
                 if(host||privateVisit||(!visible()&&!home.visibleApp(web)))return;
                 JSONObject args=new JSONObject(value);
                 long now=SystemClock.elapsedRealtime();
                 if(opening!=null && now-openedAt<1200)return;
                 opening=args.optString("id");openedAt=now;
-                if(!BtPlayer.open(home,args)) {
-                    event("unavailable","null");opening=null;
-                } else {
-                    for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
+                Object request=new Object();
+                pendingOpen=request;
+                if(!BtPlayer.resolve(home,args,intent->{
+                    // Disk lookup may finish after a room or surface change.
+                    if(request!=pendingOpen)return;
+                    pendingOpen=null;
+                    if(!active()||!sid.equals(id)||host||privateVisit||!setupDone()||
+                            home.isFinishing()||home.isDestroyed()||(!visible()&&!home.visibleApp(web))) {
+                        opening=null;return;
+                    }
+                    try {
+                        home.startActivity(intent);
+                        for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
+                    } catch(RuntimeException | LinkageError unavailable) {
+                        event("unavailable","null");opening=null;
+                    }
+                })) {
+                    pendingOpen=null;event("unavailable","null");opening=null;
                 }
                 break;
             case "adjust":
@@ -162,7 +180,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 break;
             case "browse":
                 if(host||privateVisit)return;
-                opening=null;
+                pendingOpen=null;opening=null;
                 for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
                 break;
             }
@@ -215,6 +233,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     }
     void close(){
         if(web==null)return;
+        pendingOpen=null;
         clearListener();
         handler.removeCallbacksAndMessages(null);
         home.getApplication().unregisterActivityLifecycleCallbacks(this);
@@ -235,6 +254,12 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     void leaving(){handler.removeCallbacks(lostForeground);handler.postDelayed(lostForeground,1100);}
     @Override public void onActivityCreated(Activity a,Bundle b){if(isBt(a))screens.add(a);}
     @Override public void onActivityStarted(Activity a){}
+    private void syncSource() {
+        if (privateVisit || front==null)return;
+        event("mode",JSONObject.quote(inPlayer?"player":"browse"));
+        if(sharing())browse.bind(front);
+        if(inPlayer&&!covered)changed.run();
+    }
     @Override public void onActivityResumed(Activity a){
         if(!active())return;
         if(a==home){
@@ -242,7 +267,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             front=null;inPlayer=false;browse.stop();
             event("surface","false");restore();
             if(host||privateVisit){event("returned","null");close();}
-            else if(opening!=null){opening=null;event("returned","null");}
+            else if(opening!=null){pendingOpen=null;opening=null;event("returned","null");}
             return;
         }
         if(!isBt(a))return;
@@ -259,9 +284,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             web.onResume();
             a.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             event("surface","true");
-            if(!privateVisit)event("mode",JSONObject.quote(inPlayer?"player":"browse"));
-            if(sharing())browse.bind(a);
-            if(inPlayer&&!privateVisit&&!covered)changed.run();
+            syncSource();
         }catch(RuntimeException e){failed();}
     }
     @Override public void onActivityPaused(Activity a){

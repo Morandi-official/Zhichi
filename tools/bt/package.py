@@ -163,7 +163,7 @@ def prepare(tmp, old):
     check(manifest.get('package') == PKG and app.get(a+'name') is None)
     # Use a separate app ID so removing the short-lived research build
     # never removes game progress from the normal distribution.
-    app.set(a+'label', '智齿组合·研究版')
+    app.set(a+'label', '智齿组合')
     app.set(a+'name', PKG+'.CinemaApplication')
     check(len(app.findall('activity')) == 1 and app.find('activity').get(a+'name') == '.MainActivity')
     check(app.get(a+'usesCleartextTraffic') == 'false')
@@ -183,6 +183,8 @@ def prepare(tmp, old):
         })
         if name == 'NativeMain':
             activity.set(a+'launchMode', 'singleTop')
+    # BT's own in-app cache, stored in the app's private movie directory.
+    ET.SubElement(app, 'service', {a+'name': TV+'.OfflineDownloadService', a+'exported':'false'})
     provider = ET.SubElement(app, 'provider', {a+'name': 'androidx.startup.InitializationProvider',
         a+'authorities': PKG+'.watch.androidx-startup', a+'exported': 'false'})
     ET.SubElement(provider, 'meta-data', {a+'name': 'okhttp3.internal.platform.PlatformInitializer',
@@ -259,7 +261,8 @@ def verify(tmp, source, tv):
     check(len(re.findall(r'android:exported\(.*?\)=true', tree)) == 1)
     check('REQUEST_INSTALL_PACKAGES' not in badges and 'EXTERNAL_STORAGE' not in badges)
     check("minSdkVersion:'26'" in badges or "sdkVersion:'26'" in badges)
-    check('智齿组合' in badges and 'CinemaApplication' in tree)
+    check('智齿组合' in badges and '研究版' not in badges and 'CinemaApplication' in tree)
+    check('com.chinasoul.bt.OfflineDownloadService' in tree)
     check('0x7f100001' in tree and '0x7f100022' in tree)
     print(f'Verified {len(names)} TV and {len(own)} shell resources, two unchanged TV dex files and one launcher.')
 
