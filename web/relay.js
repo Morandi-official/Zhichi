@@ -12,9 +12,9 @@ export class Link {
    window.addEventListener('online',()=>this.connect(true));
    window.addEventListener('offline',()=>{this.ws?.close(1000,'offline');this.status('offline')});
  }
- // Only the two streamed games share a video call with the game feed.
+ // Ice also watches latency without a call to protect the larger video stream.
  // Browser bufferedAmount does not include queues inside the phone's modem.
- get measuring(){return !!(this.match&&this.ev.dualVideo?.())}
+ get measuring(){return !!(this.ev.broadcast?.()||this.match&&(this.ev.dualVideo?.()||this.ev.iceStream?.()))}
  get pressured(){return this.measuring&&t()<this.trimUntil}
  resetMedia(){this.trimUntil=0;this.rising=false}
  observe(sample){
@@ -37,7 +37,7 @@ export class Link {
      if(sock!==this.ws)return;
      this.last=t();
      const {name,key,avatar}=this.profile;
-     this.send('hello',{v:1,key,name,avatar,delta:1,watch:1,conquest:3,flash:1,call:1,cinema:1});
+     this.send('hello',{v:1,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,spectate:1});
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;
@@ -59,7 +59,7 @@ export class Link {
      if(m.t==='room'){
        this.match=m.phase==='play'||m.phase==='count';
        if(!this.match)this.bootGrace=0;
-       else if(!this.bootGrace&&(m.game==='blade'||m.game==='ice')){
+       else if(!this.bootGrace&&(m.game==='blade'||m.game==='ice'||m.game==='box')){
          // A cold WebView can briefly queue socket events during WASM
          // initialization. Allow one short startup window before timing out.
          this.bootGrace=t()+20000

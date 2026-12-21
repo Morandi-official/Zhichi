@@ -4,11 +4,16 @@ globalThis.CanvasRenderingContext2D=class{};
 const saved=new Map();
 globalThis.localStorage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
 saved.set('duo_life',JSON.stringify({
- xp:135,duels:1,badges:[3],games:{sky:{count:1,wins:1},bastion:{count:1,wins:1},drift:{count:3,wins:3},kitchen:{count:1,wins:1}}
+ xp:135,duels:1,badges:[3],history:[{id:'sky'},{id:'drift'},{id:'bastion'}],
+ recent:['net-OLD-1-sky','net-OLD-2-drift','net-OLD-3-bastion'],games:{sky:{count:1,wins:1},bastion:{count:1,wins:1},drift:{count:3,wins:3},kitchen:{count:1,wins:1}}
 }));
 const {life,trophies,together,activity,record}=await import('../web/progress.js');
 assert.deepEqual(life().badges,[3]);assert.equal(life().xp,135);
-for(const id of [10,12,15,16,17,18])assert(trophies().find(x=>x.id===id).open);
+assert.deepEqual(Object.keys(life().games),['drift']);
+assert.deepEqual(life().history,[{id:'drift'}]);
+assert.deepEqual(life().recent,['net-OLD-2-drift']);
+// Retired games no longer appear in history, but their old unlocks must survive.
+for(const id of [10,11,12,15,16,17,18])assert(trophies().find(x=>x.id===id).open);
 const players=[{online:true},{online:true}],room={game:'blade',phase:'play',players};
 const state={room,net:'online'},cinema={active:true,surface:true,local:false,mode:'player'};
 assert.equal(activity(state,false,cinema,true),'blade');
@@ -48,4 +53,14 @@ assert.equal(win.xp,loss.xp);
 assert.equal(win.xp,28);
 const xp=life().xp;
 one(2,0,[30,0]);assert.equal(life().xp,xp);
+// New players unlock the same two avatars through companionship alone.
+saved.clear();
+const fresh=await import('../web/progress.js?fresh');
+for(const [game,id] of [['blade',11],['ice',12]]){
+  const open=()=>fresh.trophies().find(x=>x.id===id).open;
+  for(let i=0;i<=59;i++)fresh.together(game,now+=1000);
+  assert(!open());
+  fresh.together(game,now+=1000);
+  assert(open());
+}
 console.log('Local companion time, activity exclusivity, legacy awards, equal XP and duplicate outcomes passed.');

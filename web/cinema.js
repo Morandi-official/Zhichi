@@ -1,4 +1,5 @@
 import {key,esc,native,now,icon as I} from './platform.js';
+import {CinemaDock} from './cinema-dock.js';
 import {Follower,project,publish,media,RoomTime} from './cinema-sync.js';
 const btn=(op,name,cls='')=>'<button data-bt="'+op+'" class="'+cls+'">'+name+'</button>';
 const box=(title,desc,actions,other='')=>'<section class="bt-box"><span class="bt-ticket">'+I('play',15,true)+' BT · 一起看</span><h2>'+title+'</h2><p>'+desc+'</p><div class="bt-actions">'+actions+'</div>'+other+'</section>';
@@ -22,11 +23,15 @@ export class Cinema {
   document.body.append(this.el);
   this.el.onclick=e=>{
    const b=e.target.closest('[data-bt]');
+   if(b?.dataset.bt==='menu'&&!this.dock?.tap())return;
    if(b)this.command(b.dataset.bt);
    else if(e.target===this.el&&!this.active)this.back()
   };
   window.duoBT=(sid,k,value)=>{if(this.active&&sid===this.nativeSid)this.receive(k,value)};
-  window.addEventListener('resize',()=>this.layout());
+  const resize=()=>this.dock?.resize();
+  window.addEventListener('resize',resize);
+  window.addEventListener('duoInsets',resize);
+  window.addEventListener('blur',()=>{if(this.dock?.drag)this.dock.cancel()});
   const observer=new MutationObserver(()=>this.layout());
   observer.observe(this.phone.view.root,{attributes:true,attributeFilter:['class','hidden']});
   observer.observe(this.phone.view.shell,{attributes:true,attributeFilter:['style']});
@@ -46,7 +51,7 @@ export class Cinema {
    this.modal(box('请在 Android 客户端打开','需要双方安装含 BT 的智齿组合 1.5.0 或更新版本。',close));return
   }
   if(!prepared()){
-   this.modal(box('先单独打开一次 BT','请在自己的手机上阅读 BT 启动声明，自行决定是否接受。此时不会共享画面。完成后用左下角菜单退出 BT，再回来一起看。',
+   this.modal(box('先单独打开一次 BT','请在自己的手机上阅读 BT 启动声明，自行决定是否接受。此时不会共享画面。完成后点状态条里的菜单退出 BT，再回来一起看。',
     btn('local','单独打开 BT','bt-main')+btn('close','返回'),
     '<small class="bt-terms">BT 仅供学习研究，原作者要求安装后 24 小时内卸载本版。</small>'));return
   }
@@ -95,11 +100,13 @@ export class Cinema {
     this.withdraw();this.expand(false);this.privatePulse(now());return;
    case 'end':case 'close':this.end('',true);return;
    case 'call':
-    if(!this.active)this.end();
+    if(this.active)this.expand(false);else this.end();
     this.phone.open();return;
    case 'create':case 'join':case 'copy':
     this.end();this.action(op,op==='create'?'blade':undefined);return;
    case 'menu':this.expand(!this.expanded);return;
+   case 'fold':this.dock?.fold();this.expand(false);return;
+   case 'shrink':this.expand(false);return;
    case 'hide':
     this.hide=!this.hide;this.ack=this.uploaded='';this.call('shield',this.hide?'1':'0');
     this.refreshHost();this.toggle();return;
@@ -205,8 +212,11 @@ export class Cinema {
   const host=this.host,guest=!this.local&&!host;
   this.el.hidden=false;this.el.className='bt-scene';
   this.el.innerHTML='<img hidden class="bt-screen" alt="房主的 BT 浏览画面"><div class="bt-load">'+I('play',32,true)+'<strong></strong></div>'+
-   '<div class="bt-controls"><button class="bt-badge" data-bt="menu"><i></i><span></span>'+I('dots',16)+'</button>'+
-   '<div class="bt-tools"></div></div>';
+   '<div class="bt-controls"><button class="bt-badge" data-bt="menu" aria-controls="bt-tools">'+
+    '<i>'+I('lock',14)+I('people',15)+'</i><span></span>'+I('dots',16)+I('right',15)+'</button>'+
+   '<div class="bt-tools" id="bt-tools"></div></div>';
+  this.dock=new CinemaDock(this.el.querySelector('.bt-controls'),()=>this.layout());
+  this.lastRects='';
   this.renderTools();
   this.image=this.el.querySelector('img');this.spinner=this.el.querySelector('.bt-load');
   this.status(this.local?'仅自己可见':host?'正在打开 BT':'等待房主打开 BT');
@@ -224,12 +234,16 @@ export class Cinema {
    else if(this.pending)tools=btn('cancel','撤回邀请');
    if(this.canCall)tools+=call
   }else tools=(this.host?btn('hide','暂停共享'):btn('retry',I('redo',17)+'重新跟随'))+call;
+  this.el.classList.toggle('bt-private',this.local||this.hide||this.protected);
   this.el.querySelector('.bt-tools').innerHTML=tools+
-    btn('end',I('leave',16)+(this.local?'退出 BT':'结束一起看'),'bt-stop')
+    btn('fold','贴边收起','bt-fold')+
+    btn('end',I('leave',16)+(this.local?'退出 BT':'结束一起看'),'bt-stop')+
+    '<button data-bt="shrink" aria-label="关闭菜单">'+I('x',17)+'</button>'
  }
  expand(value){
   this.expanded=value;
   this.el.classList.toggle('bt-expanded',value);
+  this.dock?.badge.setAttribute('aria-expanded',String(value));
   clearTimeout(this.timeout);
   if(value)this.timeout=setTimeout(()=>this.expand(false),6400);
   this.layout()
@@ -237,27 +251,34 @@ export class Cinema {
  toggle(){
   const shield=this.el.querySelector('[data-bt=hide]');
   if(shield)shield.textContent=this.hide?'继续共享':'暂停共享';
-  this.el.classList.toggle('bt-private',this.hide||this.protected);
+  this.el.classList.toggle('bt-private',this.local||this.hide||this.protected);
   this.expand(false)
  }
  status(value){
   if(!this.active||this.caption===value)return;
   this.caption=value;this.el.querySelector('.bt-badge span').textContent=value;
+  if(!this.local&&!this.host)this.el.classList.toggle('bt-private',this.mode==='hidden');
   this.spinner.querySelector('strong').textContent=value;this.layout()
  }
  layout(){
-  if(!this.active||!this.surface||this.scheduled)return;
+  if(!this.active||this.scheduled)return;
   this.scheduled=requestAnimationFrame(()=>{
-   this.scheduled=0;if(!this.active||!this.surface)return;
+   this.scheduled=0;
+   if(!this.active||!this.dock||!innerWidth||!innerHeight)return;
+   const {root,shell}=this.phone.view;
+   const mini=root.classList.contains('cw-mini');
+   const phone=root.hidden?null:(mini?shell:root).getBoundingClientRect();
+   // The guest also has a movable status bar on the non-native browse screen.
+   const dock=this.dock.place(mini?phone:null);
+   if(!this.surface)return;
    const rects=[];
-   const phone=this.phone.view.root;
-   const targets=[this.el.querySelector('.bt-controls'),
-    phone.classList.contains('cw-mini')?this.phone.view.shell:phone];
-   for(const el of targets){
-    const r=el.getBoundingClientRect();
-    if(r.width>0&&r.height>0)rects.push([r.left/innerWidth,r.top/innerHeight,r.right/innerWidth,r.bottom/innerHeight])
+   for(const r of [dock,phone]){
+    if(r?.width>0&&r.height>0)rects.push([r.left/innerWidth,r.top/innerHeight,r.right/innerWidth,r.bottom/innerHeight])
    }
-   this.call('rects',rects)
+   const payload=JSON.stringify(rects);
+   if(payload!==this.lastRects){
+    this.lastRects=payload;this.call('rects',payload)
+   }
   })
  }
  back(){
@@ -277,6 +298,7 @@ export class Cinema {
    this.quiet(false);this.clearImage()
   }
   clearInterval(this.pulse);clearTimeout(this.timeout);
+  cancelAnimationFrame(this.scheduled);this.scheduled=0;this.dock=null;
   document.body.classList.remove('bt-glass');
   this.el.hidden=true;this.el.className='';this.el.innerHTML='';
   this.active=false;this.local=false;this.sid=this.nativeSid=null;this.surface=false;this.caption='';
@@ -329,10 +351,10 @@ export class Cinema {
    }
    break;
   case 'surface':
-   this.surface=v;
+   this.surface=v;this.lastRects='';
    document.body.classList.toggle('bt-glass',v);
    if(this.local)this.privatePulse(now());
-   this.layout();break;
+   this.dock?.resize();break;
   case 'shield':
    if(!this.host)return;
    this.protected=v;this.ack=this.uploaded='';this.refreshHost();this.toggle();break;

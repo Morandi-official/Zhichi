@@ -10,9 +10,10 @@ const prod='wss://games.example.invalid/v1/play';
 const laboratory=process.argv.includes('--lab');
 if(!laboratory && prod.includes('.invalid/'))throw Error('Select a game service with python3 tools/service.py first');
 const host=laboratory?'ws://127.0.0.1:4316/v1/play':prod;
-assert.equal(Object.keys(catalog).length,6);
+assert.deepEqual(Object.keys(catalog),['blade','ice','drift','air','box','papa','slime']);
 const dest=path.resolve(lean?'lab/leanweb':laboratory?'lab/fixture':'lab/assets');
 fs.mkdirSync(dest,{recursive:true});
+assert.equal(fs.realpathSync(dest),dest);
 const bundle=await build({entryPoints:['web/app.js'],bundle:true,minify:true,charset:'utf8',format:'iife',
  platform:'browser',legalComments:'none',target:'chrome73',define:{__PLAY_HOST__:JSON.stringify(host)},write:false});
 let code=bundle.outputFiles[0].text;
@@ -27,18 +28,33 @@ fs.writeFileSync(dest+'/app.js',code);
 const html=fs.readFileSync('web/index.html','utf8').replace('type="module" ','');
 fs.writeFileSync(dest+'/index.html',html);
 await build({entryPoints:['web/style.css'],minify:true,charset:'utf8',bundle:false,target:'chrome73',outfile:dest+'/style.css'});
-const media=['cinema.css','calls/phone.css','art/duo.webp',
- ...fs.readdirSync('web/art/conquest').filter(f=>/^[a-z0-9]+\.(webp|ogg|webm)$/.test(f)).map(f=>'art/conquest/'+f),
+const media=['flash-layout.css','game-keyboard.css','cinema.css','calls/phone.css','art/duo.webp',
+ ...fs.readdirSync('web/art/air').filter(f=>/^[a-z0-9_]+\.(png|wav)$/.test(f)).map(f=>'art/air/'+f),
  'portraits/friends.webp',
  'art/studio/0.webp'
 ];
 
 for(const k of Object.keys(catalog))for(let n=0;n<3;n++)media.push('previews/'+k+'-'+n+'.webp')
 const tracks=Object.entries(suites).flatMap(([slug,songs])=>songs.map((song,i)=>'score/'+slug+'-'+i+'.ogg'));
-assert.equal(tracks.length,24);
+assert.deepEqual(Object.keys(suites),['menu-0']);
+assert.equal(tracks.length,6);
 assert.equal(new Set(tracks).size,tracks.length);
 assert(tracks.every(s=>/^score\/[a-z]+-\d+-\d+\.ogg$/.test(s)));
 if(!lean)media.push(...tracks);
+// Only remove previously generated game assets from this build's own folder.
+// Keep the source art, recordings and any unrecognised files untouched.
+for(const [dir,retired] of [
+ ['art/conquest',/^[a-z0-9]+\.(webp|ogg|webm)$/],
+ ['previews',/^(sky|bastion|conquest)-[012]\.webp$/],
+ ['score',/^sky-[0-5]-[012]\.ogg$/]
+]){
+ const root=path.join(dest,dir);
+ if(!fs.existsSync(root))continue;
+ assert(fs.lstatSync(root).isDirectory());
+ for(const entry of fs.readdirSync(root,{withFileTypes:true})){
+   if(entry.isFile()&&retired.test(entry.name))fs.unlinkSync(path.join(root,entry.name));
+ }
+}
 for(const f of media){
  const file='web/'+f;
  assert(fs.lstatSync(file).isFile(),f);

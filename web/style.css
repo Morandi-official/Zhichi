@@ -43,19 +43,18 @@ header>svg{width:35px}
 .spot,.spotbtn{position:relative;display:block;width:100%;overflow:hidden;aspect-ratio:2.18;min-height:136px;border-radius:24px}
 .spot{--tint:#27132a;background:var(--tint);box-shadow:0 13px 31px #07051748;isolation:isolate;touch-action:pan-y}
 .spot-ice{--tint:#372556}
-.spot-conquest{--tint:#351421}
 /* The same packaged scenes are used for the three sizes of cover. */
+.art-box i{background:url(previews/box-1.webp) 50% 52% / cover}
+.art-papa i{background:url(previews/papa-1.webp) 42% 50% / cover}
+.art-slime i{background:url(previews/slime-1.webp) 52% 50% / cover}
+.art-air i{background:url(previews/air-0.webp) 50% 38% / cover}
 .art-blade i{background:url(previews/blade-2.webp) 7% 94% / 172% auto}
 .art-ice i{background:url(previews/ice-2.webp) 13% 28% / 214% auto}
-.art-conquest i{background:url(art/conquest/cover.webp) center 90% / cover}
-.art-sky i{background:url(previews/sky-1.webp) 62% 50% / 160% auto}
-.art-bastion i{background:url(previews/bastion-1.webp) center 41% / cover}
 .art-drift i{background:url(previews/drift-1.webp) 50% 55% / 169% auto}
 .tile .art-drift i,.thumb.art-drift i{background-size:188% auto;background-position:50% 68%}
 .spotbtn .art{left:38%}
 .spotbtn .art-blade i{background-size:201% auto;background-position:4% 90%}
 .spotbtn .art-ice i{background-position:5% 28%}
-.spotbtn .art-conquest i{background-position:83% bottom}
 .spotbtn{text-align:left;touch-action:pan-y}
 .spotbtn:active{transform:scale(.99)}
 .art,.shading,.coverfade,.art i,.thumb i{position:absolute;display:block;inset:0;pointer-events:none}
@@ -317,7 +316,6 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
 .soundcard{position:relative;isolation:isolate;overflow:hidden;border-radius:24px;background:linear-gradient(#5d3c82,#211944);box-shadow:0 15px 35px #07051855}
 #songArt,.songveil{position:absolute;inset:0;z-index:-1}
 #songArt{bottom:87px;background-size:cover;background-position:center 45%}
-#songArt.ships{background-size:140% auto;background-position:53% center}
 .songveil{background:linear-gradient(#0b0c1f00 22%,#1b143822 32%,#201b43f9 68%,#211b43 73%,#221c47 100%);border-radius:inherit;border:1px solid #f3cafd2b}
 .soundtitle{display:flex;align-items:flex-end;padding:clamp(114px,36vw,219px) 16px 2px 20px;text-shadow:0 1px 7px #100e28}
 .soundtitle h2{font-size:clamp(19px,5.9vw,26px)}
@@ -693,4 +691,107 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
  .studio .soundcard{grid-column:1;grid-row:2/6;position:sticky;top:15px}
  .studio #playlists,.studio .mixcaption,.studio #cuts,.studio footer{grid-column:2}
  .studio .soundtitle{padding-top:300px}
+}
+
+/* Private one-to-one game viewing. The phone's controls live above this layer. */
+.live-practice{margin:10px 0;border:1px solid #75e7df44;color:#a4f3e0;background:#1b323f}
+#stage [data-action=emotes].on-air{color:#92ffe0;border-color:#4cddb1;box-shadow:0 0 0 3px #53ffc534}
+#stage [data-action=emotes].on-air:after{content:"";position:absolute;top:0;right:0;width:10px;height:10px;border-radius:50%;background:#58f8c4;border:2px solid #112d37}
+#spectate{position:fixed;inset:0;z-index:15;display:flex;align-items:center;justify-content:center;background:#080920bd;padding:14px}
+#spectate .live-card{margin:0;max-height:100%;width:min(100%,400px);overflow:auto;padding:21px;border:1px solid #777abf50;background:linear-gradient(145deg,#26324e,#20213f 70%);box-shadow:0 18px 54px #0006}
+.live-card>small{display:flex;align-items:center;color:#82ebd2;font-weight:700;gap:6px}
+.live-card h2{margin:9px 0;font-size:20px}
+.live-card p{font-size:14px;color:#c9cde9;line-height:1.65}
+.live-card>div{display:flex;gap:8px;margin-top:18px}
+.live-card .button{padding:0 13px;flex:auto;min-width:0;font-size:14px}
+.live-card .live-code{margin-top:12px;background:#111632;color:#c0d1f8}
+.live-code b{font-size:20px;letter-spacing:.12em;color:#fff}
+#spectate.view{background:#040610;padding:0;touch-action:none}
+#live-board{width:100%;height:100%;object-fit:contain}
+.live-tools{position:absolute;left:0;top:0;right:0;padding:12px max(14px,env(safe-area-inset-right)) 28px max(14px,env(safe-area-inset-left));display:flex;gap:8px;align-items:center;background:linear-gradient(#071029bc,transparent)}
+.live-tools strong{flex:1;text-shadow:0 1px 3px #000}
+.live-tools i{background:#67f8bd;width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:7px}
+.live-tools .button{background:#11152ac9;border:1px solid #ffffff30;min-height:38px;font-size:14px;padding:0 14px}
+.hide-tools .live-tools{display:none}
+.live-status{position:absolute;background:#141c39ed;color:#defdf7;bottom:12%;padding:8px 18px;border-radius:22px}
+@media(max-width:490px){.live-tools{gap:4px}.live-tools .button{padding:0 9px;font-size:13px}.live-tools strong{font-size:13px}}
+
+/* Local records and the read-only Android installation breakdown. */
+.device-link{width:100%;margin:12px 0 1px;display:flex;align-items:center;text-align:left;gap:13px;padding:13px 17px;border-radius:20px;background:linear-gradient(105deg,#20364b,#1b2141);border:1px solid #79ffe716}
+.device-link i{display:grid;place-items:center;color:#8bf3da;background:#70efd21a;border:1px solid #8afad626;border-radius:50%;width:41px;height:41px}
+.device-link span{flex:1}
+.device-link small{display:block;color:#bacbdc;margin-top:2px;font-size:12px}
+.device-link b{font-size:16px}
+.device-link>svg{color:#cfd4ea;margin-right:5px}
+.ds-grid,.ds-overview,.ds-local{display:grid;gap:14px;align-content:start;min-width:0;grid-template-columns:minmax(0,1fr)}
+.device-store{font-variant-numeric:tabular-nums}
+.ds-card{padding:15px 17px;border-radius:21px;background:#1c1f3c;border:1px solid #cabfff16}
+.ds-summary{background:radial-gradient(ellipse 89% 120% at 0% 24%,#453b8c77,transparent),linear-gradient(130deg,#262655,#1c2041)}
+.ds-heading,.ds-cache>div,.ds-item,.ds-legend>div,.device-store [data-store=system]{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ds-heading{margin:1px 0 5px}
+.ds-heading small{font-size:12px}
+.ds-chart{display:grid;grid-template-columns:minmax(0,43fr) minmax(153px,57fr);align-items:center;gap:17px;margin:16px 0}
+.ds-ring{position:relative;justify-self:center;width:100%;max-width:200px}
+.ds-ring svg{width:100%;display:block;transform:rotate(-90deg)}
+.ds-ring>div{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center}
+.ds-ring small{font-size:12px;color:#cec8f0}
+.ds-ring strong{display:block;font-size:clamp(14px,4.3vw,23px);letter-spacing:-.03em}
+.ds-legend{display:grid;gap:9px}
+.ds-legend>div{font-size:12px;gap:7px}
+.ds-legend b{font-size:12px;font-weight:620;white-space:nowrap}
+.ds-legend span{color:#dddff8;flex:1}
+.ds-legend i{width:9px;height:9px;border-radius:50%}
+.ds-card p,.ds-note{color:#b3bad6;font-size:13px;line-height:1.65}
+.ds-summary p{padding-top:12px;border-top:1px solid #ffffff12}
+.ds-cache{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 12px}
+.ds-cache>div{justify-content:flex-start;flex-wrap:wrap;gap:5px 13px}
+.ds-cache strong{color:var(--mint);font-size:15px}
+.ds-cache p{grid-column:1/-1}
+.ds-cache button,.ds-item button{font-size:13px;font-weight:680;background:#62f1d617;color:#79ebd2;padding:0 14px;border-radius:13px;min-height:42px}
+.device-store [data-store=system]{justify-content:flex-start;color:#cdc5ff;font-size:14px;min-height:44px;padding:0 10px;align-self:start}
+.device-store [data-store=system] svg:last-child{margin-left:auto}
+.ds-item{padding:14px 0;gap:11px}
+.ds-item+.ds-item{border-top:1px solid #ffffff12}
+.ds-item:last-child{padding-bottom:2px}
+.ds-item>div{min-width:0;flex:1;overflow-wrap:anywhere}
+.ds-item b{font-size:14px}
+.ds-item em{font-style:normal;font-size:11px;display:inline-block;color:#ffd6a6;background:#ffe69111;padding:1px 5px;border-radius:6px}
+.ds-item small{display:block;margin-top:3px;font-size:12px}
+.ds-item button{padding:0 11px;min-width:51px;color:#ffc3ce;background:#ff9db216}
+.ds-item>span{font-size:13px;font-weight:600;color:#e3e2ff;white-space:nowrap}
+.ds-lock{color:#c3c7de}
+.ds-lock>small{min-width:51px;text-align:center}
+.ds-empty{padding:24px 0;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted);font-size:14px;border-bottom:1px solid #ffffff12}
+.ds-note{margin:0 4px}
+.ds-warn{display:flex;gap:7px;align-items:flex-start;color:#cdc2f9}
+.ds-warn svg{margin-top:3px}
+.device-store dialog{background:#252849;color:var(--front);padding:22px;border-radius:23px;border:1px solid #c9c5ff24;width:min(89%,390px);box-shadow:0 20px 62px #05071d99}
+.device-store dialog::backdrop{background:#08091db8}
+.device-store dialog p{overflow-wrap:anywhere;color:#d0d5ec;line-height:1.7;margin:10px 0 20px;font-size:14px}
+.device-store dialog>div{display:flex;gap:12px}
+.device-store dialog button{flex:1;background:#ffffff10;border-radius:15px;min-height:48px;font-weight:700}
+.device-store dialog [data-store=confirm]{background:#f795a9;color:#341527}
+@media(max-width:370px){
+ .ds-card{padding:13px 12px}
+ .ds-chart{gap:9px;grid-template-columns:minmax(0,1fr) minmax(135px,1.33fr)}
+ .ds-legend>div,.ds-legend b{font-size:11px;gap:5px}
+ .ds-ring strong{font-size:13px}
+ .ds-item{gap:7px}
+ .ds-item b{font-size:13px}
+}
+@media(min-width:500px){
+ .ds-card{padding:22px}
+ .ds-chart{gap:24px}
+ .ds-legend>div,.ds-legend b,.ds-item b,.ds-item>span{font-size:15px}
+ .ds-legend{gap:12px}
+ .ds-item small,.ds-card p,.ds-note{font-size:14px}
+}
+@media(min-width:950px) and (min-height:700px) and (orientation:landscape){
+ .ds-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px}
+ .ds-legend>div,.ds-legend b{font-size:14px}
+ .ds-chart{gap:16px}
+ .ds-ring strong{font-size:20px}
+ .my-profile .musicpass,.my-profile .device-link{grid-row:3;min-height:95px;margin:12px 0 0}
+ .my-profile .musicpass{grid-column:1}
+ .my-profile .device-link{grid-column:2}
 }

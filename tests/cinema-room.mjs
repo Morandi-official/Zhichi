@@ -115,7 +115,7 @@ try{
  await accept(a,b,sid);
  assert.equal(r.cinema.active,true);
  assert(r.p.every(x=>!x.ready));
- a.send('choose',{game:'sky'});b.send('again');
+ a.send('choose',{game:'ice'});b.send('again');
  for(const p of [a,b])assert.equal((await p.take('err')).code,'cinema');
  assert.equal(r.game,'drift');assert.equal(r.phase,'lobby');
  a.send('cinema',{op:'data',sid,d:book,code:other.code,seat:1});

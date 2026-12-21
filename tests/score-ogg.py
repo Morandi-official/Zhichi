@@ -71,7 +71,7 @@ with sync_playwright() as p:
       };
       return suites;
     }''')
-    assert set(sets)==expected,'album index and room manifest differ'
+    assert set(sets)==expected=={'menu-0'} and len(sets['menu-0'])==6,'album index and room manifest differ'
     page.click('button')
     page.wait_for_function("ctx.state==='running'")
     mem=[collect()]

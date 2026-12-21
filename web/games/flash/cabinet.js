@@ -1,0 +1,162 @@
+import {applyCustom} from './custom.js';
+
+// Defaults leave the entire movie clear. Each device can move and scale
+// its own controls without changing the movie or the transmitted image.
+const data={
+ box:[640,480,'#ff935e','#482026','街机战场', [['射击',16],['下一个',32],['上一个',64]]],
+ papa:[700,416,'#ffcb64','#502f25','美食冒险', [['攻击',16],['跳跃',1],['下蹲',2]]],
+ slime:[640,480,'#a9f364','#153d3d','实验基地', [['跳跃',1],['下蹲',2],['继续',16]]]
+};
+function fit(W,H,safe,custom){
+ const u=H/720,L=W/u;
+ const inset=k=>Math.max(0,Math.min(110,(safe?.[k]||0)/u));
+ const a=inset('left'),b=inset('right'),top=inset('top'),bottom=inset('bottom');
+ const v=(720-top-bottom)/720;
+ const ratio=this.width/this.height;
+ const w=Math.min(720*ratio,L-a-b-314),h=w/ratio;
+ const side=(L-a-b-w)/2,mid=a+side/2,other=L-b-side/2;
+ const buttons=this.labels.map(([text,k],i)=>({
+  x:other+(i===1?1:-1)*Math.min(35,(side-152)*.22),y:top+v*[568,382,218][i],
+  text,k,r:v*Math.min([101,78,60][i],(side*.46)-[0,8,13][i])
+ }));
+ buttons.push({x:mid,y:top+167*v,r:42*v,text:'声音',k:'sound'});
+ buttons.push({x:other,y:top+(side>235?84:113)*v,r:34*v,text:'暂停',k:128});
+ const l={x:(a+side)*u,y:(720-h)*.5*u,w:w*u,h:h*u,panel:this,unit:u,L,
+  stick:{x:mid,y:top+500*v,r:Math.min(137*v,side*.456),text:'摇杆',k:0},
+  left:a,side,end:L-b,buttons,safe:{left:a,right:b,top,bottom}};
+ applyCustom(l,custom);
+ return l
+}
+function paint(c,l,p,info,fx){
+ const u=l.unit;
+ c.save();c.scale(u,u);
+ const g=c.createLinearGradient(0,0,0,720);
+ g.addColorStop(0,'#101425');g.addColorStop(.64,this.dark);g.addColorStop(1,'#090e1c');
+ c.fillStyle=g;c.fillRect(0,0,l.L,720);
+ c.strokeStyle=this.tint+'18';c.lineWidth=1.5;c.beginPath();
+ for(let i=-700;i<l.L;i+=46){c.moveTo(i,720);c.lineTo(i+610,0)}
+ c.stroke();
+ c.fillStyle=this.tint+'c0';c.fillRect(l.x/u-3,l.y/u-3,l.w/u+6,l.h/u+6);
+ c.fillStyle='#111827';c.fillRect(l.x/u,l.y/u,l.w/u,l.h/u);
+ const cx=l.left+l.side/2;
+ c.textAlign='center';c.textBaseline='middle';
+ const coversLabel=a=>a.x-a.r<l.left+l.side&&a.y-a.r<326&&a.y+a.r>254;
+ if(!coversLabel(p.floating||l.stick)&&!l.buttons.some(coversLabel)){
+  c.fillStyle=this.tint;c.font='bold 26px sans-serif';
+  c.fillText(this.name,cx,272,l.side-10);
+  c.fillStyle='#f3f6fe';c.font='bold 21px sans-serif';
+  c.fillText(fx.solo?'单人':info.host?'房主 · 一号位':'搭档 · 二号位',cx,310,l.side-8)
+ }
+ c.restore()
+}
+function disk(c,x,y,r,ink,down){
+ c.beginPath();c.arc(x,y+6,r,0,Math.PI*2);c.fillStyle='#070a13';c.fill();
+ const h=c.createLinearGradient(x,y-r,x,y+r);
+ h.addColorStop(0,down?ink:'#4c5364');h.addColorStop(.52,down?ink:'#252d40');h.addColorStop(1,down?ink:'#121722');
+ c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=h;c.fill();c.strokeStyle=ink;c.lineWidth=3;c.stroke();
+ c.beginPath();c.arc(x,y,r-7,3.6,5.85);c.strokeStyle='#ffffff45';c.lineWidth=2;c.stroke()
+}
+function crossesMovie(l,x,y,r){
+ return x+r>l.x/l.unit&&x-r<(l.x+l.w)/l.unit&&y+r>l.y/l.unit&&y-r<(l.y+l.h)/l.unit
+}
+function controls(c,l,p,fx,editing=false){
+ c.save();c.scale(l.unit,l.unit);c.textBaseline='middle';c.textAlign='center';
+ const {x,y,r}=p.floating||l.stick;
+ if(!editing&&crossesMovie(l,x,y,r))c.globalAlpha=p.floating ? .56 : .7;
+ disk(c,x,y,r,this.tint,false);
+ for(let i=0;i<4;i++){
+  c.save();c.translate(x,y);c.rotate(i*Math.PI/2);
+  c.strokeStyle=p.mask&[1,8,2,4][i]?'#fff':this.tint;c.lineJoin='round';c.lineWidth=r*.065;
+  c.beginPath();c.moveTo(-r*.14,-r*.65);c.lineTo(0,-r*.79);c.lineTo(r*.14,-r*.65);c.stroke();c.restore()
+ }
+ disk(c,x+(p.dx||0)*r*.45,y+(p.dy||0)*r*.45,r*.42,this.tint,p.mask&15);
+ for(const {x,y,r,k,text} of l.buttons){
+  if(k===128&&!p.host&&!editing)continue;
+  c.globalAlpha=!editing&&crossesMovie(l,x,y,r) ? .76 : 1;
+  const down=k==='sound'?fx.mem.mute:!!(p.mask&k);
+  disk(c,x,y,r,k==='sound'||k===128?'#d1d8e8':this.tint,down);
+  c.fillStyle=down?'#141824':'white';c.font='bold '+Math.min(35,Math.max(19,r*.46))+'px sans-serif';
+  c.fillText(k==='sound'&&down?'静音':text,x,y+1,1.72*r)
+ }
+ c.restore()
+}
+function buttonAt(l,x,y,host,onStage){
+ let found,distance=Infinity;
+ for(const b of l.buttons){
+  if(b.k===128&&!host)continue;
+  const d=Math.hypot(b.x-x,b.y-y);
+  if(d<=b.r+(onStage?0:10)&&d/b.r<distance){
+   found=b;distance=d/b.r
+  }
+ }
+ return found
+}
+function steer(p,t,x,y,down,stick){
+ const f=p.floating;
+ let dx=x-f.x,dy=y-f.y,d=Math.hypot(dx,dy);
+ const dead=Math.min(14,Math.max(7,f.r*.12));
+ // Keep direct taps on the idle stick's direction ring. As soon as
+ // the thumb drags, all motion is relative to the initial contact.
+ if(down&&!t.stage){
+  const radius=Math.hypot(x-stick.x,y-stick.y);
+  if(radius>=stick.r*.64&&radius<=stick.r){
+   t.ring=true;dx=x-stick.x;dy=y-stick.y;d=radius
+  }
+ }else if(t.ring){
+  if(d<dead)return;
+  t.ring=false
+ }
+ if(d<dead*(t.key ? .68 : 1)){t.key=p.dx=p.dy=0;return}
+ const ax=Math.abs(dx),ay=Math.abs(dy);
+ const h=ax>ay*(t.key&12 ? .36 : .45),v=ay>ax*(t.key&3 ? .36 : .45);
+ t.key=(h?(dx<0?4:8):0)|(v?(dy<0?1:2):0);
+ t.moved=true;
+ const travel=Math.max(d,f.r*.52);
+ p.dx=dx/travel;p.dy=dy/travel
+}
+function touch(fx,l,e){
+ const p=fx.mem.pad??={touches:new Map(),mask:0,host:!!(fx.solo||fx.mem.host)};
+ const x=e.x/l.unit,y=e.y/l.unit;
+ let t=p.touches.get(e.id);
+ if(e.type==='down'){
+  if(t)return;
+  const stage=crossesMovie(l,x,y,0);
+  const button=buttonAt(l,x,y,p.host,stage);
+  if(button?.k==='sound')return 'sound';
+  if(button)t={key:button.k,stage};
+  else{
+   const s=l.stick;
+   const near=Math.hypot(x-s.x,y-s.y)<=s.r+8;
+   const left=x<l.left+l.side+Math.min(140,l.w/l.unit*.15)&&y>l.safe.top+120;
+   if(!near&&!left)return;
+   if(p.floating)return stage?'defer':undefined;
+   t={key:0,joy:true,stage};
+   p.floating={x,y,r:s.r}
+  }
+  p.touches.set(e.id,t)
+ }
+ if(!t)return;
+ if(e.type==='cancel'||e.type==='up'){
+  p.touches.delete(e.id);
+  if(t.joy){
+   p.floating=null;p.dx=p.dy=0;
+   if(t.stage&&!t.moved&&e.type==='up')return 'tap'
+  }
+ }else if(t.joy){
+  steer(p,t,x,y,e.type==='down',l.stick)
+ }
+ let keys=0,stick=0;
+ for(const item of p.touches.values()){
+  if(item.joy)stick=item.key;
+  else keys=item.key&3?(keys&~3)|item.key:keys|item.key
+ }
+ // An explicit jump or crouch overrides diagonal stick drift.
+ const bits=keys|((keys&3)?stick&~3:stick);
+ if(p.mask===bits)return t.stage&&e.type==='down'?'defer':undefined;
+ if(bits&~p.mask)fx.buzz?.(bits&16?10:4);
+ return p.mask=bits
+}
+export const cabinet={};
+for(const [id,[width,height,tint,dark,name,labels]] of Object.entries(data)){
+ cabinet[id]={id,width,height,tint,dark,name,labels,fit,paint,controls,touch}
+}

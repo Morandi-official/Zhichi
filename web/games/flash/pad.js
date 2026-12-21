@@ -1,5 +1,7 @@
 // Touch layout and artwork for the two SWF games. All dimensions after the
 // frame rectangle are expressed on a 720-unit-high surface, in landscape.
+import {applyCustom,scaleControl} from './custom.js';
+
 const TAU=Math.PI*2;
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 const circle=(x,y,r,k)=>({x,y,r,k});
@@ -31,10 +33,18 @@ export function layout(id,W,H,safe,custom){
    start:L-x-Math.min(163,slot*.155),end:Math.max(x,Math.min(L*.29,x+164)),joyTop:at(119)};
  const l={x:x*unit,y:(H-h)/2,w,h,unit,L,edge:L-x,side:x,broad,cx,ice,stick,action,pause,sound,zone,
    rx,a,b,top,v,fitKey:[L,left,right,top,bottom].join('/')};
- if(ice)return l;
+ if(ice){
+  // The editor mutates the very same objects used by input and drawing.
+  stick.text='摇杆';action[0].text='造冰 · 破冰';pause.text='暂停';sound.text='声音';
+  l.buttons=[action[0],pause,sound];
+  l.safe={left,right,top,bottom};
+  applyCustom(l,custom);
+  return l
+ }
  // Keep the first three keys in the original order. Older saves have
  // only those three [x,y] positions, with no size or idle stick.
- l.base=[...action,stick];
+ l.base=[...action,stick,pause,sound];
+ l.safe={left,right,top,bottom};
  const legacy=Array.isArray(custom),keys=legacy?custom:custom?.keys;
  const pair=(p,n)=>Array.isArray(p)&&p.length===n&&p.every(Number.isFinite);
  if(!legacy&&pair(custom?.stick,3)){
@@ -51,13 +61,34 @@ export function layout(id,W,H,safe,custom){
    l.action=separate(l,placed)??separate(l,placed.map((a,i)=>({...action[i],r:a.r})))??action
   }
  }
+ for(const [i,name] of [[4,'pause'],[5,'sound']]){
+  const p=custom?.[name];
+  if(pair(p,3))fitUtility(l,i,p[0]*L,p[1]*720,p[2]*100)
+ }
  return l
+}
+// Pause and audio are independent of the v2 three-key solver. Fit just
+// the utility being edited; never move a player's attack keys to make room.
+export function fitUtility(l,i,x,y,percent){
+ const name=i===4?'pause':'sound',b={...l[name],baseR:l.base[i].r,x,y};
+ const pct=percent??100*b.r/b.baseR;
+ const r=b.baseR*clamp(pct/100,.6,1.6);
+ b.x=i===4?Math.max(l.zone.start+r,x):Math.min(l.zone.end-r,x);
+ const other=i===4?l.sound:l.pause;
+ if(!scaleControl({...l,buttons:[...l.action,other,b]},b,pct))return false;
+ l[name]=b;return true
+}
+export function alignUtilities(l){
+ for(const [i,a] of [[4,l.pause],[5,l.sound]])
+  if([l.stick,...l.action].some(b=>near(a,b.x,b.y)<a.r+b.r+1))
+   fitUtility(l,i,a.x,a.y)
 }
 export function fitAction({zone:z},a,x,y){
  return {...a,x:clamp(x,z.start+a.r,z.right-a.r-2),y:clamp(y,z.top+a.r,z.bottom-a.r)}
 }
 function stickFloor(l){
- return l.broad?l.zone.bottom:Math.min(l.zone.bottom,l.sound.y-l.sound.r-10)
+ const sound=l.base[5];
+ return l.broad?l.zone.bottom:Math.min(l.zone.bottom,sound.y-sound.r-10)
 }
 export function fitStick(l,a,x,y){
  const z=l.zone;
@@ -66,11 +97,13 @@ export function fitStick(l,a,x,y){
 export function fits(keys){
  return keys.every((a,i)=>keys.every((b,j)=>j===i||near(a,b.x,b.y)>=a.r+b.r-2))
 }
-export function positions({zone:z,action,stick,base}){
+export function positions({zone:z,action,stick,base,pause,sound,L}){
  return {v:2,stick:[(stick.x-z.left)/(z.end-z.left),(stick.y-z.joyTop)/(z.bottom-z.joyTop),stick.r/base[3].r],
+  pause:[pause.x/L,pause.y/720,pause.r/base[4].r],sound:[sound.x/L,sound.y/720,sound.r/base[5].r],
   keys:action.map((a,i)=>[(a.x-z.start)/(z.right-z.start),(a.y-z.top)/(z.bottom-z.top),a.r/base[i].r])}
 }
 export function scaleMax(l,i){
+ if(i>=4)return 160;
  const z=l.zone,space=i===3?Math.min(z.end-z.left,stickFloor(l)-z.joyTop):Math.min(z.right-z.start-2,z.bottom-z.top);
  return Math.min(160,Math.floor(50*space/l.base[i].r))
 }
@@ -95,11 +128,15 @@ function separate(l,actions){
  return fits(out)?out:null
 }
 export function sizeControl(l,i,percent){
+ if(i>=4){
+  const b=i===4?l.pause:l.sound;
+  return fitUtility(l,i,b.x,b.y,percent)
+ }
  const old=i===3?l.stick:l.action[i],a=sized(l,i,percent/100);
- if(i===3){l.stick=fitStick(l,a,old.x,old.y);return true}
+ if(i===3){l.stick=fitStick(l,a,old.x,old.y);alignUtilities(l);return true}
  const next=separate(l,l.action.map((x,j)=>j===i?{...old,r:a.r}:x));
  if(!next)return false;
- l.action=next;
+ l.action=next;alignUtilities(l);
  return true
 }
 function state(fx){
@@ -113,10 +150,32 @@ function near(b,x,y){return Math.hypot(b.x-x,b.y-y)}
 function faceAt(l,x,y,extra){
  let best=Infinity,key=0;
  for(const a of l.action){
-  const dist=near(a,x,y);
+  const dist=l.ice?iceDistance(a,x,y):near(a,x,y);
   if(dist<a.r+extra&&dist/a.r<best){key=a.k;best=dist/a.r}
  }
  return key
+}
+// Measure the ice key against its bevelled square, not an inscribed disc.
+function iceDistance(a,x,y){
+ const dx=Math.abs(x-a.x),dy=Math.abs(y-a.y);
+ return Math.max(dx,dy,(dx+dy)*.625)
+}
+function iceTarget(l,p,x,y){
+ // Do not extend invisible hit regions onto the movie's menu. Controls
+ // deliberately moved over the movie still respond across their full face.
+ const outside=x<l.side||x>l.edge;
+ let best=Infinity,target;
+ for(const a of l.buttons){
+  if(a===l.pause&&!p.host)continue;
+  const ice=a.k===16,d=ice?iceDistance(a,x,y):near(a,x,y);
+  if(d<=a.r+(outside?(ice?21:8):0)&&d/a.r<best){
+   target=a;best=d/a.r
+  }
+ }
+ const s=l.stick,d=near(s,x,y);
+ if(d<=s.r&&d/s.r<best)return s;
+ if(!target&&outside&&Math.abs(x-s.x)<s.r+34&&Math.abs(y-s.y)<s.r+40)return s;
+ return target
 }
 function direction(ice,dx,dy,old){
  const x=Math.abs(dx),y=Math.abs(dy);
@@ -132,20 +191,21 @@ export function press(id,fx,l,e){
  const p=state(fx),x=e.x/l.unit,y=e.y/l.unit,s=l.stick;
  let t=p.touches.get(e.id);
  if(e.type==='down'){
-  if(t||l.ice&&x>=l.side&&x<=l.edge)return;
-  if(near(l.sound,x,y)<l.sound.r+8){
+  if(t)return;
+  const target=l.ice?iceTarget(l,p,x,y):null;
+  if(l.ice&&!target)return;
+  if(l.ice?target===l.sound:near(l.sound,x,y)<l.sound.r+8){
    fx.buzz?.(7);return 'sound'
   }
-  if(p.host&&near(l.pause,x,y)<l.pause.r+8)t={kind:'pause',key:64};
-  else if(l.ice?x<l.side&&Math.abs(x-s.x)<s.r+34&&Math.abs(y-s.y)<s.r+40:
-          x<l.zone.end&&y>l.zone.joyTop){
-   for(const held of p.touches.values())if(held.kind==='joy')return;
+  if(l.ice?target===l.pause:p.host&&near(l.pause,x,y)<l.pause.r+8)t={kind:'pause',key:64};
+  else if(l.ice?target===s:x<l.zone.end&&y>l.zone.joyTop){
+   for(const held of p.touches.values())if(held.kind==='joy')return l.ice&&x>=l.side&&x<=l.edge?'defer':undefined;
    t={kind:'joy',key:0};
    if(!l.ice){
     t.stage=x>=l.side;
     p.floating={x,y,r:s.r}
    }
-  }else if(faceAt(l,x,y,x<l.edge?0:21))t={kind:'face',key:0};
+  }else if(l.ice||faceAt(l,x,y,x<l.edge?0:21))t={kind:'face',key:0};
   else return;
   p.touches.set(e.id,t)
  }
@@ -160,7 +220,7 @@ export function press(id,fx,l,e){
   const origin=p.floating||s;
   // One contact owns a single immutable point, even at the edge of
   // the display. Only the thumb cap is limited to its travel radius.
-  const radius=l.ice?s.r:67;
+  const radius=l.ice?Math.min(s.r,151):67;
   const dx=(x-origin.x)/radius,dy=(y-origin.y)/radius;
   const m=Math.max(.65,Math.hypot(dx,dy));
   t.key=direction(l.ice,dx,dy,t.key);
@@ -172,7 +232,12 @@ export function press(id,fx,l,e){
  }
  let mask=0;
  for(const held of p.touches.values())mask|=held.key;
- if(mask===p.mask)return;
+ if(mask===p.mask){
+  // An idle stick or a second finger over a held button must not also
+  // click the underlying movie when the player moved it onto the stage.
+  if(e.type==='down'&&x>=l.side&&x<=l.edge)return 'defer';
+  return
+ }
  const rising=mask&~p.mask;
  if(rising&112)fx.buzz?.(t.key===48?21:10);
  else if((rising&15)&&!(p.mask&15))fx.buzz?.(5);
@@ -379,10 +444,8 @@ function body(c,l,host){
 function controls(c,l,p,fx,info,left){
  if(left){
   status(c,l,p,fx,info);
-  if(l.ice)joystick(c,l,p);
   if(!l.ice&&l.broad&&!p.floating&&l.stick.y+l.stick.r<l.top+630*l.v)label(c,'左右拨动挣脱',l.cx,l.top+650*l.v,22,'#ffe1a4',Math.min(183,l.a-20),'#421b13')
- }else if(l.ice)iceKey(c,l.action[0],p.mask);
- compact(c,l,p,info,left)
+ }
 }
 function bezel(c,l,p,fx,info){
  const {side,L,edge}=l,host=p.host;
@@ -401,7 +464,8 @@ function bezel(c,l,p,fx,info){
  const {el,layer,w}=p.art;
  for(const left of [true,false]){
   const ox=left?0:w,x=left?0:edge;
-  const key=left?[p.mask&15,!!p.floating,Math.round(p.dx*34),Math.round(p.dy*34),Math.round(info.latency||0),info.sound,fx.solo].join('/'):p.mask&112;
+  const key=l.ice?(left?[Math.round(info.latency||0),fx.solo].join('/'):0):
+   left?[p.mask&15,!!p.floating,Math.round(p.dx*34),Math.round(p.dy*34),Math.round(info.latency||0),info.sound,fx.solo].join('/'):p.mask&112;
   if(p.art[left]!==key){
    const g=layer.getContext('2d');
    g.save();g.beginPath();g.rect(ox,0,w,720);g.clip();
@@ -426,18 +490,20 @@ function status(c,l,p,fx,info){
   label(c,n>0?Math.min(n,999)+' ms':'联机',x+13,baseline+5,21,'#fff8ed',z-39,dark)
  }
 }
-function compact(c,l,p,info,left){
+function compact(c,l,p,soundOn,editing=false){
  for(const b of [l.sound,l.pause]){
   const sound=b===l.sound;
-  if(sound!==left||!sound&&!p.host)continue;
+  if(!sound&&!p.host&&!editing)continue;
   c.save();c.translate(b.x,b.y);
+  if(!editing&&b.x+b.r>l.side&&b.x-b.r<l.edge)c.globalAlpha=.8;
   const active=!sound&&!!(p.mask&64);
   disc(c,0,0,b.r,active?'#f8d17a':l.ice?'#132c57':'#28181c',l.ice?'#8ddfff':'#d59450',2.5);
+  c.scale(b.r/35,b.r/35);
   const f=active?'#351521':l.ice?'#dcf9ff':'#ffe5a6';
   if(sound){
    path(c,'M-12 13V-12L14 -18V4H9V-9L-7 -5V13Z',f);
    disc(c,6,6,8,f);disc(c,-15,13,8,f);
-   if(!info.sound)path(c,'M-22 -21L21 22',null,'#ff5d70',6)
+   if(!soundOn)path(c,'M-22 -21L21 22',null,'#ff5d70',6)
   }else{
    rect(c,-11,-13,8,26,f);rect(c,3,-13,8,26,f)
   }
@@ -613,6 +679,8 @@ function templeTrim(c,l,p){
 
 export function paint(c,id,fx,l,info){
  const p=state(fx);p.host=!!(info.host||fx.solo);
+ if(l.panel)return l.panel.paint(c,l,p,info,fx);
+ p.sound=info.sound;
  c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
  rect(c,0,0,l.L,720,l.ice?'#0d1d3c':'#1c1219');
  templeTrim(c,l,p);
@@ -620,18 +688,18 @@ export function paint(c,id,fx,l,info){
  c.restore()
 }
 
-// Draw Blade's movable controls last so the SWF cannot cover a repositioned
+// Draw movable controls last so the SWF cannot cover a repositioned
 // button. The surface sent over the network never includes either local HUD.
 export function overprint(c,l,fx,editing=false){
- if(l.ice)return;
+ if(l.panel)return l.panel.controls(c,l,state(fx),fx,editing);
  const p=state(fx);c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
  // Draw the idle stick here too. It may now extend beyond the bezel.
  const f=p.floating||l.stick;
  const half=Math.ceil(f.r*1.12);
- c.globalAlpha=!editing&&f.x+f.r>l.side+40?(p.floating ? .58 : .72):1;
+ c.globalAlpha=!editing&&f.x+f.r>l.side+40&&f.x-f.r<l.edge?(p.floating ? .58 : .72):1;
  if(globalThis.document?.createElement){
   if(!p.joyImage)p.joyImage=document.createElement('canvas');
-  const key=[f.r,p.mask&15,Math.round(p.dx*34),Math.round(p.dy*34)].join('/');
+  const key=[l.ice,f.r,p.mask&15,Math.round(p.dx*34),Math.round(p.dy*34)].join('/');
   if(key!==p.joyKey){
    if(p.joyImage.width!==half*2||p.joyImage.height!==half*2)
     p.joyImage.width=p.joyImage.height=half*2;
@@ -643,7 +711,7 @@ export function overprint(c,l,fx,editing=false){
  }else joystick(c,{...l,stick:f},p);
  c.globalAlpha=1;
  // Cache the button artwork, independent of its center.
- const iconSize=l.action.map(a=>a.r).join('/');
+ const iconSize=l.action.map(a=>a.r).join('/'),drawKey=l.ice?iceKey:bronze;
  if(!p.icons||p.iconSize!==iconSize){p.icons={};p.iconSize=iconSize}
  for(const a of l.action){
   const key=a.k+':'+((p.mask&a.k)===a.k);
@@ -651,11 +719,12 @@ export function overprint(c,l,fx,editing=false){
   if(!p.icons[key]&&globalThis.document?.createElement){
    const image=document.createElement('canvas');image.width=image.height=size*2;
    const g=image.getContext('2d');g.lineJoin='round';
-   bronze(g,{...a,x:size,y:size},p.mask);p.icons[key]=image
+   drawKey(g,{...a,x:size,y:size},p.mask);p.icons[key]=image
   }
-  c.globalAlpha=!editing&&a.x-a.r<l.edge ? .8 : 1;
+  c.globalAlpha=!editing&&a.x-a.r<l.edge&&a.x+a.r>l.side ? .8 : 1;
   if(p.icons[key])c.drawImage(p.icons[key],Math.round(a.x)-size,Math.round(a.y)-size);
-  else bronze(c,a,p.mask)
+  else drawKey(c,a,p.mask)
  }
+ c.globalAlpha=1;compact(c,l,p,p.sound,editing);
  c.restore()
 }

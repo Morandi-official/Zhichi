@@ -1,4 +1,8 @@
+import {storage,mountStorage} from './storage.js';
+import {Spectate} from './spectate.js';
 import {Cinema} from './cinema.js';
+import {arrangeFlash} from './flash-layout.js';
+import {openGameKeyboard} from './game-keyboard.js';
 import {arrange} from './games/flash/arrange.js';
 import {mountStudio} from './studio.js';
 import {recorded} from './album.js';
@@ -20,10 +24,12 @@ const createSelf=()=>{
 };
 const self=createSelf(),prefs=read('prefs',{music:true,sfx:true,haptic:true,reduce:matchMedia('(prefers-reduced-motion:reduce)').matches,fps30:false,quality:'auto'});
 let s={self,prefs,net:'idle',ping:null,room:null,page:'home',focus:ui.featureChoices()[0],cat:'all',fav:read('favorites',[]).filter(k=>Object.hasOwn(games,k)),detail:null,code:read('room')};
+let lobby=null,creating=false;
 let session=null,dialog=null,scroll=0,hidden=false,turn=false,offlineLeave=false,attempting=false;
 const desk=new SoundDesk();
 desk.set(prefs.music,prefs.sfx);desk.recordings(recorded);desk.gameVolume(volume('game'));
 const pages=id('pages'),overlays=id('overlays'),toast=id('toast');
+let closeKeys=null;
 let toastTimer,emoteTimer,delayedEnd;
 function buzz(ms){if(prefs.haptic&&native)try{native.buzz(Math.min(72,Math.max(2,Math.round(ms))))}catch{}}
 function notice(text){
@@ -33,7 +39,7 @@ function saveCode(code){s.code=code;store('room',code)}
 function clearDialog(){
  if(native&&(dialog?.kind==='picture'||dialog?.kind==='arrange'&&!session))native.landscape(false);
  overlays.innerHTML='';dialog=null;
- if(session)session.hold(false)
+ if(session){session.hold(false);live.paused(false)}
 }
 function closeDialog(){
  if(dialog?.kind==='end')return;
@@ -41,7 +47,8 @@ function closeDialog(){
  clearDialog();
 }
 function modal(kind,arg){
- if(session)session.hold(true);
+ closeKeys?.();
+ if(session){session.hold(true);live.paused(true)}
  dialog={kind,arg};
  overlays.innerHTML=ui.dialog(s,kind,arg);
  if(kind==='join')id('code')?.focus();
@@ -95,9 +102,11 @@ function goto(page,keep=false){
  const g=games[s.room?.game];
  if(native?.appOrientation)native.appOrientation(page==='play'?(g?.landscape?1:2):0);
  else native?.landscape(page==='play'&&!!g?.landscape);
- pages.innerHTML=ui[page](s);
+ native?.gameRefresh?.(page==='play'&&!prefs.fps30);
+ pages.innerHTML=page==='storage'?storage(s):ui[page](s);
  if(page==='home'&&(keep||scroll))pages.firstChild.scrollTop=scroll;
  if(page!=='play')desk.scene('menu');
+ if(page==='storage')unmountStudio=mountStorage(pages,notice);
  if(page==='studio')unmountStudio=mountStudio(desk,notice);
  resize()
 }
@@ -114,7 +123,7 @@ function refreshPause(){
  }
 }
 function signal(life,ping){
- if(life==='offline'){together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end()}
+ if(life==='offline'){creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end()}
  s.net=life;s.ping=ping;
  document.querySelectorAll('[data-net]').forEach(n=>{n.innerHTML=ui.linkText(s)});
  if(s.page==='play')refreshPause()
@@ -125,6 +134,8 @@ function emote(text){
  r.innerHTML='<strong>'+esc(text)+'</strong>';r.hidden=false;emoteTimer=setTimeout(()=>r.hidden=true,2600)
 }
 function closeRunner(){
+ closeKeys?.();
+ if(session?.solo&&(live.sid||live.offered||!live.el.hidden))live.end(true);
  clearTimeout(delayedEnd);session?.close();session=null;turn=false;
 }
 function activate(room){
@@ -140,17 +151,24 @@ function activate(room){
      el.hidden=c<0;el.innerHTML=c<0?'':'<b>'+(c||'GO')+'</b><small>'+esc(g.name)+' · '+(g.flash?(room.seat===room.host?1:2):room.seat+1)+' 号位</small>'
    },
    result:outcome=>{
+     if(room.solo)live.end(true);
      s.room.outcome=outcome;s.prize=record(g,s.room,room.solo);
      desk.play(g.coop&&outcome.winner==='both'?'win':'bell');
      buzz(27);
      clearTimeout(delayedEnd);
      delayedEnd=setTimeout(()=>{if(session?.finished)modal('end')},510)
    },
-   crash:()=>{modal('error')}
+   castError:()=>live.end(true,'当前设备无法推送画面，已停止直播'),
+   crash:()=>{live.end(true);modal('error')}
  });
  session.start(id('board'));if(g.adaptive)resize();refreshPause();
 }
-function leaveRoom(){
+function leaveRoom(exit=false){
+ if(s.room?.solo&&!exit&&lobby){
+   live.end(true);closeRunner();s.room=lobby;lobby=null;
+   phone.sync();goto('lobby');return
+ }
+ live.end(true);lobby=null;creating=false;
  const r=s.room;
  if(r&&!r.solo||s.code){
    if(link.hello)link.send('leave');
@@ -159,6 +177,7 @@ function leaveRoom(){
  goodbye()
 }
 function goodbye(){
+ live.end();lobby=null;creating=false;
  together();
  phone.finish();
  s.nextRoom=null;s.dispatch=false;closeRunner();s.room=null;saveCode(null);clearDialog();goto('home')
@@ -182,15 +201,25 @@ function refreshSeats(previous,current){
  return true
 }
 function frame(m){
+ if(m.t==='spectate'){live.event(m);return}
+ if(m.t==='room'&&m.phase!=='lobby'&&(live.sid||live.offered||!live.el.hidden))live.end(true);
+ if(s.room?.solo&&['replace','left'].includes(m.t)&&!offlineLeave){
+   live.end();lobby=null;creating=false;saveCode(null);phone.finish();
+   return notice('好友房间已断开，练习可以继续')
+ }
  if(m.t==='cinema'){cinema.event(m);return}
  if((!cinema.local&&(m.t==='left'||m.t==='replace'))||(m.t==='room'&&m.phase!=='lobby'))cinema.end();
  if(m.t==='call'){phone.event(m);return}
  if(m.t==='hello'){
    if(read('leave')){offlineLeave=true;link.send('join',{code:read('leave'),resume:true});return}
-   if(s.code&&!s.room?.solo){attempting=true;link.send('join',{code:s.code,resume:true})}
+   if(s.code&&(!s.room?.solo||lobby)){attempting=true;link.send('join',{code:s.code,resume:true})}
    return
  }
  if(m.t==='err'){
+   creating=false;
+   if(s.room?.solo&&attempting&&['expired','missing','full'].includes(m.code)){
+    live.end();lobby=null;attempting=false;saveCode(null);return notice('房间已结束，练习可以继续')
+   }
    if(offlineLeave){store('leave',null);offlineLeave=false;return}
    if(attempting&&['expired','missing','full'].includes(m.code)){saveCode(null);attempting=false;if(s.room)goodbye();return notice('上次房间已结束')}
    if(m.code==='occupied'&&m.room){saveCode(m.room);link.send('join',{resume:true,code:m.room});return}
@@ -208,10 +237,20 @@ function frame(m){
  if((m.t==='pad'||m.t==='refresh')&&session&&!session.solo&&session.room.round===m.round){session.fx.mem.netInput?.(m);return}
  if(m.t!=='room')return;
  if(offlineLeave){link.send('leave');return}
- if(s.room?.solo){link.send('leave');return}
+ if(s.room?.solo){
+   if(!creating&&!lobby){link.send('leave');return}
+   if(m.phase!=='lobby'){
+     live.end(true);lobby=null;creating=false;saveCode(null);
+     link.send('leave');phone.finish();return notice('练习期间已退出双人对局')
+   }
+   const joined=lobby&&!lobby.players[1-lobby.seat]?.online&&m.players[1-m.seat]?.online;
+   creating=attempting=false;lobby=m;saveCode(m.code);phone.sync();live.roomChanged();
+   if(joined)notice('好友已加入，点右上角邀请观战');
+   return
+ }
  const r=s.room;
  attempting=false;
- saveCode(m.code);phone.sync(m);
+ saveCode(m.code);phone.sync(live.viewer?{...m,phase:'play',game:live.game}:m);
  if(m.phase==='lobby'){
    const wasMatch=s.page==='play';
    if(wasMatch&&session?.finished&&r?.outcome&&!s.dispatch){
@@ -237,20 +276,48 @@ function frame(m){
  }
 }
 const link=new Link(self,{frame,signal,clock:(...args)=>cinema.clock.probe(...args),
+ broadcast:()=>live.active,
+ iceStream:()=>session?.g.id==='ice'&&!session.solo,
  dualVideo:()=>session?.g.flash&&phone.ready&&(phone.s.camera||phone.s.peer.video),
  media:b=>{
  if(new Uint8Array(b)[0]===87)cinema.frame(b);
  else if(new Uint8Array(b)[0]===67)phone.receive(b);
+ else if(live.viewer)live.viewer.receive(b);
  else session?.fx.mem.downlink?.receive(b)
 }});
-const phone=new Phone(link,()=>s.room,notice,on=>{
+const sharedRoom=()=>s.room?.solo?lobby:s.room;
+function phoneRoom(){
+ const r=sharedRoom();
+ return r&&(live.active||session?.solo)?{...r,phase:'play',game:live.game||session.g.id}:r
+}
+const phone=new Phone(link,phoneRoom,notice,on=>{
  if(on==='ring'){desk.play('bell');buzz(32);return}
  if(!on)link.resetMedia()
 });
 const cinema=new Cinema(link,()=>s.room,phone,notice,handle,on=>{
  if(on){clearDialog();desk.suspend()}else if(!hidden)desk.resume()
 });
-setInterval(()=>together(activity(s,hidden,cinema,phone.ready)),1000);
+const live=new Spectate(link,desk,phone,{
+ session:()=>session,room:sharedRoom,phoneRoom,notice,
+ blocked:()=>hidden||cinema.active||cinema.sid||cinema.offered,
+ create:()=>{
+  if(!creating&&session?.solo&&!lobby)creating=transmit('create',{game:session.g.id})
+ },
+ copy:code=>{
+  if(native?.copy){native.copy(code);notice('房间码已复制')}
+  else if(navigator.clipboard)navigator.clipboard.writeText(code).then(()=>notice('房间码已复制')).catch(()=>notice('房间码 '+code));
+  else notice('房间码 '+code)
+ },
+ closeMenu:()=>{if(dialog)clearDialog()},
+ view:on=>{
+  if(on&&s.page!=='lobby')goto('lobby');
+  const portrait=live.game==='air';
+  if(native?.appOrientation)native.appOrientation(on?(portrait?2:1):0);else native?.landscape(on&&!portrait);
+  native?.gameRefresh?.(on&&!prefs.fps30);
+  if(!on&&s.room&&!s.room.solo&&s.room.phase==='lobby')goto('lobby')
+ }
+});
+setInterval(()=>together(live.active&&!hidden?live.game:activity(lobby?{...s,room:lobby}:s,hidden,cinema,phone.ready)),1000);
 listenLevels((k,value)=>{
  if(k==='call')phone.playback();
  else {desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value)}
@@ -263,11 +330,17 @@ function transmit(k,data){
 function startPractice(k,h=0,restore=false){
  const g=games[k];
  if(!g)return;
- if(s.code&&!s.room?.solo)return notice('正在恢复联机房间');
- if(s.room&&!s.room.solo)return notice('请先退出好友房间');
- if(restore)h=read('seat_'+k,0);
+ if(!s.room&&s.code)return notice('正在恢复联机房间');
+ if(s.room&&!s.room.solo){
+   if(s.room.phase!=='lobby'||live.sid||cinema.active||cinema.sid||cinema.offered)return notice('请先结束当前活动');
+   lobby=s.room;
+   if(lobby.players[lobby.seat]?.ready)transmit('ready',{on:false})
+ }
+ if(g.id==='air'||g.flash)h=0;
+ else if(restore)h=read('seat_'+k,0);
  else store('seat_'+k,h);
- activate(practiceRoom(g,self,restore,h))
+ activate(practiceRoom(g,self,restore,h));
+ if(lobby)phone.sync()
 }
 function handle(a,arg){
  const r=s.room;
@@ -277,6 +350,7 @@ function handle(a,arg){
  case 'call':clearDialog();phone.open();break;
  case 'home':if(session)return modal('leave');goto('home');break;
  case 'friends':if(r)goto('lobby');else goto('friends');break;
+ case 'storage':goto('storage');break;
  case 'studio':goto('studio');break;
  case 'me':goto('my');break;
  case 'focus':s.focus=arg;goto('home',true);break;
@@ -292,16 +366,30 @@ function handle(a,arg){
  case 'choose':if(transmit('choose',{game:arg}))goto('lobby');break;
  case 'create':transmit('create',{game:arg});break;
  case 'picture':if(s.page==='detail'){modal('picture',arg);if(native&&games[s.detail].landscape)native.landscape(true)}break;
- case 'arrange':
-   if((session?.g.id||s.detail)!=='blade')return;
-   modal('arrange');
-   dialog.resize=arrange(id('bladeArrange'),prefs.bladeKeys,session,value=>{
-    if(!store('prefs',{...prefs,bladeKeys:value}))return notice('设备空间不足，未能保存');
-    prefs.bladeKeys=value;
+ case 'keyboard':{
+   const m=session?.fx.mem;
+   if(!session?.g.flash||!m?.host||!m.loaded||!m.movie)return notice('请等待游戏载入');
+   clearDialog();
+   closeKeys=openGameKeyboard(session.g.id,(code,on)=>{
+     if(!m.done&&(!on||!m.frozen))m.movie?.rawKey(code,on)
+   },()=>{closeKeys=null});
+   break
+ }
+ case 'arrange':{
+   const game=session?.g.id||s.detail;
+   if(!games[game]?.flash)return;
+   modal('arrange',game);
+   const field=game+'Keys';
+   const save=value=>{
+    if(!store('prefs',{...prefs,[field]:value}))return notice('设备空间不足，未能保存');
+    prefs[field]=value;
     clearDialog();notice(value?'按键布局已保存':'已使用默认布局')
-   });
+   };
+   dialog.resize=game==='blade'?arrange(id('bladeArrange'),prefs.bladeKeys,session,save):
+     arrangeFlash(id('flashArrange'),game,prefs[field],session,save);
    if(!session)native?.landscape(true);
-   break;
+   break
+ }
  case 'myths':modal('myths',arg);break;
  case 'photo':if(dialog?.kind==='picture')modal('picture',(+dialog.arg+Number(arg)+3)%3);break;
  case 'profile':if(r)return notice('结束房间后可以修改昵称和头像');modal('profile');break;
@@ -329,9 +417,9 @@ function handle(a,arg){
    overlays.innerHTML=ui.dialog(s,'settings');
    overlays.querySelector('.sheet').scrollTop=top;desk.play('tap');buzz(9);break
  }
- case 'toggle':prefs[arg]=!prefs[arg];setMusic();document.querySelector('[data-action="toggle/'+arg+'"]')?.classList.toggle('on',prefs[arg]);if(arg==='haptic')buzz(15);if(arg==='sfx')desk.play('bell');break;
+ case 'toggle':prefs[arg]=!prefs[arg];if(arg==='fps30')native?.gameRefresh?.(s.page==='play'&&!prefs.fps30);setMusic();document.querySelector('[data-action="toggle/'+arg+'"]')?.classList.toggle('on',prefs[arg]);if(arg==='haptic')buzz(15);if(arg==='sfx')desk.play('bell');break;
  case 'join':case 'settings':case 'how':case 'badge':case 'practice':case 'menu':case 'emotes':
-   if(a==='emotes'&&r?.solo)return notice('快捷语可在双人联机时使用');
+   if(a==='emotes'&&r?.solo)return live.panel();
    if(a==='menu'&&session?.finished)return;
    modal(a,arg);break;
  case 'close':closeDialog();break;
@@ -350,16 +438,23 @@ function handle(a,arg){
  case 'quit':modal('leave');break;
  case 'leave':leaveRoom();break;
  case 'again':if(r?.solo)startPractice(r.game,r.seat,!!practiceSlot(games[r.game]));else transmit('again',{on:!r.players[r.seat]?.ready});break;
- case 'appExit':leaveRoom();native?.exit();break;
+ case 'appExit':leaveRoom(true);native?.exit();break;
  case 'resume':clearDialog();link.reconnect();break;
  case 'escape':leaveRoom();break;
  }
 }
 function back(){
+ if(closeKeys){closeKeys();return}
  if(phone.s&&!phone.s.mini){phone.action('close');return}
+ if(live.back())return;
  if(cinema.back())return;
  if(dialog)return closeDialog();
  if(session){if(session.finished)modal('end');else if(session.g.back?.(session.fx))return;else modal('menu');return}
+ if(s.page==='storage'){
+  const cancel=pages.querySelector('.device-store dialog[open] [data-store=cancel]');
+  if(cancel){cancel.click();return}
+  return goto('my')
+ }
  if(s.page==='studio')return goto('my');
  if(s.page!=='home')return goto('home');
  if(s.room)return goto('lobby');
@@ -402,10 +497,10 @@ document.addEventListener('pointerup',e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='GoBack'){e.preventDefault();back()}});
 function visibility(on){
  if(hidden===!!on)return;hidden=!!on;
- if(hidden){together();if(!cinema.local)cinema.end('',true);phone.finish('',true)}
+ if(hidden){closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();
- link.visibility(hidden,!!s.room&&!s.room.solo);
+ link.visibility(hidden,!!sharedRoom());
  if(!on){
   resize();
   if(native&&!cinema.active){
@@ -421,4 +516,4 @@ window.addEventListener('pageshow',()=>visibility(false));
 window.duoVisibility=visibility;
 window.duoBack=back;
 goto('home',false);link.connect();
-if(typeof __PLAY_HOST__==='undefined')window.arcadeQA={cinema,get phone(){return phone},get session(){return session},get room(){return s.room},get game(){return session?.g},get page(){return s.page},link,frame,handle,visibility,startPractice,go:goto};
+if(typeof __PLAY_HOST__==='undefined')window.arcadeQA={live,cinema,get phone(){return phone},get session(){return session},get room(){return s.room},get game(){return session?.g},get page(){return s.page},link,frame,handle,visibility,startPractice,go:goto};
