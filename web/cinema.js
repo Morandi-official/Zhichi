@@ -1,4 +1,5 @@
 import {key,esc,native,now,icon as I} from './platform.js';
+import {BrowseVideo} from './browse-video.js';
 import {CinemaDock} from './cinema-dock.js';
 import {Follower,project,publish,media,RoomTime} from './cinema-sync.js';
 const btn=(op,name,cls='')=>'<button data-bt="'+op+'" class="'+cls+'">'+name+'</button>';
@@ -109,6 +110,7 @@ export class Cinema {
    case 'shrink':this.expand(false);return;
    case 'hide':
     this.hide=!this.hide;this.stalled=false;this.ack=this.uploaded='';this.call('shield',this.hide?'1':'0');
+    if(this.hide)this.video?.pause();else this.video?.resume();
     this.refreshHost();this.toggle();return;
    case 'retry':
     this.skipped=null;this.opened=null;this.follow.reset();
@@ -193,7 +195,7 @@ export class Cinema {
    return
   }
   if(!this.sid||this.local||m.sid!==this.sid)return;
-  if(m.op==='pipe'&&this.active&&this.agreed){this.openPipe(m.ticket);return}
+  if(m.op==='pipe'&&this.active&&this.agreed){this.openPipe(m.ticket,m.avc===1);return}
   if(m.op==='end'){this.end(this.active?'一起看已结束':'观影邀请已结束');return}
   if(m.op==='start'&&!this.active){
    if(!this.agreed)return this.end('',true);
@@ -202,7 +204,7 @@ export class Cinema {
   if(m.op==='data'&&this.active&&m.d)this.incoming(m.d)
  }
  begin(){
-  this.pipe=null;this.detail=false;this.retryPipe=0;this.resetTraffic();
+  this.meter=null;this.pipe=null;this.detail=false;this.retryPipe=0;this.resetTraffic();
   this.active=true;this.surface=false;this.mode='browse';this.nativeSid=this.sid;
   this.pending=null;this.privateState='';this.canCall=false;this.keepAt=0;
   this.hide=false;this.protected=false;this.stalled=false;this.waitSince=0;this.busy=false;this.lastStatus='';this.statusAt=0;
@@ -213,7 +215,7 @@ export class Cinema {
   if(this.phone.ready)this.phone.action('close');
   const host=this.host,guest=!this.local&&!host;
   this.el.hidden=false;this.el.className='bt-scene';
-  this.el.innerHTML='<img hidden class="bt-screen" alt="房主的 BT 浏览画面"><div class="bt-load">'+I('play',32,true)+'<strong></strong></div>'+
+  this.el.innerHTML='<canvas hidden class="bt-screen bt-video" aria-label="共享浏览画面"></canvas><img hidden class="bt-screen" alt="房主的 BT 浏览画面"><div class="bt-load">'+I('play',32,true)+'<strong></strong></div>'+
    '<div hidden class="bt-stall" role="status" aria-live="polite"><i></i><span></span></div>'+
    '<div class="bt-controls"><button class="bt-badge" data-bt="menu" aria-controls="bt-tools">'+
     '<i>'+I('lock',14)+I('people',15)+'</i><span></span>'+I('dots',16)+I('right',15)+'</button>'+
@@ -221,7 +223,7 @@ export class Cinema {
   this.dock=new CinemaDock(this.el.querySelector('.bt-controls'),()=>this.layout());
   this.lastRects='';
   this.renderTools();
-  this.image=this.el.querySelector('img');this.spinner=this.el.querySelector('.bt-load');this.hint=this.el.querySelector('.bt-stall');
+  this.canvas=this.el.querySelector('canvas');this.image=this.el.querySelector('img');this.spinner=this.el.querySelector('.bt-load');this.hint=this.el.querySelector('.bt-stall');
   this.status(this.local?'仅自己可见':host?'正在打开 BT':'等待房主打开 BT');
   this.expand(false);
   if(guest){native?.edgeToEdge?.(true);native?.landscape?.(true)}
@@ -238,13 +240,14 @@ export class Cinema {
    if(this.canCall)tools+=call
   }else tools=(this.host?btn('hide','暂停共享'):btn('retry',I('redo',17)+'重新同步'))+call;
   this.el.classList.toggle('bt-private',this.local||this.hide||this.protected);
-  this.el.querySelector('.bt-tools').innerHTML=tools+
+  this.el.querySelector('.bt-tools').innerHTML=(this.local?'':'<small class="bt-meter" hidden></small>')+tools+
     btn('fold','贴边','bt-fold')+
     btn('end',I('leave',16)+(this.local?'退出 BT':'结束共享'),'bt-stop')+
     '<button data-bt="shrink" aria-label="关闭菜单">'+I('x',17)+'</button>'
  }
  expand(value){
   this.expanded=value;
+  if(value)this.showMeter();
   this.el.classList.toggle('bt-expanded',value);
   this.dock?.badge.setAttribute('aria-expanded',String(value));
   clearTimeout(this.timeout);
@@ -316,16 +319,40 @@ export class Cinema {
   this.active=false;this.local=false;this.sid=this.nativeSid=null;this.surface=false;this.caption='';
   if(reason)this.notice(reason)
  }
+ // Only count complete socket writes and frames actually submitted
+ // to the guest canvas. Count over the last two seconds, including idle.
+ countScreen(w,h){
+  if(!this.meter)this.meter={times:[]};
+  const m=this.meter;
+  m.w=w;m.h=h;m.times.push(now());
+  if(m.times.length>260)m.times.splice(0,16)
+ }
+ showMeter(){
+  if(!this.expanded||this.local)return;
+  const line=this.el.querySelector('.bt-meter');
+  if(!line)return;
+  const m=this.meter,was=line.hidden;
+  line.hidden=!m||this.mode!=='browse'||this.protected||this.hide;
+  if(!line.hidden){
+   const since=now()-2000;
+   const frames=m.times.reduce((n,t)=>n+Number(t>since),0);
+   const rate=frames<5?'低频更新':(this.host?'发送 ':'绘制 ')+Math.round(frames/2)+' 帧/秒';
+   const text=(this.video?.epoch?'H.264':'JPEG')+(m.w?'  '+m.w+' × '+m.h:'')+'  ·  '+rate;
+   if(line.textContent!==text){line.textContent=text;this.layout()}
+  }
+  if(line.hidden!==was)this.layout()
+ }
  heartbeat(){
   if(!this.active)return;
   const t=now();
+  this.video?.pulse(t);this.showMeter();
   if(this.local){this.privatePulse(t);return}
   if(this.clock.offset===null||t-this.link.pingAt>2700)this.link.probe();
   if(this.host){
    if(this.retryPipe&&t>this.retryPipe&&this.mode==='browse'&&!this.hide&&!this.protected){
     this.retryPipe=t+15000;this.send('pipe')
    }
-   const busy=t-this.lastBusy<2000;
+   const busy=t-this.lastBusy<2000||!!this.phone?.congested;
    if(busy||busy!==this.busy){this.call('pressure',busy?'1':'0');this.busy=busy}
    if(t-this.statusAt>1600)this.refreshHost();
    if(this.mode==='player'&&!this.hide&&this.sent&&t-this.sent.at>2200)this.sent=null
@@ -364,7 +391,7 @@ export class Cinema {
    this.status(this.hide?'共享已暂停':'隐私保护中');this.data('hidden',{reason:this.hide?'manual':'privacy'});return
   }
   if(this.mode==='browse'){
-   this.status(this.stalled?'正在恢复画面':'正在共享 BT');this.data('browse',{picture:this.ack,stalled:this.stalled});return
+   this.status(this.stalled?'正在恢复画面':'正在共享 BT');this.data('browse',{picture:this.ack,stalled:this.stalled,v:this.video?.epoch||0});return
   }
   if(this.mode==='player'&&!this.sent){
    this.data('loading');this.status('正在打开视频')
@@ -391,14 +418,20 @@ export class Cinema {
    this.stalled=v;this.ack=this.uploaded='';this.refreshHost();break;
   case 'shield':
    if(!this.host)return;
-   this.protected=v;if(v)this.stalled=false;this.ack=this.uploaded='';this.refreshHost();this.toggle();break;
+   this.protected=v;if(v)this.stalled=false;this.ack=this.uploaded='';
+   if(v)this.video?.pause();else this.video?.resume();
+   this.refreshHost();this.toggle();break;
   case 'mode':
-   this.mode=v;
+   this.mode=v;this.meter=null;
    if(this.host){
-    this.sent=null;this.protected=this.stalled=false;this.ack=this.uploaded='';this.toggle();this.refreshHost()
+    this.sent=null;this.protected=this.stalled=false;this.ack=this.uploaded='';
+    this.video?.pause();this.video?.resume();this.toggle();this.refreshHost()
    }
    break;
-  case 'jpeg':this.upload(v);break;
+  case 'avc':if(this.host)this.video?.send(v);break;
+  case 'lag':if(this.host)this.video?.lag();break;
+  case 'fallback':if(this.host)this.video?.fail();break;
+  case 'jpeg':if(!this.video?.epoch)this.upload(v);break;
   case 'unavailable':
    this.status('暂时无法同步此视频');
    if(this.host){this.sent=null;this.data('unavailable')}
@@ -461,7 +494,11 @@ export class Cinema {
  }
  incoming(d){
   if(this.host){
-   if(d.kind==='sync'){this.sent=null;this.ack='';this.refreshHost()}
+   if(d.kind==='ready'&&d.avc!=null||d.kind==='report'&&d.v!=null){this.video?.accept(d);return}
+   if(d.kind==='sync'){
+    if(this.video?.epoch)this.video.requestKey();
+    this.sent=null;this.ack='';this.refreshHost()
+   }
    else if(d.kind==='report'&&this.flying.has(d.picture)){
     const elapsed=now()-this.flying.get(d.picture);
     // End-to-end display receipts include both mobile links and decode.
@@ -480,7 +517,8 @@ export class Cinema {
   if(d.kind==='media'){
    const t=now(),estimate=((this.link.ping||0)+(Number.isFinite(d.latency)?d.latency:0))*.5;
    if(!this.follow.receive(d,t,this.clock.at(t),estimate))return;
-   this.clearImage();this.mode='player';
+   if(this.mode!=='player'){this.video?.pause();this.clearImage()}else this.waitNote();
+   this.mode='player';
    if(this.skipped===d.id)return;
    if(this.opened!==d.id){
     if(t<this.openAfter)return;
@@ -506,6 +544,8 @@ export class Cinema {
   }
   this.mode=d.kind;
   if(d.kind!=='browse'||changed){this.clearImage();if(d.kind==='browse')this.lastImage=now()}
+  if(d.kind==='browse')this.video?.generation(d.v||0);
+  else this.video?.pause();
   if(this.opened||this.surface){this.opened=null;this.call('browse')}
   this.skipped=null;this.recent=null;this.follow.reset();
   if(d.kind==='browse'&&d.picture&&(!this.url||this.shown!==d.picture&&now()-this.lastImage>3000))return this.requestPicture();
@@ -518,12 +558,13 @@ export class Cinema {
  }
  closePipe(){
   clearTimeout(this.pipeTimeout);
+  this.video?.close();this.video=null;
   const previous=this.pipe;
   this.pipe=null;this.detail=false;this.retryPipe=0;
   previous?.close(1000,'done');
   this.resetTraffic()
  }
- openPipe(ticket){
+ openPipe(ticket,avc){
   if(!/^[a-f0-9]{48}$/.test(ticket)||this.local||!this.active||!this.link.openBrowse)return;
   this.closePipe();
   let ws;
@@ -536,8 +577,12 @@ export class Cinema {
     clearTimeout(this.pipeTimeout);
     this.detail=true;this.resetTraffic();
     if(this.host)this.call('detail','1');
-    else this.data('sync')
-   }else if(this.detail&&e.data instanceof ArrayBuffer)this.frame(e.data,true)
+    if(avc&&native?.browseHz)this.video=new BrowseVideo(this,native.browseHz());
+    if(!this.host)this.data('sync')
+   }else if(this.detail&&e.data instanceof ArrayBuffer){
+    if(new Uint8Array(e.data)[0]===86)this.video?.decode(e.data);
+    else if(!this.video?.epoch)this.frame(e.data,true)
+   }
   };
   ws.onclose=()=>{
    if(this.pipe!==ws||!this.active)return;
@@ -565,9 +610,15 @@ export class Cinema {
   if(this.uploaded===mark&&this.ack===mark)return;
   this.uploaded=mark;this.ack='';
   if(this.flying.size>=12)this.flying.delete(this.flying.keys().next().value);
-  this.flying.set(mark,now());ws.send(out)
+  this.flying.set(mark,now());ws.send(out);this.countScreen()
  }
- clearImage(){
+ clearCanvas(){
+  if(this.canvas&&!this.canvas.hidden){
+   this.canvas.hidden=true;this.canvas.width=this.canvas.height=1
+  }
+ }
+ clearImage(){this.meter=null;this.clearCanvas();this.clearJpeg()}
+ clearJpeg(){
   if(this.url){URL.revokeObjectURL(this.url);this.url=null}
   this.waitNote();this.decoding=false;this.nextFrame=null;
   this.shown='';this.image.onload=this.image.onerror=null;this.image.hidden=true;this.image.removeAttribute('src');this.spinner.hidden=false;this.lastImage=0
@@ -588,7 +639,7 @@ export class Cinema {
    this.decoding=false;
    const next=this.nextFrame;this.nextFrame=null;
    if(ok){
-    this.waitSince=0;this.waitNote();this.lastImage=now();this.shown=pictureId(bytes);
+    this.clearCanvas();this.countScreen(this.image.naturalWidth,this.image.naturalHeight);this.waitSince=0;this.waitNote();this.lastImage=now();this.shown=pictureId(bytes);
     this.data('report',{picture:this.shown})
    }else if(!next){this.clearImage();this.requestPicture()}
    if(next)this.frame(next.buf,next.detail)

@@ -38,6 +38,85 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private final BtBrowse browse;
     private final BtPlayer.Volume volume = new BtPlayer.Volume();
     private int mediaLevel = 65;
+    private int streamFps, outstanding, bridgeRev;
+    private boolean needKey, panelRequested;
+    void resumePanel() {
+        if (active() && panelRequested && !host && !privateVisit && home.atHome()) rate(home);
+    }
+    void pausePanel() {
+        if (fastWindow==home) rate(null);
+    }
+    private Activity fastWindow;
+    private float previousRate;
+
+    // Only modes at the current physical size. Android retains the final say
+    // on battery, panel and thermal limits. Never change the system setting.
+    static int refreshLimit(Activity a) {
+        try {
+            android.os.PowerManager pm=a.getSystemService(android.os.PowerManager.class);
+            if (pm==null || pm.isPowerSaveMode()) return 60;
+            android.view.Display d=a.getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode active=d.getMode();
+            float top=active.getRefreshRate();
+            for (android.view.Display.Mode m:d.getSupportedModes()) {
+                if (m.getPhysicalWidth()==active.getPhysicalWidth() &&
+                        m.getPhysicalHeight()==active.getPhysicalHeight())
+                    top=Math.max(top,m.getRefreshRate());
+            }
+            return top>=119?120:top>=89?90:60;
+        } catch (RuntimeException e) { return 60; }
+    }
+
+    private void rate(Activity target) {
+        if (fastWindow==target) return;
+        try {
+            if (fastWindow!=null) {
+                Window w=fastWindow.getWindow();
+                android.view.WindowManager.LayoutParams p=w.getAttributes();
+                p.preferredRefreshRate=previousRate;
+                w.setAttributes(p);
+            }
+        } catch (RuntimeException ignored) {}
+        fastWindow=null;
+        if (target==null) return;
+        try {
+            int hz=refreshLimit(target);
+            if (hz<=60) return;
+            Window w=target.getWindow();
+            android.view.WindowManager.LayoutParams p=w.getAttributes();
+            previousRate=p.preferredRefreshRate;
+            if (previousRate>=hz) return;
+            p.preferredRefreshRate=hz;
+            w.setAttributes(p);
+            fastWindow=target;
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void stopVideo() {
+        bridgeRev++;outstanding=0;needKey=panelRequested=false;streamFps=0;
+        rate(null);browse.stream(0);
+    }
+
+    // Only a small number of compressed access units may wait for the
+    // WebView. If a reference is lost, restart from an independent frame.
+    private void videoFrame(String data,boolean key,int width,int height,int hz,int age) {
+        if (!sharing() || streamFps==0 || !LocalSite.isStart(web.getUrl())) return;
+        if (data.length()>368640 || outstanding>=3 || age>160) {
+            if (!needKey || key) {
+                needKey=true;browse.keyFrame();event("lag","true");
+            }
+            return;
+        }
+        if (needKey && !key) return;
+        needKey=false;
+        int rev=bridgeRev;
+        outstanding++;
+        // NO_WRAP Base64 is a JSON-safe alphabet. Avoid a second pass
+        // through hundreds of kilobytes on every large key frame.
+        String arg="['"+data+"',"+key+","+width+","+height+","+hz+","+age+","+System.currentTimeMillis()+"]";
+        web.evaluateJavascript("window.duoBT&&window.duoBT("+JSONObject.quote(sid)+",'avc',"+arg+")",
+            result->{if (bridgeRev==rev && outstanding>0) outstanding--;});
+    }
     private VolumeWindow keys;
 
     void setMediaLevel(int percent) {
@@ -92,6 +171,14 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     BtSession(MainActivity main) {
         home=main;
         browse=new BtBrowse(new BtBrowse.Sink(){
+            @Override public void video(String base64,boolean key,int w,int h,int fps,int ageMs){
+                videoFrame(base64,key,w,h,fps,ageMs);
+            }
+            @Override public void fallback(){
+                if(active() && host && streamFps!=0) {
+                    streamFps=0;rate(null);event("fallback","true");
+                }
+            }
             @Override public void frame(String jpeg) {
                 if (sharing() && jpeg.length() <= 394000)
                     event("jpeg",JSONObject.quote(jpeg));
@@ -162,11 +249,31 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 if(glass!=null)glass.update(value);
                 break;
             case "pressure": browse.pressure("1".equals(value));break;
-            case "detail": browse.detail("1".equals(value));break;
+            case "detail":
+                if (!"1".equals(value)) stopVideo();
+                browse.detail("1".equals(value));break;
+            case "stream":
+                if (!host || privateVisit) break;
+                int hz=Integer.parseInt(value);
+                if (hz==0) {stopVideo();break;}
+                if (covered || inPlayer || (hz!=24 && hz!=30 && hz!=45 && hz!=60 && hz!=90 && hz!=120))break;
+                streamFps=hz;
+                rate(front);
+                browse.stream(hz);
+                break;
+            case "keyFrame":
+                if (sharing() && streamFps!=0) browse.keyFrame();
+                break;
+            case "panel":
+                if (!host && !privateVisit) {
+                    panelRequested="1".equals(value);
+                    if (panelRequested) resumePanel(); else pausePanel();
+                }
+                break;
             case "shield":
                 if(!host)break;
                 covered="1".equals(value);
-                if(covered){browse.stop();clearListener();}
+                if(covered){stopVideo();browse.stop();clearListener();}
                 else if(sharing())browse.bind(front);
                 else if(inPlayer&&front!=null)changed.run();
                 break;
@@ -276,7 +383,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         clearListener();
         handler.removeCallbacksAndMessages(null);
         home.getApplication().unregisterActivityLifecycleCallbacks(this);
-        browse.stop();
+        stopVideo();browse.stop();
         browse.detail(false);
         restore();
         web=null;front=null;sid=null;hitboxes="[]";
@@ -298,7 +405,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private void syncSource() {
         if (privateVisit || front==null)return;
         event("mode",JSONObject.quote(inPlayer?"player":"browse"));
-        if(sharing())browse.bind(front);
+        if(sharing()){if(streamFps>0)rate(front);browse.bind(front);}
         if(inPlayer&&!covered)changed.run();
     }
     @Override public void onActivityResumed(Activity a){
@@ -334,6 +441,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     }
     @Override public void onActivityPaused(Activity a){
         if(front==a){
+            if (fastWindow==a) rate(null);
             front=null;
             handler.removeCallbacks(applyVolume);
             refreshKeys();
@@ -485,6 +593,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             }catch(Exception ignored){}
         }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (sharing()) browse.motion();
             if(ev.getActionMasked()==MotionEvent.ACTION_DOWN){
                 boolean hit=false;
                 float x=ev.getX()/Math.max(1,getWidth()),y=ev.getY()/Math.max(1,getHeight());

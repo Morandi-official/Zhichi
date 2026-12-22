@@ -21,7 +21,7 @@ export class CallView{
    '<div class="cw-stage"><video class="cw-remote" autoplay playsinline></video><canvas></canvas><div class="cw-silhouette">'+sign('wave')+'<b></b></div><video class="cw-me" muted autoplay playsinline></video><div class="cw-off"></div><div class="cw-corner"></div><div class="cw-move" role="button" aria-label="展开通话" tabindex="0"></div></div>'+
    '<section id="cw-settings" class="cw-settings" hidden><div class="cw-aux"></div>'+
    '<label class="cw-options"><span>发送画质</span><select aria-label="发送画质">'+
-   ['自动适应','省流 · 180p','流畅 · 360p','清晰 · 540p','高清 · 720p'].map((v,i)=>'<option value="'+i+'">'+v+'</option>').join('')+
+   [[0,'自动'],[2,'省流 · 360p'],[4,'高清 · 720p'],[5,'超清 · 1080p']].map(([i,v])=>'<option value="'+i+'">'+v+'</option>').join('')+
    '</select></label>'+volumeSliders()+'</section><div class="cw-buttons"></div><p class="cw-message"></p></div>';
   document.body.append(this.root);
   const get=s=>this.root.querySelector(s);
@@ -111,7 +111,7 @@ export class CallView{
  update(s){
   const time=clock(Math.max(0,(performance.now()-s.since)/1000));
   const path=s.relay?'服务器中继':s.connected?'设备直连':'连接中';
-  this.state.textContent=s.phase==='talk'?time+(s.details?' · '+path:'')+(s.camera&&s.details?' · '+['180p','360p','540p','720p'][s.quality]+' 上限':''):s.phase==='wait'?'等待对方接听':s.phase==='prepare'?'正在准备设备':'仅限当前房间的两个人';
+  this.state.textContent=s.phase==='talk'?time+(s.details?' · '+path:'')+(s.camera&&s.details?' · '+['180p','360p','540p','720p','1080p'][s.quality]+' 上限':''):s.phase==='wait'?'等待对方接听':s.phase==='prepare'?'正在准备设备':'仅限当前房间的两个人';
   this.corner.textContent=s.phase==='talk'?time:'';
   const width=s.relay?this.canvas.width:this.remote.videoWidth;
   const height=s.relay?this.canvas.height:this.remote.videoHeight;

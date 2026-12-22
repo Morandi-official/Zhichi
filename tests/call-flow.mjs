@@ -89,6 +89,49 @@ const id='13579bdf02468ace';
  assert.equal(s.quality,3,'direct RTC must not depend on page upload')
 }
 
+// Existing settings migrate once. Keep the two internal recovery steps
+// out of the picker, without turning an old preference into 1080p.
+{
+ const settings=new Map();
+ globalThis.localStorage={getItem:k=>settings.get(k),setItem:(k,v)=>settings.set(k,v)};
+ const room=()=>({players:[{},{online:true,call:1}],seat:0,phase:'lobby'});
+ const phone=Object.assign(Object.create(Phone.prototype),{room,draw(){}});
+ for(const [stored,current] of [[1,2],[3,4],[0,0],[2,2],[4,4],[5,5]]){
+  settings.set('duo_callQuality',String(stored));
+  phone.open();assert.equal(phone.s.tier,current);
+  assert.equal(settings.get('duo_callQuality'),String(current));
+  phone.s=null
+ }
+ delete globalThis.localStorage
+}
+{
+ let dims={width:1080,height:1920};
+ const link={ws:{bufferedAmount:0}},settings=[],limits=[];
+ const camera={getSettings:()=>dims,async applyConstraints(c){
+  settings.push(c);dims={width:c.width.ideal,height:c.height.ideal}
+ }};
+ const sender={getParameters:()=>({encodings:[{}]}),async setParameters(p){limits.push(p.encodings[0])},
+  async getStats(){return [{type:'outbound-rtp',qualityLimitationReason:'bandwidth'}]}};
+ const s={id,quality:2,tier:0,camera,connected:true,sender,peer:{fhd:true},pc:{},phase:'talk',captureHeight:1080};
+ const phone=Object.assign(Object.create(Phone.prototype),{s,link,view:{draw(){},update(){}}});
+ for(let i=0;i<12;i++){clock+=1000;phone.tune(s);await Promise.resolve()}
+ assert(phone.congested,'RTC can signal pressure to screen sharing');
+ assert.equal(s.quality,4);assert.equal(limits.at(-1).maxBitrate,3250000);
+ assert.equal(limits.at(-1).scaleResolutionDownBy,1);
+ assert.equal(limits.at(-1).maxFramerate,30);
+ assert.equal(settings.length,0,'stable auto must not restart camera');
+ phone.action('tier2');await Promise.resolve();
+ assert.equal(s.quality,1);assert.equal(settings.at(-1).height.ideal,360);
+ phone.action('tier5');await Promise.resolve();
+ assert.equal(s.quality,4);assert.equal(settings.at(-1).width.ideal,1920);
+ dims={width:1280,height:720};phone.tune(s);assert.equal(s.quality,3,'never upscale');
+ s.peer.fhd=false;dims={width:1920,height:1080};phone.tune(s);await Promise.resolve();
+ assert.equal(s.quality,3,'old peer');
+ s.camera=null;s.sender=null;s.pc=null;clock+=5000;assert(!phone.congested);
+ await phone.event({op:'mode',id,data:{audioLag:true}});assert(phone.congested);
+ clock+=4000;assert(!phone.congested)
+}
+
 // Continuous sampling and resampling. A simple "take every third sample"
 // aliases the 12 kHz tone to audible 4 kHz on a 16 kHz peer.
 {
@@ -240,5 +283,22 @@ const frame=seq=>({timestamp:seq*40000,width:640,height:360,close(){this.closed=
  resolve(pic);await Promise.resolve();
  assert(pic.closed);assert.equal(o.shown,3);
  const old=r.vd;r.close();old.cb.output(frame(10));assert.equal(o.shown,3)
+}
+{
+ const {o,relay:r}=setup();
+ o.playing=()=>false;o.level=4;o.local={videoWidth:1920,videoHeight:1080};
+ r.draw(clock+=100);assert.equal(r.ve.config.width,1280,'FHD requires peer support');
+ o.cap.fhd=true;r.draw(clock+=100);assert.equal(r.ve.config.width,1920);
+ r.ve.cb.error();r.draw(clock+=100);assert.equal(r.ve.config.width,1280,'keep VP8 after unsupported FHD');
+ const fail=[];o.fail=k=>fail.push(k);
+ const key=packet(3,1),v=new DataView(key);
+ for(const [w,h] of [[1922,1080],[1920,1082],[1080,1920]]){
+  v.setUint16(14,w);v.setUint16(16,h);v.setUint16(24,w,true);v.setUint16(26,h,true);
+  r.receive(key);
+  assert.equal(!!r.vd,w===1080)
+ }
+ r.vd.cb.error();assert.deepEqual(fail,['fhd']);
+ r.receive(packet(3,2));assert(r.vd&&!r.noVD);
+ r.close()
 }
 console.log('Calls: adaptive tiers, voice priority, bounded camera work, key repair and late callbacks passed');

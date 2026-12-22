@@ -4,7 +4,28 @@ import {CallView} from './view.js';
 import {CallRelay,profiles,capabilities} from './relay.js';
 
 const info=s=>({video:!!s.camera,mute:!!s.muted,...capabilities()});
-const face=front=>({facingMode:{ideal:front?'user':'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:25,max:30}});
+// Keep the wire and stored codes stable across releases. The two
+// intermediate tiers remain available to the congestion controller.
+function selectedTier(){
+ const old=read('callQuality',0);
+ if(old===1||old===3){store('callQuality',old+1);return old+1}
+ return [0,2,4,5].includes(old)?old:0
+}
+const captureHeight=s=>s.tier===2||(!s.tier&&s.playing)?360:
+ s.tier===4||(!s.tier&&s.warming)||(s.phase==='talk'||s.phase==='incoming')&&!s.peer.fhd||s.relay&&!s.relay.fullHD?720:1080;
+const face=(front,height)=>({facingMode:{ideal:front?'user':'environment'},
+ width:{ideal:height*16/9},height:{ideal:height},frameRate:{ideal:height===1080?30:height===720?25:20,max:30}});
+// The user setting is a ceiling. Don't advertise 1080p or waste encoder
+// bandwidth when the camera delivered 720p or the peer lacks support.
+function ceiling(s,dims){
+ let cap=s.tier?s.tier-1:s.playing?1:4;
+ if(cap===4&&(!s.peer.fhd||s.relay&&!s.relay.fullHD))cap=3;
+ if(dims?.width&&dims.height){
+  const short=Math.min(dims.width,dims.height);
+  while(cap>0&&profiles[cap].height>short)cap--
+ }
+ return cap
+}
 const audio={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1};
 // The gain remains a local fader. Both direct and relayed speech then
 // share rumble removal and a soft knee for peaks that would clip on a
@@ -45,6 +66,13 @@ export class Phone{
   this.draw()
  }
  get ready(){return this.s?.phase==='talk'}
+ // Screen sharing reads this first, so a burst on the preview socket
+ // can be reduced before it forces the camera down a level.
+ get congested(){
+  const s=this.s,now=performance.now();
+  return this.ready&&(now<s.slowUntil||now<s.relay?.slowUntil||now<s.holdUntil||
+   now<s.relay?.audioLagUntil||now<s.peerLagUntil||now<s.rtcBusyUntil||!!s.backedUp)
+ }
  send(s,op,data={}){
   return this.s===s&&this.link.send('call',{op,id:s.id,data})
  }
@@ -54,9 +82,9 @@ export class Phone{
   if(!peer?.online){if(!incoming)this.notice('请先等伙伴进入房间');return}
   if(peer.call!==1){this.notice('双方都要升级到智齿组合 1.4.0 才能通话');return}
   if(this.s){this.s.mini=false;this.draw();return}
-  const tier=read('callQuality',0);
+  const tier=selectedTier();
   const s=this.s={phase:incoming?'incoming':'start',id:incoming?.id||key().slice(0,16),name:peer.name,code:r.code,game:r.game,playing:['play','count'].includes(r.phase),
-   peer:incoming?.data||{},front:true,caller:!incoming,quality:2,tier:[0,1,2,3,4].includes(tier)?tier:0,since:performance.now(),candidates:[]};
+   peer:incoming?.data||{},front:true,caller:!incoming,quality:2,tier,warming:true,since:performance.now(),candidates:[]};
   if(incoming)s.timer=setTimeout(()=>this.expire(s),45000);
   this.draw()
  }
@@ -68,7 +96,7 @@ export class Phone{
   try{
    s.ctx=new AudioContext({latencyHint:'interactive'});
    s.ctx.resume().catch(()=>{});
-   const input=await getTracks(true,video?face(true):false);
+   const input=await getTracks(true,video?face(true,s.captureHeight=captureHeight(s)):false);
    if(this.s!==s){input.getTracks().forEach(hangup);return}
    s.mic=input.getAudioTracks()[0];s.camera=input.getVideoTracks()[0];
    if(!s.mic)throw Error('mic');
@@ -112,7 +140,7 @@ export class Phone{
   if(flip)s.front=!s.front;
   try{
    if(on){
-    const input=await getTracks(false,face(s.front));
+    const input=await getTracks(false,face(s.front,s.captureHeight=captureHeight(s)));
     if(this.s!==s){input.getTracks().forEach(hangup);return}
     s.camera=input.getVideoTracks()[0];
     this.preview(s)
@@ -149,7 +177,7 @@ export class Phone{
    case 'listen':s.quiet=!s.quiet;this.playback();break;
    case 'camera':case 'flip':if(this.ready)this.video(s,cmd==='flip'||!s.camera,cmd==='flip');return;
    default:
-    if(!/^tier[0-4]$/.test(cmd))return;
+    if(!/^tier[0245]$/.test(cmd))return;
     s.tier=Number(cmd[4]);store('callQuality',s.tier);
     if(this.ready)this.tune(s,true)
   }
@@ -167,6 +195,11 @@ export class Phone{
   if(op==='accept'&&s.phase==='wait'&&s.caller){s.peer=data;this.connect(s);return}
   if(!this.ready)return;
   if(op==='mode'){
+   if(data.noFHD===true&&s.relay?.fullHD){
+    // Peer cannot decode our stream. Its own camera can still send FHD.
+    s.relay.noFHD=true;s.relay.resetVideo();this.tune(s,true)
+   }
+   if(data.audioLag===true)s.peerLagUntil=performance.now()+3200;
    if(data.requestKey===true)s.relay?.requestKey();
    if(data.slow===true&&s.camera){
     const now=performance.now(),fresh=!(s.slowUntil>now);
@@ -273,8 +306,9 @@ export class Phone{
    fail:k=>{
     if(this.s!==s)return;
     if(k==='audio')this.finish('当前设备无法转接语音',true);
-    else this.send(s,'mode',k==='vp'?{noVP:true}:{noOpus:true})
+    else this.send(s,'mode',k==='vp'?{noVP:true}:k==='fhd'?{noFHD:true}:{noOpus:true})
    },
+   audioLag:()=>{if(s.peer.fhd&&!s.playing)this.send(s,'mode',{audioLag:true})},
    painted:()=>{if(this.s===s&&!s.picture){s.picture=true;this.draw()}}
   });
   try{relay.start();this.draw();this.tune(s,true)}catch{this.finish('当前设备无法转接通话',true)}
@@ -287,6 +321,42 @@ export class Phone{
   if(requestKey)data.requestKey=true;
   if(slow&&now>=(s.nextSlow||0)){data.slow=true;s.nextSlow=now+3800}
   if(data.slow||requestKey)this.send(s,'mode',data)
+ }
+ // Only a settings change, a camera swap, or entering/leaving a game
+ // should reconfigure capture. Adapt bitrate without restarting the camera.
+ resizeCamera(s){
+  const camera=s.camera,height=captureHeight(s);
+  if(!camera?.applyConstraints||s.changing||s.resizing||s.captureHeight===height)return;
+  const from=s.captureHeight;
+  s.captureHeight=height;
+  s.resizing=true;
+  const finish=()=>{
+   if(this.s!==s)return;
+   s.resizing=false;
+   if(camera===s.camera&&s.tier)s.lastTier=null;
+   if(camera===s.camera&&!s.tier&&from===720&&height===1080)s.raiseAt=0;
+   this.tune(s,true)
+  };
+  try{camera.applyConstraints(face(s.front,height)).then(finish,finish)}
+  catch{s.resizing=false}
+ }
+ async inspectRTC(s,now){
+  const sender=s.sender;
+  if(!s.connected||!s.camera||!sender?.getStats||!s.pc||s.inspecting||now<s.nextStats)return;
+  s.inspecting=true;s.nextStats=now+1200;
+  // Let WebRTC manage its own bitrate. Sustained CPU or upload pressure
+  // is an early signal to back off the independent browsing channel.
+  const camera=s.camera;
+  try{
+   const report=await sender.getStats();
+   if(this.s!==s||s.sender!==sender||s.camera!==camera)return;
+   let limited=false;
+   report.forEach(stat=>{
+    if(stat.type==='outbound-rtp'&&['cpu','bandwidth'].includes(stat.qualityLimitationReason))limited=true
+   });
+   if(limited&&s.rtcLimited)s.rtcBusyUntil=performance.now()+3000;
+   s.rtcLimited=limited
+  }catch{}finally{s.inspecting=false}
  }
  tune(s,force=false){
   if(s!==this.s)return;
@@ -301,35 +371,53 @@ export class Phone{
   // the relay. While gaming, keep the stricter input/voice safeguards.
   const game=!!s.playing,transport=!!s.relay&&!game;
   const high=transport&&queue>32768;
-  const backedUp=high&&s.queueHigh;
+  const backedUp=s.backedUp=high&&s.queueHigh;
   s.queueHigh=high;
   const pressure=now<s.slowUntil||now<s.relay?.slowUntil;
   const severe=game&&(this.link.pressured||queue>32000||pressure);
   const busy=game?severe||queue>14000:backedUp||pressure;
   if(game&&this.link.pressured)this.feedback(s,false,true);
-  const cap=s.tier?s.tier-1:game?1:3;
+  // Don't run two 1080p camera pipelines before the link and codecs
+  // have proved they can maintain 720p. Avoid a costly resize per tick.
+  if(s.warming&&!game&&!s.tier&&s.connected&&s.peer.fhd&&s.quality>=3&&
+     now>=s.raiseAt&&!busy&&!high&&!this.congested)s.warming=false;
+  this.resizeCamera(s);
+  this.inspectRTC(s,now);
+  const dims=s.camera?.getSettings?.();
+  const cap=ceiling(s,dims);
   const chosen=s.tier&&s.tier!==s.lastTier;
   s.lastTier=s.tier;
   let q=Math.min(cap,s.quality);
   if(busy){
    if(severe)q=0;
-   else if(now>=(s.reduceAt||0)){q=Math.max(0,q-1);s.reduceAt=now+(game?1500:1900)}
+   else if(now>=(s.reduceAt||0)){
+    // Don't repeatedly rebuild a high-resolution camera encoder every
+    // few seconds if that same tier just saturated twice. Keep the good
+    // tier and probe again later, letting voice and scrolling recover.
+    if(transport&&q>=3){
+     if(s.failedTier===q&&now-s.failedAt<13000){
+      s.retryTier=q;s.retryAt=now+10500
+     }
+     s.failedTier=q;s.failedAt=now
+    }
+    q=Math.max(0,q-1);s.reduceAt=now+(game?1500:1900)
+   }
    s.raiseAt=s.holdUntil=now+(game?3200:1800)
   }else{
    if(chosen&&now>=(s.holdUntil||0))q=cap;
-   else if(!high&&now>=s.raiseAt)q=Math.min(cap,q+1);
+   else if(!high&&now>=s.raiseAt&&!(transport&&q+1===s.retryTier&&now<s.retryAt))q=Math.min(cap,q+1);
    if(s.raiseAt==null||q!==s.quality||!high&&now>=s.raiseAt)
-    s.raiseAt=now+(game&&!s.tier?5000:2400)
+    s.raiseAt=now+(game&&!s.tier?5000:q===3?4200:2400)
   }
   if(force||q!==s.quality){
    s.quality=q;
    const v=s.sender,plan=profiles[q];
    if(v&&s.camera){
     try{
-     const p=v.getParameters(),dims=s.camera.getSettings();
+     const p=v.getParameters();
      if(p.encodings?.length){
       const a=p.encodings[0];
-      const scale=Math.max(1,Math.min(dims.width||720,dims.height||720)/plan.height);
+      const scale=Math.max(1,Math.min(dims?.width||720,dims?.height||720)/plan.height);
       if(a.maxBitrate!==plan.rate||a.maxFramerate!==plan.fps||a.scaleResolutionDownBy!==scale){
        a.maxBitrate=plan.rate;a.maxFramerate=plan.fps;a.scaleResolutionDownBy=scale;
        v.setParameters(p).catch(()=>{})

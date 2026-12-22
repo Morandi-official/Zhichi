@@ -14,6 +14,13 @@ constants={}
 for key,expression in re.findall(r'static final String (\w+) = ((?:"[^"]*"|\w+)(?:\s*\+\s*(?:"[^"]*"|\w+))*)\s*;',source):
  constants[key]=''.join(token[1:-1] if token.startswith('"') else constants[token] for token in re.findall(r'"[^"]*"|\w+',expression))
 csp=constants['CSP']
+# Optional local transport benchmark. Leave all bytes in the APK unchanged.
+# The test-only CSP substitutes loopback for the release server. No wildcard.
+direct='--direct-wss' in sys.argv
+if direct:
+ assert '--cinema' in sys.argv
+ relay='wss://127.0.0.1:'+str(int(os.environ['QA_PORT']))
+ assert re.fullmatch(r'[A-Za-z0-9+/]{43}=',os.environ['QA_TLS_SPKI'])
 flash_csp=constants['FLASH_CSP']
 base='https://appassets.androidplatform.net/ui/'
 dest='wss://games.example.invalid/v1/play'
@@ -24,6 +31,7 @@ release=zipfile.ZipFile(apk)
 asset={f[7:]:f for f in release.namelist() if f.startswith('assets/')}
 assert set(asset).issuperset(['app.js','style.css','index.html'])
 assert dest.encode() in release.read(asset['app.js'])
+if direct:csp=csp.replace(dest.removesuffix('/v1/play'),relay)
 assert 'wss://' in csp and base in csp
 assert 'frame-src '+base+'flash/runtime.html;' in csp and 'unsafe-eval' not in csp
 assert "script-src "+base+"flash/ 'wasm-unsafe-eval';" in flash_csp
@@ -97,16 +105,36 @@ def start_bridge(route,p):
 async def browser(play):
  media=any(flag in sys.argv for flag in ('--calls','--cinema','--spectate'))
  return await play.chromium.launch(executable_path='/usr/bin/chromium',headless=True,
- args=(['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'] if media else [])+['--no-sandbox','--disable-dev-shm-usage','--disable-background-timer-throttling','--disable-renderer-backgrounding',
+ args=(['--ignore-certificate-errors-spki-list='+os.environ['QA_TLS_SPKI']]+(['--no-proxy-server','--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1:4523'] if os.getenv('QA_WORKLET') else []) if direct else [])+(['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'] if media else [])+['--no-sandbox','--disable-dev-shm-usage','--disable-background-timer-throttling','--disable-renderer-backgrounding',
        '--disable-gpu-compositing','--disable-accelerated-2d-canvas','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required'])
 async def create(b,slot,storage=None):
  p=await b.new_page(storage_state=storage,viewport={'width':393,'height':852},is_mobile=True,has_touch=True,device_scale_factor=1)
  p.set_default_timeout(29000)
+ if '--call-full' in sys.argv:
+  await p.add_init_script("localStorage.setItem('duo_callQuality','5')")
+ if '--call-360' in sys.argv:
+  await p.add_init_script("localStorage.setItem('duo_callQuality','2')")
  p.on('console',console)
  p.on('pageerror',lambda e:fault(e.stack))
  await p.route("**/*",load)
- await p.route_web_socket(dest,lambda route:start_bridge(route,p))
- await p.route_web_socket(dest.replace('/play','/browse'),lambda route:start_bridge(route,p))
+ if direct:
+  await p.context.grant_permissions(['local-network-access','microphone','camera'],origin='https://appassets.androidplatform.net')
+  await p.add_init_script("""window.counts=[0,0];window.WebSocket=class extends WebSocket{
+   constructor(url){
+    const path=new URL(url).pathname;
+    if(path!='/v1/play'&&path!='/v1/browse')throw Error('test origin');
+    super('"""+relay+"""'+path);
+    this.addEventListener('message',e=>{
+     if(e.data instanceof ArrayBuffer){
+      const b=new Uint8Array(e.data);
+      if(b[0]===67)counts[b[1]===2||b[1]===5?0:1]++
+     }
+    })
+   }
+  }""")
+ else:
+  await p.route_web_socket(dest,lambda route:start_bridge(route,p))
+  await p.route_web_socket(dest.replace('/play','/browse'),lambda route:start_bridge(route,p))
  if '--storage' in sys.argv:
   await p.add_init_script("""window.space={cache:2300000,apk:67000000,blade:5000000,ice:2000000,
     drift:206000,box:2100000,papa:8500000,air:2000000,slime:1400000,music:13000000,shared:14000000,other:18794000}
@@ -247,8 +275,10 @@ async def talk(p,q):
  assert not await q.locator('.cw-settings').is_visible()
  await shot(q,'call-compact')
  await do(q,'more')
- await q.locator('.cw-options select').select_option('1')
- assert await q.evaluate('localStorage.getItem("duo_callQuality")==="1"')
+ assert await q.locator('.cw-options option').evaluate_all('es=>es.map(e=>e.value)')==['0','2','4','5']
+ for tier in ('5','0','4','2'):
+  await q.locator('.cw-options select').select_option(tier)
+  assert await q.evaluate('localStorage.getItem("duo_callQuality")')==tier
  await shot(q,'call-landscape')
  for kind,n in [('game',19),('call',74)]:
   slider=q.locator('#duocall [data-level="'+kind+'"]')
@@ -623,6 +653,12 @@ async def cinema(p,q):
    return b&&[r.left/innerWidth,r.top/innerHeight,r.right/innerWidth,r.bottom/innerHeight]
     .every((v,i)=>Math.abs(v-b[i])<.001)&&boxes.every(([l,t,r,b])=>l>.5||r<.5||t>.5||b<.5)
   }""",arg={'edge':edge,'glass':glass},timeout=6000)
+ if '--avc' in sys.argv:
+  import subprocess,base64
+  raw=subprocess.check_output(['ffmpeg','-loglevel','error','-f','lavfi','-i','testsrc2=size=1280x912:rate=60','-frames:v','60','-c:v','libx264','-threads','3','-preset','ultrafast','-tune','zerolatency','-b:v','5M','-profile:v','baseline','-x264-params','aud=1:bframes=0:scenecut=0','-f','h264','-'])
+  clip=[base64.b64encode(part).decode() for part in re.split(b'(?=\x00\x00\x00\x01\x09)',raw) if part]
+  assert len(clip)==60
+  for j in (p,q):await j.evaluate("Duo.browseHz=()=>120")
  await p.evaluate('window.prepared=false')
  await tap(p,'cinema');await shot(p,'cinema-first')
  assert await p.locator('[data-bt=local]').is_visible()
@@ -711,6 +747,78 @@ async def cinema(p,q):
  for j in (p,q):
   assert not await j.locator('[data-bt=keys],.bt-arrows,[data-bt^=k]').count()
   assert await j.evaluate('!br.some(v=>v.k==="key")')
+ # Feed real SPS/PPS, IDRs and predictive frames across both actual app
+ # endpoints. Only Android's capture source is replaced, no private footage.
+ if '--avc' in sys.argv:
+  await p.wait_for_function("()=>br.some(m=>m.k==='stream'&&+m.v>=24)",timeout=4000)
+  await q.wait_for_function("()=>br.some(m=>m.k==='panel'&&m.v==='1')",timeout=4000)
+  await q.evaluate("""()=>{
+    window.paints=[];const orig=CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage=function(f,...rest){
+      if(this.canvas.classList.contains('bt-video'))paints.push([f.timestamp/10000,performance.timeOrigin+performance.now()]);
+      return orig.call(this,f,...rest)
+    }
+  }""")
+  await p.evaluate("""chunks=>{
+   window.parts=chunks;window.started=[];const orig=WebSocket.prototype.send;
+   WebSocket.prototype.send=function(b){
+    if(b[0]===86)started[new DataView(b.buffer).getUint32(21)]=performance.timeOrigin+performance.now();
+    return orig.call(this,b)
+   }
+  }""",clip)
+  await asyncio.sleep(.12)
+  call_audio.clear();call_video.clear()
+  if direct:
+   for j in (p,q):await j.evaluate("counts=[0,0]")
+  await p.evaluate("""()=>{window.sendScroll=async(ms=4350)=>{
+    const start=performance.now();
+    window.resolutions=[];
+    let next=start,keyCount=0,i=0;
+    while(performance.now()-start<ms){
+     const hz=+br.filter(x=>x.k==='stream').at(-1).v;
+     if(!hz)throw Error('unexpected fallback');
+     const face=document.querySelector('.cw-stage canvas');
+     const dims=face.width+'x'+face.height;
+     if(resolutions.at(-1)!==dims)resolutions.push(dims);
+     const requests=br.filter(x=>x.k==='keyFrame').length;
+     if(requests>keyCount){i=0;keyCount=requests}
+     const index=i++%parts.length;
+     duoBT(sessionID,'avc',[parts[index],index===0,1280,912,hz,5,Date.now()]);
+     next=Math.max(performance.now()+2,next+1000/hz);
+     await new Promise(resolve=>setTimeout(resolve,Math.max(1,next-performance.now())))
+    }
+  }}""")
+  duration=14500 if '--sustained' in sys.argv else 4350
+  await p.evaluate('(ms)=>sendScroll(ms)',duration)
+  await asyncio.sleep(.16)
+  if direct:
+   for j in (p,q):call_audio[j],call_video[j]=await j.evaluate('counts')
+  counts=await q.evaluate('paints')
+  stamps=await p.evaluate('started')
+  rates=await p.evaluate('br.filter(x=>x.k==="stream").map(x=>x.v)')
+  latency=sorted(t-stamps[n] for n,t in counts if n<len(stamps) and stamps[n] is not None)
+  print('AVC browser, synthetic 1280x912, sent',len(stamps)-1,'drawn',len(counts),'targets',rates,
+   'call packets',[ (call_audio.get(j,0),call_video.get(j,0)) for j in (p,q)])
+  assert len(counts)>35 and len(latency)>30
+  print('camera resolutions',await p.evaluate('resolutions'));print('mean fps',round(len(counts)*1000/duration,1),'last 4s',sum(1 for _,at in counts if at>stamps[-1]-4000)/4)
+  print('test harness WS to canvas submit ms p50/p95',round(latency[len(latency)//2],1),round(latency[int(len(latency)*.95)],1))
+  assert all(call_audio.get(j,0)>20 and call_video.get(j,0)>3 for j in (p,q))
+  screen=q.locator('canvas.bt-video')
+  await screen.wait_for(state='visible',timeout=2500)
+  assert await screen.evaluate('(e)=>e.width===1280&&e.height===912&&e.clientHeight===innerHeight')
+  await bt(q,'menu')
+  assert 'H.264' in await q.locator('.bt-meter').inner_text()
+  assert '1280 × 912' in await q.locator('.bt-meter').inner_text()
+  await bt(q,'shrink')
+  await inject(p,'shield',True);await screen.wait_for(state='hidden')
+  assert await screen.evaluate('(e)=>e.width===1')
+  await inject(p,'shield',False)
+  await q.wait_for_function("()=>br.filter(m=>m.k==='panel'&&m.v==='1').length>=2")
+  await p.evaluate("duoBT(sessionID,'avc',[parts[0],true,1280,912,60,5,Date.now()])")
+  await screen.wait_for(state='visible',timeout=3000)
+  await inject(p,'fallback',True)
+  await q.wait_for_function("()=>br.filter(m=>m.k==='panel').at(-1).v==='0'")
+  print('AVC resumed after privacy, fallback to JPEG requested')
  # Shared host and browsing guest both retain their own dock preference.
  for j,edge in ((p,'right'),(q,'left')):
   await bt(j,'menu');await bt(j,'fold');await dock(j,edge,j==p)
@@ -730,8 +838,8 @@ async def cinema(p,q):
  }""")
  assert 116*1024<len(large)*.75<288*1024
  await inject(p,'jpeg',large)
- await q.wait_for_function('()=>document.querySelector(".bt-screen").naturalWidth===1728')
- img=q.locator('.bt-screen');note=q.locator('.bt-stall')
+ await q.wait_for_function('()=>document.querySelector("img.bt-screen").naturalWidth===1728')
+ img=q.locator('img.bt-screen');note=q.locator('.bt-stall')
  old=await img.get_attribute('src')
  await inject(p,'stall',True);await note.wait_for(state='visible')
  assert '等待恢复' in await note.inner_text() and await img.get_attribute('src')==old
@@ -746,20 +854,20 @@ async def cinema(p,q):
    const ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,1024,480);
    return c.toDataURL('image/jpeg').split(',')[1]
   }""",color)
-  prev=await q.locator('.bt-screen').get_attribute('src')
+  prev=await q.locator('img.bt-screen').get_attribute('src')
   await inject(p,'jpeg',frame)
-  await q.wait_for_function('(prev)=>{const e=document.querySelector(".bt-screen");return e.src!==prev && e.naturalWidth===1024}',arg=prev)
+  await q.wait_for_function('(prev)=>{const e=document.querySelector("img.bt-screen");return e.src!==prev && e.naturalWidth===1024}',arg=prev)
   await asyncio.sleep(.18)
  # Once the guest acknowledges an unchanged frame it needs no retransmit.
  await asyncio.sleep(.6)
- prev=await q.locator('.bt-screen').get_attribute('src')
+ prev=await q.locator('img.bt-screen').get_attribute('src')
  await inject(p,'jpeg',frame);await asyncio.sleep(.35)
- assert prev and await q.locator('.bt-screen').get_attribute('src')==prev
+ assert prev and await q.locator('img.bt-screen').get_attribute('src')==prev
  await bt(p,'menu');await bt(p,'hide')
- await q.locator('.bt-screen').wait_for(state='hidden')
+ await q.locator('img.bt-screen').wait_for(state='hidden')
  assert '房主已暂停共享' in await q.locator('.bt-badge').inner_text()
  await inject(p,'jpeg',frame);await asyncio.sleep(.25)
- assert not await q.locator('.bt-screen').get_attribute('src')
+ assert not await q.locator('img.bt-screen').get_attribute('src')
  await bt(p,'menu');await bt(p,'hide')
  await inject(p,'mode','player')
  s=dict(id='vod:BV1xx411c79H:13:0',bvid='BV1xx411c79H',aid=2,cid=13,ep=0,room=0,live=False,
@@ -790,7 +898,9 @@ async def cinema(p,q):
  await inject(p,'mode','browse')
  await q.wait_for_function('()=>br.some(v=>v.k==="browse")')
  await inject(q,'surface',False)
- for j in (p,q):assert call_audio.get(j,0)>0 and call_video.get(j,0)>0
+ for j in (p,q):
+  if direct:call_audio[j],call_video[j]=await j.evaluate('counts')
+  assert call_audio.get(j,0)>0 and call_video.get(j,0)>0
  await bt(q,'menu');await bt(q,'end')
  for j in (p,q):
   await j.locator('#cinema').wait_for(state='hidden')
@@ -808,6 +918,18 @@ async def cinema(p,q):
  await bt(p,'invite');await bt(q,'accept')
  for j,role in ((p,'host'),(q,'guest')):
   await j.wait_for_function('(name)=>br.some(v=>v.k==="begin"&&v.v===name)',arg=role)
+ if '--avc' in sys.argv:
+  await p.wait_for_function("()=>br.some(m=>m.k==='stream'&&m.v==='60')",timeout=4500)
+  await q.wait_for_function("()=>br.some(m=>m.k==='panel'&&m.v==='1')",timeout=4500)
+  await q.set_viewport_size({'width':844,'height':390})
+  await q.evaluate('paints.length=0');await p.evaluate('started.length=0')
+  await p.evaluate('sendScroll()');await asyncio.sleep(.15)
+  framesOnly=await q.evaluate('paints')
+  times=await p.evaluate('started')
+  lag=sorted(t-times[n] for n,t in framesOnly if n<len(times) and times[n] is not None)
+  print('Browse only synthetic sent/drawn',len(times)-1,len(framesOnly),'p50/p95 ms',round(lag[len(lag)//2],1),
+        round(lag[int(len(lag)*.95)],1),'targets',await p.evaluate("br.filter(x=>x.k==='stream').map(x=>x.v)"))
+  assert len(lag)>65
  await bt(p,'menu');await bt(p,'end')
  for j in (p,q):await j.locator('#cinema').wait_for(state='hidden')
  assert not faults,faults[:2]

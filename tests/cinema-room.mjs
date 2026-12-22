@@ -24,7 +24,7 @@ function frame(sid,size=1600){
  b.write('ffd8ffe0',17,4,'hex');b.write('ffd9',b.length-2,2,'hex');
  return b
 }
-async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1,browse=0){
+async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1,browse=0,avc=0){
  const ws=new WebSocket(server,options),p={key,ws,msg:[],frames:[]};clients.push(p);
  ws.on('message',(data,binary)=>binary?p.frames.push(data):p.msg.push(JSON.parse(data)));
  p.send=(t,m={})=>ws.send(JSON.stringify({t,...m}));
@@ -46,7 +46,7 @@ async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1,browse
    assert(pong.server>=sent&&pong.server<=Date.now())
  };
  await once(ws,'open');
- p.send('hello',{key,v:1,cinema,call,flash:1,...(browse?{browse}:{})});await p.take('hello');
+ p.send('hello',{key,v:1,cinema,call,flash:1,...(browse?{browse}:{}),...(avc?{avc}:{})});await p.take('hello');
  return p
 }
 async function quiet(sender,...others){
@@ -98,8 +98,9 @@ async function drain(...peers){
   const pong=wait(ws,'pong');ws.ping();await pong
  }
 }
-async function connectBrowse(a,b,sid,replay=false){
+async function connectBrowse(a,b,sid,replay=false,both=false){
  const [one,two]=await Promise.all([a.event('pipe',sid),b.event('pipe',sid)]);
+ for(const m of [one,two])assert.equal(m.avc,both?1:undefined,'both peers must advertise AVC');
  assert.match(one.ticket,/^[0-9a-f]{48}$/);
  assert.match(two.ticket,/^[0-9a-f]{48}$/);
  assert.notEqual(one.ticket,two.ticket);
@@ -118,11 +119,105 @@ async function connectBrowse(a,b,sid,replay=false){
  assert.equal(y.frames.length,0);
  return [x,y]
 }
+// Transport envelopes, not decodable video. No camera, decoder or public network.
+function avcUnit(sid,seq,hz,bytes=1000){
+ const b=Buffer.alloc(bytes);
+ b[0]=86;b.write(sid,1,16,'hex');
+ b.writeUInt32BE(1,17);b.writeUInt32BE(seq,21);
+ b[25]=seq%hz===1?1:0;
+ b.writeUInt16BE(1664,26);b.writeUInt16BE(1184,28);b[30]=hz;
+ b[34]=1;b[35]=b[25]?0x65:0x41;
+ return b
+}
+function callUnit(voice,seq,seat){
+ const key=seq%30===1;
+ // 40 kbit/s mono Opus or 3.25 Mbit/s VP8 at 30 fps, one key per second.
+ const b=Buffer.alloc(18+(voice?100:key?46000:12422));
+ b[0]=67;b[1]=voice?5:key?3:4;b.write(id,2,8,'hex');b.writeUInt32BE(seq,10);
+ b.writeUInt16BE(voice?48000:1920,14);b.writeUInt16BE(voice?960:1080,16);
+ b[18]=seat;
+ return b
+}
+async function simultaneous(a,b,x,y,sid,hz){
+ const schedule=[],tracks=[],seconds=2;
+ function track(name,from,to,type,fps,make){
+  const sent=[],delay=[];
+  let bytes=0;
+  const arrived=(data,binary)=>{
+   if(!binary||(type==='screen'?data[0]!==86:data[0]!==67||(data[1]===5)!==(type==='voice')))return;
+   const n=data.readUInt32BE(type==='screen'?21:10);
+   assert.equal(n,delay.length+1,'missing or reordered '+name);
+   if(type!=='screen')assert.equal(data[18],from===a?0:1);
+   delay.push(performance.now()-sent[n]);
+   bytes+=data.length
+  };
+  to.ws.on('message',arrived);
+  for(let seq=1;seq<=fps*seconds;seq++)schedule.push({
+   at:(seq-1)*1000/fps,send(){
+    const packet=make(seq);
+    sent[seq]=performance.now();from.ws.send(packet)
+   }
+  });
+  tracks.push(elapsed=>{
+   to.ws.off('message',arrived);
+   assert.equal(delay.length,seconds*fps,name+' delivered');
+   const rate=(delay.length-1)*1000/(sent[delay.length]-sent[1]);
+   delay.sort((a,b)=>a-b);
+   return {name,delivered:delay.length,perSecond:+rate.toFixed(1),
+    mbps:+(bytes*.008/elapsed).toFixed(3),
+    p95ms:+delay[Math.ceil(delay.length*.95)-1].toFixed(2),maxMs:+delay.at(-1).toFixed(2)}
+  })
+ }
+ track('AVC '+hz,x,y,'screen',hz,i=>avcUnit(sid,i,hz,i%hz===1?78000:hz===120?13200:19100));
+ for(const [seat,p,q] of [[0,a,b],[1,b,a]]){
+  track('mic '+seat,p,q,'voice',50,i=>callUnit(true,i,seat));
+  track('camera '+seat,p,q,'camera',30,i=>callUnit(false,i,seat))
+ }
+ // Absolute deadlines avoid 8/9 ms rounding drift. If the runner stalls,
+ // shift the epoch instead of injecting a synthetic multi-frame burst.
+ schedule.sort((a,b)=>a.at-b.at);
+ const start=performance.now();let shift=0;
+ for(const event of schedule){
+  const due=start+shift+event.at;
+  const left=due-performance.now();
+  if(left>0)await sleep(left);
+  const late=performance.now()-due;
+  if(late>16)shift+=late;
+  event.send()
+ }
+ await drain(x,a,b,y,a);
+ const elapsed=Math.max(seconds*1000+shift,performance.now()-start);
+ console.log('Simultaneous synthetic traffic,',tls?'WSS':'WS','loopback, delivery delay from send to peer callback');
+ console.table(tracks.map(f=>f(elapsed)));
+ a.frames=[];b.frames=[];y.frames=[]
+}
+async function fastLane(){
+ const [a,b]=await Promise.all([client(1,undefined,1,1,1),client(1,undefined,1,1,1)]);
+ await room(a,b);
+ a.send('call',{op:'invite',id,data:{fhd:true,video:true}});assert((await b.take('call')).data.fhd);
+ b.send('call',{op:'accept',id,data:{fhd:true,video:true}});assert((await a.take('call')).data.fhd);
+ const sid=await invite(a,b);await accept(a,b,sid);
+ const [x,y]=await connectBrowse(a,b,sid,false,true);
+ x.ws.send(avcUnit('00'.repeat(16),1,120));x.ws.send(avcUnit(sid,1,121));
+ x.ws.send(avcUnit(sid,1,120,270*1024+32));
+ for(const [at,value] of [[20,0],[25,2],[26,9],[28,7],[30,0],[31,1],[34,0]]){
+  const bad=avcUnit(sid,1,120);bad[at]=value;x.ws.send(bad)
+ }
+ await drain(x,y);assert.equal(y.frames.length,0);
+ for(const hz of [60,120])await simultaneous(a,b,x,y,sid,hz);
+ const t=Date.now();
+ for(let n=0;n<48;n++)x.ws.send(avcUnit(sid,n,120));
+ await drain(x,y);
+ assert(y.frames.length>0&&y.frames.length<=5+Math.ceil((Date.now()-t)*.124));
+ // A negotiated receiver may not inject pictures.
+ y.ws.send(avcUnit(sid,1,120));assert.equal(await y.closed,1008);await x.closed;
+ a.film('end',sid);await verifyEnd(a,b,sid)
+}
 async function dedicated(){
- const modern=()=>client(1,undefined,1,1);
+ const modern=(avc=0)=>client(1,undefined,1,1,avc);
  // One old endpoint keeps the original path. New peers never put the
  // single-use tickets in room snapshots or the path of the socket.
- const [old,fresh,a,b,c,d]=await Promise.all([client(),modern(),modern(),modern(),modern(),modern()]);
+ const [old,fresh,a,b,c,d]=await Promise.all([client(),modern(1),modern(1),modern(),modern(),modern(1)]);
  await room(fresh,old);
  const legacy=await invite(fresh,old);await accept(fresh,old,legacy);
  fresh.film('pipe',legacy);await quiet(fresh,old);
@@ -144,7 +239,8 @@ async function dedicated(){
  assert.equal(await invalid.closed,1008);
  const full=frame(sid,288*1024);
  const malformed=frame(sid);malformed[17]=0;
- for(const bad of [frame(other),full.subarray(0,-1),audio,malformed])x.ws.send(bad);
+ x2.ws.send(avcUnit(other,1,120));
+ for(const bad of [frame(other),full.subarray(0,-1),audio,malformed,avcUnit(sid,1,60)])x.ws.send(bad);
  x.ws.send(full);
  await drain(x,y,x2,y2);
  assert.deepEqual(y.frames,[full]);assert(!b.frames.length&&!x.frames.length&&!y2.frames.length);
@@ -368,8 +464,8 @@ try{
  const tooLarge=once(resumed.ws,'close');
  resumed.ws.send(frame(last,116*1024+1));assert.equal((await tooLarge)[0],1009);
  await Promise.race([
-  dedicated(),
-  sleep(15000,null,{ref:false}).then(()=>assert.fail('Dedicated browse test timed out'))
+  dedicated().then(fastLane),
+  sleep(22000,null,{ref:false}).then(()=>assert.fail('Dedicated browse test timed out'))
  ]);
  assert.equal(main.hub.stats.errors,0);
  console.log('Cinema relay OK: consent, clocks, host JPEGs, limits, audio and control priority, both seats, old clients, background and teardown')

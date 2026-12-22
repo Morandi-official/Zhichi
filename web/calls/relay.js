@@ -7,14 +7,19 @@ export const profiles=[
  {height:180,fps:12,rate:170000},
  {height:360,fps:20,rate:450000},
  {height:540,fps:24,rate:880000},
- {height:720,fps:25,rate:1680000}
+ {height:720,fps:25,rate:1680000},
+ {height:1080,fps:30,rate:3250000}
 ];
 export function capabilities(){
  return {
   vp:!!(globalThis.VideoDecoder&&globalThis.EncodedVideoChunk),
-  wide:true,
+  wide:true,fhd:true,
   opus:!!(globalThis.AudioDecoder&&globalThis.EncodedAudioChunk)
  }
+}
+function fits(w,h,full){
+ const edge=full?1920:1280,short=full?1080:720;
+ return w>0&&h>0&&w<=edge&&h<=edge&&w*h<=edge*short
 }
 function safeClose(o){try{o?.close()}catch{}}
 // A low-pass polyphase resampler for native 44.1/48 kHz WebViews,
@@ -72,7 +77,7 @@ export class CallRelay{
   if(this.started||this.done)return;
   this.started=true;
   this.record().catch(()=>{if(!this.done)this.o.fail('audio')});
-  this.live=setInterval(()=>this.draw(performance.now()),20);
+  this.live=setInterval(()=>this.draw(performance.now()),16);
  }
  out(kind,size,x,y){
   if(this.done||size+HEADER>MAX)return null;
@@ -190,6 +195,17 @@ export class CallRelay{
   this.due=Math.max(this.due,now+(this.blockDeltas?350:110));
   this.blockDeltas=true;this.nextKey=0
  }
+ get fullHD(){
+  return this.o.cap.fhd===true&&!!this.o.cap.vp&&!this.noVP&&!this.noFHD&&
+   !!(globalThis.VideoEncoder&&globalThis.VideoFrame)
+ }
+ videoError(full){
+  // Some devices expose VP8 only up to 720p. Preserve the working
+  // hardware path on failure instead of jumping straight to JPEGs.
+  if(full)this.noFHD=true;
+  else this.noVP=true;
+  this.resetVideo()
+ }
  draw(now){
   const v=this.o.local;
   if(this.done||now<this.due||!v.videoWidth||!v.videoHeight||!this.o.camera()||this.wait)return;
@@ -197,10 +213,11 @@ export class CallRelay{
   // the reference chain or warrant another large key frame.
   const playing=this.o.playing?.();
   if(this.o.queued()>(playing?5200:32768)){this.pressure(now);this.due=now+70;return}
-  const p=profiles[this.o.quality()];
   const vp=!this.noVP&&this.o.cap.vp&&globalThis.VideoEncoder&&globalThis.VideoFrame;
   const short=Math.min(v.videoWidth,v.videoHeight);
-  const factor=Math.min(1,p.height/short,1280/Math.max(v.videoWidth,v.videoHeight));
+  const full=this.o.quality()===4&&this.fullHD&&short>=1080;
+  const p=profiles[full?4:Math.min(3,this.o.quality())];
+  const factor=Math.min(1,p.height/short,(full?1920:1280)/Math.max(v.videoWidth,v.videoHeight));
   const w=Math.max(2,Math.floor(v.videoWidth*factor/2)*2),h=Math.max(2,Math.floor(v.videoHeight*factor/2)*2);
   const resized=w!==this.sheet.width||h!==this.sheet.height;
   if(this.ve&&(resized||!vp||this.plan!==p))this.resetVideo();
@@ -212,7 +229,6 @@ export class CallRelay{
    if(now*1000-this.jobs[0]<850000){this.due=now+40;return}
    this.resetVideo()
   }
-  this.g.drawImage(v,0,0,w,h);
   const gap=1000/(vp?p.fps:Math.min(10,p.fps));
   this.due=Math.max(this.due+gap,now+gap*.65);
   if(vp){
@@ -230,7 +246,7 @@ export class CallRelay{
       if(this.o.queued()>(this.o.playing?.()?8200:124*1024))return this.lost();
       const data=this.out(key?3:4,chunk.byteLength,w,h);
       if(!data){
-       // Very detailed 720p key pictures can exceed the wire bound.
+       // Detailed key pictures can exceed the wire bound.
        // Retrying them forever at 350ms intervals would never trip
        // the shorter queue-stall window. Reduce one tier on a repeat.
        if(key){
@@ -243,18 +259,33 @@ export class CallRelay{
       chunk.copyTo(data.subarray(HEADER));
       if(!this.o.send(data))return this.lost();
       if(key){this.largeAt=null;this.blockDeltas=false}
-     },error:()=>{if(!this.done&&this.ve===ve){this.noVP=true;this.resetVideo()}}});
+     },error:()=>{if(!this.done&&this.ve===ve)this.videoError(full)}});
      this.plan=p;
      ve.configure({codec:VP,width:w,height:h,bitrate:p.rate,framerate:p.fps,latencyMode:'realtime'})
     }
     const key=now>=this.nextKey;
     if(key)this.nextKey=now+1300;
     const timestamp=Math.round(now*1000);
+    // Preserve the camera's YUV frame and let the encoder scale it.
+    // Avoid a full canvas conversion on every frame. Keep the canvas
+    // path for rotation, different aspect ratios and older WebViews.
+    if(Math.abs(w*v.videoHeight-h*v.videoWidth)<=v.videoWidth*2){
+     try{
+      frame=new VideoFrame(v,{timestamp});
+      if(frame.rotation||frame.flip||frame.displayWidth!==v.videoWidth||frame.displayHeight!==v.videoHeight){
+       frame.close();frame=null
+      }
+     }catch{frame=null}
+    }
+    if(!frame){
+     this.g.drawImage(v,0,0,w,h);
+     frame=new VideoFrame(this.sheet,{timestamp})
+    }
     this.jobs.push(timestamp);
-    frame=new VideoFrame(this.sheet,{timestamp});
     this.ve.encode(frame,{keyFrame:key});return
-   }catch{this.noVP=true;this.resetVideo()}finally{frame?.close()}
+   }catch{this.videoError(full);return}finally{frame?.close()}
   }
+  this.g.drawImage(v,0,0,w,h);
   const job=this.wait={};
   const stale=()=>this.wait!==job||this.done||!this.o.camera();
   this.sheet.toBlob(async blob=>{
@@ -286,7 +317,7 @@ export class CallRelay{
   try{
    if(this.done)return;
    const w=frame.displayWidth||frame.width,h=frame.displayHeight||frame.height;
-   if(w>1280||h>1280||w*h>1280*720)return;
+   if(!fits(w,h,this.o.cap.fhd===true))return;
    const c=this.o.remote;
    if(c.width!==w||c.height!==h){c.width=w;c.height=h}
    this.paint.drawImage(frame,0,0,w,h);this.o.painted()
@@ -311,13 +342,22 @@ export class CallRelay{
   const data=new Uint8Array(buf,HEADER);
   if(kind===2||kind===5){
    if(h!==w/50||w!==16000&&w!==(kind===2?24000:48000))return;
+   if(kind===2?data.length!==2*h:data.length>1275)return;
+   // The browser may report an empty socket while modem queues build.
+   // Two delayed voice arrivals (not unmuting) should slow screen updates.
+   const now=performance.now(),gap=now-this.voiceAt;
+   if(gap>95&&gap<1000){
+    if(now-this.lagAt<2200&&!(now<this.audioLagUntil)){
+     this.audioLagUntil=now+3400;this.o.audioLag?.()
+    }
+    this.lagAt=now
+   }
+   this.voiceAt=now;
    if(kind===2){
-    if(data.length!==2*h)return;
     const pcm=new Float32Array(h);
     for(let i=0;i<h;i++)pcm[i]=v.getInt16(HEADER+2*i,true)/32768;
     this.play(pcm,w,seq);return
    }
-   if(data.length>1275)return;
    const fail=()=>{
     if(this.done||performance.now()<this.retryAudioAt)return;
     this.retryAudioAt=performance.now()+1800;
@@ -340,7 +380,14 @@ export class CallRelay{
    }catch{fail()}
    return
   }
-  if(this.o.cap.video===false||!w||!h||w>1280||h>1280||w*h>1280*720)return;
+  if(this.o.cap.video===false||!fits(w,h,kind!==1&&this.o.cap.fhd===true))return;
+  const full=!fits(w,h,false);
+  if(full&&this.noFullDecode){
+   if(performance.now()>=(this.retryFullAt||0)){
+    this.retryFullAt=performance.now()+1800;this.o.fail('fhd')
+   }
+   return
+  }
   if(kind===1){
    if(this.decoding||data[0]!==255||data[1]!==216)return;
    if(this.vd)this.resetPicture();
@@ -359,13 +406,18 @@ export class CallRelay{
   }
   if(kind===3){
    if(data.length<10||(v.getUint16(HEADER+6,true)&16383)!==w||(v.getUint16(HEADER+8,true)&16383)!==h)return this.missing();
-   if(this.vd?.decodeQueueSize>2)this.resetPicture();
+   if(this.vd?.decodeQueueSize>2||this.vd&&(this.decodeWidth!==w||this.decodeHeight!==h))this.resetPicture();
+   this.decodeWidth=w;this.decodeHeight=h;
    this.decoding=null;
    if(this.need||this.last+1!==seq)this.minPTS=seq*40000;
    this.need=false
-  }else if(this.need||this.last+1!==seq||this.vd?.decodeQueueSize>2)return this.missing();
+  }else if(this.need||this.last+1!==seq||this.vd?.decodeQueueSize>2||this.decodeWidth!==w||this.decodeHeight!==h)return this.missing();
   this.last=seq;
-  const fail=()=>{this.resetPicture();this.noVD=true;this.retryVideoAt=performance.now()+1800;this.o.fail('vp')};
+  const fail=()=>{
+   this.resetPicture();
+   if(full){this.noFullDecode=true;this.retryFullAt=performance.now()+1800;this.o.fail('fhd')}
+   else{this.noVD=true;this.retryVideoAt=performance.now()+1800;this.o.fail('vp')}
+  };
   try{
    if(!this.vd){
     const vd=this.vd=new VideoDecoder({output:frame=>{
