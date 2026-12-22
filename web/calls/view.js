@@ -22,11 +22,11 @@ export class CallView{
    '<section id="cw-settings" class="cw-settings" hidden><div class="cw-aux"></div>'+
    '<label class="cw-options"><span>发送画质</span><select aria-label="发送画质">'+
    [[0,'自动'],[2,'省流 · 360p'],[4,'高清 · 720p'],[5,'超清 · 1080p']].map(([i,v])=>'<option value="'+i+'">'+v+'</option>').join('')+
-   '</select></label>'+volumeSliders()+'</section><div class="cw-buttons"></div><p class="cw-message"></p></div>';
+   '</select></label>'+volumeSliders()+'<small class="cw-codec" hidden></small></section><div class="cw-buttons"></div><p class="cw-message"></p></div>';
   document.body.append(this.root);
   const get=s=>this.root.querySelector(s);
   for(const name of ['shell','title','head','state','stage','remote','me','buttons','options','settings','aux','silhouette','message','corner','off','move'])this[name]=get('.cw-'+name);
-  this.quality=get('select');this.quality.onchange=()=>command('tier'+this.quality.value);
+  this.codec=get('.cw-codec');this.quality=get('select');this.quality.onchange=()=>command('tier'+this.quality.value);
   this.canvas=get('canvas');this.close=get('[data-cmd=close]');this.me.muted=true;
   this.root.addEventListener('click',e=>{
    const b=e.target.closest('[data-cmd]');
@@ -112,6 +112,8 @@ export class CallView{
   const time=clock(Math.max(0,(performance.now()-s.since)/1000));
   const path=s.relay?'服务器中继':s.connected?'设备直连':'连接中';
   this.state.textContent=s.phase==='talk'?time+(s.details?' · '+path:'')+(s.camera&&s.details?' · '+['180p','360p','540p','720p','1080p'][s.quality]+' 上限':''):s.phase==='wait'?'等待对方接听':s.phase==='prepare'?'正在准备设备':'仅限当前房间的两个人';
+  this.codec.hidden=!s.details||!s.videoPath;
+  this.codec.textContent=s.videoPath||'';
   this.corner.textContent=s.phase==='talk'?time:'';
   const width=s.relay?this.canvas.width:this.remote.videoWidth;
   const height=s.relay?this.canvas.height:this.remote.videoHeight;

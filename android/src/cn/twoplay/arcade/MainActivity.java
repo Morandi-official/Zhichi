@@ -350,6 +350,7 @@ public final class MainActivity extends Activity {
     // mixer to implement them, as speaker routes may combine both streams.
     private void endCall(){
         inCall=false;
+        BtEncoder.setCallActive(false);
         cinema.refreshKeys();
         calls.end();
     }
@@ -511,6 +512,12 @@ public final class MainActivity extends Activity {
             });
         }
         @JavascriptInterface public String sessionVitals(){return vitals.report();}
+        @JavascriptInterface public String browseCodec(){return BtEncoder.activeCodec();}
+        @JavascriptInterface public void cameraActive(final boolean on){
+            runOnUiThread(()->{
+                if(trusted(owner)&&inCall)BtEncoder.setCallActive(on);
+            });
+        }
         @JavascriptInterface public boolean powerLimited(){return vitals.constrained();}
         @JavascriptInterface public int browseHz(){
             return BtSession.refreshLimit(MainActivity.this);

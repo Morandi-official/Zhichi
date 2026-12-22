@@ -1,0 +1,132 @@
+// Simulate WebViews that reject hardware during configure, after enqueue
+// or during the call. tests/apk-flow.py --cinema --avc covers real decoding.
+import assert from 'node:assert/strict';
+import {BrowseVideo} from '../web/browse-video.js';
+
+let now=100,raf,throwHardware=false;
+globalThis.performance={now:()=>now};
+globalThis.requestAnimationFrame=cb=>{raf=cb;return 1};
+globalThis.cancelAnimationFrame=()=>{raf=null};
+globalThis.VideoDecoder=class{
+ constructor({error,output}){
+  this.error=error;this.output=output;this.input=[];this.decodeQueueSize=0;
+ }
+ configure(config){
+  this.config=config;
+  if(throwHardware&&config.hardwareAcceleration==='prefer-hardware')throw new Error('unavailable');
+  this.state='configured'
+ }
+ decode(chunk){this.input.push(chunk)}
+ show(){
+  const last=this.input.at(-1);
+  this.output({timestamp:last.timestamp,displayWidth:1280,displayHeight:912,close(){}})
+ }
+ close(){this.state='closed'}
+};
+globalThis.EncodedVideoChunk=class{
+ constructor({timestamp,type,data,transfer}){
+  this.data=structuredClone(data,{transfer});this.byteLength=this.data.length;
+  this.timestamp=timestamp;this.type=type
+ }
+};
+function makeGuest(){
+ const reports=[],images=[];
+ const guest=new BrowseVideo({host:false,mode:'browse',bytes:new Uint8Array(16),active:true,detail:true,
+  canvas:{getContext:()=>({drawImage:f=>images.push(f.timestamp/10000)})},
+  data:(kind,d)=>reports.push({kind,...d}),call(){},waitNote(){}},120);
+ guest.generation(1);
+ function send(n,key=false,level=50){
+  const b=new Uint8Array(46),v=new DataView(b.buffer);
+  b[0]=86;v.setUint32(17,guest.epoch);v.setUint32(21,n);b[25]=+key;
+  v.setUint16(26,1280);v.setUint16(28,912);b[30]=120;
+  b.set(key?[0,0,0,1,103,66,192,level,0,0,1,101]:[0,0,1,65],31);
+  guest.decode(b.buffer);
+  return b.byteLength
+ }
+ return {guest,send,reports,images}
+}
+{
+ const {guest,send,reports,images}=makeGuest();
+ assert.equal(guest.decoderStatus(),'H.264 等待关键帧');
+ assert.equal(send(1,true),0);
+ const initial=guest.decoder;
+ assert.deepEqual(initial.config,{codec:'avc1.42c032',codedWidth:1280,codedHeight:912,
+  hardwareAcceleration:'prefer-hardware',optimizeForLatency:true});
+ assert.equal(guest.decoderStatus(),'H.264 优先硬解');
+ initial.decodeQueueSize=5;
+ for(let n=2;n<=6;n++)send(n);
+ assert.equal(initial.input.length,6);
+ initial.error();
+ const auto=guest.decoder;
+ assert.equal(initial.state,'closed');
+ assert.equal(auto.config.hardwareAcceleration,'no-preference');
+ assert.equal(guest.decoderStatus(),'H.264 自动解码');
+ assert.deepEqual(auto.input,initial.input);
+ assert.equal(auto.input[0].data[4],103);
+ initial.error();assert.equal(guest.decoder,auto);
+ auto.show();raf();
+ assert.deepEqual(images,[6]);
+ now+=35000;
+ send(7,true);
+ assert.equal(guest.decoder,auto,'do not interrupt working automatic decoder');
+ send(8,true,40);
+ assert.equal(guest.decoder.config.codec,'avc1.42c028');
+ assert.equal(guest.decoder.config.hardwareAcceleration,'prefer-hardware');
+ const old=guest.decoder;
+ guest.pause();old.error();old.show();
+ assert.equal(guest.decoderStatus(),'');
+ assert.equal(guest.decoder,null);assert.deepEqual(images,[6]);
+ assert.deepEqual(reports.filter(x=>x.avc===0),[])
+}
+{
+ const {guest,send,reports}=makeGuest();
+ throwHardware=true;send(1,true);throwHardware=false;
+ assert.equal(guest.decoder.config.hardwareAcceleration,'no-preference');
+ assert.equal(guest.decoder.input.length,1);
+ const old=guest.decoder;
+ old.error();old.error();
+ assert.equal(guest.failed,true);
+ assert.equal(reports.filter(x=>x.avc===0).length,1,'only fall back to JPEG when both policies failed')
+}
+{
+ const {guest,send,reports}=makeGuest();
+ send(1,true);
+ const initial=guest.decoder;
+ for(let n=2;n<=20;n++)send(n);
+ assert.equal(initial.input.length,12);
+ assert.equal(guest.decoder,initial);
+ assert.equal(reports.filter(x=>x.key).length,1);
+ now+=900;guest.pulse(now);
+ assert.equal(initial.state,'closed');
+ assert(!guest.failed);
+ send(21,true);
+ assert.equal(guest.decoder.config.hardwareAcceleration,'no-preference');
+ guest.decoder.show();raf();
+ assert.equal(guest.startup,null);
+ guest.close()
+}
+{
+ const {guest,send,reports}=makeGuest();
+ send(1,true);
+ const active=guest.decoder;
+ active.show();raf();
+ now+=1000;guest.pulse(now);
+ assert.equal(guest.decoder,active,'idle page had no queued data');
+ active.decodeQueueSize=5;
+ send(2);send(3,true);
+ assert.equal(guest.decoder,active);
+ assert.equal(active.input.length,1);
+ assert.equal(reports.filter(x=>x.key).length,1);
+ active.decodeQueueSize=0;send(4,true);
+ assert.equal(guest.decoder,active,'resume on IDR without restarting a warm decoder');
+ assert.equal(active.input.length,2);
+ active.show();now+=300;
+ active.error();
+ assert.equal(guest.decoder,null,'do not replay old frames');
+ assert.equal(reports.at(-1).key,1);
+ send(5);send(6,true);
+ assert.equal(guest.decoder.config.hardwareAcceleration,'no-preference');
+ assert.equal(guest.decoder.input[0].timestamp,60000);
+ guest.close()
+}
+console.log('BT hardware preference, bounded IDR replay, stalled decoder, call contention and privacy OK');

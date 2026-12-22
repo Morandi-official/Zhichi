@@ -1,0 +1,102 @@
+// Probe the actual camera mode, including portrait and fractional aspect
+// ratios. A 720p capability is not a promise that 1080p is available while
+// the same SoC is also encoding the BT surface.
+export const hardware='prefer-hardware';
+export function encoderConfig(codec,w,h,p,accelerate){
+ return {codec,width:w,height:h,bitrate:p.rate,framerate:p.fps,latencyMode:'realtime',
+  ...(accelerate?{hardwareAcceleration:hardware}:{}),
+  ...(codec.startsWith('avc1.')?{avc:{format:'annexb'}}:{})}
+}
+export async function cameraPlan(w,h,p,avc,probe=config=>VideoEncoder.isConfigSupported(config)){
+ const plans=[];
+ // AVC level 3.1 fits 720p30. Some Android implementations only expose
+ // constrained baseline at this level. Do not guess from a model string.
+ const mb=Math.ceil(w/16)*Math.ceil(h/16);
+ const codecs=avc?(mb<=3600&&mb*p.fps<=108000?
+  ['avc1.42e01f','avc1.420028','vp8']:['avc1.42e028','avc1.420028','vp8']):['vp8'];
+ for(const codec of codecs){
+  if(plans.length&&codec!=='vp8')continue;
+  const c=encoderConfig(codec,w,h,p,true);
+  try{
+   const result=await probe(c);
+   if(result.supported&&result.config?.hardwareAcceleration===hardware)plans.push(c)
+  }catch{}
+ }
+ plans.push(encoderConfig('vp8',w,h,p,false));
+ return plans
+}
+export function codecFromSps(bytes){
+ for(let i=2;i<bytes.length-4&&i<8192;i++){
+  if(bytes[i]===1&&!bytes[i-1]&&!bytes[i-2]&&(bytes[i+1]&31)===7){
+   return 'avc1.'+Array.from(bytes.subarray(i+2,i+5),b=>b.toString(16).padStart(2,'0')).join('')
+  }
+ }
+}
+
+// Read the existing permission-gated camera track directly. Leave the
+// preview's track owned by Phone, including when canceling the reader.
+// Never enqueue old images behind a busy encoder or keep a camera clone.
+export class CameraFrames{
+ constructor(onFrame){this.onFrame=onFrame}
+ attach(track){
+  if(track===this.track)return;
+  this.close();
+  this.track=track;
+  if(!track||!globalThis.MediaStreamTrackProcessor)return;
+  try{
+   const source=new MediaStreamTrackProcessor({track,maxBufferSize:1});
+   this.processor=source;
+   this.reader=source.readable.getReader();
+   this.since=performance.now();
+   this.run(this.reader)
+  }catch{this.close()}
+ }
+ async run(reader){
+  try{
+   while(this.reader===reader){
+    const {done,value}=await reader.read();
+    if(done){value?.close();break}
+    try{
+     if(this.reader!==reader)break;
+     if(!value.displayWidth||!value.displayHeight||value.rotation||value.flip)break;
+     this.last=performance.now();
+     this.onFrame(this.last,value)
+    }finally{value.close()}
+   }
+  }catch{}finally{
+   if(this.reader===reader)this.reader=this.processor=this.track=this.last=null;
+   try{await reader.cancel()}catch{}
+   try{reader.releaseLock()}catch{}
+  }
+ }
+ active(t){
+  // A slow JS task (such as initialising a game) can delay the read
+  // continuation while Chromium already owns a camera frame. Let that
+  // read finish and close its frame. A preview callback fills the gap
+  // without canceling the producer or duplicating the camera track.
+  return !!this.reader&&t-(this.last??this.since)<=350
+ }
+ close(){
+  const reader=this.reader;
+  this.reader=this.processor=this.track=this.last=null;
+  // The owner stops capture immediately. Drain a read already being
+  // delivered first. Its identity check prevents any post-hangup send.
+  if(reader)setTimeout(()=>{
+   try{reader.cancel().catch(()=>{})}catch{}
+  },250)
+ }
+}
+
+export class FrameMeter{
+ constructor(){this.t=[]}
+ add(w,h,name){
+  this.size=w+'×'+h;this.name=name;
+  this.t.push(performance.now());
+  if(this.t.length>96)this.t.splice(0,24)
+ }
+ read(label){
+  const start=performance.now()-2000;
+  const n=this.t.reduce((a,t)=>a+(t>start),0);
+  return n?label+' '+this.name+' · '+this.size+' · '+Math.round(n/2)+' 帧/秒':''
+ }
+}

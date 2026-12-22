@@ -1,3 +1,4 @@
+.cw-codec{display:block;font-size:11px;font-variant-numeric:tabular-nums;color:#b4c4d7;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere;margin:5px 0 0}
 .cw-entry{display:flex;align-items:center;justify-content:center;gap:9px;color:var(--mint);background:#19353f;border:1px solid #70efd22d;border-radius:17px;min-height:45px;font-weight:700;margin:0 0 12px;width:100%}
 .cw-entry small{margin-left:2px;color:#a8d5d5;font-size:12px}
 #duocall{position:fixed;top:0;right:0;bottom:0;left:0;z-index:18;display:grid;place-items:center;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:#040622b0}

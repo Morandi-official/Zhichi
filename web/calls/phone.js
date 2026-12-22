@@ -19,7 +19,7 @@ function captureHeight(s){
  return 1080
 }
 const face=(front,height)=>({facingMode:{ideal:front?'user':'environment'},
- width:{ideal:height*16/9},height:{ideal:height},frameRate:{ideal:height===1080?30:height===720?25:20,max:30}});
+ width:{ideal:height*16/9},height:{ideal:height},frameRate:{ideal:height>=720?30:20,max:30}});
 // The user setting is a ceiling. Don't advertise 1080p or waste encoder
 // bandwidth when the camera delivered 720p or the peer lacks support.
 function ceiling(s,dims){
@@ -53,6 +53,40 @@ function getTracks(mic,video){
  native?.prepareCapture?.(mic,!!video);
  return navigator.mediaDevices.getUserMedia({audio:mic?audio:false,video})
 }
+// Prefer Android's interactive AVC path in both offer and answer. Reorder
+// only the receiver's advertised codecs, retaining RTX, FEC and all other
+// formats. WebRTC still chooses the common set and owns the SDP.
+function preferAvc(t){
+ if(!native||!t.setCodecPreferences)return;
+ try{
+  const send=RTCRtpSender.getCapabilities('video').codecs;
+  const receive=RTCRtpReceiver.getCapabilities('video').codecs;
+  const profile=c=>{
+   const fmt=c.sdpFmtpLine||'';
+   if(!/^video\/h264$/i.test(c.mimeType)||!/(?:^|;)\s*packetization-mode=1\s*(?:;|$)/i.test(fmt))return '';
+   // The last byte is a negotiated level, not a profile.
+   return /(?:^|;)\s*profile-level-id=([\da-f]{4})/i.exec(fmt)?.[1].toLowerCase()||'42e0'
+  };
+  const local=new Set(send.map(profile).filter(Boolean));
+  const preferred=[],rest=[];
+  for(const c of receive)(local.has(profile(c))?preferred:rest).push(c);
+  if(preferred.length)t.setCodecPreferences([...preferred,...rest])
+ }catch{} // Some WebViews expose capabilities but reject preferences.
+}
+// Neither a codec name nor WebRTC's efficiency flag proves hardware use.
+// Present only reported fields, never an estimated rate or requested cap.
+function rtcLine(report,stat,out){
+ const codec=report.get?.(stat.codecId)?.mimeType?.split('/')[1];
+ const impl=out?stat.encoderImplementation:stat.decoderImplementation;
+ const efficient=out?stat.powerEfficientEncoder:stat.powerEfficientDecoder;
+ const fps=stat.framesPerSecond,parts=[];
+ if(codec&&/^[a-z0-9.-]{1,16}$/i.test(codec))parts.push(/^h264$/i.test(codec)?'H.264':codec);
+ if(impl)parts.push(String(impl).replace(/[^a-z0-9 ():._+-]/gi,'').trim().slice(0,52));
+ if(typeof efficient==='boolean')parts.push(efficient?'高能效':'非高能效');
+ if(Number.isFinite(fps)&&fps>=0)parts.push(Math.round(fps)+' 帧/秒');
+ const line=parts.filter(Boolean).join(' · ');
+ return line?(out?'发送 ':'接收 ')+line:''
+}
 export class Phone{
  constructor(link,room,notice,mix){
   this.link=link;this.room=room;this.notice=notice;this.mix=mix;
@@ -71,6 +105,11 @@ export class Phone{
   this.draw()
  }
  get ready(){return this.s?.phase==='talk'}
+ get rtcSummary(){
+  const s=this.s,r=s?.rtcSample;
+  if(!s?.connected||!s.pc||!r||performance.now()-r.at>5000)return '';
+  return [s.camera===r.camera&&r.send,s.peer.video&&r.receive].filter(Boolean).join('，')
+ }
  // Screen sharing reads this first, so a burst on the preview socket
  // can be reduced before it forces the camera down a level.
  get urgent(){
@@ -127,6 +166,8 @@ export class Phone{
  }
  preview(s){
   const video=this.view.me;
+  if(s.phase==='talk')native?.cameraActive?.(!!s.camera);
+  s.relay?.source(s.camera);
   if(s.camera){
    video.srcObject=new MediaStream([s.camera]);video.play().catch(()=>{});
    s.camera.onended=()=>{if(this.s===s)this.video(s,false)}
@@ -241,7 +282,7 @@ export class Phone{
      const tr=pc.getTransceivers();
      for(const t of tr){
       t.direction='sendrecv';
-      if(t.receiver.track.kind==='video'){s.sender=t.sender;await t.sender.replaceTrack(s.camera||null)}
+      if(t.receiver.track.kind==='video'){preferAvc(t);s.sender=t.sender;await t.sender.replaceTrack(s.camera||null)}
       else await t.sender.replaceTrack(s.mic)
      }
      await pc.setLocalDescription(await pc.createAnswer());
@@ -255,7 +296,7 @@ export class Phone{
   clearTimeout(s.timer);
   s.output=speechOutput(s.ctx);s.output.gain.value=volume('call');
   s.phase='talk';s.since=performance.now();s.mini=s.playing;
-  this.mix(true);native?.callActive?.(true);this.draw();
+  this.mix(true);native?.callActive?.(true);native?.cameraActive?.(!!s.camera);this.draw();
   this.tune(s,true);s.tick=setInterval(()=>this.tune(s),1000);
   this.rtc(s).catch(()=>this.fallback(s))
  }
@@ -291,7 +332,8 @@ export class Phone{
   s.deadline=setTimeout(()=>this.fallback(s),4300);
   if(s.caller){
    pc.addTransceiver(s.mic,{direction:'sendrecv'});
-   s.sender=pc.addTransceiver(s.camera||'video',{direction:'sendrecv'}).sender;
+   const video=pc.addTransceiver(s.camera||'video',{direction:'sendrecv'});
+   preferAvc(video);s.sender=video.sender;
    await pc.setLocalDescription(await pc.createOffer());
    if(s.pc===pc)this.send(s,'offer',pc.localDescription.toJSON())
   }
@@ -304,7 +346,7 @@ export class Phone{
   if(notify)this.send(s,'fallback');
   const relay=s.relay=new CallRelay({
    id:s.id,ctx:s.ctx,output:s.output,cap:s.peer,mic:s.mic,local:this.view.me,remote:this.view.canvas,
-   sharing:()=>performance.now()<this.movingUntil,small:()=>!!s.mini,camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,playing:()=>s.playing,
+   small:()=>!!s.mini,camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,playing:()=>s.playing,
    queued:()=>this.link.ws?.bufferedAmount??Infinity,
    send:bytes=>this.s===s&&this.link.media(bytes),
    requestKey:()=>{
@@ -350,19 +392,27 @@ export class Phone{
   catch{s.resizing=false}
  }
  async inspectRTC(s,now){
-  const sender=s.sender;
-  if(!s.connected||!s.camera||!sender?.getStats||!s.pc||s.inspecting||now<s.nextStats)return;
+  const sender=s.sender,pc=s.pc;
+  if(!s.connected||!pc||(!s.camera&&!s.peer.video)||s.inspecting||now<s.nextStats)return;
   s.inspecting=true;s.nextStats=now+1200;
   // Let WebRTC manage its own bitrate. Sustained CPU or upload pressure
   // is an early signal to back off the independent browsing channel.
   const camera=s.camera;
   try{
-   const report=await sender.getStats();
-   if(this.s!==s||s.sender!==sender||s.camera!==camera)return;
+   // One local snapshot for both directions, including receive-only calls.
+   const report=await (pc.getStats?pc.getStats():sender?.getStats?.());
+   if(!report||this.s!==s||s.pc!==pc||s.sender!==sender||s.camera!==camera)return;
    let limited=false;
+   const sample={at:now,camera};
    report.forEach(stat=>{
-    if(stat.type==='outbound-rtp'&&['cpu','bandwidth'].includes(stat.qualityLimitationReason))limited=true
+    const out=stat.type==='outbound-rtp';
+    if(!out&&stat.type!=='inbound-rtp')return;
+    const kind=stat.kind||stat.mediaType;
+    if((kind?kind!=='video':!!pc.getStats)||stat.active===false)return;
+    if(out&&camera&&['cpu','bandwidth'].includes(stat.qualityLimitationReason))limited=true;
+    if(out?camera:s.peer.video)sample[out?'send':'receive']=rtcLine(report,stat,out)
    });
+   s.rtcSample=sample;
    if(limited&&s.rtcLimited)s.rtcBusyUntil=performance.now()+3000;
    s.rtcLimited=limited
   }catch{}finally{s.inspecting=false}
@@ -451,6 +501,7 @@ export class Phone{
     }catch{}
    }
   }
+  s.videoPath=s.details&&!s.mini?(s.relay?.summary?.()||this.rtcSummary):'';
   this.view.update(s)
  }
  finish(text,notify=false){

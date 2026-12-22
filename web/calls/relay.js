@@ -2,12 +2,13 @@
 // the accepted two-seat invitation by the server and by the receiving client.
 // Header C, kind, session[8], sequence[4], width/rate[2], height/samples[2].
 import {VoiceBuffer,VoiceCapture} from './audio-worklet.js';
+import {cameraPlan,encoderConfig,hardware,codecFromSps,CameraFrames,FrameMeter} from './hardware.js';
 const AVC='avc1.420028',VP='vp8',MAX=98304,HEADER=18;
 export const profiles=[
  {height:180,fps:12,rate:170000},
  {height:360,fps:20,rate:450000},
  {height:540,fps:24,rate:880000},
- {height:720,fps:25,rate:1680000},
+ {height:720,fps:30,rate:1680000},
  {height:1080,fps:30,rate:3250000}
 ];
 export function capabilities(){
@@ -91,42 +92,87 @@ export class CallRelay{
   this.sheet=document.createElement('canvas');
   this.g=this.sheet.getContext('2d',{alpha:false});
   this.paint=opts.remote.getContext('2d',{alpha:false,desynchronized:true});
+  this.tx=new FrameMeter();this.rx=new FrameMeter();
+  this.capture=new CameraFrames((now,f)=>this.draw(now,f));
   this.up=new VoiceConverter();this.down=new VoiceConverter();this.started=false;
  }
  start(){
   if(this.started||this.done)return;
   this.started=true;
   this.record().catch(()=>{if(!this.done)this.o.fail('audio')});
-  // Avoid polling at 62.5 Hz and re-encoding the same camera frame. A
-  // watchdog covers WebViews that stop presenting the tiny local preview.
+  this.source(this.o.local.srcObject?.getVideoTracks?.()[0]);
+  // A stuck track reader or a preview which stops presenting must not
+  // stall the call. Most frames take neither a timer nor a video readback.
+  this.live=setInterval(()=>{
+   const t=performance.now();
+   if(!this.capture.active(t)&&(!this.lastFrame||t-this.lastFrame>120))this.draw(t)
+   this.checkDecode(t)
+  },this.o.local.requestVideoFrameCallback?50:16)
+ }
+ checkDecode(t){
+  if(this.vd&&this.decodeAt&&t-this.decodeAt>800){
+   // A codec may keep consuming frames after being preempted without
+   // reporting an error. Also guard the second, automatic attempt.
+   const spec=this.rxCodec+'-'+this.decodeWidth+'x'+this.decodeHeight;
+   const full=!fits(this.decodeWidth,this.decodeHeight,false);
+   this.resetPicture();
+   if(this.hwDecode){
+    this.automaticDecode=spec;this.autoUntil=t+30000;this.missing()
+   }else this.rejectMode(this.decodeAvc,full)
+  }
+ }
+ rejectMode(avc,full){
+  const retry=performance.now()+1800;
+  // Preserve functional 720p hardware if only FHD was rejected.
+  if(full){this.noFullDecode=true;this.retryFullAt=retry;this.o.fail('fhd')}
+  else if(avc){this.noAvcDecode=true;this.retryAvcAt=retry;this.o.fail('avc')}
+  else{this.noVD=true;this.retryVideoAt=retry;this.o.fail('vp')}
+ }
+ source(track){
+  this.path=null;this.timeoutAt=0;this.avoidFullUntil=0;
+  this.capture.attach(track);
+  this.sampled=undefined;this.lastFrame=0;
   const v=this.o.local;
+  if(this.callback!=null)v.cancelVideoFrameCallback?.(this.callback);
+  this.callback=null;
+  if(!track||this.done)return;
   const next=()=>{
-   if(this.done)return;
-   this.lastFrame=performance.now();
-   this.draw(this.lastFrame);
+   if(this.done||v.srcObject?.getVideoTracks?.()[0]!==track)return;
+   const t=performance.now();
+   if(!this.capture.active(t)){
+    this.lastFrame=t;
+    this.draw(t)
+   }
    if(!this.done)this.callback=v.requestVideoFrameCallback(next)
   };
-  if(v.requestVideoFrameCallback){
-   this.callback=v.requestVideoFrameCallback(next);
-   this.live=setInterval(()=>{const t=performance.now();if(!this.lastFrame||t-this.lastFrame>120)this.draw(t)},50)
-  }else this.live=setInterval(()=>this.draw(performance.now()),16);
-  // A mobile hardware encoder can handle the camera in parallel with BT.
-  // A software AVC encode would just add contention. Probe before switching.
-  if(globalThis.VideoEncoder?.isConfigSupported){
-   VideoEncoder.isConfigSupported({codec:VP,hardwareAcceleration:'prefer-hardware',
-    width:1280,height:720,framerate:25,bitrate:1680000,latencyMode:'realtime'}).then(r=>{
-     this.softwareVP=!r.supported
-    }).catch(()=>{})
-  }
-  if(this.o.cap.camAvc===true&&globalThis.VideoEncoder?.isConfigSupported){
-   const test={codec:AVC,hardwareAcceleration:'prefer-hardware',avc:{format:'annexb'},
-    latencyMode:'realtime',width:1280,height:720,bitrate:1680000,framerate:25};
-   VideoEncoder.isConfigSupported(test).then(result=>{
-    if(result.supported&&!this.done&&!this.noAvc&&this.o.cap.camAvc===true){
-     this.avc=true;this.resetVideo()
-    }
+  if(v.requestVideoFrameCallback)this.callback=v.requestVideoFrameCallback(next)
+ }
+ summary(){
+  return [this.o.camera()&&this.tx.read('发'),this.o.cap.video&&this.rx.read('收')].filter(Boolean).join('\n')
+ }
+ // Cache successful and rejected configurations for this resolution. A
+ // device losing its second codec during BT launch can retry after the
+ // competing session ends. Ignore completions from an obsolete camera.
+ select(w,h,p,now){
+  const avc=!!this.o.cap.camAvc&&!this.noAvc;
+  if(!globalThis.VideoEncoder.isConfigSupported)return encoderConfig(this.avc?AVC:VP,w,h,p,!!this.avc);
+  let path=this.path;
+  if(!path||path.w!==w||path.h!==h||path.p!==p||path.avc!==avc){
+   path=this.path={w,h,p,avc,at:now,plans:null,index:0};
+   cameraPlan(w,h,p,avc).then(plans=>{
+    if(this.done||this.path!==path)return;
+    path.plans=plans;
+    if(this.ve&&plans[0].hardwareAcceleration)this.resetVideo()
    }).catch(()=>{})
   }
+  if(!path.plans){
+   if(now-path.at<200)return null;
+   return encoderConfig(VP,w,h,p,false)
+  }
+  if(now>=path.retryAt&&!this.o.playing?.()&&this.o.queued()<8192){
+   path.index=0;path.retryAt=undefined;this.resetVideo()
+  }
+  return path.plans[path.index]
  }
  out(kind,size,x,y){
   if(this.done||size+HEADER>MAX)return null;
@@ -249,9 +295,15 @@ export class CallRelay{
    !!(globalThis.VideoEncoder&&globalThis.VideoFrame)
  }
  disableAvc(){
-  this.avc=false;this.noAvc=true;this.resetVideo()
+  this.avc=false;this.noAvc=true;this.path=null;this.resetVideo()
  }
  videoError(full){
+  const path=this.path;
+  if(this.txConfig?.hardwareAcceleration&&path?.plans&&path.index+1<path.plans.length){
+   path.index++;path.failures=(path.failures||0)+1;
+   if(path.failures<=2)path.retryAt=performance.now()+24000;
+   this.resetVideo();return
+  }
   if(this.avc)return this.disableAvc();
   // Some devices expose VP8 only up to 720p. Preserve the working
   // hardware path on failure instead of jumping straight to JPEGs.
@@ -259,49 +311,68 @@ export class CallRelay{
   else this.noVP=true;
   this.resetVideo()
  }
- draw(now){
+ draw(now,source){
   const v=this.o.local;
-  if(this.done||now+2<this.due||!v.videoWidth||!v.videoHeight||!this.o.camera()||this.wait)return;
-  const media=v.currentTime;
+  if(this.done||now+2<this.due||!this.o.camera()||this.wait)return;
+  const vw=source?.displayWidth||v.videoWidth,vh=source?.displayHeight||v.videoHeight;
+  if(!vw||!vh)return;
+  const media=source?source.timestamp:v.currentTime;
   if(media>0&&media===this.sampled&&now<this.nextKey)return;
   // Nothing was encoded yet. Skipping this camera capture does not break
   // the reference chain or warrant another large key frame.
   const playing=this.o.playing?.();
   if(this.o.queued()>(playing?5200:32768)){this.pressure(now);this.due=now+70;return}
   const vp=!this.noVP&&this.o.cap.vp&&globalThis.VideoEncoder&&globalThis.VideoFrame;
-  const short=Math.min(v.videoWidth,v.videoHeight);
-  const full=this.o.quality()===4&&this.fullHD&&short>=1080;
+  const short=Math.min(vw,vh);
+  const full=this.o.quality()===4&&this.fullHD&&short>=1080&&!(now<this.avoidFullUntil);
   const p=profiles[full?4:Math.min(3,this.o.quality())];
-  const factor=Math.min(1,p.height/short,(full?1920:1280)/Math.max(v.videoWidth,v.videoHeight));
-  const w=Math.max(2,Math.floor(v.videoWidth*factor/2)*2),h=Math.max(2,Math.floor(v.videoHeight*factor/2)*2);
+  const factor=Math.min(1,p.height/short,(full?1920:1280)/Math.max(vw,vh));
+  const w=Math.max(2,Math.floor(vw*factor/2)*2),h=Math.max(2,Math.floor(vh*factor/2)*2);
   const resized=w!==this.sheet.width||h!==this.sheet.height;
   if(this.ve&&(resized||!vp||this.plan!==p))this.resetVideo();
   if(resized){this.sheet.width=w;this.sheet.height=h}
+  const config=vp&&this.select(w,h,p,now);
+  if(vp&&!config)return;
   // encodeQueueSize excludes jobs that are already inside a codec.
   // Bound those too. A stalled encoder shouldn't build a queue of old faces.
-  if(this.ve&&(this.ve.encodeQueueSize>0||this.jobs.length>=2)){
+  const age=now-this.jobs[0]/1000;
+  // Some surface codecs prime three buffers before producing an IDR.
+  // Allow a third hardware job only when the API queue drained and the
+  // oldest pending frame is still fresh. Never wait an extra 40 ms.
+  const limit=config?.hardwareAcceleration&&age<105?3:2;
+  if(this.ve&&(this.ve.encodeQueueSize>0||this.jobs.length>=limit||age>=850)){
    this.easeUntil=now+2000;
    this.pressure(now);
-   if(now*1000-this.jobs[0]<850000){this.due=now+40;return}
-   this.resetVideo()
+   if(age<850){this.due=now+4;return}
+   if(this.txConfig?.hardwareAcceleration||this.timeoutAt&&now-this.timeoutAt<4000)return this.videoError(full);
+   this.timeoutAt=now;this.resetVideo()
   }
-  // A busy software camera competes with the screen decoder. Reduce
-  // temporal load in the tiny inset before giving up spatial detail. A
-  // hardware path, full call window or a static BT page keeps its cadence.
-  const sharing=this.o.sharing?.()&&this.o.small?.();
-  const software=sharing&&!this.avc&&this.softwareVP&&p.height>=540;
-  if(software&&this.jobs.length)this.relax=now+3000;
-  const target=software?Math.min(p.fps,now<this.relax||now<this.easeUntil?15:20):p.fps;
-  const gap=1000/(vp?target:Math.min(10,p.fps));
+  // Keep the selected cadence even in a small floating window. Only real
+  // codec/network backpressure and the thermal policy can step down.
+  const gap=1000/(vp?p.fps:Math.min(10,p.fps));
   this.sampled=media;
   this.due=Math.max(this.due+gap,now+gap*.65);
   if(vp){
    let frame;
    try{
     if(!this.ve){
-     const avc=this.avc===true;
+     const avc=this.avc=config.codec!==VP;
+     this.txConfig=config;
+     let seen=0,late=0;
      const ve=this.ve=new VideoEncoder({output:chunk=>{
       if(this.done||this.ve!==ve||!this.o.camera()||!this.o.cap.vp)return;
+      this.timeoutAt=0;
+      // If automatic 1080p encoding is actually missing its deadline
+      // repeatedly, seek a real-time 720p hardware session. Avoid a
+      // resolution oscillation and never apply a fixed inset fps cap.
+      if(full&&!config.hardwareAcceleration){
+       const elapsed=performance.now()-chunk.timestamp/1000;
+       if(elapsed>57)late++;
+       if(++seen>=14){
+        if(late>=8)this.avoidFullUntil=performance.now()+15000;
+        seen=late=0
+       }
+      }
       const completed=this.jobs.indexOf(chunk.timestamp);
       this.jobs.splice(0,Math.max(1,completed+1));
       const key=chunk.type==='key';
@@ -322,13 +393,13 @@ export class CallRelay{
        return this.lost()
       }
       chunk.copyTo(data.subarray(HEADER));
-      if(avc&&!annexB(data.subarray(HEADER),key))return this.disableAvc();
+      if(avc&&!annexB(data.subarray(HEADER),key))return this.videoError(full);
       if(!this.o.send(data))return this.lost();
+      this.tx.add(w,h,(avc?'H.264':'VP8')+(config.hardwareAcceleration?' 优先硬编':' 自动'));
       if(key){this.largeAt=null;this.blockDeltas=false}
      },error:()=>{if(!this.done&&this.ve===ve)this.videoError(full)}});
      this.plan=p;
-     ve.configure({codec:avc?AVC:VP,width:w,height:h,bitrate:p.rate,framerate:p.fps,latencyMode:'realtime',
-      ...(avc?{hardwareAcceleration:'prefer-hardware',avc:{format:'annexb'}}:{})})
+     ve.configure(config)
     }
     const key=now>=this.nextKey;
     if(key)this.nextKey=now+1300;
@@ -336,23 +407,23 @@ export class CallRelay{
     // Preserve the camera's YUV frame and let the encoder scale it.
     // Avoid a full canvas conversion on every frame. Keep the canvas
     // path for rotation, different aspect ratios and older WebViews.
-    if(Math.abs(w*v.videoHeight-h*v.videoWidth)<=v.videoWidth*2){
+    if(Math.abs(w*vh-h*vw)<=vw*2){
      try{
-      frame=new VideoFrame(v,{timestamp});
-      if(frame.rotation||frame.flip||frame.displayWidth!==v.videoWidth||frame.displayHeight!==v.videoHeight){
+      frame=new VideoFrame(source||v,{timestamp});
+      if(frame.rotation||frame.flip||frame.displayWidth!==vw||frame.displayHeight!==vh){
        frame.close();frame=null
       }
-     }catch{frame=null}
+     }catch{safeClose(frame);frame=null}
     }
     if(!frame){
-     this.g.drawImage(v,0,0,w,h);
+     this.g.drawImage(source||v,0,0,w,h);
      frame=new VideoFrame(this.sheet,{timestamp})
     }
     this.jobs.push(timestamp);
     this.ve.encode(frame,{keyFrame:key});return
    }catch{this.videoError(full);return}finally{frame?.close()}
   }
-  this.g.drawImage(v,0,0,w,h);
+  this.g.drawImage(source||v,0,0,w,h);
   const job=this.wait={};
   const stale=()=>this.wait!==job||this.done||!this.o.camera();
   this.sheet.toBlob(async blob=>{
@@ -369,7 +440,7 @@ export class CallRelay{
     if(this.o.queued()>limit)return this.pressure(performance.now());
     const buffer=await blob.arrayBuffer();
     if(stale()||this.o.queued()>limit)return;
-    const data=this.out(1,buffer.byteLength,w,h);data.set(new Uint8Array(buffer),HEADER);this.o.send(data)
+    const data=this.out(1,buffer.byteLength,w,h);data.set(new Uint8Array(buffer),HEADER);if(this.o.send(data))this.tx.add(w,h,"JPEG")
    }catch{}finally{if(this.wait===job)this.wait=null}
   },'image/jpeg',this.jpeg??.68)
  }
@@ -388,7 +459,11 @@ export class CallRelay{
   this.feed=null;
   if(failed)this.insetFailed=true;
   if(!feed)return;
-  feed.video.srcObject=null;feed.video.remove();
+  if(feed.id!=null)feed.video.cancelVideoFrameCallback?.(feed.id);
+  feed.video.onplaying=null;feed.video.srcObject=null;feed.video.remove();
+  // A writer can synchronously reject a pending frame as its track is
+  // stopped. Release our handle now, even if its promise never settles.
+  safeClose(feed.pending);feed.pending=null;
   feed.writer.abort().catch(()=>{});feed.track.stop()
  }
  inset(frame){
@@ -408,9 +483,9 @@ export class CallRelay{
     const ready=()=>{
      if(this.feed!==feed)return;
      feed.ready=true;feed.last=performance.now();video.style.visibility='visible';
-     if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(ready)
+     if(video.requestVideoFrameCallback)feed.id=video.requestVideoFrameCallback(ready)
     };
-    if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(ready);
+    if(video.requestVideoFrameCallback)feed.id=video.requestVideoFrameCallback(ready);
     else video.onplaying=ready;
     video.play().catch(()=>{if(this.feed===feed)this.closeInset(true)})
    }
@@ -418,11 +493,10 @@ export class CallRelay{
    if(t-feed.last>750&&(feed.video.requestVideoFrameCallback||!feed.ready)){
     this.closeInset(true);return false
    }
-   if(!feed.writing&&feed.writer.desiredSize>0){
-    const copy=new VideoFrame(frame,{timestamp:Math.round(t*1000)});
-    feed.writing=true;
+   if(!feed.pending&&feed.writer.desiredSize>0){
+    const copy=feed.pending=new VideoFrame(frame,{timestamp:Math.round(t*1000)});
     feed.writer.write(copy).catch(()=>{if(this.feed===feed)this.closeInset(true)})
-     .finally(()=>{copy.close();feed.writing=false})
+     .finally(()=>{if(feed.pending===copy){safeClose(copy);feed.pending=null}})
    }
    return feed.ready
   }catch{this.closeInset(true);return false}
@@ -433,6 +507,7 @@ export class CallRelay{
    const w=frame.displayWidth||frame.width,h=frame.displayHeight||frame.height;
    if(!fits(w,h,this.o.cap.fhd===true))return;
    const c=this.o.remote;
+   this.rx.add(w,h,this.vd?(this.decodeAvc?'H.264':'VP8')+(this.hwDecode?' 优先硬解':' 自动'):'JPEG');
    if(this.inset(frame)){this.o.painted();return}
    const [dw,dh]=cameraSize(w,h,this.o.small?.());
    if(c.width!==dw||c.height!==dh){c.width=dw;c.height=dh}
@@ -443,7 +518,7 @@ export class CallRelay{
  resetPicture(){
   this.closeInset();
   const vd=this.vd;
-  this.vd=null;this.decoding=null;this.need=true;
+  this.vd=null;this.decoding=null;this.need=true;this.decodeAt=0;
   safeClose(vd)
  }
  missing(){
@@ -531,34 +606,47 @@ export class CallRelay{
    }
    return
   }
-  if(kind===3||kind===6){
+  const key=kind===3||kind===6;
+  const codec=avc?(key?codecFromSps(data):this.rxCodec):VP;
+  if(!codec)return this.missing();
+  if(key){
    if(!avc&&(data.length<10||(v.getUint16(HEADER+6,true)&16383)!==w||(v.getUint16(HEADER+8,true)&16383)!==h))return this.missing();
-   if(this.vd?.decodeQueueSize>2||this.vd&&(this.decodeAvc!==avc||this.decodeWidth!==w||this.decodeHeight!==h))this.resetPicture();
-   this.decodeAvc=avc;this.decodeWidth=w;this.decodeHeight=h;
+   if(this.vd?.decodeQueueSize>2||this.vd&&(this.rxCodec!==codec||this.decodeAvc!==avc||this.decodeWidth!==w||this.decodeHeight!==h))this.resetPicture();
+   this.rxCodec=codec;this.decodeAvc=avc;this.decodeWidth=w;this.decodeHeight=h;
    this.decoding=null;
    if(this.need||this.last+1!==seq)this.minPTS=seq*40000;
    this.need=false
   }else if(this.need||this.last+1!==seq||this.vd?.decodeQueueSize>2||this.decodeAvc!==avc||this.decodeWidth!==w||this.decodeHeight!==h)return this.missing();
   this.last=seq;
+  const spec=codec+'-'+w+'x'+h;
   const fail=()=>{
    this.resetPicture();
-   if(avc){this.noAvcDecode=true;this.retryAvcAt=performance.now()+1800;this.o.fail('avc');return}
-   if(full){this.noFullDecode=true;this.retryFullAt=performance.now()+1800;this.o.fail('fhd')}
-   else{this.noVD=true;this.retryVideoAt=performance.now()+1800;this.o.fail('vp')}
+   if(this.hwDecode){
+    // Only blacklist the failed mode, never the entire camera. Reuse
+    // the first key immediately if no successor has been processed yet.
+    this.automaticDecode=spec;this.autoUntil=performance.now()+30000;
+    if(key&&this.last===seq)this.receive(buf);
+    else this.missing();
+    return
+   }
+   this.rejectMode(avc,full)
   };
   try{
    if(!this.vd){
+    this.hwDecode=!!VideoDecoder.isConfigSupported&&(this.automaticDecode!==spec||performance.now()>=this.autoUntil);
     const vd=this.vd=new VideoDecoder({output:frame=>{
      if(this.done||this.vd!==vd||this.need||frame.timestamp<this.minPTS)frame.close();
-     else this.show(frame)
+     else{this.decodeAt=0;this.show(frame)}
     },error:()=>{if(!this.done&&this.vd===vd)fail()}});
-    vd.configure({codec:avc?AVC:VP,codedWidth:w,codedHeight:h,optimizeForLatency:true})
+    vd.configure({codec,codedWidth:w,codedHeight:h,optimizeForLatency:true,
+     ...(this.hwDecode?{hardwareAcceleration:hardware}:{})})
    }
+   if(!this.decodeAt)this.decodeAt=performance.now();
    this.vd.decode(new EncodedVideoChunk({type:kind===3||kind===6?'key':'delta',timestamp:seq*40000,data}))
   }catch{fail()}
  }
  close(){
-  this.done=true;clearInterval(this.live);
+  this.done=true;this.capture.close();this.path=null;clearInterval(this.live);
   if(this.callback!=null)this.o.local.cancelVideoFrameCallback?.(this.callback);
   this.detach();
   this.resetVideo();this.resetPicture();

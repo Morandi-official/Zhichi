@@ -322,7 +322,6 @@ export class Cinema {
  countScreen(w,h){
   if(!this.meter)this.meter={times:[]};
   const m=this.meter;
-  if(this.phone&&m.times.length&&now()-m.times.at(-1)<90)this.phone.movingUntil=now()+650;
   m.w=w;m.h=h;m.times.push(now());
   if(m.times.length>260)m.times.splice(0,16)
  }
@@ -336,7 +335,10 @@ export class Cinema {
    const since=now()-2000;
    const frames=m.times.reduce((n,t)=>n+Number(t>since),0);
    const rate=frames<5?'低频更新':(this.host?'发送 ':'绘制 ')+Math.round(frames/2)+' 帧/秒';
-   const text=(this.video?.epoch?'H.264':'JPEG')+(m.w?'  '+m.w+' × '+m.h:'')+'  ·  '+rate;
+   const avc=this.video?.epoch;
+   const codec=avc&&this.host&&native?.browseCodec?.();
+   const path=codec?'BT 硬编 · '+codec:avc&&!this.host?this.video.decoderStatus?.():'';
+   const text=(path|| (avc?'H.264':'JPEG'))+(!codec&&m.w?'  '+m.w+' × '+m.h:'')+'  ·  '+rate;
    if(line.textContent!==text){line.textContent=text;this.layout()}
   }
   if(line.hidden!==was)this.layout()
