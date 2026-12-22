@@ -152,6 +152,45 @@ const tick=r=>r.draw(clock+=1000/30);
  clock+=850;tick(r);assert(hw.closed);
  tick(r);assert.equal(r.ve.config.codec,'vp8');r.close()
 }
+// A late third priming input still starts the codec. Keep the inset
+// track across a resize, but release it as soon as video is turned off.
+{
+ const {r,packets,o}=make();
+ tick(r);await wait();tick(r);
+ r.receive(packets[0].buffer);
+ const previous=r.vd;
+ previous.cb.error();assert(!r.hwDecode);
+ const feed=r.feed={};
+ const full=packets[0].slice(),v=new DataView(full.buffer);
+ v.setUint16(14,1920);v.setUint16(16,1080);r.receive(full.buffer);
+ assert.equal(r.feed,feed);assert(r.hwDecode);
+ r.vd.cb.error();assert(!r.hwDecode);
+ r.receive(packets[0].buffer);assert(!r.hwDecode,'keep both failed modes in the cooldown');
+ r.feed=null;r.resetPicture();r.close()
+}
+{
+ const {r,o,packets}=make();
+ tick(r);await wait();tick(r);
+ const hw=r.ve;hw.encode=()=>{};r.blockDeltas=true;
+ tick(r);tick(r);clock+=110;tick(r);
+ assert.equal(r.jobs.length,3,'jitter must not deadlock three-buffer startup');
+ clock+=215;tick(r);assert(hw.closed,'bound hardware first-frame wait');
+ r.close()
+}
+{
+ const {r,o,packets}=make();
+ o.stagger=true;tick(r);await wait();tick(r);
+ const prior=requests.length;
+ o.local.videoWidth=1920;o.local.videoHeight=1080;o.quality=()=>4;
+ for(let i=0;i<9;i++)tick(r);
+ assert.equal(packets.length,10,'still send live 720p during offset');
+ assert.equal(requests.length,prior);
+ clock+=90;tick(r);await wait();tick(r);
+ assert.equal(r.ve.config.height,1080);
+ const checks=requests.length;o.quality=()=>3;tick(r);
+ assert.equal(r.ve.config.height,720,'immediate backoff');
+ assert.equal(requests.length,checks,'no probe on return to 720p');r.close()
+}
 // A frame waiting for a track write is closed even if the native writer
 // never settles, or rejects synchronously while the peer turns video off.
 {
