@@ -64,11 +64,12 @@ stalled.left=dt;step(stalled,dt);assert.equal(stalled.result.winner,'loss');
 
 // Each pilot moves only by submitted target points. Let the simulation
 // generate all eight bosses, collect supplies and resolve its own collisions.
-function run(seed,practice){
+function run(seed,practice,hz){
+ const dt=1/hz;
  const s=create(seed,practice);
  const writer=new SnapWriter(),reader=new SnapReader();
  let tick=0,bytes=0,count=0,peak=0,picks=0;
- for(;tick<660*30&&!s.result;tick++){
+ for(;tick<660*hz&&!s.result;tick++){
   if(s.phase==='pick'){
    picks++;
    const prev=s.time;
@@ -84,23 +85,26 @@ function run(seed,practice){
     input(s,i,{pick,stage:s.stage});
     input(s,i,{pick:(pick+1)%3,stage:s.stage});
     assert.equal(p.pick,pick);
-    if(i===0&&!practice){advance(s,3);tick+=3;assert.equal(s.phase,'pick')}
+    if(i===0&&!practice){
+     for(let j=0;j<hz/10;j++){step(s,dt);tick++}
+     assert.equal(s.phase,'pick')
+    }
    }
-   while(s.phase==='pick'&&tick<660*30){step(s,dt);tick++}
+   while(s.phase==='pick'&&tick<660*hz){step(s,dt);tick++}
    assert.equal(s.time,prev);
    for(const p of s.p){
     assert.equal(p.levels.reduce((a,n)=>a+n),picks);
     assert(p.levels.every(n=>n>=0&&n<=3))
    }
   }
-  if(tick%4===0)s.p.forEach((p,i)=>{
+  if(tick%(4*hz/30)===0)s.p.forEach((p,i)=>{
    const target=s.enemies.find(e=>e.k===3)||s.drops.find(d=>d.y>550)||
     s.enemies.filter(e=>e.y<715).sort((a,b)=>b.y-a.y)[i];
    input(s,i,{x:target?.x??(i?460:300),y:760+40*i});
    if(p.hp<3&&s.shots.some(b=>b.i===2&&Math.hypot(b.x-p.x,b.y-p.y)<96))input(s,i,{bomb:1})
   });
   step(s,dt);
-  if(tick%6===0){
+  if(tick%(6*hz/30)===0){
    const v=view(s),body=JSON.stringify(v),wire=writer.write(body,1,tick,0);
    assert(body.length<60000);
    assert.equal(JSON.stringify(reader.read(JSON.parse(wire)).s),body);
@@ -108,10 +112,10 @@ function run(seed,practice){
   }
  }
  assert.equal(s.result?.winner,'both');assert.equal(s.stage,STAGES);
- assert(tick<30*600);assert.equal(picks,STAGES-1);
+ assert(tick<hz*600);assert.equal(picks,STAGES-1);
  assert(peak<15000);assert(bytes/count<4000);
- console.log(practice?'solo':'duo',tick,'ticks, peak snapshot',peak,'bytes, mean sampled packet',Math.round(bytes/count));
+ console.log(hz+' Hz',practice?'solo':'duo',tick,'ticks, peak snapshot',peak,'bytes, mean sampled packet',Math.round(bytes/count));
  return s.result
 }
-run(13,true);run(13,false);
+for(const hz of [30,60])for(const solo of [true,false])run(13,solo,hz);
 console.log('Air OK: movement, drops, bomb, rescue, combat, timeout, draft locks, solo and co-op victory');

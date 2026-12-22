@@ -28,7 +28,7 @@ async function client(flags={},key=randomBytes(16).toString('hex')){
  p.event=op=>p.take('spectate',m=>m.op===op);
  p.flush=async()=>{p.send('ping',{time:1});await p.take('pong')};
  await once(ws,'open');
- p.send('hello',{v:1,key,call:1,cinema:1,flash:1,spectate:1,...flags});
+ p.send('hello',{v:2,key,call:1,cinema:1,flash:1,spectate:1,...flags});
  await p.take('hello');
  return p
 }

@@ -127,6 +127,10 @@ final class BtEncoder {
 
     private int targetBitrate(int fps) {
         int target = Math.max(2200000, Math.min(12000000, 400000 + fps * 96000));
+        // Static tablet text benefits from a little extra detail. Do
+        // not raise the peak rate allocated for concurrent calls.
+        if (Math.max(width, height) > 1664 && fps >= 60)
+            target = Math.min(12000000, target + 950000);
         return Math.min(target, maximumBitrate);
     }
 
@@ -137,13 +141,13 @@ final class BtEncoder {
             MediaCodecInfo[] list = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
             // Prefer 120 Hz at 1280 over 60 Hz at 1664 on a fast panel.
             // Avoid reserving 120 Hz resources for 60 Hz-only hosts.
-            int[][] modes = {{120,1664}, {120,1280}, {90,1664}, {90,1280},
-                             {60,1664}, {60,1280}, {60,960}, {30,960}};
+            int[][] modes = {{120,1920}, {120,1664}, {120,1280}, {90,1920}, {90,1664}, {90,1280},
+                             {60,1920}, {60,1664}, {60,1280}, {60,960}, {30,960}};
             for (int[] choice : modes) {
                 int fps = choice[0], bound = choice[1];
                 if (fps > displayRate) continue;
                 float scale = Math.min(1f, Math.min((float)bound / Math.max(sourceWidth, sourceHeight),
-                        1200f / Math.min(sourceWidth, sourceHeight)));
+                        (bound == 1920 ? 1280f : 1200f) / Math.min(sourceWidth, sourceHeight)));
                 int w = Math.max(64, Math.round(sourceWidth * scale / 16f) * 16);
                 int h = Math.max(64, Math.round(sourceHeight * scale / 16f) * 16);
                 for (MediaCodecInfo info : list) {

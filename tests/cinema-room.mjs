@@ -46,7 +46,7 @@ async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1,browse
    assert(pong.server>=sent&&pong.server<=Date.now())
  };
  await once(ws,'open');
- p.send('hello',{key,v:1,cinema,call,flash:1,...(browse?{browse}:{}),...(avc?{avc}:{})});await p.take('hello');
+ p.send('hello',{key,v:2,cinema,call,flash:1,...(browse?{browse}:{}),...(avc?{avc}:{})});await p.take('hello');
  return p
 }
 async function quiet(sender,...others){

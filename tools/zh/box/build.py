@@ -12,6 +12,7 @@ from pathlib import Path
 from struct import pack
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'blade'))
+from motion import actions
 from font import Glyph, TTFont, Cu2QuPen, Bits
 
 SHA='34ff145d96891ddea20278700c8b1fb6fd6273ca0e71b73d8bdf0df183fdbece'
@@ -253,6 +254,12 @@ def build(source,dest,path='/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
             assert len(b)==n
         rows.append((k,t,b))
         i=p+n
+    # The classes are fully initialized at the final Stop. Keep all the
+    # existing AVM1 offsets intact by emitting a separate action block.
+    stops=[i for i,(_,t,b) in enumerate(rows) if t==12 and b==b'\x07\0']
+    if len(stops)!=1:
+        raise ValueError('Missing 2Play final Stop')
+    rows.insert(stops[0]+1,(0,12,actions()))
     brighten_shots(rows)
     report_controls(rows)
     font,cmap=make_font(path)

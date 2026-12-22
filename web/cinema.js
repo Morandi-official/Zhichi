@@ -49,7 +49,7 @@ export class Cinema {
   const close=btn('close','知道了');
   let title='一起逛 B 站',desc='跟随房主选片，两端同步播放。音量各自调节。',actions;
   if(!supported()){
-   this.modal(box('请在 Android 客户端打开','需要双方安装含 BT 的智齿组合 1.5.0 或更新版本。',close));return
+   this.modal(box('请在 Android 客户端打开','请在智齿组合中打开一起看。',close));return
   }
   if(!prepared()){
    this.modal(box('先单独打开一次 BT','请先阅读 BT 启动声明。此时仅自己可见，完成后从状态条退出 BT 即可。',
@@ -61,8 +61,6 @@ export class Cinema {
   else if(!online){
    title='房主暂时离线';desc='你可以单独打开 BT。等房主回来后再接受邀请。';
    actions=btn('copy','复制房间码','bt-main')
-  }else if(peer.cinema!==1){
-   title='请搭档更新应用';desc='双方都需要安装带 BT 的智齿组合 1.5.0 或更新版本。';actions=''
   }else if(!host){
    title='等房主邀请你';desc='搭档发起邀请后，点「加入观影」就能看到对方在 BT 里的操作。';
    actions=btn('call',this.phone.ready?'查看通话':'发起通话','bt-main')
@@ -324,6 +322,7 @@ export class Cinema {
  countScreen(w,h){
   if(!this.meter)this.meter={times:[]};
   const m=this.meter;
+  if(this.phone&&m.times.length&&now()-m.times.at(-1)<90)this.phone.movingUntil=now()+650;
   m.w=w;m.h=h;m.times.push(now());
   if(m.times.length>260)m.times.splice(0,16)
  }

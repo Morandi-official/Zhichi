@@ -35,7 +35,7 @@ async function client({call=true,key=randomBytes(16).toString('hex'),flash=true}
  p.flush=async()=>{p.send('ping',{time:17});await p.take('pong')};
  p.clear=()=>{p.msg.length=0;p.frames.length=0};
  await once(ws,'open');
- p.send('hello',{v:1,key,call:call?1:undefined,flash:flash?1:undefined});
+ p.send('hello',{v:2,key,call:call?1:undefined,flash:flash?1:undefined});
  await p.take('hello');return p
 }
 async function join(a,b,game){
@@ -182,6 +182,20 @@ try{
  a.clear();b.clear();
  a.signal('end',live);await b.call('end',live);assert.equal(r.call,null);
  a.ws.send(video[4]);await noCall(a,b);
+ // AVC is a per-call capability and requires two peers. Legacy uplinks
+ // and the next session must not inherit it.
+ {
+ const a=await client(),b=await client();await join(a,b,'ice');
+ for(const [x,y] of [[false,true],[true,false],[true,true]]){
+  const n=randomId();
+  a.signal('invite',n,{camAvc:x});await b.call('invite',n);
+  b.signal('accept',n,{camAvc:y});await a.call('accept',n);
+  a.ws.send(packet(n,6));a.ws.send(packet(n,7));
+  await a.flush();await b.flush();
+  assert.deepEqual(b.frames,x&&y?[packet(n,6),packet(n,7)]:[]);
+  a.clear();b.clear();a.signal('end',n);await b.call('end',n)
+ }
+ }
  // Late messages from an earlier call cannot affect a new call.
  const next=randomId();await accept(b,a,next);
  a.signal('end',live);a.ws.send(video[4]);await noCall(a,b);
@@ -209,7 +223,7 @@ try{
  await expectClose(c,JSON.stringify({t:'call',op:'offer',id:live,data:{sdp:'x'.repeat(49152)}}));
  await d.call('end',live);
  assert.equal(main.hub.stats.errors,0);
- console.log('Call relay OK: consent, SDP/ICE, 5 media types, limits, game controls, cross-round calls, expiry and disconnect');
+ console.log('Call relay OK: consent, SDP/ICE, 7 negotiated media types, limits, game controls, cross-round calls, expiry and disconnect');
 }finally{
  for(const p of clients)p.ws.terminate();
  main.close()

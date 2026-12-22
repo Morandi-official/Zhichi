@@ -27,7 +27,7 @@ async function client(modern=true,key=randomBytes(16).toString('hex')){
  };
  p.barrier=async()=>{p.send('ping',{time:12});await p.take('pong')};
  await once(ws,'open');
- p.send('hello',{key,v:1,name:'玩家',flash:modern?1:undefined,delta:1});
+ p.send('hello',{key,v:2,name:'玩家',flash:modern?1:undefined,delta:1});
  await p.take('hello');
  return p
 }

@@ -40,7 +40,7 @@ export class Link {
      if(sock!==this.ws)return;
      this.last=t();
      const {name,key,avatar}=this.profile;
-     this.send('hello',{v:1,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,browse:1,avc:1,spectate:1});
+     this.send('hello',{v:2,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,browse:1,avc:1,spectate:1});
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;

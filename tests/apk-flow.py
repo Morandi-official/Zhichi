@@ -752,6 +752,13 @@ async def cinema(p,q):
  if '--avc' in sys.argv:
   await p.wait_for_function("()=>br.some(m=>m.k==='stream'&&+m.v>=24)",timeout=4000)
   await q.wait_for_function("()=>br.some(m=>m.k==='panel'&&m.v==='1')",timeout=4000)
+  await p.evaluate("""()=>{
+    const orig=CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage=function(f,...args){
+      if(this.canvas.parentElement?.classList.contains('cw-stage'))this.canvas.sourceDimensions=f.displayWidth+'x'+f.displayHeight;
+      return orig.call(this,f,...args)
+    }
+  }""")
   await q.evaluate("""()=>{
     window.paints=[];const orig=CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage=function(f,...rest){
@@ -778,7 +785,8 @@ async def cinema(p,q):
      const hz=+br.filter(x=>x.k==='stream').at(-1).v;
      if(!hz)throw Error('unexpected fallback');
      const face=document.querySelector('.cw-stage canvas');
-     const dims=face.width+'x'+face.height;
+     const inset=document.querySelector('.cw-stage .cw-inset');
+     const dims=inset?.videoWidth&&inset.style.visibility==='visible'?'video '+inset.videoWidth+'x'+inset.videoHeight:face.sourceDimensions||(inset?'starting':face.width+'x'+face.height);
      if(resolutions.at(-1)!==dims)resolutions.push(dims);
      const requests=br.filter(x=>x.k==='keyFrame').length;
      if(requests>keyCount){i=0;keyCount=requests}

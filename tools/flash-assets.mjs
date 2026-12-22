@@ -21,7 +21,7 @@ export function packageFlash(dest){
   files.push(rel);
   const output=dest+'/'+rel;
   fs.mkdirSync(path.dirname(output),{recursive:true});
-  if(Buffer.isBuffer(file))fs.writeFileSync(output,file);
+  if(Buffer.isBuffer(file)){fs.writeFileSync(output+'.tmp',file);fs.renameSync(output+'.tmp',output)}
   else if(path.resolve(file)!==path.resolve(output))fs.copyFileSync(file,output)
  }
  const zip=bytes('双刃战士_离线启动包_Windows.zip','c69826c61eddc42cf5008ec31812eff04abe56c45a219756705b7f631f352903');
@@ -59,7 +59,21 @@ export function packageFlash(dest){
   add(dir+'/popup.swf','ice.swf');
   add('tools/zh/blade/OFL.txt','fonts/OFL.txt');
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
- for(const file of fs.readdirSync(runtime))if(file==='ruffle.js'||file.endsWith('.wasm')||file.startsWith('LICENSE_')){
+ // The supported WebView has WASM SIMD, reference types and bulk memory.
+ // Package only the modern core. Keep both upstream license files.
+ const members=fs.readdirSync(runtime);
+ const cores=members.filter(f=>/^ruffle_web_bg\.[A-Z0-9]+\.wasm$/.test(f));
+ assert.equal(cores.length,1,'Unexpected Ruffle distribution');
+ const js=fs.readFileSync(path.join(runtime,'ruffle.js'),'utf8');
+ const loader=js.replace(/var ta="\.\/ruffle_web-wasm_mvp_bg\.[A-Z0-9]+\.wasm";/,'')
+   .replace('A||console.log("Some WebAssembly extensions are NOT available, falling back to the vanilla WebAssembly module"),JA.options',
+     'if(!A)throw Error("请更新 Android 系统 WebView");JA.options')
+   .replace('A?Promise.resolve().then(()=>(qa(),ga)):Promise.resolve().then(()=>(Pa(),ya))','Promise.resolve().then(()=>(qa(),ga))')
+   .replace('A?new URL(aa,i):new URL(ta,i)','new URL(aa,i)');
+ assert(loader.includes(cores[0])&&loader.includes('请更新 Android 系统 WebView')&&
+  !loader.includes('new URL(ta,i)')&&!loader.includes('Pa(),ya')&&!loader.includes('var ta="./ruffle_web-wasm_mvp_bg.'));
+ add(Buffer.from(loader),'ruffle/ruffle.js');
+ for(const file of members)if(file===cores[0]||file.startsWith('LICENSE_')){
   add(path.join(runtime,file),'ruffle/'+file)
  }
  for(const file of ['runtime.html','bridge.js'])add('web/flash/'+file,file);

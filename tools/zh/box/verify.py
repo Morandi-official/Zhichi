@@ -12,6 +12,7 @@ import zlib
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+from motion import actions
 from build import SHA, STATIC, DYNAMIC, FONT, edit_pool, rect, u16
 
 PREVIOUS = '0035f965ec7a3518a763b4f91d05d36a0bbe49b010f5018e89d2d3d03e9bd2be'
@@ -56,6 +57,8 @@ def verify(source, output):
     check(header == after, 'Frame rate, frame count, dimensions or SWF version changed')
     if original:
         new = [(t, b) for t, b in new if not (t == 75 and u16(b) == FONT)]
+    stop=old.index((12,b'\x07\0'))
+    check(new.pop(stop+1)==(12,actions()), 'Unexpected extra display pass')
     check(len(new) == len(old), 'Tag count changed')
     edits = set()
     for i, ((t, a), (typ, b)) in enumerate(zip(old, new)):
@@ -100,7 +103,7 @@ def verify(source, output):
             raise ValueError(f'Unexpected edit in tag {i}, type {t}, ID {k}')
         edits.add(k)
     check(edits == {775,812,823,674,675,676,677,679,680,681,682,683,685,686}, 'Missing visual edits')
-    print('Verified both input notifications, 2 shot styles and 4 muzzle effects. Timing, endpoints and gameplay scripts unchanged.')
+    print('Verified both input notifications, 2 shot styles and 4 muzzle effects. Verified empty-frame display hook. Original physics clock, shot endpoints and gameplay scripts unchanged.')
 
 
 if __name__ == '__main__':

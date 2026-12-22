@@ -13,7 +13,7 @@ class Client{
   connect(features={flash:1,spectate:1}){
     this.ws=new WebSocket(url);
     this.ws.on('message',data=>{const m=JSON.parse(data);this.msg.push(m);if(m.t==='room')this.room=m;if(m.t==='snap')this.snap=m});
-    this.ws.on('open',()=>this.send('hello',{key:this.key,name:'拾光✨',avatar:4,v:1,...features}));
+    this.ws.on('open',()=>this.send('hello',{key:this.key,name:'拾光✨',avatar:4,v:2,...features}));
     return this.until(x=>x.t==='hello')
   }
   send(t,p={}){this.ws.send(JSON.stringify({t,...p}))}
@@ -58,7 +58,15 @@ try{
  const all=Object.keys(catalog);
  assert.deepEqual([...all].sort(),['air','blade','box','drift','ice','papa','slime']);
  const health=await fetch('http://127.0.0.1:'+srv.address().port+'/v1/health');
- assert.deepEqual(await health.json(),{service:'duo',protocol:1,games:all});
+ assert.deepEqual(await health.json(),{service:'duo',protocol:2,games:all});
+ // A protocol 1 client cannot start a mixed-frequency session.
+ const previous=new WebSocket('ws://127.0.0.1:'+srv.address().port+'/v1/play');
+ await new Promise((resolve,reject)=>{
+  previous.on('open',()=>previous.send(JSON.stringify({t:'hello',v:1,key:'0'.repeat(32)})));
+  previous.on('message',m=>{const data=JSON.parse(m);if(data.code==='version')resolve();else reject(new Error('outdated client accepted'))});
+  previous.on('error',reject)
+ });
+ previous.terminate();
  await legacy();
  await Promise.all([a.connect(),b.connect(),c.connect()]);
  a.send('create',{game:'drift'});

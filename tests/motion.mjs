@@ -94,6 +94,7 @@ for(const stale of ['wrong-way','stalled','no-ack','death']){
 }
 
 function exercise(game,disconnect){
+ const dt=1/60
  const hub=new Hub({air,drift},{countdown:0})
  function peer(i){
   const socket=new EventEmitter()
@@ -101,7 +102,7 @@ function exercise(game,disconnect){
   socket.close=()=>{socket.readyState=3;socket.emit('close')}
   const player=hub.connect(socket)
   const send=(t,data={})=>socket.emit('message',Buffer.from(JSON.stringify({t,...data})),false)
-  send('hello',{v:1,key:String(i+1).repeat(32),name:'旅人',spectate:1})
+  send('hello',{v:2,key:String(i+1).repeat(32),name:'旅人',spectate:1})
   return {player,socket,send}
  }
  const a=peer(0)
@@ -115,7 +116,7 @@ function exercise(game,disconnect){
  assert.equal(room.phase,'play')
  if(game===drift){
   for(const p of [a,b])p.send('i',{a:{k:'vote',v:0},q:1,round})
-  for(let i=0;i<145;i++)hub.tick()
+  for(let i=0;i<290;i++)hub.tick()
   assert.equal(data.phase,'race')
   const fx=controls()
   const turn=game.touch(data,{type:'down',id:1,x:288,y:602},fx)
@@ -166,14 +167,14 @@ console.log('Motion OK: 36 flick traces, late/cancelled inputs, pause and rejoin
 // delay and the offset between display refreshes and the server's ticks.
 function jitter(hz,amplitude,phase){
  const airFx=controls(),carFx=controls(),local=air.view(air.create(444))
- const airFrame=n=>({...local,time:Math.round(n*100/30)/100,
+ const airFrame=n=>({...local,time:Math.round(n*100/60)/100,
   p:[local.p[0],{...local.p[1],x:100+n}],enemies:[{id:1,x:81+n,y:320}],
   shots:[{id:2,x:150+n,y:402,i:0},{id:3,x:150+n,y:404,i:2}]})
- const carFrame=n=>({phase:'race',stage:0,clock:n/30,
+ const carFrame=n=>({phase:'race',stage:0,clock:n/60,
   p:[{d:n*1.7,x:.1},{d:n*1.95+5,x:n/400,v:58.5,dx:.075}]})
  let prev,now,prevCar,car,received,tick=0,delivery=-1
  let baseline=0,filtered=0,meanLag=0,samples=0,priorRaw,priorSmooth
- const due=n=>n/30+.09+amplitude*(.7*Math.sin(n*9)+.3*Math.sin(n*1.6))
+ const due=n=>n/60+.09+amplitude*(.7*Math.sin(n*9)+.3*Math.sin(n*1.6))
  for(let j=0;j<hz*10;j++){
   const t=(j+phase)/hz
   while(due(tick)<=t){
@@ -181,7 +182,7 @@ function jitter(hz,amplitude,phase){
    delivery=Math.max(delivery,due(tick));received=tick++
   }
   if(!prev)continue
-  const age=t-delivery,alpha=Math.min(1,age*30)
+  const age=t-delivery,alpha=Math.min(1,age*60)
   Object.assign(airFx,{now:t,dt:1/hz,age,alpha,prev})
   Object.assign(carFx,{now:t,dt:1/hz,age,alpha,prev:prevCar})
   const raw=received-1+alpha
@@ -197,7 +198,7 @@ function jitter(hz,amplitude,phase){
   assert(Math.abs((rival.d-my.d-5)*4-smooth)<1e-8,'camera-relative distance')
   assert.equal(my.d,raw*1.7)
   if(t>1){
-   const ideal=30/hz
+   const ideal=60/hz
    baseline+=(raw-priorRaw-ideal)**2
    filtered+=(smooth-priorSmooth-ideal)**2
    meanLag+=raw-smooth;samples++
@@ -213,7 +214,7 @@ for(const jitterMs of [0,8,15,22]){
   base+=q.baseline;filtered+=q.filtered;lag=Math.max(lag,Math.abs(q.meanLag))
  }
  const ratio=Math.sqrt(filtered/Math.max(base,1e-12))
- console.log('Jitter ±'+jitterMs+' ms: RMS ratio',ratio.toFixed(3),'max mean timing shift',(1000*lag/30).toFixed(2),'ms')
+ console.log('Jitter ±'+jitterMs+' ms: RMS ratio',ratio.toFixed(3),'max mean timing shift',(1000*lag/60).toFixed(2),'ms')
  assert(!jitterMs?filtered<1e-12:ratio<.8)
  assert(lag<.25)
 }
@@ -222,7 +223,7 @@ for(const jitterMs of [0,8,15,22]){
 // arrival history for local practice or a driver whose race has finished.
 {
  const f=controls()
- const snap=(n,d)=>({stage:0,phase:'race',clock:n/30,p:[{d,x:0},{d:d+7,x:n/100,dx:0,v:15}]})
+ const snap=(n,d)=>({stage:0,phase:'race',clock:n/60,p:[{d,x:0},{d:d+7,x:n/100,dx:0,v:15}]})
  const local={d:3},other={d:10,x:.02}
  f.prev=snap(1,1);f.now=.12;f.age=.012;f.alpha=.36
  rivalPose(snap(2,2),0,f,local,other)

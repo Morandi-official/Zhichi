@@ -38,7 +38,7 @@ function peer(lane,i){
  p.connect=()=>{
   const reader=new SnapReader();
   const sock=p.sock=new WebSocket(url);p.on=false;
-  sock.on('open',()=>p.send('hello',{name:'QA',key,avatar:i,v:1,flash:1,spectate:1,delta:process.env.FULL?0:1},false));
+  sock.on('open',()=>p.send('hello',{name:'QA',key,avatar:i,v:2,flash:1,spectate:1,delta:process.env.FULL?0:1},false));
   sock.on('error',()=>errors.push('websocket failure'));
   sock.on('message',data=>{
    bytes+=data.length;

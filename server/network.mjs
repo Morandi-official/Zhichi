@@ -7,7 +7,7 @@ import {performance} from 'node:perf_hooks';
 export function listen(games,opts={}) {
  const local=!opts.tls;
  const hub=new Hub(games,opts);
- const health=JSON.stringify({service:'duo',protocol:1,games:Object.keys(games)});
+ const health=JSON.stringify({service:'duo',protocol:2,games:Object.keys(games)});
  function request(req,res){
    res.setHeader('Cache-Control','no-store');
    res.setHeader('X-Content-Type-Options','nosniff');
@@ -41,16 +41,20 @@ export function listen(games,opts={}) {
  });
  srv.on('clientError',(_e,socket)=>socket.destroy());
  let then=performance.now(),debt=0,timer,stopped=false;
- const dt=1000/30;
+ // Drift and air advance every slot. Flash and lobby housekeeping only
+ // need every second slot. Cap long outages at 133 ms.
+ const dt=1000/60;
+ let extra=false;
  function run(){
    if(stopped)return;
    const now=performance.now();
-   debt+=Math.min(4*dt,now-then);
+   debt+=Math.min(8*dt,now-then);
    then=now;
    if(debt>dt*1.6)perf.late++;
    while(debt>=dt){
      const start=performance.now();
-     hub.tick();debt-=dt;
+     debt-=dt;
+     hub.tick(Date.now(),extra,Math.floor(debt/dt));extra=!extra;
      const used=performance.now()-start;
      perf.ms+=used;perf.ticks++;perf.maxTick=Math.max(perf.maxTick,used);if(used>dt)perf.big++;
    }

@@ -68,7 +68,7 @@ export class BrowseVideo {
   this.c.data('ready',{avc:1,hz:this.hz})
  }
  get enabled(){return this.active&&this.c.active&&this.c.detail&&this.c.mode==='browse'&&!this.c.hide&&!this.c.protected}
- busy(){return !!(this.c.phone?.congested||this.c.link?.ws?.bufferedAmount>98304)}
+ busy(){return !!((this.c.phone?.urgent??this.c.phone?.congested)||this.c.link?.ws?.bufferedAmount>98304)}
  // A new generation on every resume prevents the two TLS connections
  // racing a privacy change, an activity transition or a pending decode.
  resume(){
@@ -131,7 +131,7 @@ export class BrowseVideo {
   if(sent==null)return;
   const t=clock();this.lastAck=t;
   this.sent.delete(d.n);
-  this.pace.observe(t,t-sent,d.slow===1,this.busy()||d.call===1);this.setRate()
+  this.pace.observe(t,t-sent,d.slow===1||!!this.c.phone?.congested&&this.pace.fps>60,this.busy()||d.call===1);this.setRate()
  }
  requestKey(){
   this.waitKey=true;
@@ -171,7 +171,7 @@ export class BrowseVideo {
   this.pause();
   if(!this.capable||this.failed||!Number.isInteger(epoch)||epoch<1||epoch>0xffffffff)return;
   this.epoch=epoch;this.lastShown=clock();this.c.lastImage=this.lastShown;
-  this.seq=0;this.keyAt=this.lastReport=-Infinity;this.skipped=this.drawn=0;
+  this.seq=0;this.drawReady=false;this.keyAt=this.lastReport=-Infinity;this.skipped=this.drawn=0;
   this.c.call('panel','1')
  }
  dropDecoder(){
@@ -214,7 +214,14 @@ export class BrowseVideo {
   if(!this.enabled||!this.epoch){frame.close();return}
   if(this.pending){this.pending.close();this.skipped++}
   this.pending=frame;
-  if(!this.frameId)this.frameId=requestAnimationFrame(()=>this.paint())
+  // A decoded frame that missed vsync would otherwise spend almost an
+  // entire extra refresh waiting for rAF. Submit immediately on a clear
+  // lane. Bursts are still coalesced to one pending frame.
+  if(!this.frameId){
+   const elapsed=clock()-this.lastShown;
+   if(this.drawReady&&elapsed>=820/this.hz)this.paint();
+   else this.frameId=requestAnimationFrame(()=>this.paint())
+  }
  }
  paint(){
   this.frameId=0;const f=this.pending;this.pending=null;
@@ -224,15 +231,15 @@ export class BrowseVideo {
    const c=this.c,s=c.canvas,w=f.displayWidth,h=f.displayHeight;
    if(!w||!h||w*h>2560*1440)return this.fail();
    if(s.width!==w||s.height!==h){s.width=w;s.height=h}
-   const context=this.context||(this.context=s.getContext('2d',{alpha:false}));
-   context.drawImage(f,0,0,w,h);
+   const context=this.context||(this.context=s.getContext('2d',{alpha:false,desynchronized:true}));
+   context.drawImage(f,0,0,w,h);this.drawReady=true;
    if(s.hidden){c.clearJpeg();s.hidden=false;c.spinner.hidden=true}
    const t=this.lastShown=c.lastImage=clock();
    c.waitSince=0;c.waitNote();
    this.drawn++;c.countScreen?.(w,h);
    if(t-this.lastReport>=180){
     const slow=this.skipped>=2&&this.skipped>this.drawn*.30;
-    c.data('report',{v:this.epoch,n:Math.round(f.timestamp/10000),slow:+slow,call:+this.busy()});
+    c.data('report',{v:this.epoch,n:Math.round(f.timestamp/10000),slow:+(slow||!!c.phone?.congested&&this.drawn>13),call:+this.busy()});
     this.lastReport=t;this.drawn=this.skipped=0
    }
   }catch{this.fail()}

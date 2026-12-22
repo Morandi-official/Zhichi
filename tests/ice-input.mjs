@@ -68,3 +68,19 @@ for(const seat of [0,1]){
  assert.equal(session.pointers.size,0)
 }
 console.log('Ice input OK: both seats, immediate changes, tap, cancel, pause, joystick, Blade regression');
+// If both events describe one sample, only accept one change. A stale
+// coalesced pointermove must not undo the latest raw direction. A fresh
+// normal move must still work if the WebView stops providing raw samples.
+{
+ const sent=[],room={phase:'play',round:1,seat:1,wait:0};
+ const session=new Session(ice,room,{prefs:{},turn:()=>false,buzz(){},act:v=>sent.push(v.a.k)});
+ const l=layout('ice',1280,720),s=l.stick;
+ session.canvas={setPointerCapture(){},getBoundingClientRect:()=>({left:0,top:0,width:1280,height:720})};
+ session.view={host:0};session.fx.mem={layout:l,start:1,host:false};
+ const move=(type,timeStamp,x)=>session.pointer({type:'pointer'+type,timeStamp,pointerId:7,clientX:s.x+x*s.r,clientY:s.y,
+  preventDefault(){assert.notEqual(type,'rawupdate')}});
+ move('down',0,0);move('rawupdate',8,.3);move('move',8,.3);move('rawupdate',17,-.4);
+ move('move',14,.3);move('move',25,.3);move('up',31,.3);move('rawupdate',36,-.3);
+ assert.deepEqual(sent,[8,4,8,0]);
+ assert.equal(session.pointers.size,0)
+}

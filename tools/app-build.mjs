@@ -44,6 +44,7 @@ if(!lean)media.push(...tracks);
 // Only remove previously generated game assets from this build's own folder.
 // Keep the source art, recordings and any unrecognised files untouched.
 for(const [dir,retired] of [
+ ['flash/ruffle',/^ruffle_web-wasm_mvp_bg\.[A-Z0-9]+\.wasm$/],
  ['art/conquest',/^[a-z0-9]+\.(webp|ogg|webm)$/],
  ['previews',/^(sky|bastion|conquest)-[012]\.webp$/],
  ['score',/^sky-[0-5]-[012]\.ogg$/]
