@@ -24,9 +24,9 @@ export function offerBrowse(r) {
  if (time - (s.offeredAt||0) < 8000) return;
  s.offeredAt = time;
  const keys = r.p.map(()=>randomBytes(24).toString('hex'));
- const lane = {keys, until:time+8500, sockets:[null,null]};
+ const lane = {keys, avc:r.p.every(p=>p.avc), until:time+8500, sockets:[null,null]};
  lanes.set(s,lane);
- r.p.forEach((p,i)=>p.ws.send(JSON.stringify({t:'cinema',op:'pipe',sid:s.sid,ticket:keys[i]})));
+ r.p.forEach((p,i)=>p.ws.send(JSON.stringify({t:'cinema',op:'pipe',sid:s.sid,ticket:keys[i],...(lane.avc?{avc:1}:{})})));
 }
 
 export function checkBrowse(r,now) {
@@ -41,18 +41,28 @@ export function checkBrowse(r,now) {
 }
 
 function forward(lane,s,buf) {
- if (!lane.ready || buf.length<22 || buf.length>browseLimit || buf[0]!==87 ||
-     buf.toString('hex',1,17)!==s.sid || buf[17]!==255 || buf[18]!==216 ||
-     buf[19]!==255 || buf.readUInt16BE(buf.length-2)!==0xffd9) return;
+ if (!lane.ready || buf.length<22 || buf.length>browseLimit || buf.toString('hex',1,17)!==s.sid) return;
+ // V | sid(16) | generation(4) | seq(4) | IDR(1) | w(2) | h(2) | Hz(1) | Annex B.
+ // Only the dedicated socket of two opted-in peers accepts video access units.
+ const video=buf[0]===86;
+ if(video){
+  if (!lane.avc || buf.length<36 || buf.length>31+270*1024 || !buf.readUInt32BE(17) ||
+      buf[25]>1 || !buf[30] || buf[30]>120 || buf[31] || buf[32] ||
+      !(buf[33]===1 || buf[33]===0&&buf[34]===1)) return;
+  const w=buf.readUInt16BE(26),h=buf.readUInt16BE(28);
+  if(Math.max(w,h)>1920||Math.min(w,h)<64||Math.min(w,h)>1280)return;
+ }else if(buf[0]!==87||buf[17]!==255||buf[18]!==216||buf[19]!==255||buf.readUInt16BE(buf.length-2)!==0xffd9)return;
  const dst=lane.sockets[1-lane.host];
- if (!writable(dst) || dst.bufferedAmount>16*1024) return;
+ if (!writable(dst) || dst.bufferedAmount>(video?48:16)*1024) return;
  // Limit sustained throughput to 20 Mbit/s. No queue of old pictures.
  const now=Date.now(),dt=Math.max(0,now-(lane.at??now)),cap=384*1024;
  lane.at=now;
  lane.frames=Math.min(2,(lane.frames??2)+dt*.024);
+ lane.video=Math.min(5,(lane.video??5)+dt*.124);
+ const kind=video?'video':'frames';
  lane.bytes=Math.min(cap,(lane.bytes??cap)+dt*2500);
- if (lane.frames<1||lane.bytes<buf.length) return;
- lane.frames--;lane.bytes-=buf.length;
+ if (lane[kind]<1||lane.bytes<buf.length) return;
+ lane[kind]--;lane.bytes-=buf.length;
  dst.send(buf,{binary:true,compress:false});
 }
 

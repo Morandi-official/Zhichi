@@ -22,6 +22,8 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.ViewTreeObserver;
+import android.widget.ImageView;
 import android.webkit.WebView;
 import android.widget.TextView;
 
@@ -40,6 +42,8 @@ import java.util.zip.CRC32;
 final class BtBrowse {
     interface Sink {
         void frame(String jpegBase64);
+        void video(String base64, boolean key, int width, int height, int fps, int ageMs);
+        void fallback();
         void privacy(boolean blocked);
         void stall(boolean unavailable);
     }
@@ -81,6 +85,22 @@ final class BtBrowse {
     private long lastHash = -1, lastSent, changed, slowUntil;
     private int visitCount;
 
+    // AVC uses real view traversals, not a free-running 120 Hz screenshot loop.
+    private BtEncoder encoder;
+    private ViewTreeObserver observer;
+    private int target, warmFrames;
+    private boolean forceKey, primed;
+    private long motionUntil, dueNs, lastDraw, signature, previousSignature;
+    private final ViewTreeObserver.OnPreDrawListener traversal = () -> {
+        if (target > 0 && detail && !sending && source != null) drawStream(false);
+        return true;
+    };
+    private final ViewTreeObserver.OnScrollChangedListener scrolling = this::motion;
+    private final Rect mask = new Rect();
+    // Only immutable, non-sensitive labels are cached. Input types and
+    // transformation methods still need checking on every traversal.
+    private final LruCache<String,Boolean> safeLabels = new LruCache<>(192);
+
     BtBrowse(Sink sink) {
         this.sink = sink;
     }
@@ -102,11 +122,13 @@ final class BtBrowse {
             worker = new Handler(thread.getLooper());
         }
         source = activity;
+        observe();
         schedule(0);
     }
 
     void stop() {
         main.removeCallbacks(tick);
+        stopStream();
         generation++;
         source = null;
         blocked = null;
@@ -123,11 +145,71 @@ final class BtBrowse {
     }
 
     void detail(boolean enabled) {
+        if (!enabled) stream(0);
         if (detail == enabled) return;
         detail = enabled;
         generation++;
         lastHash = -1; lastSent = changed = slowUntil = 0;
+        observe();
         schedule(0);
+    }
+
+    void stream(int fps) {
+        if (fps != 24 && fps != 30 && fps != 45 && fps != 60 && fps != 90 && fps != 120)
+            fps = 0;
+        if (target == fps) return;
+        if (fps > 0 && Build.VERSION.SDK_INT < 29) { sink.fallback(); return; }
+        if (target == 0 || fps == 0) {
+            generation++;
+            lastHash = -1;
+            lastSent = changed = 0;
+            stopStream();
+        }
+        target = fps;
+        dueNs = 0;
+        observe();
+        schedule(0);
+    }
+
+    void keyFrame() {
+        if (target == 0) return;
+        forceKey = true;
+        warmFrames = 3;
+        schedule(0);
+    }
+
+    void motion() {
+        if (target > 0) motionUntil = SystemClock.uptimeMillis() + 460;
+    }
+
+    private void observe() {
+        if (source == null || target == 0 || !detail || observer != null) return;
+        observer = source.getWindow().getDecorView().getViewTreeObserver();
+        observer.addOnPreDrawListener(traversal);
+        observer.addOnScrollChangedListener(scrolling);
+    }
+
+    private void forgetEncoder() {
+        if (encoder != null) encoder.close();
+        encoder = null;
+        primed = forceKey = false;
+        warmFrames = 0;
+        dueNs = motionUntil = lastDraw = 0;
+        safeLabels.evictAll();
+    }
+
+    private void stopStream() {
+        forgetEncoder();
+        if (observer != null && observer.isAlive()) {
+            observer.removeOnPreDrawListener(traversal);
+            observer.removeOnScrollChangedListener(scrolling);
+        }
+        observer = null;
+    }
+
+    private void fallback() {
+        stream(0);
+        sink.fallback();
     }
 
     void pressure(boolean busy) {
@@ -155,7 +237,15 @@ final class BtBrowse {
         }
     }
 
-    private static boolean sensitive(TextView text) {
+    private boolean privateLabel(CharSequence value) {
+        if (value == null || value.length() > 180) return false;
+        if (value instanceof String && safeLabels.get((String)value) != null) return false;
+        if (PRIVATE.matcher(value).find()) return true;
+        if (value instanceof String) safeLabels.put((String)value, Boolean.TRUE);
+        return false;
+    }
+
+    private boolean sensitive(TextView text) {
         if (text.getTransformationMethod() instanceof PasswordTransformationMethod) return true;
         int type = text.getInputType() & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION);
         if (type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
@@ -166,8 +256,8 @@ final class BtBrowse {
         }
         CharSequence label = text.getText(), hint = text.getHint();
         // A plain login shortcut on a public page is not a login form.
-        return (label != null && label.length() <= 180 && PRIVATE.matcher(label).find())
-                || (hint != null && PRIVATE.matcher(hint).find());
+        if (target != 0 && label != null) signature = signature * 31 + label.hashCode();
+        return privateLabel(label) || privateLabel(hint);
     }
 
     private boolean safe(View view, View redacted, int depth) {
@@ -176,6 +266,15 @@ final class BtBrowse {
         if ("a.Ly".equals(view.getClass().getName())) return false;
         if (depth > 64 || ++visitCount > 4096 || view instanceof WebView
                 || view instanceof SurfaceView || view instanceof TextureView) return false;
+        if (target != 0) {
+            // A call tile also invalidates this window. Only the public subtree
+            // contributes to movement detection, never the call overlay.
+            signature = signature * 31 + view.getLeft() * 271L + view.getTop();
+            signature = signature * 31 + view.getScrollY() + view.getScrollX() * 17L;
+            signature = signature * 31 + Float.floatToIntBits(view.getTranslationY());
+            if (view instanceof ImageView)
+                signature = signature * 31 + System.identityHashCode(((ImageView)view).getDrawable());
+        }
         if (view instanceof TextView && sensitive((TextView)view)) return false;
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup)view;
@@ -225,11 +324,118 @@ final class BtBrowse {
             }
         }
         visitCount = 0;
+        signature = 1;
         return safe(root, redacted, 0) ? root : null;
+    }
+
+    private void drawStream(boolean timer) {
+        long now = SystemClock.uptimeMillis();
+        long ns = System.nanoTime();
+        if (!timer && !forceKey && ns < dueNs) return;
+        if ((source.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) {
+            forgetEncoder();
+            privacy(true);
+            schedule(170);
+            return;
+        }
+        if (!source.hasWindowFocus()) {
+            forgetEncoder();
+            stall(true);
+            schedule(115);
+            return;
+        }
+        try {
+            mask.setEmpty();
+            View root = content(source, mask);
+            if (root == null) {
+                forgetEncoder();
+                privacy(true);
+                dueNs = ns + 90000000L;
+                schedule(170);
+                return;
+            }
+            int x = root.getWidth(), y = root.getHeight();
+            if (encoder != null && (x != encoder.sourceWidth || y != encoder.sourceHeight))
+                forgetEncoder();
+            if (encoder == null) {
+                final int rev = generation;
+                int ceiling = 60;
+                if (root.getDisplay() != null) {
+                    android.view.Display.Mode current = root.getDisplay().getMode();
+                    for (android.view.Display.Mode mode : root.getDisplay().getSupportedModes()) {
+                        if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                                && mode.getPhysicalHeight() == current.getPhysicalHeight())
+                            ceiling = Math.max(ceiling, Math.round(mode.getRefreshRate()));
+                    }
+                }
+                encoder = new BtEncoder(x, y, target, ceiling, new BtEncoder.Listener() {
+                    @Override public void ready() { warmFrames = 3; schedule(0); }
+                    @Override public void failed() { fallback(); }
+                    @Override public void frame(String data, boolean key, int w, int h, int fps, int age) {
+                        if (generation != rev || source == null) return;
+                        if (key) warmFrames = 0;
+                        if (!visible(source)) {
+                            forgetEncoder();
+                            if ((source.getWindow().getAttributes().flags
+                                    & WindowManager.LayoutParams.FLAG_SECURE) != 0) privacy(true);
+                            else stall(true);
+                            schedule(130);
+                            return;
+                        }
+                        stall(false);
+                        privacy(false);
+                        if (generation == rev) sink.video(data, key, w, h, fps, age);
+                    }
+                });
+                return;
+            }
+            if (!encoder.available()) {
+                if (timer) schedule(15);
+                return;
+            }
+            int requested = now < slowUntil ? Math.min(30, target) : target;
+            if (root.getDisplay() != null)
+                requested = Math.min(requested, Math.max(1, Math.round(root.getDisplay().getRefreshRate())));
+            int fps = encoder.rate(requested);
+            long period = 1000000000L / fps;
+            if (signature != previousSignature) motion();
+            previousSignature = signature;
+            // Phase accumulation prevents a 16.67 ms vsync rounded to 16 ms
+            // from halving the frame rate. Never catch up by sending a burst.
+            dueNs = Math.max(dueNs + period, ns + period / 4);
+            if (primed && warmFrames == 0 && !forceKey && now >= motionUntil && now - lastDraw < 1100) {
+                if (timer) schedule(1100 - (now - lastDraw));
+                return;
+            }
+            Picture picture = new Picture();
+            int w = encoder.width, h = encoder.height;
+            Canvas canvas = picture.beginRecording(w, h);
+            try {
+                canvas.drawColor(0xff111327);
+                canvas.scale((float)w / x, (float)h / y);
+                if (!mask.isEmpty()) canvas.clipOutRect(mask);
+                root.draw(canvas);
+            } finally {
+                picture.endRecording();
+            }
+            if (encoder == null) return;
+            encoder.submit(picture, now, fps, forceKey);
+            forceKey = false;
+            primed = true;
+            lastDraw = now;
+            // A still page may have no further view traversals. Some surface
+            // encoders need a second submission before emitting an IDR.
+            // Stop warming as soon as it arrives, or after two extra draws.
+            if (warmFrames != 0) warmFrames--;
+            schedule(warmFrames == 0 ? 1100 : 45);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError failure) {
+            fallback();
+        }
     }
 
     private void capture() {
         if (sending || source == null) return;
+        if (target != 0 && detail) { drawStream(true); return; }
         final int rev = generation;
         final long started = SystemClock.uptimeMillis();
         final boolean slow = started < slowUntil, hd = detail;
@@ -237,7 +443,9 @@ final class BtBrowse {
             // A transient Android dialog or an activity transition is not
             // a tap on Pause. Do not capture anything without focus.
             if (!source.hasWindowFocus()) {
-                stall(true);
+                if ((source.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0)
+                    privacy(true);
+                else stall(true);
                 schedule(115);
                 return;
             }

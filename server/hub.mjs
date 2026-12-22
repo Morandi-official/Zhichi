@@ -247,7 +247,7 @@ function callMedia(p,b){
  if(b.length<=10||b.length>maxMedia||b[1]<1||b[1]>5||b.toString('hex',2,10)!==r.call.id)return;
  const audio=b[1]===2||b[1]===5;
  const dst=r.p[1-p.seat].ws;
- p.videoBytes=Math.min(maxMedia*2,(p.videoBytes??maxMedia*2)+dt*288);
+ p.videoBytes=Math.min(maxMedia*2,(p.videoBytes??maxMedia*2)+dt*560);
  p.audioBytes=Math.min(maxMedia,(p.audioBytes??maxMedia)+dt*100);
  const bucket=audio?'audioBytes':'videoBytes';
  const audioLimit=r.cinema?.active?maxPayload+maxMedia+8192:32768;
@@ -472,7 +472,7 @@ export class Hub {
      if(m.v!==1){error(p,'version','需要安装新版应用');return}
      if(typeof m.key!=='string'||!(/^[0-9a-f]{32}$/).test(m.key)){p.ws.close(1008);return}
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
-     p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.browse=p.cinema&&m.browse===1;
+     p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
      p.spectate=m.spectate===1;
      p.stream=m.delta===1?new SnapWriter():null;
      p.hello=true;emit(p,{t:'hello',v:1,delta:p.stream?1:0});return;

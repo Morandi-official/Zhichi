@@ -414,7 +414,7 @@ public final class MainActivity extends Activity {
                       :"if(typeof window.duoVisibility==='function')window.duoVisibility(false)",null);
     }
     @Override protected void onResume() {
-        super.onResume();foreground=true;paused=false;gameRefresh();
+        super.onResume();foreground=true;paused=false;gameRefresh();cinema.resumePanel();
         if(game!=null){game.onResume();visibility(false);}
         calls.resume();
         resumeCallAudio();
@@ -428,7 +428,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         storageOwner=null;
-        foreground=false;gameRefresh();
+        cinema.pausePanel();foreground=false;gameRefresh();
         // A runtime permission sheet can pause the host activity. Keep the
         // existing room and tracks until the user responds or truly leaves.
         if(cinema.active())cinema.leaving();
@@ -506,6 +506,9 @@ public final class MainActivity extends Activity {
                             Uri.fromParts("package",getPackageName(),null)));
                 }catch(RuntimeException unavailable){ /* System settings may be restricted. */ }
             });
+        }
+        @JavascriptInterface public int browseHz(){
+            return BtSession.refreshLimit(MainActivity.this);
         }
         @JavascriptInterface public boolean cinemaReady(){return cinema.setupDone();}
         @JavascriptInterface public void cinema(final String sid, final String action, final String arg) {
