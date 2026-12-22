@@ -226,7 +226,7 @@ export function step(s,dt){
  drive(a,b,road,s,dt);drive(b,old,road,s,dt)
  if(s.clock>=LIMIT||max(a.d,b.d)>=tracks[s.id].length)finish(s)
 }
-export function bot(s,i){
+export function bot(s,i,dt=1/30){
  if(s.result)return
  if(s.phase==='pick'){
    if(s.cup[i]!==s.cup[1-i])return {k:'cup',v:s.cup[1-i]}
@@ -245,7 +245,7 @@ export function bot(s,i){
  // with a clear lead. Rewards and steering limits are the same for both cars.
  const safety=clamp((p.d-s.p[1-i].d-17)/80,0,1),cadence=4.36
  const lag=floor(s.clock*cadence)
- if(lag===floor((s.clock-1/30)*cadence))return
+ if(lag===floor((s.clock-dt)*cadence))return
  if(p.energy>=100&&!p.boost&&abs(road.bend(p.d+41))<.53-.42*safety&&abs(p.x)<.53-.33*safety)return {k:'boost'}
  const m=marker(s.seed,s.id,p.next)
  let aim=(rand(s.seed,lag+1000+i*1500)-.5)*.61

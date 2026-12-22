@@ -74,10 +74,9 @@ export class Spectate{
    this.sid?'邀请 45 秒内有效。等待时可以继续游戏。':
    !r?'创建双人房，把房间码发给好友。对方加入后，再邀请观看当前这局。':
    !online?'把房间码发给好友，等好友加入后再邀请。':
-   !p.spectate?'请双方更新至 1.5.2 或更高版本。':
    '邀请 '+esc(p.name)+' 看你的游戏画面并听游戏声。对方不能操作游戏。';
   const action=this.sid?btn('stop',this.cast?'结束直播':'取消邀请'):
-   !r?btn('create','创建观战房','primary'):online&&p.spectate?btn('invite','邀请观战','primary'):'';
+   !r?btn('create','创建观战房','primary'):online?btn('invite','邀请观战','primary'):'';
   this.show('<div class="panel live-card"><small>'+icon('cast',18)+' '+s.g.name+'</small><h2>'+caption+'</h2><p>'+hint+'</p>'+
    (r&&!this.sid?btn('copy','房间码　<b>'+r.code+'</b>　'+icon('copy',16),'full live-code'):'')+
    '<div>'+btn('back','继续游戏')+(online?btn('call','通话'):'')+action+'</div></div>','manage');

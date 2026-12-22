@@ -3,7 +3,16 @@
 // behind another on the encoder. VP8 is optional, still frames are baseline.
 const LIMIT=98304;
 const codec='vp8';
-const hz=1000/30;
+// WebCodecs hardware is optional even on a fast SoC. Some Android
+// drivers only accept a subset of the even-sized stages. Test the exact
+// configuration and retain the automatic codec if probing fails.
+async function accelerated(ctor,config){
+ try{
+  const probe=await ctor.isConfigSupported({...config,hardwareAcceleration:'prefer-hardware'});
+  return probe.supported&&probe.config?.hardwareAcceleration==='prefer-hardware'
+ }catch{return false}
+}
+const decoding={codec,optimizeForLatency:true};
 function packet(round,type,seq,size){
  const bytes=new Uint8Array(size+8),head=new DataView(bytes.buffer);
  bytes[0]=70;bytes[1]=type;head.setUint16(2,round&65535);head.setUint32(4,seq);
@@ -12,6 +21,8 @@ function packet(round,type,seq,size){
 export class Uplink{
  constructor(net,W,H){
   this.net=net;this.width=W;this.height=H;this.seq=0;this.audioSeq=0;
+  this.ceiling=net.board?60:net.game==='box'?50:30;
+  this.healthy=0;this.blocked=0;this.pendingFrames=[];
   this.ice=H===550&&W===550;this.drops=0;this.waitKey=true;this.wantKey=true;this.due=0;this.sinceKey=0;this.jpegQuality=.79;this.busyUntil=0;this.recheck=0;
  }
  refresh(remote=false){
@@ -25,6 +36,14 @@ export class Uplink{
   }
  }
  rate(calling,busy){
+  // Raise detail only after low-delay real encodes and a quiet network.
+  if(this.boost&&!busy){
+   if(this.net.board)return calling?2600000:4650000;
+   if(this.ceiling===50)return calling?1750000:2900000;
+   if(this.width>=640)return calling?1520000:2350000;
+   if(this.ice)return calling?1390000:2100000;
+   return calling?1190000:1650000
+  }
   if(this.net.board)return busy?880000:calling?1750000:2900000;
   if(busy)return 620000;
   // Preserve the pixel-art edges of the larger square stage. Keep
@@ -37,6 +56,7 @@ export class Uplink{
   if(this.failed||this.closed)return;
   if(!on){
    if(this.vp){this.vp.close();this.vp=null}
+   this.prefer=false;this.activeHW=false;this.boost=false;this.healthy=0;this.pendingFrames.length=0
    return
   }
   if(this.vp||!globalThis.VideoEncoder||!globalThis.VideoFrame)return;
@@ -45,6 +65,14 @@ export class Uplink{
     output:chunk=>{
      if(this.closed||this.vp!==vp)return;
      const key=chunk.type==='key';
+     const elapsed=performance.now()-chunk.timestamp/1000;
+     while(this.pendingFrames.length&&this.pendingFrames[0]<=chunk.timestamp)this.pendingFrames.shift();
+     if(elapsed>80){
+      this.healthy=0;this.busyUntil=performance.now()+4000;
+      if(!key){this.waitKey=this.wantKey=true;return}
+     }
+     if(elapsed<=31)this.healthy++;
+     else this.healthy=Math.max(0,this.healthy-3);
      if(chunk.byteLength+8>LIMIT||this.net.pending()>39000){
       this.waitKey=this.wantKey=true;this.busyUntil=performance.now()+4000;
       if(key&&chunk.byteLength+8>LIMIT&&++this.drops>=3)this.fallback();
@@ -63,10 +91,21 @@ export class Uplink{
     error:()=>{if(this.vp===vp)this.encoderError()}
    });
    this.vp=vp;this.waitKey=this.wantKey=true;
-   this.configure(this.rate(this.net.calling?.(),false))
+   this.pendingFrames.length=0;
+   this.configure(this.rate(this.net.calling?.(),false),30);
+   if(!this.legacy&&VideoEncoder.isConfigSupported){
+    accelerated(VideoEncoder,{...this.config,framerate:this.ceiling}).then(ok=>{
+     if(this.vp===vp&&!this.closed)this.prefer=ok
+    })
+   }
   }catch{this.encoderError()}
  }
  encoderError(){
+  if(this.activeHW&&!this.closed){
+   this.legacy=true;this.prefer=this.activeHW=false;
+   try{this.vp?.close()}catch{}
+   this.vp=null;this.codec(true);return
+  }
   // Some older WebViews provide VP8 but reject constant bitrate mode.
   // Retry the original encoder before falling back to still images.
   if(!this.closed&&this.constant&&!this.compat){
@@ -80,17 +119,20 @@ export class Uplink{
   this.failed=true;try{this.vp?.close()}catch{}
   this.vp=null
  }
- configure(bitrate){
+ configure(bitrate,framerate){
   this.constant=!!this.net.calling?.()&&!this.compat;
-  const config={codec,width:this.width,height:this.height,bitrate,framerate:30,latencyMode:'realtime'};
+  const config={codec,width:this.width,height:this.height,bitrate,framerate,latencyMode:'realtime'};
   if(this.constant)config.bitrateMode='constant';
+  this.activeHW=!!this.prefer;
+  if(this.activeHW)config.hardwareAcceleration='prefer-hardware';
+  this.config=config;
   this.vp.configure(config);
   this.bitrate=bitrate;this.wantKey=true
  }
  video(surface,now,rtt=0,presented=false){
   // Real 30 Hz frames straddle either side of vsync. Allow a little
   // jitter without dropping every second frame or accumulating debt.
-  const slack=presented?12:2;
+  const slack=presented?Math.min(12,360/(this.config?.framerate||30)):2;
   if(this.closed||now<this.due-slack)return;
   const queue=this.net.pending();
   // Shed video load first. Hold the lower rate after a backlog to keep
@@ -99,20 +141,37 @@ export class Uplink{
   if(queue>32000)return;
   const pressure=!!this.net.pressured?.()||now<this.peerUntil;
   const busy=pressure||now<this.busyUntil,calling=!!this.net.calling?.();
+  if(busy||calling!==this.lastCall){
+   this.healthy=0;this.boost=false;this.since=now;this.lastCall=calling
+  }
+  if(!busy&&this.healthy>=36&&now-this.since>=1700)this.boost=true;
   const rate=this.rate(calling,busy);
+  const fps=this.boost&&presented&&!this.net.prefs?.fps30?this.ceiling:30;
   if(this.vp){
    const vp=this.vp;
-   if(vp.encodeQueueSize>0)return;
-   if((this.bitrate!==rate||this.constant!==(calling&&!this.compat))&&(now>=this.recheck||pressure&&rate<this.bitrate)){
-    this.recheck=now+2000;
-    try{this.configure(rate)}catch{this.encoderError();return}
+   // Queue depth reported by WebCodecs excludes work already submitted
+   // to the driver. Bound both queues and discard old tickets if the
+   // realtime encoder skipped a frame internally.
+   while(this.pendingFrames.length&&now-this.pendingFrames[0]/1000>95)this.pendingFrames.shift();
+   if(vp.encodeQueueSize>0||this.pendingFrames.length>=2){
+    if(++this.blocked>=3)this.busyUntil=now+4000;
+    return
    }
+   this.blocked=0;
+   if(this.bitrate!==rate||this.config.framerate!==fps||this.constant!==(calling&&!this.compat)||!!this.prefer!==this.activeHW){
+    if(now>=this.recheck||busy&&rate<this.bitrate){
+     this.recheck=now+1350;
+     try{this.configure(rate,fps)}catch{this.encoderError();return}
+    }
+   }
+   const hz=1000/this.config.framerate;
    const key=this.wantKey||now-this.sinceKey>1400;
    this.wantKey=false;
    if(key)this.sinceKey=now;
    let frame;
    try{
-    frame=new VideoFrame(surface,{timestamp:Math.round(now*1000)});
+    frame=new VideoFrame(surface,{timestamp:Math.round(now*1000),alpha:'discard'});
+    if(Number.isFinite(frame.timestamp))this.pendingFrames.push(frame.timestamp);
     vp.encode(frame,{keyFrame:key});this.due=Math.max(now+hz*(presented?.55:.75),this.due+hz);return
    }catch{this.encoderError()}finally{frame?.close()}
   }
@@ -157,22 +216,36 @@ export class Downlink{
   this.net=net;this.fx=fx;this.need=true;this.seq=0;this.lastAt=0;
   this.voices=new Set();this.playAt=0;
   if(globalThis.VideoDecoder&&globalThis.EncodedVideoChunk){
+   this.startDecoder();
+   if(VideoDecoder.isConfigSupported)accelerated(VideoDecoder,decoding).then(ok=>{
+    if(!this.closed&&this.decoder&&!this.retried)this.prefer=ok
+   })
+  }
+ }
+ startDecoder(){
    try{
     const decoder=new VideoDecoder({
      output:frame=>{
       if(this.decoder!==decoder||this.need||this.still||frame.timestamp<this.floor)frame.close();
       else this.put(frame)
      },
-     error:()=>{if(this.decoder===decoder&&!this.closed)this.fallback()}
+     error:()=>{if(this.decoder===decoder&&!this.closed)this.decoderError()}
     });
     this.decoder=decoder;
-    this.decoder.configure({codec,optimizeForLatency:true})
+    this.decoder.configure(decoding)
    }catch{this.fallback()}
-  }
+ }
+ decoderError(){
+  if(!this.activeHW){this.fallback();return}
+  this.prefer=this.activeHW=false;this.retried=true;
+  try{this.decoder?.close()}catch{}
+  this.decoder=null;this.need=true;this.startDecoder();
+  if(this.decoder)this.requestKey()
  }
  put(frame){
   if(this.closed){frame.close();return}
-  this.image?.close();this.image=frame;this.lastAt=performance.now()
+  this.image?.close();this.image=frame;this.lastAt=performance.now();
+  this.present?.(frame,this.lastAt)
  }
  fallback(){
   try{this.decoder?.close()}catch{}
@@ -237,23 +310,26 @@ export class Downlink{
   if(!this.decoder||kind!==3&&kind!==4)return;
   const key=kind===3;
   const overloaded=this.decoder.decodeQueueSize>2;
+  if(overloaded)this.slowUntil=performance.now()+3200;
   if(!key&&(this.need||seq!==this.seq+1||overloaded)){this.refresh();return}
   if(key){
    if(data.length<10||!this.validSize(v.getUint16(14,true)&16383,v.getUint16(16,true)&16383))return;
-   if(overloaded&&this.decoder.reset){
+   const activate=!!this.prefer&&!this.activeHW;
+   if(activate||overloaded&&this.decoder.reset){
     try{
-     this.decoder.reset();
-     this.decoder.configure({codec,optimizeForLatency:true})
-    }catch{this.fallback();return}
+     this.decoder.reset?.();
+     this.activeHW=!!this.prefer;
+     this.decoder.configure(this.activeHW?{...decoding,hardwareAcceleration:'prefer-hardware'}:decoding)
+    }catch{this.decoderError();return}
    }
-   if(this.need||overloaded||seq!==this.seq+1)this.floor=seq*33333;
+   if(activate||this.need||overloaded||seq!==this.seq+1)this.floor=seq*33333;
    this.need=false;this.still=false;this.latest=this.activeJob=null;
   }
   this.seq=seq;
-  try{this.decoder.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:seq*33333,data}))}catch{this.fallback()}
+  try{this.decoder.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:seq*33333,data}))}catch{this.decoderError()}
  }
  close(){
-  this.closed=true;this.latest=this.activeJob=null;this.fallback();this.image?.close();this.image=null;
+  this.closed=true;this.present=this.latest=this.activeJob=null;this.fallback();this.image?.close();this.image=null;
   for(const a of this.voices){try{a.stop()}catch{}}
  }
 }

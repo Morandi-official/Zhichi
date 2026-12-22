@@ -301,4 +301,38 @@ const frame=seq=>({timestamp:seq*40000,width:640,height:360,close(){this.closed=
  r.receive(packet(3,2));assert(r.vd&&!r.noVD);
  r.close()
 }
+{
+ const {o,relay:r}=setup(),sent=[];
+ o.cap.camAvc=true;o.cap.fhd=true;o.level=3;
+ o.local={videoWidth:1280,videoHeight:720,currentTime:.25};
+ o.small=()=>true;o.send=p=>{sent.push(p);return true};r.avc=true;
+ r.draw(clock+=150);
+ assert.equal(r.ve.config.avc.format,'annexb');
+ assert.equal(r.ve.config.hardwareAcceleration,'prefer-hardware');
+ const seq=Uint8Array.of(0,0,0,1,103,66,0,40,0,0,1,104,1,0,0,1,101,3);
+ r.ve.cb.output({timestamp:r.ve.inputs[0][0],type:'key',byteLength:seq.length,copyTo:b=>b.set(seq)});
+ assert.equal(sent[0][1],6);
+ r.draw(clock+=120);assert.equal(r.ve.inputs.length,1,'no duplicate camera frame');
+ r.receive(sent[0].buffer);assert.equal(r.vd.config.codec,'avc1.420028');
+ const picture={timestamp:40000,displayWidth:1280,displayHeight:720,close(){}};
+ r.vd.cb.output(picture);
+ assert.equal(o.remote.width,320);assert.equal(r.sourceWidth,1280);
+ o.small=()=>false;r.vd.cb.output(picture);assert.equal(o.remote.width,1280);
+ r.ve.cb.error();o.local.currentTime+=.05;r.draw(clock+=100);
+ assert.equal(r.ve.config.codec,'vp8','hardware error must fall back');
+ r.close()
+}
+{
+ const s={id,quality:1,phase:'talk',tier:0,playing:true,connected:true,mini:true,relay:{fullHD:true},peer:{fhd:true,video:true},camera:{}};
+ const link={ping:45,ws:{bufferedAmount:0},send(){return true}};
+ const phone=Object.assign(Object.create(Phone.prototype),{s,link,view:{update(){}}});
+ for(let i=0;i<8;i++){phone.tune(s);clock+=1000}
+ assert(!s.gameHD);assert.equal(s.quality,1);
+ for(let i=0;i<8;i++){phone.tune(s);clock+=1000}
+ assert.equal(s.gameHD,true);assert.equal(s.quality,3);
+ link.pressured=true;phone.tune(s);assert.equal(s.quality,0);assert.equal(s.gameHD,false);
+ link.pressured=false;
+ for(let i=0;i<20;i++){phone.tune(s);clock+=1000}
+ assert.equal(s.gameHD,false,'hold off on another camera resize')
+}
 console.log('Calls: adaptive tiers, voice priority, bounded camera work, key repair and late callbacks passed');

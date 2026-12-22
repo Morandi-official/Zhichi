@@ -1,4 +1,4 @@
-// 720 × 1000. Server and practice share a fixed 30 Hz simulation. All
+// 720 × 1000. Server and practice use a fixed 60 Hz step. All
 // targeting, damage, drops and card offers are decided here, never in draw().
 export const STAGES=8;
 export const CARDS=[

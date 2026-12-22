@@ -52,10 +52,30 @@
   };
   gl.__duoNotifies=true
  }
+ // Ruffle's Canvas renderer clears its stage with fillRect in a single
+ // synchronous draw. Coalesce all fills until it returns, before the next
+ // parent RAF. Ignore offscreen textures, paused frames and stale contexts.
+ function observeCanvas(ctx){
+  if(!ctx?.fillRect||ctx.__duoNotifies)return;
+  const fill=ctx.fillRect;
+  ctx.fillRect=function(){
+   const result=fill.apply(this,arguments);
+   if(this.canvas===canvas&&present&&!queued&&ready&&!halt){
+    queued=true;
+    Promise.resolve().then(()=>{
+     queued=false;
+     if(this.canvas===canvas&&present&&ready&&!halt)present(canvas)
+    })
+   }
+   return result
+  };
+  ctx.__duoNotifies=true
+ }
  const context=HTMLCanvasElement.prototype.getContext;
  HTMLCanvasElement.prototype.getContext=function(type,opts){
   const gl=context.call(this,type,/webgl/.test(type)?{...opts,preserveDrawingBuffer:true}:opts);
   if(present&&/webgl/.test(type))try{observed(gl)}catch{} // older WebViews use timed capture
+  if(present&&game==='blade'&&type==='2d')try{observeCanvas(gl)}catch{}
   return gl
  };
  const connect=AudioNode.prototype.connect;
@@ -180,7 +200,10 @@
    return
   }
   if(old!==-1){
-   const left=(game==='blade'?65:game==='box'?24:36)-(performance.now()-edges.get(old));
+   // 2Play polls IsDown directly once per simulation step (40 ms at
+   // normal speed), even when the intervening frame presents movement.
+   // Stretch only a tap, never delay a reversal or a cancellation.
+   const left=(game==='blade'?65:game==='box'?42:36)-(performance.now()-edges.get(old));
    if(next===-1&&!cancel&&left>0){
     if(!stick.timer)stick.timer=setTimeout(()=>{
      stick.timer=0;stick.key=-1;send(old,false)
@@ -321,7 +344,7 @@
  }
  async function load(id,sink,onFrame){
   if(player||!['blade','ice','papa','slime','box'].includes(id))throw Error('Unexpected movie');
-  game=id;sample=sink;present=id!=='blade'&&onFrame;
+  game=id;sample=sink;present=onFrame;
   [width,height]=id==='papa'?[700,416]:id==='blade'?[550,400]:id==='ice'?[550,550]:[640,480];
   const pause=['KeyP',80],space=['Space',32];
   if(id==='box'){

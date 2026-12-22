@@ -13,7 +13,7 @@ from struct import pack, unpack_from, pack_into
 from subprocess import check_output
 import sys
 from xml.etree import ElementTree as ET
-from zipfile import ZipFile, ZIP_STORED
+from zipfile import ZipFile, ZIP_STORED, ZIP_DEFLATED
 
 HASH = '6c72fdf9dd758924e94891d245d9d3c600ae33dc02f5132194a3ee71da1322a4'
 NS = 'http://schemas.android.com/apk/res/android'
@@ -205,6 +205,9 @@ def assemble(tmp, tv, old):
             if entry.filename == 'resources.arsc':
                 data = combine(old, Table(data))
                 check(entry.compress_type == ZIP_STORED)
+            # LocalSite uses AssetManager streaming, not fd-based access.
+            if entry.filename.startswith('assets/flash/ruffle/') and entry.filename.endswith('.wasm'):
+                entry.compress_type=ZIP_DEFLATED
             out.writestr(entry, data)
         out.write(tmp/'dex/classes.dex', 'classes.dex')
         check(len(list((tmp/'dex').glob('*.dex'))) == 1)

@@ -116,7 +116,7 @@ function cinema(hub,p,{op,sid,d},now){
    const reject=text=>emit(p,{t:'cinema',op:'error',text});
    if(!r||r.phase!=='lobby'||p.seat!==r.host)return reject('请由房主在大厅发起观影');
    if(!r.p.every(markOnline))return reject('等伙伴上线后再邀请');
-   if(!r.p.every(x=>x.cinema))return reject('双方需更新智齿组合到 1.5.0 或以上版本');
+   if(!r.p.every(x=>x.cinema))return reject('请更新应用并开启一起看');
    if(r.spectate)return reject('请先结束观战');
    if(current)return reject('已有观影邀请或正在一起看');
    p.filmInvites=Math.min(4,(p.filmInvites??4)+Math.max(0,now-(p.filmInviteAt??now))/5000);
@@ -209,7 +209,7 @@ function signal(p,m,now,bytes){
    p.inviteAt=now;
    if(p.invites<1){emit(p,{t:'call',op:'decline',id,data:{reason:'busy'}});return}
    p.invites--;
-   r.call={id,from:p.seat,active:false,expires:now+45000};
+   r.call={id,from:p.seat,active:false,camAvc:data.camAvc===true,expires:now+45000};
    relay();return
  }
  if(call?.id!==id||!markOnline(other)||!other.call)return;
@@ -217,12 +217,12 @@ function signal(p,m,now,bytes){
  if(!call.active){
    if(p.seat===call.from)return;
    if(op==='decline'){r.call=null;relay()}
-   if(op==='accept'){call.active=true;relay()}
+   if(op==='accept'){call.camAvc=call.camAvc&&data.camAvc===true;call.active=true;relay()}
    return
  }
  if(op!=='accept'&&op!=='decline'&&other.ws.bufferedAmount<=maxMedia*2)relay()
 }
-// 10-byte fallback header: 'C', JPEG/PCM/VP8-key/VP8-delta/Opus, 8-byte
+// 10-byte fallback header: 'C', JPEG/PCM/VP8-key/VP8-delta/Opus/AVC-key/AVC-delta, 8-byte
 // session id. Use independent budgets so video cannot displace audio, input,
 // or the separate Flash stream. A congested receiver drops pictures first.
 // A cellular handover can release several seconds of audio/video in
@@ -244,7 +244,7 @@ function callMedia(p,b){
  if(!admit(p,'callPackets',.16,dt))return;
  const r=p.room;
  if(!r?.call?.active||r.p[p.seat]!==p||!r.p.every(x=>x?.call&&markOnline(x)))return;
- if(b.length<=10||b.length>maxMedia||b[1]<1||b[1]>5||b.toString('hex',2,10)!==r.call.id)return;
+ if(b.length<=10||b.length>maxMedia||b[1]<1||b[1]>(r.call.camAvc?7:5)||b.toString('hex',2,10)!==r.call.id)return;
  const audio=b[1]===2||b[1]===5;
  const dst=r.p[1-p.seat].ws;
  p.videoBytes=Math.min(maxMedia*2,(p.videoBytes??maxMedia*2)+dt*560);
@@ -450,6 +450,9 @@ export class Hub {
    each(r.p,(p,i)=>{
      if(only&&p!==only||!markOnline(p)||!r.data)return;
      if(!force&&p.ws.bufferedAmount>16000)return;
+     // A slower seat can skip intermediate samples independently. Keep
+     // its last delta base intact and always send the full result.
+     if(!force&&fast.has(r.game)&&r.tick%2&&p.ws.bufferedAmount>4096)return;
      const view=JSON.stringify(game.view(r.data,i));
      if(!force&&p.prev===view&&p.lastAck===p.ack&&r.tick-p.lastSnap<30)return;
      if(!view||view.length>60000)throw Error('snapshot dimensions');
@@ -469,13 +472,13 @@ export class Hub {
  message(p,m,now) {
    if(m.t==='hello'){
      if(p.hello)return;
-     if(m.v!==1){error(p,'version','需要安装新版应用');return}
+     if(m.v!==2){error(p,'version','请安装智齿组合 1.5.9 或更新版本');return}
      if(typeof m.key!=='string'||!(/^[0-9a-f]{32}$/).test(m.key)){p.ws.close(1008);return}
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
      p.spectate=m.spectate===1;
      p.stream=m.delta===1?new SnapWriter():null;
-     p.hello=true;emit(p,{t:'hello',v:1,delta:p.stream?1:0});return;
+     p.hello=true;emit(p,{t:'hello',v:2,delta:p.stream?1:0});return;
    }
    if(!p.hello)return;
    if(m.t==='ping'){if(Number.isFinite(m.time))emit(p,{t:'pong',time:m.time,server:Date.now()});return}
@@ -501,7 +504,7 @@ export class Hub {
        error(p,'game','这款游戏已下架，请更新智齿组合并选择其他游戏');return
      }
      if(extra(m.game)&&(!p.spectate||r?.p.some(x=>x&&!x.spectate))){
-       error(p,'game','新游戏需要双方更新至 1.5.2');return
+       error(p,'game','请更新应用并开启游戏功能');return
      }
      if(flash.has(m.game)&&(!p.flash||r?.p.some(x=>x&&!x.flash))){
        error(p,'game','这款游戏需要双方更新智齿组合至 1.3.0');return
@@ -517,8 +520,8 @@ export class Hub {
      }else if(m.t==='join'){
        const room=typeof m.code==='string'&&this.rooms.get(m.code);
        if(!room){error(p,'missing','房间不存在或已结束');return}
-       if(extra(room.game)&&!p.spectate){error(p,'game','请更新到 1.5.2 再加入这个房间');return}
-       if(flash.has(room.game)&&!p.flash){error(p,'game','请更新智齿组合至 1.3.0 再加入房间');return}
+       if(extra(room.game)&&!p.spectate){error(p,'game','请更新应用再加入这个房间');return}
+       if(flash.has(room.game)&&!p.flash){error(p,'game','请更新应用再加入房间');return}
        const slot=room.p.findIndex(x=>x?.key===p.key);
        if(slot>=0){
          closeCinema(room);
@@ -584,20 +587,25 @@ export class Hub {
      else this.info(r);
    }
  }
- tick(now=Date.now()){
+ // The extra slot only advances high-rate games. When a scheduler wake-up
+ // covers several slots, serialize just the last state each seat can use.
+ tick(now=Date.now(),extra=false,remaining=0){
    for(const r of this.rooms.values()){
-     if(r.paused)continue;
+     if(r.paused||extra&&!fast.has(r.game))continue;
      try{
-       if(r.spectate?.active)sendPause(r,r.spectate,now);
+       if(!extra&&r.spectate?.active)sendPause(r,r.spectate,now);
        if(r.phase==='count'&&now>=r.begin){r.phase='play';this.info(r,now);this.snapshot(r,true)}
        if(r.phase!=='play')continue;
-       const game=this.games[r.game];r.tick++;
-       game.step(r.data,1/30);
+       const game=this.games[r.game],hz=fast.has(r.game)?60:30;
+       r.tick++;
+       game.step(r.data,1/hz);
        if(r.data.result)this.finish(r);
-       else if(!flash.has(r.game)&&r.tick>=30*(stories.has(r.game)?43200:660)){
+       else if(!flash.has(r.game)&&r.tick>=hz*(stories.has(r.game)?43200:660)){
          r.data.result={winner:game.coop?'loss':'draw',score:[0,0],text:'本局时间已到'};this.finish(r);
        }else{
-         if(fast.has(r.game)||r.tick%2===0)this.snapshot(r);
+         if(fast.has(r.game)){
+           if(!remaining)this.snapshot(r);
+         }else if(r.tick%2===0)this.snapshot(r);
          if(stories.has(r.game)&&r.tick%450===0)this.save(r);
        }
      }catch(e){this.failure(r,e)}

@@ -2,7 +2,7 @@
 // the accepted two-seat invitation by the server and by the receiving client.
 // Header C, kind, session[8], sequence[4], width/rate[2], height/samples[2].
 import {VoiceBuffer,VoiceCapture} from './audio-worklet.js';
-const VP='vp8',MAX=98304,HEADER=18;
+const AVC='avc1.420028',VP='vp8',MAX=98304,HEADER=18;
 export const profiles=[
  {height:180,fps:12,rate:170000},
  {height:360,fps:20,rate:450000},
@@ -13,13 +13,33 @@ export const profiles=[
 export function capabilities(){
  return {
   vp:!!(globalThis.VideoDecoder&&globalThis.EncodedVideoChunk),
-  wide:true,fhd:true,
+  wide:true,fhd:true,camAvc:!!(globalThis.VideoDecoder&&globalThis.EncodedVideoChunk),
   opus:!!(globalThis.AudioDecoder&&globalThis.EncodedAudioChunk)
  }
 }
 function fits(w,h,full){
  const edge=full?1920:1280,short=full?1080:720;
  return w>0&&h>0&&w<=edge&&h<=edge&&w*h<=edge*short
+}
+// The stream remains full resolution. Match the backing store to the small
+// call overlay, including device pixel ratio, only while it is collapsed.
+function cameraSize(w,h,mini){
+ if(!mini)return [w,h];
+ const size=Math.max(320,Math.min(800,224*(globalThis.devicePixelRatio||1)));
+ const s=Math.min(1,size/Math.max(w,h));
+ return [Math.round(w*s),Math.round(h*s)]
+}
+function annexB(data,key){
+ let cfg=false,pps=false;
+ for(let i=2;i<data.length-1&&i<8192;i++){
+  if(data[i]!==1||data[i-1]||data[i-2])continue;
+  const nal=data[i+1]&31;
+  if(nal===7)cfg=true;
+  if(nal===8)pps=true;
+  if(nal===5)return !!(key&&cfg&&pps);
+  if(nal===1)return !key
+ }
+ return false
 }
 function safeClose(o){try{o?.close()}catch{}}
 // A low-pass polyphase resampler for native 44.1/48 kHz WebViews,
@@ -70,14 +90,43 @@ export class CallRelay{
   this.blockDeltas=true;this.slowUntil=0;this.jobs=[];
   this.sheet=document.createElement('canvas');
   this.g=this.sheet.getContext('2d',{alpha:false});
-  this.paint=opts.remote.getContext('2d',{alpha:false});
+  this.paint=opts.remote.getContext('2d',{alpha:false,desynchronized:true});
   this.up=new VoiceConverter();this.down=new VoiceConverter();this.started=false;
  }
  start(){
   if(this.started||this.done)return;
   this.started=true;
   this.record().catch(()=>{if(!this.done)this.o.fail('audio')});
-  this.live=setInterval(()=>this.draw(performance.now()),16);
+  // Avoid polling at 62.5 Hz and re-encoding the same camera frame. A
+  // watchdog covers WebViews that stop presenting the tiny local preview.
+  const v=this.o.local;
+  const next=()=>{
+   if(this.done)return;
+   this.lastFrame=performance.now();
+   this.draw(this.lastFrame);
+   if(!this.done)this.callback=v.requestVideoFrameCallback(next)
+  };
+  if(v.requestVideoFrameCallback){
+   this.callback=v.requestVideoFrameCallback(next);
+   this.live=setInterval(()=>{const t=performance.now();if(!this.lastFrame||t-this.lastFrame>120)this.draw(t)},50)
+  }else this.live=setInterval(()=>this.draw(performance.now()),16);
+  // A mobile hardware encoder can handle the camera in parallel with BT.
+  // A software AVC encode would just add contention. Probe before switching.
+  if(globalThis.VideoEncoder?.isConfigSupported){
+   VideoEncoder.isConfigSupported({codec:VP,hardwareAcceleration:'prefer-hardware',
+    width:1280,height:720,framerate:25,bitrate:1680000,latencyMode:'realtime'}).then(r=>{
+     this.softwareVP=!r.supported
+    }).catch(()=>{})
+  }
+  if(this.o.cap.camAvc===true&&globalThis.VideoEncoder?.isConfigSupported){
+   const test={codec:AVC,hardwareAcceleration:'prefer-hardware',avc:{format:'annexb'},
+    latencyMode:'realtime',width:1280,height:720,bitrate:1680000,framerate:25};
+   VideoEncoder.isConfigSupported(test).then(result=>{
+    if(result.supported&&!this.done&&!this.noAvc&&this.o.cap.camAvc===true){
+     this.avc=true;this.resetVideo()
+    }
+   }).catch(()=>{})
+  }
  }
  out(kind,size,x,y){
   if(this.done||size+HEADER>MAX)return null;
@@ -199,7 +248,11 @@ export class CallRelay{
   return this.o.cap.fhd===true&&!!this.o.cap.vp&&!this.noVP&&!this.noFHD&&
    !!(globalThis.VideoEncoder&&globalThis.VideoFrame)
  }
+ disableAvc(){
+  this.avc=false;this.noAvc=true;this.resetVideo()
+ }
  videoError(full){
+  if(this.avc)return this.disableAvc();
   // Some devices expose VP8 only up to 720p. Preserve the working
   // hardware path on failure instead of jumping straight to JPEGs.
   if(full)this.noFHD=true;
@@ -208,7 +261,9 @@ export class CallRelay{
  }
  draw(now){
   const v=this.o.local;
-  if(this.done||now<this.due||!v.videoWidth||!v.videoHeight||!this.o.camera()||this.wait)return;
+  if(this.done||now+2<this.due||!v.videoWidth||!v.videoHeight||!this.o.camera()||this.wait)return;
+  const media=v.currentTime;
+  if(media>0&&media===this.sampled&&now<this.nextKey)return;
   // Nothing was encoded yet. Skipping this camera capture does not break
   // the reference chain or warrant another large key frame.
   const playing=this.o.playing?.();
@@ -225,16 +280,26 @@ export class CallRelay{
   // encodeQueueSize excludes jobs that are already inside a codec.
   // Bound those too. A stalled encoder shouldn't build a queue of old faces.
   if(this.ve&&(this.ve.encodeQueueSize>0||this.jobs.length>=2)){
+   this.easeUntil=now+2000;
    this.pressure(now);
    if(now*1000-this.jobs[0]<850000){this.due=now+40;return}
    this.resetVideo()
   }
-  const gap=1000/(vp?p.fps:Math.min(10,p.fps));
+  // A busy software camera competes with the screen decoder. Reduce
+  // temporal load in the tiny inset before giving up spatial detail. A
+  // hardware path, full call window or a static BT page keeps its cadence.
+  const sharing=this.o.sharing?.()&&this.o.small?.();
+  const software=sharing&&!this.avc&&this.softwareVP&&p.height>=540;
+  if(software&&this.jobs.length)this.relax=now+3000;
+  const target=software?Math.min(p.fps,now<this.relax||now<this.easeUntil?15:20):p.fps;
+  const gap=1000/(vp?target:Math.min(10,p.fps));
+  this.sampled=media;
   this.due=Math.max(this.due+gap,now+gap*.65);
   if(vp){
    let frame;
    try{
     if(!this.ve){
+     const avc=this.avc===true;
      const ve=this.ve=new VideoEncoder({output:chunk=>{
       if(this.done||this.ve!==ve||!this.o.camera()||!this.o.cap.vp)return;
       const completed=this.jobs.indexOf(chunk.timestamp);
@@ -244,7 +309,7 @@ export class CallRelay{
       // Only a successful key *write* restores the remote reference.
       if(!key&&this.blockDeltas)return;
       if(this.o.queued()>(this.o.playing?.()?8200:124*1024))return this.lost();
-      const data=this.out(key?3:4,chunk.byteLength,w,h);
+      const data=this.out(avc?(key?6:7):(key?3:4),chunk.byteLength,w,h);
       if(!data){
        // Detailed key pictures can exceed the wire bound.
        // Retrying them forever at 350ms intervals would never trip
@@ -257,11 +322,13 @@ export class CallRelay{
        return this.lost()
       }
       chunk.copyTo(data.subarray(HEADER));
+      if(avc&&!annexB(data.subarray(HEADER),key))return this.disableAvc();
       if(!this.o.send(data))return this.lost();
       if(key){this.largeAt=null;this.blockDeltas=false}
      },error:()=>{if(!this.done&&this.ve===ve)this.videoError(full)}});
      this.plan=p;
-     ve.configure({codec:VP,width:w,height:h,bitrate:p.rate,framerate:p.fps,latencyMode:'realtime'})
+     ve.configure({codec:avc?AVC:VP,width:w,height:h,bitrate:p.rate,framerate:p.fps,latencyMode:'realtime',
+      ...(avc?{hardwareAcceleration:'prefer-hardware',avc:{format:'annexb'}}:{})})
     }
     const key=now>=this.nextKey;
     if(key)this.nextKey=now+1300;
@@ -313,17 +380,68 @@ export class CallRelay{
   if(this.processor?.port)this.processor.port.postMessage({pcm,seq},[pcm.buffer]);
   else this.sink?.push(pcm,seq)
  }
+ // Give the compositor a YUV video track in the floating window. No
+ // per-frame RGB canvas conversion on the main thread. Keep the canvas
+ // live until the first frame is visible and as a fallback for older WebViews.
+ closeInset(failed=false){
+  const feed=this.feed;
+  this.feed=null;
+  if(failed)this.insetFailed=true;
+  if(!feed)return;
+  feed.video.srcObject=null;feed.video.remove();
+  feed.writer.abort().catch(()=>{});feed.track.stop()
+ }
+ inset(frame){
+  if(!this.o.small?.()||!frame.displayWidth||!globalThis.MediaStreamTrackGenerator||this.insetFailed){
+   if(this.feed)this.closeInset();
+   return false
+  }
+  try{
+   const t=performance.now();
+   if(!this.feed){
+    const track=new MediaStreamTrackGenerator({kind:'video'});
+    const video=document.createElement('video');
+    const feed=this.feed={video,track,writer:track.writable.getWriter(),last:t,ready:false};
+    video.className='cw-inset';video.autoplay=video.muted=video.playsInline=true;
+    video.style.visibility='hidden';video.srcObject=new MediaStream([track]);
+    this.o.remote.after(video);
+    const ready=()=>{
+     if(this.feed!==feed)return;
+     feed.ready=true;feed.last=performance.now();video.style.visibility='visible';
+     if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(ready)
+    };
+    if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(ready);
+    else video.onplaying=ready;
+    video.play().catch(()=>{if(this.feed===feed)this.closeInset(true)})
+   }
+   const feed=this.feed;
+   if(t-feed.last>750&&(feed.video.requestVideoFrameCallback||!feed.ready)){
+    this.closeInset(true);return false
+   }
+   if(!feed.writing&&feed.writer.desiredSize>0){
+    const copy=new VideoFrame(frame,{timestamp:Math.round(t*1000)});
+    feed.writing=true;
+    feed.writer.write(copy).catch(()=>{if(this.feed===feed)this.closeInset(true)})
+     .finally(()=>{copy.close();feed.writing=false})
+   }
+   return feed.ready
+  }catch{this.closeInset(true);return false}
+ }
  show(frame){
   try{
    if(this.done)return;
    const w=frame.displayWidth||frame.width,h=frame.displayHeight||frame.height;
    if(!fits(w,h,this.o.cap.fhd===true))return;
    const c=this.o.remote;
-   if(c.width!==w||c.height!==h){c.width=w;c.height=h}
-   this.paint.drawImage(frame,0,0,w,h);this.o.painted()
+   if(this.inset(frame)){this.o.painted();return}
+   const [dw,dh]=cameraSize(w,h,this.o.small?.());
+   if(c.width!==dw||c.height!==dh){c.width=dw;c.height=dh}
+   this.sourceWidth=w;this.sourceHeight=h;
+   this.paint.drawImage(frame,0,0,dw,dh);this.o.painted()
   }finally{frame.close()}
  }
  resetPicture(){
+  this.closeInset();
   const vd=this.vd;
   this.vd=null;this.decoding=null;this.need=true;
   safeClose(vd)
@@ -397,24 +515,34 @@ export class CallRelay{
     .finally(()=>{if(this.decoding===job)this.decoding=null});
    return
   }
-  if(kind!==3&&kind!==4)return;
+  const avc=kind===6||kind===7;
+  if(avc){
+   if(!this.o.cap.camAvc||this.noAvcDecode){
+    if(this.noAvcDecode&&performance.now()>=(this.retryAvcAt||0)){
+     this.retryAvcAt=performance.now()+1800;this.o.fail('avc')
+    }
+    return
+   }
+   if(!annexB(data,kind===6))return this.missing()
+  }else if(kind!==3&&kind!==4)return;
   if(this.noVD){
    if(performance.now()>=(this.retryVideoAt||0)){
     this.retryVideoAt=performance.now()+1800;this.o.fail('vp')
    }
    return
   }
-  if(kind===3){
-   if(data.length<10||(v.getUint16(HEADER+6,true)&16383)!==w||(v.getUint16(HEADER+8,true)&16383)!==h)return this.missing();
-   if(this.vd?.decodeQueueSize>2||this.vd&&(this.decodeWidth!==w||this.decodeHeight!==h))this.resetPicture();
-   this.decodeWidth=w;this.decodeHeight=h;
+  if(kind===3||kind===6){
+   if(!avc&&(data.length<10||(v.getUint16(HEADER+6,true)&16383)!==w||(v.getUint16(HEADER+8,true)&16383)!==h))return this.missing();
+   if(this.vd?.decodeQueueSize>2||this.vd&&(this.decodeAvc!==avc||this.decodeWidth!==w||this.decodeHeight!==h))this.resetPicture();
+   this.decodeAvc=avc;this.decodeWidth=w;this.decodeHeight=h;
    this.decoding=null;
    if(this.need||this.last+1!==seq)this.minPTS=seq*40000;
    this.need=false
-  }else if(this.need||this.last+1!==seq||this.vd?.decodeQueueSize>2||this.decodeWidth!==w||this.decodeHeight!==h)return this.missing();
+  }else if(this.need||this.last+1!==seq||this.vd?.decodeQueueSize>2||this.decodeAvc!==avc||this.decodeWidth!==w||this.decodeHeight!==h)return this.missing();
   this.last=seq;
   const fail=()=>{
    this.resetPicture();
+   if(avc){this.noAvcDecode=true;this.retryAvcAt=performance.now()+1800;this.o.fail('avc');return}
    if(full){this.noFullDecode=true;this.retryFullAt=performance.now()+1800;this.o.fail('fhd')}
    else{this.noVD=true;this.retryVideoAt=performance.now()+1800;this.o.fail('vp')}
   };
@@ -424,13 +552,14 @@ export class CallRelay{
      if(this.done||this.vd!==vd||this.need||frame.timestamp<this.minPTS)frame.close();
      else this.show(frame)
     },error:()=>{if(!this.done&&this.vd===vd)fail()}});
-    vd.configure({codec:VP,optimizeForLatency:true})
+    vd.configure({codec:avc?AVC:VP,codedWidth:w,codedHeight:h,optimizeForLatency:true})
    }
-   this.vd.decode(new EncodedVideoChunk({type:kind===3?'key':'delta',timestamp:seq*40000,data}))
+   this.vd.decode(new EncodedVideoChunk({type:kind===3||kind===6?'key':'delta',timestamp:seq*40000,data}))
   }catch{fail()}
  }
  close(){
   this.done=true;clearInterval(this.live);
+  if(this.callback!=null)this.o.local.cancelVideoFrameCallback?.(this.callback);
   this.detach();
   this.resetVideo();this.resetPicture();
   for(const codec of [this.ae,this.ad])safeClose(codec);

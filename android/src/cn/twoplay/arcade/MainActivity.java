@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private WebView game;
     private boolean foreground, paused, edgeToEdge;
     private boolean inCall, mediaReady;
+    private SessionVitals vitals;
     private String lastInsets;
     private final BtSession cinema = new BtSession(this);
     private final CallMedia calls = new CallMedia(this);
@@ -79,6 +80,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        vitals = new SessionVitals(getApplication());
         if (getRequestedOrientation()!=lobbyOrientation()) setRequestedOrientation(lobbyOrientation());
         // No URL, script or intent extras are accepted from the launcher.
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
@@ -440,6 +442,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        vitals.close();
         cinema.dispose();
         endCall();
         if(removeBackHandler!=null){removeBackHandler.run();removeBackHandler=null;}
@@ -507,6 +510,8 @@ public final class MainActivity extends Activity {
                 }catch(RuntimeException unavailable){ /* System settings may be restricted. */ }
             });
         }
+        @JavascriptInterface public String sessionVitals(){return vitals.report();}
+        @JavascriptInterface public boolean powerLimited(){return vitals.constrained();}
         @JavascriptInterface public int browseHz(){
             return BtSession.refreshLimit(MainActivity.this);
         }

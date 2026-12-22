@@ -16,7 +16,7 @@ export async function probe(catalog){
  function newPlayer(i,key=randomBytes(16).toString('hex')){
   const ws=new WebSocket('wss://'+host+'/v1/play',params);
   const a={ws,send:(t,args={})=>ws.send(JSON.stringify({t,...args})),key};
-  ws.on('open',()=>{version=ws._socket.getProtocol();a.send('hello',{v:1,key,avatar:i,name:'连通测试'})});
+  ws.on('open',()=>{version=ws._socket.getProtocol();a.send('hello',{v:2,key,avatar:i,name:'连通测试'})});
   ws.on('error',e=>{console.log('ws-error',e.code||e.name)});
   ws.on('message',data=>{
     const m=JSON.parse(data);

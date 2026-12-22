@@ -5,7 +5,8 @@ import {bindKeyboard,mergeKeys} from './keyboard.js';
 import {assist,flavourTap,cancelFlavour} from './menus.js';
 
 const merged=fx=>mergeKeys(fx.net?.game,fx.mem.pad?.mask||0,fx.mem.keyboard?.mask||0);
-const packet=fx=>fx.net?.pressured?.()?{k:mask(fx),slow:1}:{k:mask(fx)};
+const congested=fx=>!!fx.net?.pressured?.()||performance.now()<fx.mem.downlink?.slowUntil;
+const packet=fx=>congested(fx)?{k:mask(fx),slow:1}:{k:mask(fx)};
 const mask=fx=>merged(fx)|(fx.mem.downlink?.decoder?256:0);
 function applyInput(id,fx,cancel){
  const m=fx.mem;
@@ -39,14 +40,13 @@ function mount(id,m,fx){
    await movie.load(id,m.up||m.liveUp?(v,r)=>(m.up||m.liveUp)?.sound(v,r):null,surface=>{
     if(m.done||m.frozen||m.frame!==frame||!m.loaded)return;
     m.presented=performance.now();
-    // Child RAF typically finishes after the parent's. Blit now, before
-    // submitting a copy to WebCodecs. No input or session logic runs here.
+    // Submit first so remote encoding can overlap local HUD composition.
+    (m.up||m.liveUp)?.video(surface,m.presented,fx.rtt,true);
     if(m.context&&!fx.net.prefs.fps30){
      const c=m.context;
      c.save();
      try{paintFrame(id,c,fx,surface,m.info,m.presented)}finally{c.restore()}
     }
-    (m.up||m.liveUp)?.video(surface,m.presented,fx.rtt,true)
    });
    if(m.done||m.frame!==frame)return;
    m.loaded=true;
@@ -95,6 +95,15 @@ function begin(id,s,fx,now){
   mount(id,m,fx)
  }else{
   m.downlink=new Downlink(fx.net,fx);
+  // Present at decoder completion on the desynchronized canvas. Parent
+  // RAF still owns input, session logic, HUD changes and catch-up after a
+  // burst. Never run the game step or inject controls from a decoder task.
+  m.downlink.present=(img,now)=>{
+   const c=m.context;
+   if(!c||m.frozen||m.done||fx.net.prefs.fps30||now-m.drawAt<5)return;
+   c.save();
+   try{paintFrame(id,c,fx,img,m.info,now)}finally{c.restore()}
+  };
   m.repeat=0;m.downlink.refresh()
  }
 }
@@ -126,7 +135,7 @@ export function draw(id,c,s,fx){
  const d=m.downlink;
  if(d){
   // Keep the capability bit and held keys fresh after reconnection.
-  const slow=!!fx.net.pressured?.();
+  const slow=congested(fx);
   if(now>=m.repeat||m.vp!==!!d.decoder||slow!==m.slow){
    m.slow=slow;m.vp=!!d.decoder;m.repeat=now+750;fx.net.act(packet(fx))
   }
@@ -161,8 +170,8 @@ export function draw(id,c,s,fx){
   }else if(d)m.popup=s.keys?.[s.host]===257?'guest':''
  }
  const img=d?d.image:m.loaded&&m.movie?.surface();
+ m.context=c;m.info=info;
  if(m.host){
-  m.context=c;m.info=info;
   if(img&&!m.error){
    // Fallback for Canvas or lost WebGL presentation notifications.
    if(!m.presented||now-m.presented>100)(m.up||m.liveUp)?.video(img,now,fx.rtt);

@@ -63,6 +63,17 @@ for(const kind of [1,2]){
  m.pad(0,0);assert.equal(m.events.length,3);
  m.rawKey('Slash',false);assert.deepEqual(m.events.at(-1),[260,'keyup','Slash'])
 }
+// Both seats must survive a tap between two 25 Hz polls. Reversals
+// and cancellation on interruptions stay immediate.
+{
+ const m=await load('box');
+ m.pad(0,4);m.pad(1,8);m.advance(6);m.pad(0,0);m.pad(1,0);
+ m.advance(40);
+ assert.deepEqual(m.events,[[0,'keydown','ArrowLeft'],[0,'keydown','KeyD']]);
+ m.advance(42);assert.deepEqual(m.events.slice(-2),[[42,'keyup','ArrowLeft'],[42,'keyup','KeyD']]);
+ m.pad(1,4);m.advance(48);m.pad(1,8);m.advance(55);m.pad(1,0,true);
+ assert.deepEqual(m.events.slice(-4),[[42,'keydown','KeyA'],[48,'keyup','KeyA'],[48,'keydown','KeyD'],[55,'keyup','KeyD']])
+}
 // Boxhead practice may still be a two-character match inside the SWF.
 // Hold the stick while pressing each face and check the player's entire
 // set of key events, including releases and guest packets with decoder bit.

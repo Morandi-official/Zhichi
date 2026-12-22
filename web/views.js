@@ -1,4 +1,4 @@
-import {icon as I,esc as E,logo} from './platform.js';
+import {icon as I,esc as E,logo,native} from './platform.js';
 import {keyboardHelp} from './games/flash/keyboard.js';
 import {studioCard} from './studio.js';
 export {studio} from './studio.js';
@@ -206,10 +206,25 @@ export function play(s){
 }
 const checkSetting=(s,k,label)=>button('toggle/'+k,'<span>'+label+'</span><i></i>','toggle '+(s.prefs[k]?'on':''));
 const tiers=[['low','流畅','标准分辨率，适合发热或卡顿时使用'],['auto','自适应','根据屏幕和运行速度调整清晰度'],['high','精细','提升绘制分辨率，耗电较高']];
+function performanceSummary(){
+ let stats;
+ try{stats=JSON.parse(native?.sessionVitals?.()||'null')}catch{return ''}
+ if(!Array.isArray(stats)||stats.length!==8||!stats.every(Number.isFinite))return '';
+ const [samples,rss,maxRss,temp,peakTemp,mw,heat,maxHeat]=stats;
+ const val=(v,unit,div=1)=>v<0?'暂无':(v/div).toFixed(div===1?0:div===10?1:2)+unit;
+ const status=i=>['正常','轻微','中等','较高','很高','过热','关机保护'][i]||'暂无';
+ const row=(label,value)=>'<div><span>'+label+'</span><b>'+value+'</b></div>';
+ return '<details class="device-vitals"><summary>本机运行情况</summary>'+
+  row('主进程内存 · 当前 / 峰值',val(rss,' MiB')+' / '+val(maxRss,' MiB'))+
+  row('电池温度 · 当前 / 峰值',val(temp,'°C',10)+' / '+val(peakTemp,'°C',10))+
+  row('系统热状态 · 当前 / 峰值',status(heat)+' / '+status(maxHeat))+
+  row('整机放电功率 · 样本均值',val(mw,' W',1000))+
+  '<small>打开设置时的快照，前台每 10 秒采样，最近 '+samples+' 次，仅保留在本机内存。功率为整机估算，充电时不采集。主进程不含独立的网页渲染进程。</small></details>'
+}
 const settings=s=>{
  const quality=s.prefs.quality||'auto';
  const toggle=checkSetting(s,'music','背景音乐')+checkSetting(s,'sfx','游戏音效')+checkSetting(s,'haptic','触感反馈')+checkSetting(s,'reduce','减少画面震动')+checkSetting(s,'fps30','节电模式 · 30 帧');
- return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div><p class="build-label">智齿组合 · 版本 1.5.8</p>'
+ return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.5.9</p>'
 };
 function avatarGrid(s){
  const gifts=trophies();
