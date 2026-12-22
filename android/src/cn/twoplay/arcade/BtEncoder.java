@@ -5,6 +5,7 @@ import android.graphics.Picture;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
+import android.media.MediaCodecInfo.VideoCapabilities.PerformancePoint;
 import android.media.MediaFormat;
 import android.os.Bundle;
 import android.os.Handler;
@@ -17,6 +18,8 @@ import android.view.Surface;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Android 10+ hardware AVC for one resumed, consented browser view.
@@ -33,6 +36,25 @@ final class BtEncoder {
 
     private static final String MIME = "video/avc";
     private static final int LIMIT = 270 * 1024;
+    // Hand-off between BT activities can briefly leave two encoders in flight.
+    // Keep only non-sensitive labels here, never the activity or its listener.
+    static final class Path {
+        private static final ArrayDeque<Path> live = new ArrayDeque<>();
+        private final String name;
+        Path(String label) { name = label; }
+        void started() { synchronized (live) { live.addLast(this); } }
+        void stopped() { synchronized (live) { live.remove(this); } }
+    }
+
+    static String activeCodec() {
+        synchronized (Path.live) {
+            return Path.live.isEmpty() ? "" : Path.live.getLast().name;
+        }
+    }
+
+    private static volatile boolean camera;
+    static void setCallActive(boolean active) { camera = active; }
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private final HandlerThread thread = new HandlerThread("BT-AVC");
     private final Handler worker;
@@ -43,8 +65,10 @@ final class BtEncoder {
     // Published once through the handler on ready().
     int width, height, capacity;
     private int pending;
-    private int localCeiling = 120;
-    private long overloadedUntil;
+    private int concurrentRate;
+    private Path path;
+    private boolean confirmed;
+    private final Load load = new Load();
     private final Runnable watchdog = () -> {
         if (!closed) fail();
     };
@@ -67,9 +91,13 @@ final class BtEncoder {
         return !closed && capacity > 0 && !drawing && pending < 4;
     }
 
+    static int budget(int capacity, int concurrentRate) {
+        return camera ? concurrentRate : capacity;
+    }
+
     int rate(int target) {
-        return Math.min(Math.min(capacity, target),
-                SystemClock.uptimeMillis() < overloadedUntil ? localCeiling : 120);
+        return Math.min(Math.min(budget(capacity, concurrentRate), target),
+                load.ceiling(SystemClock.uptimeMillis()));
     }
 
     void submit(Picture picture, long started, int fps, boolean force) {
@@ -89,16 +117,17 @@ final class BtEncoder {
             main.postDelayed(watchdog, 780);
         }
         int age = (int)Math.max(0, Math.min(5000, now - stamp.started));
-        if (age > 80) {
-            localCeiling = Math.max(24, stamp.fps > 60 ? 60 : 30);
-            overloadedUntil = now + 2400;
+        load.observe(now, age, stamp.fps);
+        if (data != null) {
+            if (!confirmed) { path.started(); confirmed = true; }
+            listener.frame(data, key, width, height, stamp.fps, age);
         }
-        if (data != null) listener.frame(data, key, width, height, stamp.fps, age);
     }
 
     void close() {
         if (closed) return;
         closed = true;
+        if (confirmed) path.stopped();
         main.removeCallbacks(watchdog);
         worker.post(() -> {
             release();
@@ -117,6 +146,7 @@ final class BtEncoder {
     private Surface surface;
     private int configuredRate, bitrate, maximumBitrate, oversize;
     private boolean waitKey = true;
+    private boolean dynamic = true, forceSync = true;
     private final Units units = new Units();
     private final ArrayDeque<Timing> submitted = new ArrayDeque<>();
     private final class Timing {
@@ -125,7 +155,7 @@ final class BtEncoder {
         Timing(long t, int f) { started = t; fps = f; }
     }
 
-    private int targetBitrate(int fps) {
+    private int targetBitrate(int fps, int width, int height) {
         int target = Math.max(2200000, Math.min(12000000, 400000 + fps * 96000));
         // Static tablet text benefits from a little extra detail. Do
         // not raise the peak rate allocated for concurrent calls.
@@ -134,48 +164,148 @@ final class BtEncoder {
         return Math.min(target, maximumBitrate);
     }
 
-    // Reserve the highest *supported* input cadence. Changes in the frame
-    // budget subsequently only change submissions and bitrate, not the GOP.
+    // A single cold IDR or UI pause should not lock scrolling to 30 Hz.
+    // React to repeated late frames, or immediately to a very stale frame.
+    static final class Load {
+        private long late = -1000, until;
+        private int cap = 120;
+        void observe(long now, int age, int fps) {
+            if (age <= 80) return;
+            if (age > 180 || now - late < 350) {
+                if (now >= until || fps <= cap) {
+                    cap = fps > 90 ? 90 : fps > 60 ? 60 : fps > 45 ? 45 : fps > 30 ? 30 : 24;
+                    until = now + 2400;
+                }
+                late = -1000;
+            } else late = now;
+        }
+        int ceiling(long now) { return now < until ? cap : 120; }
+    }
+
+    // 16x16 AVC macroblocks. Estimate aggregate throughput by expressing
+    // both streams at the larger size or at the faster cadence. An UHD120
+    // engine can have the bandwidth for FHD120 + FHD30 without exposing
+    // FHD150 as an individual supported frame rate.
+    static final int UNKNOWN = 0, OUTSIDE = 1, SOLO = 2, DUAL = 3;
+    private static int blocks(int w, int h) { return ((w+15)/16) * ((h+15)/16); }
+    static int combinedFps(int w, int h, int fps) {
+        int bt = blocks(w, h), call = blocks(1920, 1080), size = Math.max(bt, call);
+        return (bt * fps + call * 30 + size - 1) / size;
+    }
+
+    static int combinedHeight(int w, int h, int fps) {
+        int work = blocks(w, h) * fps + blocks(1920, 1080) * 30;
+        int row = (1920 / 16) * fps;
+        return ((work + row - 1) / row) * 16;
+    }
+
+    private static int coverage(List<PerformancePoint> points, int w, int h, int fps) {
+        if (points == null || points.isEmpty()) return UNKNOWN;
+        try {
+            PerformancePoint screen = new PerformancePoint(w, h, fps);
+            PerformancePoint cameraPoint = new PerformancePoint(1920, 1080, 30);
+            boolean larger = blocks(w, h) >= blocks(1920, 1080);
+            PerformancePoint both = new PerformancePoint(larger ? w : 1920,
+                    larger ? h : 1080, combinedFps(w, h, fps));
+            PerformancePoint wider = new PerformancePoint(1920, combinedHeight(w, h, fps), fps);
+            int result = OUTSIDE;
+            for (PerformancePoint p : points) {
+                if (!p.covers(screen)) continue;
+                if (p.covers(cameraPoint) && (p.covers(both) || p.covers(wider))) return DUAL;
+                result = SOLO;
+            }
+            return result;
+        } catch (RuntimeException invalidVendorTable) { return UNKNOWN; }
+    }
+
+    // Instances and performance points are hints, not a live count of free
+    // engines. Never reject a hardware codec merely for missing metadata.
+    static int rank(int fit, int instances, int fps, boolean calling) {
+        int score = fit == OUTSIDE ? 5 : fit == UNKNOWN ? 1 : calling && fit == SOLO ? 2 : 0;
+        if (instances == 1) score += calling ? 9 : 2;
+        if (fps < 60) score += 3;
+        return score;
+    }
+
+    private static final class Mode {
+        final MediaCodecInfo info;
+        final MediaCodecInfo.CodecCapabilities caps;
+        final int w, h, fps, priority, withCamera;
+        Mode(MediaCodecInfo info, MediaCodecInfo.CodecCapabilities caps, List<PerformancePoint> points,
+             int w, int h, int fps, int instances, boolean calling) {
+            this.info = info; this.caps = caps;
+            this.w = w; this.h = h; this.fps = fps;
+            int fit = coverage(points, w, h, fps);
+            priority = rank(fit, instances, fps, calling);
+            // If the camera opens later, adjust submissions without draining
+            // the current reference chain. Below 60 Hz require real pressure.
+            int limit = fps;
+            if (fps > 60 && (fit == SOLO || fit == OUTSIDE))
+                limit = fps > 90 && coverage(points, w, h, 90) == DUAL ? 90 : 60;
+            withCamera = limit;
+        }
+    }
+
     private void open() {
         try {
             MediaCodecInfo[] list = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
-            // Prefer 120 Hz at 1280 over 60 Hz at 1664 on a fast panel.
-            // Avoid reserving 120 Hz resources for 60 Hz-only hosts.
-            int[][] modes = {{120,1920}, {120,1664}, {120,1280}, {90,1920}, {90,1664}, {90,1280},
-                             {60,1920}, {60,1664}, {60,1280}, {60,960}, {30,960}};
-            for (int[] choice : modes) {
-                int fps = choice[0], bound = choice[1];
-                if (fps > displayRate) continue;
-                float scale = Math.min(1f, Math.min((float)bound / Math.max(sourceWidth, sourceHeight),
-                        (bound == 1920 ? 1280f : 1200f) / Math.min(sourceWidth, sourceHeight)));
-                int w = Math.max(64, Math.round(sourceWidth * scale / 16f) * 16);
-                int h = Math.max(64, Math.round(sourceHeight * scale / 16f) * 16);
-                for (MediaCodecInfo info : list) {
-                    if (closed) return;
-                    if (!info.isEncoder() || !info.isHardwareAccelerated() || info.isAlias()) continue;
-                    MediaCodecInfo.CodecCapabilities caps;
-                    try { caps = info.getCapabilitiesForType(MIME); }
-                    catch (IllegalArgumentException otherCodec) { continue; }
+            ArrayList<Mode> modes = new ArrayList<>();
+            boolean calling = camera;
+            for (MediaCodecInfo info : list) {
+                if (closed) return;
+                if (!info.isEncoder() || !info.isHardwareAccelerated() || info.isAlias()) continue;
+                try {
+                    MediaCodecInfo.CodecCapabilities caps = info.getCapabilitiesForType(MIME);
                     boolean drawable = false;
                     for (int color : caps.colorFormats)
                         if (color == MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) drawable = true;
                     if (!drawable) continue;
                     MediaCodecInfo.VideoCapabilities video = caps.getVideoCapabilities();
-                    maximumBitrate = video.getBitrateRange().getUpper();
-                    if (!video.areSizeAndRateSupported(w, h, fps)) continue;
+                    List<PerformancePoint> points = null;
+                    int instances = 0;
+                    try { points = video.getSupportedPerformancePoints(); }
+                    catch (RuntimeException ignored) {}
+                    try { instances = caps.getMaxSupportedInstances(); }
+                    catch (RuntimeException ignored) {}
+                    for (int fps : new int[]{120, 90, 60, 30}) {
+                        if (fps > displayRate) continue;
+                        for (int bound : new int[]{1920, 1664, 1280, 960}) {
+                            if (bound == 960 ? fps > 60 : fps < 60) continue;
+                            float scale = Math.min(1f, Math.min((float)bound / Math.max(sourceWidth, sourceHeight),
+                                    (bound == 1920 ? 1280f : 1200f) / Math.min(sourceWidth, sourceHeight)));
+                            int w = Math.max(64, Math.round(sourceWidth * scale / 16f) * 16);
+                            int h = Math.max(64, Math.round(sourceHeight * scale / 16f) * 16);
+                            if (video.areSizeAndRateSupported(w, h, fps))
+                                modes.add(new Mode(info, caps, points, w, h, fps, instances, calling));
+                        }
+                    }
+                } catch (RuntimeException unavailable) {
+                    // Not AVC, or this entry's video capabilities are malformed.
+                }
+            }
+            modes.sort((a,b) -> a.priority != b.priority ? a.priority - b.priority :
+                    a.fps != b.fps ? b.fps - a.fps : b.w * b.h - a.w * a.h);
+            for (Mode mode : modes) {
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    if (closed) return;
                     try {
-                        configure(info, caps, w, h, fps);
+                        configure(mode, attempt == 0);
+                        String label = codec.getName() + " · " + mode.w + "×" + mode.h;
                         main.post(() -> {
                             if (closed) return;
                             main.removeCallbacks(watchdog);
-                            width = w;
-                            height = h;
-                            capacity = fps;
+                            width = mode.w; height = mode.h;
+                            capacity = mode.fps;
+                            concurrentRate = mode.withCamera;
+                            path = new Path(label);
                             listener.ready();
                         });
                         return;
                     } catch (Exception rejected) {
                         release();
+                        if (rejected instanceof MediaCodec.CodecException &&
+                            ((MediaCodec.CodecException)rejected).getErrorCode()
+                                == MediaCodec.CodecException.ERROR_INSUFFICIENT_RESOURCE) break;
                     }
                 }
             }
@@ -185,27 +315,31 @@ final class BtEncoder {
         main.post(this::fail);
     }
 
-    private void configure(MediaCodecInfo info, MediaCodecInfo.CodecCapabilities caps,
-                           int w, int h, int fps) throws Exception {
-        MediaFormat f = MediaFormat.createVideoFormat(MIME, w, h);
+    private void configure(Mode mode, boolean tuned) throws Exception {
+        MediaFormat f = MediaFormat.createVideoFormat(MIME, mode.w, mode.h);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
-        f.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
-        f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+        f.setInteger(MediaFormat.KEY_FRAME_RATE, mode.fps);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        f.setInteger(MediaFormat.KEY_PRIORITY, 0);
-        f.setInteger(MediaFormat.KEY_LATENCY, 0);
-        bitrate = targetBitrate(Math.min(fps, initialRate));
+        maximumBitrate = mode.caps.getVideoCapabilities().getBitrateRange().getUpper();
+        bitrate = targetBitrate(Math.min(mode.fps, initialRate), mode.w, mode.h);
         f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
-        int cbr = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR;
-        if (caps.getEncoderCapabilities().isBitrateModeSupported(cbr))
-            f.setInteger(MediaFormat.KEY_BITRATE_MODE, cbr);
-        codec = MediaCodec.createByCodecName(info.getName());
+        // Some vendor components reject just one optional low-delay key.
+        // Retry with standard AVC defaults on the same hardware first.
+        if (tuned) {
+            f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+            f.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
+            f.setInteger(MediaFormat.KEY_PRIORITY, 0);
+            f.setInteger(MediaFormat.KEY_LATENCY, 0);
+            int cbr = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR;
+            if (mode.caps.getEncoderCapabilities().isBitrateModeSupported(cbr))
+                f.setInteger(MediaFormat.KEY_BITRATE_MODE, cbr);
+        }
+        codec = MediaCodec.createByCodecName(mode.info.getName());
         codec.setCallback(callback, worker);
         codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         surface = codec.createInputSurface();
         codec.start();
-        configuredRate = fps;
+        configuredRate = mode.fps;
     }
 
     private void release() {
@@ -221,17 +355,25 @@ final class BtEncoder {
         }
     }
 
+    private void requestSync() {
+        if (!forceSync) return;
+        Bundle sync = new Bundle();
+        sync.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+        try { codec.setParameters(sync); }
+        catch (IllegalArgumentException unsupported) { forceSync = false; }
+    }
+
     private void draw(Picture picture, long started, int fps, boolean force) {
         try {
             if (closed) return;
-            int next = targetBitrate(Math.min(configuredRate, fps));
-            if (next != bitrate || force) {
+            int next = targetBitrate(Math.min(configuredRate, fps), width, height);
+            if (dynamic && next != bitrate) {
                 Bundle change = new Bundle();
-                if (next != bitrate) change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, next);
-                if (force) change.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
-                codec.setParameters(change);
-                bitrate = next;
+                change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, next);
+                try { codec.setParameters(change); bitrate = next; }
+                catch (IllegalArgumentException unsupported) { dynamic = false; }
             }
+            if (force) requestSync();
             Canvas canvas = surface.lockHardwareCanvas();
             try {
                 canvas.drawPicture(picture);
@@ -284,9 +426,7 @@ final class BtEncoder {
                     if (++oversize >= 3) throw new IllegalStateException();
                     maximumBitrate = Math.max(1800000, bitrate * 2 / 3);
                     waitKey = true;
-                    Bundle sync = new Bundle();
-                    sync.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
-                    owner.setParameters(sync);
+                    requestSync();
                 } else if (key) {
                     waitKey = false;
                     oversize = 0;

@@ -114,7 +114,12 @@ export class BrowseVideo {
    if(t-this.lastAck>2150&&t>=this.timeoutAt){
     this.timeoutAt=t+900;this.requestKey();this.pace.pressure(t);this.setRate()
    }
-  }else if(!this.c.waitSince&&t-this.lastShown>4200)this.fail()
+  }else if(!this.c.waitSince){
+   // Some WebViews accept a hardware session while the camera is active
+   // but never return a frame or an error. Don't time out an idle page.
+   if(this.decoder&&this.hardware&&this.decodeSince!=null&&t-this.decodeSince>850)this.retryDecoder();
+   else if(t-this.lastShown>4200)this.fail()
+  }
  }
  accept(d){
   if(!this.active||this.failed)return;
@@ -176,9 +181,49 @@ export class BrowseVideo {
  }
  dropDecoder(){
   const old=this.decoder;this.decoder=null;
+  this.startup=null;this.decodeSince=null;
   if(old&&old.state!=='closed')old.close();
   if(this.frameId)cancelAnimationFrame(this.frameId);
   this.frameId=0;this.pending?.close();this.pending=null
+ }
+ decoderStatus(){
+  if(!this.enabled||!this.epoch||this.c.host)return '';
+  if(!this.decoder||this.waitKey)return 'H.264 等待关键帧';
+  // WebCodecs exposes the requested policy, not the actual codec name.
+  return this.hardware?'H.264 优先硬解':'H.264 自动解码'
+ }
+ openDecoder(config,chunks){
+  this.config=config;
+  this.hardware=clock()>=(this.retryHardwareAt||0);
+  this.decodeSince=clock();
+  this.startup={chunks,bytes:chunks.reduce((n,f)=>n+f.byteLength,0)};
+  let d;
+  try{
+   d=this.decoder=new VideoDecoder({
+    error:()=>{if(this.decoder===d)this.retryDecoder()},
+    output:f=>{
+     if(this.decoder!==d){f.close();return}
+     this.decodeSince=null;this.startup=null;
+     this.output(f)
+    }
+   });
+   d.configure({...config,hardwareAcceleration:this.hardware?'prefer-hardware':'no-preference'});
+   for(const frame of chunks){
+    if(this.decoder!==d)return;
+    d.decode(frame)
+   }
+  }catch{if(!d||this.decoder===d)this.retryDecoder()}
+ }
+ retryDecoder(){
+  const hardware=this.hardware,first=this.startup,started=this.decodeSince;
+  this.dropDecoder();
+  if(!this.enabled||!this.epoch)return;
+  if(!hardware)return this.fail();
+  // One retry without forcing a hardware session. A working automatic
+  // decoder stays open. Retry hardware only on a later cold start.
+  this.retryHardwareAt=clock()+30000;
+  if(first&&clock()-started<250&&!this.waitKey)this.openDecoder(this.config,first.chunks);
+  else this.requestKey()
  }
  decode(buf){
   if(!this.enabled||!this.epoch||buf.byteLength<HEADER+5||buf.byteLength>HEADER+MAX)return;
@@ -186,29 +231,41 @@ export class BrowseVideo {
   if(b[0]!==86||this.c.bytes.some((x,i)=>x!==b[1+i])||v.getUint32(17)!==this.epoch)return;
   const n=v.getUint32(21),key=b[25]===1,w=v.getUint16(26),h=v.getUint16(28);
   if(n<=this.seq||w<64||h<64||Math.max(w,h)>1920||Math.min(w,h)>1280||b[30]>120)return;
-  if(!key&&(n!==this.seq+1||this.waitKey||!this.decoder||this.decoder.decodeQueueSize>3)){
+  if(!key&&(n!==this.seq+1||this.waitKey||!this.decoder)){
    if(!this.waitKey)this.dropDecoder();
+   this.requestKey();return
+  }
+  // At 120 Hz the usual three-frame queue covers just 25 ms. Give
+  // MediaCodec time to start without repeatedly tearing it down. Keep
+  // a short contiguous IDR chain for one asynchronous configure retry.
+  const first=this.startup;
+  if(!key&&(first?first.chunks.length>=12||first.bytes+buf.byteLength>524288:this.decoder.decodeQueueSize>3)){
    this.requestKey();return
   }
   const data=b.subarray(HEADER);
   try{
+   let config;
    if(key){
     const codec=codecString(data);
     if(!codec)return this.fail();
     const spec=codec+'-'+w+'x'+h;
-    if(!this.decoder||this.spec!==spec||this.waitKey||this.decoder.decodeQueueSize>2){
+    if(!this.decoder||this.spec!==spec){
      this.dropDecoder();this.spec=spec;
-     const d=this.decoder=new VideoDecoder({
-      error:()=>{if(this.decoder===d)this.fail()},
-      output:f=>{if(this.decoder===d)this.output(f);else f.close()}
-     });
-     d.configure({codec,codedWidth:w,codedHeight:h,optimizeForLatency:true})
-    }
+     config={codec,codedWidth:w,codedHeight:h,optimizeForLatency:true}
+    }else if(this.decoder.decodeQueueSize>3){this.requestKey();return}
    }
    this.waitKey=false;this.seq=n;
-   // Microseconds are just a monotonically increasing local frame tag.
-   this.decoder.decode(new EncodedVideoChunk({timestamp:n*10000,type:key?'key':'delta',data}))
-  }catch{this.fail()}
+   // The pipe delivers an owned ArrayBuffer. Transfer it where supported
+   // to avoid copying the access unit again on the UI thread.
+   const chunk=new EncodedVideoChunk({timestamp:n*10000,type:key?'key':'delta',data,transfer:[buf]});
+   if(config)return this.openDecoder(config,[chunk]);
+   if(first){
+    if(key)this.startup={chunks:[chunk],bytes:chunk.byteLength};
+    else{first.chunks.push(chunk);first.bytes+=chunk.byteLength}
+   }
+   if(this.decodeSince==null)this.decodeSince=clock();
+   this.decoder.decode(chunk)
+  }catch{this.retryDecoder()}
  }
  output(frame){
   if(!this.enabled||!this.epoch){frame.close();return}
@@ -235,7 +292,9 @@ export class BrowseVideo {
    context.drawImage(f,0,0,w,h);this.drawReady=true;
    if(s.hidden){c.clearJpeg();s.hidden=false;c.spinner.hidden=true}
    const t=this.lastShown=c.lastImage=clock();
-   c.waitSince=0;c.waitNote();
+   // Don't rewrite the hidden DOM attribute every time the canvas
+   // advances while video and call overlays share the compositor.
+   if(c.waitSince||!c.hint?.hidden){c.waitSince=0;c.waitNote()}
    this.drawn++;c.countScreen?.(w,h);
    if(t-this.lastReport>=180){
     const slow=this.skipped>=2&&this.skipped>this.drawn*.30;

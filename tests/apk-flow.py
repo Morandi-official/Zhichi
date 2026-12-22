@@ -114,6 +114,32 @@ async def create(b,slot,storage=None):
   await p.add_init_script("localStorage.setItem('duo_callQuality','5')")
  if '--call-360' in sys.argv:
   await p.add_init_script("localStorage.setItem('duo_callQuality','2')")
+ if '--frame-stats' in sys.argv:
+  # Observe delivered inset callbacks, not just packets sent. Handle
+  # track replacements and the canvas path during rotation/recovery.
+  await p.add_init_script("""(()=>{
+    window.insetTimes=[];
+    let last=-1;
+    const log=()=>{
+     const t=performance.timeOrigin+performance.now();
+     if(t-last>3)insetTimes.push(t);
+     last=t
+    };
+    const proto=HTMLVideoElement.prototype,orig=proto.requestVideoFrameCallback;
+    if(orig)proto.requestVideoFrameCallback=function(cb){
+     if(!this.classList.contains('cw-inset'))return orig.call(this,cb);
+     return orig.call(this,(at,metadata)=>{
+      cb(at,metadata);
+      if(this.isConnected&&this.style.visibility==='visible')log()
+     })
+    };
+    const ctx=CanvasRenderingContext2D.prototype,draw=ctx.drawImage;
+    ctx.drawImage=function(...args){
+     const result=draw.apply(this,args);
+     if(this.canvas.parentElement?.classList.contains('cw-stage'))log();
+     return result
+    };
+   })()""")
  p.on('console',console)
  p.on('pageerror',lambda e:fault(e.stack))
  await p.route("**/*",load)
@@ -275,6 +301,7 @@ async def talk(p,q):
  assert not await q.locator('.cw-settings').is_visible()
  await shot(q,'call-compact')
  await do(q,'more')
+ await q.wait_for_function('()=>/帧.秒/.test(document.querySelector(".cw-codec")?.textContent||"")')
  assert await q.locator('.cw-options option').evaluate_all('es=>es.map(e=>e.value)')==['0','2','4','5']
  for tier in ('5','0','4','2'):
   await q.locator('.cw-options select').select_option(tier)
@@ -797,10 +824,18 @@ async def cinema(p,q):
     }
   }}""")
   duration=14500 if '--sustained' in sys.argv else 4350
+  start_ms=await p.evaluate('performance.timeOrigin+performance.now()')
   await p.evaluate('(ms)=>sendScroll(ms)',duration)
   await asyncio.sleep(.16)
   if direct:
    for j in (p,q):call_audio[j],call_video[j]=await j.evaluate('counts')
+  if '--frame-stats' in sys.argv:
+   for j in (p,q):
+    times=[a for a in await j.evaluate('insetTimes') if start_ms<=a<start_ms+duration]
+    assert len(times)>3, 'no remote inset refreshes'
+    gaps=sorted(y-x for x,y in zip(times,times[1:]))
+    print('inset', 'host' if j==p else 'guest',len(times),'fps',round(len(times)*1000/duration,1),
+     'p95 gap ms',round(gaps[len(gaps)*95//100],1),'max ms',round(gaps[-1],1))
   counts=await q.evaluate('paints')
   stamps=await p.evaluate('started')
   rates=await p.evaluate('br.filter(x=>x.k==="stream").map(x=>x.v)')
