@@ -45,13 +45,13 @@ export class Cinema {
  intro(){
   if(this.sid)return;
   const r=this.room(),host=r&&r.seat===r.host,peer=r?.players[1-r.seat],online=peer?.online;
-  const close=btn('close','稍后再说');
-  let title='和朋友一起逛 B 站',desc='房主打开内置 BT，搭档跟看浏览、搜索和选片。点开视频后两端各自播放，房主控制进度。',actions;
+  const close=btn('close','知道了');
+  let title='一起逛 B 站',desc='跟随房主选片，两端同步播放。音量各自调节。',actions;
   if(!supported()){
    this.modal(box('请在 Android 客户端打开','需要双方安装含 BT 的智齿组合 1.5.0 或更新版本。',close));return
   }
   if(!prepared()){
-   this.modal(box('先单独打开一次 BT','请在自己的手机上阅读 BT 启动声明，自行决定是否接受。此时不会共享画面。完成后点状态条里的菜单退出 BT，再回来一起看。',
+   this.modal(box('先单独打开一次 BT','请先阅读 BT 启动声明。此时仅自己可见，完成后从状态条退出 BT 即可。',
     btn('local','单独打开 BT','bt-main')+btn('close','返回'),
     '<small class="bt-terms">BT 仅供学习研究，原作者要求安装后 24 小时内卸载本版。</small>'));return
   }
@@ -59,18 +59,18 @@ export class Cinema {
   if(!r)actions=btn('create','创建房间','bt-main')+btn('join','加入房间');
   else if(!online){
    title='房主暂时离线';desc='你可以单独打开 BT。等房主回来后再接受邀请。';
-   actions=btn('copy','复制房间码','bt-main')+close
+   actions=btn('copy','复制房间码','bt-main')
   }else if(peer.cinema!==1){
-   title='请搭档更新应用';desc='双方都需要安装带 BT 的智齿组合 1.5.0 或更新版本。';actions=close
+   title='请搭档更新应用';desc='双方都需要安装带 BT 的智齿组合 1.5.0 或更新版本。';actions=''
   }else if(!host){
    title='等房主邀请你';desc='搭档发起邀请后，点「加入观影」就能看到对方在 BT 里的操作。';
-   actions=btn('call','语音与视频','bt-main')+close
+   actions=btn('call',this.phone.ready?'查看通话':'发起通话','bt-main')
   }else{
    title='邀请'+esc(peer.name)+'一起看';
-   desc='对方接受后会看到你的 BT 推荐、动态、收藏和搜索内容。可随时暂停共享。登录请提前在「单独打开 BT」里完成。';
-   actions=btn('invite','共享 BT 并邀请','bt-main')+btn('call',this.phone.ready?'通话设置':'先打个电话')
+   desc='对方接受后可看到推荐、动态、收藏和搜索。可随时暂停共享。请在单独打开 BT 时登录。';
+   actions=btn('invite','邀请并共享 BT','bt-main')
   }
-  this.modal(box(title,desc,actions,'<div class="bt-notes">'+btn('local','单独打开 BT · 不共享')+btn('close','返回')+'</div><small class="bt-terms">BT 仅供学习研究，原作者要求安装后 24 小时内卸载本版。</small>'))
+  this.modal(box(title,desc,actions,'<div class="bt-notes">'+btn('local','单独打开 BT')+btn('close','返回')+'</div><small class="bt-terms">BT 仅供学习研究，原作者要求安装后 24 小时内卸载本版。</small>'))
  }
  command(op){
   const r=this.room();
@@ -79,7 +79,7 @@ export class Cinema {
     if(!r||r.seat!==r.host||this.sid||!supported())return;
     this.offered=true;
     if(!this.link.send('cinema',{op:'invite'})){this.offered=false;this.notice('房间连接已断开')}
-    else this.modal(box('正在发送邀请','等待房间响应…',btn('close','取消')));
+    else this.modal(box('正在发送邀请','',btn('close','取消')));
     return;
    case 'accept':
     if(!this.sid||this.host||this.active)return;
@@ -108,7 +108,7 @@ export class Cinema {
    case 'fold':this.dock?.fold();this.expand(false);return;
    case 'shrink':this.expand(false);return;
    case 'hide':
-    this.hide=!this.hide;this.ack=this.uploaded='';this.call('shield',this.hide?'1':'0');
+    this.hide=!this.hide;this.stalled=false;this.ack=this.uploaded='';this.call('shield',this.hide?'1':'0');
     this.refreshHost();this.toggle();return;
    case 'retry':
     this.skipped=null;this.opened=null;this.follow.reset();
@@ -193,6 +193,7 @@ export class Cinema {
    return
   }
   if(!this.sid||this.local||m.sid!==this.sid)return;
+  if(m.op==='pipe'&&this.active&&this.agreed){this.openPipe(m.ticket);return}
   if(m.op==='end'){this.end(this.active?'一起看已结束':'观影邀请已结束');return}
   if(m.op==='start'&&!this.active){
    if(!this.agreed)return this.end('',true);
@@ -201,10 +202,11 @@ export class Cinema {
   if(m.op==='data'&&this.active&&m.d)this.incoming(m.d)
  }
  begin(){
+  this.pipe=null;this.detail=false;this.retryPipe=0;this.resetTraffic();
   this.active=true;this.surface=false;this.mode='browse';this.nativeSid=this.sid;
   this.pending=null;this.privateState='';this.canCall=false;this.keepAt=0;
-  this.hide=false;this.protected=false;this.busy=false;this.lastStatus='';this.statusAt=0;
-  this.sent=null;this.opened=null;this.skipped=null;this.recent=null;this.openAfter=0;this.lastPeer=0;this.displayAt=0;this.lastImage=0;
+  this.hide=false;this.protected=false;this.stalled=false;this.waitSince=0;this.busy=false;this.lastStatus='';this.statusAt=0;
+  this.sent=null;this.opened=null;this.skipped=null;this.recent=null;this.openAfter=0;this.lastPeer=0;this.displayAt=0;this.lastImage=now();
   this.shown=this.ack=this.uploaded='';this.flying=new Map();this.nextPictureRequest=0;
   this.bytes=ident(this.sid);this.follow.reset();
   this.quiet(true);
@@ -212,16 +214,17 @@ export class Cinema {
   const host=this.host,guest=!this.local&&!host;
   this.el.hidden=false;this.el.className='bt-scene';
   this.el.innerHTML='<img hidden class="bt-screen" alt="房主的 BT 浏览画面"><div class="bt-load">'+I('play',32,true)+'<strong></strong></div>'+
+   '<div hidden class="bt-stall" role="status" aria-live="polite"><i></i><span></span></div>'+
    '<div class="bt-controls"><button class="bt-badge" data-bt="menu" aria-controls="bt-tools">'+
     '<i>'+I('lock',14)+I('people',15)+'</i><span></span>'+I('dots',16)+I('right',15)+'</button>'+
    '<div class="bt-tools" id="bt-tools"></div></div>';
   this.dock=new CinemaDock(this.el.querySelector('.bt-controls'),()=>this.layout());
   this.lastRects='';
   this.renderTools();
-  this.image=this.el.querySelector('img');this.spinner=this.el.querySelector('.bt-load');
+  this.image=this.el.querySelector('img');this.spinner=this.el.querySelector('.bt-load');this.hint=this.el.querySelector('.bt-stall');
   this.status(this.local?'仅自己可见':host?'正在打开 BT':'等待房主打开 BT');
   this.expand(false);
-  if(guest)native?.landscape?.(true);
+  if(guest){native?.edgeToEdge?.(true);native?.landscape?.(true)}
   this.call('begin',this.local?'local':host?'host':'guest');
   this.pulse=setInterval(()=>this.heartbeat(),500);
   this.heartbeat()
@@ -233,11 +236,11 @@ export class Cinema {
    if(this.privateState==='share')tools=btn('share','共享当前页并邀请','bt-share');
    else if(this.pending)tools=btn('cancel','撤回邀请');
    if(this.canCall)tools+=call
-  }else tools=(this.host?btn('hide','暂停共享'):btn('retry',I('redo',17)+'重新跟随'))+call;
+  }else tools=(this.host?btn('hide','暂停共享'):btn('retry',I('redo',17)+'重新同步'))+call;
   this.el.classList.toggle('bt-private',this.local||this.hide||this.protected);
   this.el.querySelector('.bt-tools').innerHTML=tools+
-    btn('fold','贴边收起','bt-fold')+
-    btn('end',I('leave',16)+(this.local?'退出 BT':'结束一起看'),'bt-stop')+
+    btn('fold','贴边','bt-fold')+
+    btn('end',I('leave',16)+(this.local?'退出 BT':'结束共享'),'bt-stop')+
     '<button data-bt="shrink" aria-label="关闭菜单">'+I('x',17)+'</button>'
  }
  expand(value){
@@ -253,6 +256,11 @@ export class Cinema {
   if(shield)shield.textContent=this.hide?'继续共享':'暂停共享';
   this.el.classList.toggle('bt-private',this.local||this.hide||this.protected);
   this.expand(false)
+ }
+ waitNote(value=''){
+  if(!this.hint)return;
+  this.hint.hidden=!value;
+  if(value&&this.hint.lastElementChild.textContent!==value)this.hint.lastElementChild.textContent=value
  }
  status(value){
   if(!this.active||this.caption===value)return;
@@ -294,7 +302,11 @@ export class Cinema {
   const was=this.active;
   this.offered=false;this.agreed=false;
   if(was){
-   this.call('end');native?.landscape?.(false);
+   this.closePipe();
+   if(this.host)this.call('detail','0');
+   this.call('end');
+   if(!this.host&&!this.local)native?.edgeToEdge?.(false);
+   native?.landscape?.(false);
    this.quiet(false);this.clearImage()
   }
   clearInterval(this.pulse);clearTimeout(this.timeout);
@@ -310,19 +322,28 @@ export class Cinema {
   if(this.local){this.privatePulse(t);return}
   if(this.clock.offset===null||t-this.link.pingAt>2700)this.link.probe();
   if(this.host){
-   const ws=this.link.ws;
-   if(!ws||ws.bufferedAmount>8192)this.lastBusy=t;
-   const busy=t-this.lastBusy<3000||this.link.ping>190;
+   if(this.retryPipe&&t>this.retryPipe&&this.mode==='browse'&&!this.hide&&!this.protected){
+    this.retryPipe=t+15000;this.send('pipe')
+   }
+   const busy=t-this.lastBusy<2000;
    if(busy||busy!==this.busy){this.call('pressure',busy?'1':'0');this.busy=busy}
    if(t-this.statusAt>1600)this.refreshHost();
    if(this.mode==='player'&&!this.hide&&this.sent&&t-this.sent.at>2200)this.sent=null
   }else{
    const ref=this.follow.ref;
    if(ref&&this.skipped!==ref.id&&t-ref.received>2400){
+    this.waitNote('同步信号延迟，正在校准播放进度');
     this.status('正在校准进度');this.data('sync')
    }
-   if(this.mode==='browse'&&this.lastImage&&t-this.lastImage>5200){
-    this.clearImage();this.requestPicture()
+   if(this.mode==='browse'){
+    if(this.waitSince&&t-this.waitSince>950){
+     this.waitNote('房主画面暂不可用，正在等待恢复')
+    }else if(!this.waitSince&&t-this.lastImage>3500){
+     // Keep the last public image during a transient outage. A shield
+     // or pause still revokes both displayed and pending pictures now.
+     this.waitNote('画面传输延迟，正在重新同步');
+     this.requestPicture()
+    }
    }
   }
  }
@@ -340,10 +361,10 @@ export class Cinema {
   if(this.local)return;
   this.statusAt=now();
   if(this.hide||this.protected){
-   this.status(this.hide?'共享已暂停':'隐私保护中');this.data('hidden');return
+   this.status(this.hide?'共享已暂停':'隐私保护中');this.data('hidden',{reason:this.hide?'manual':'privacy'});return
   }
   if(this.mode==='browse'){
-   this.status('正在共享 BT');this.data('browse',{picture:this.ack});return
+   this.status(this.stalled?'正在恢复画面':'正在共享 BT');this.data('browse',{picture:this.ack,stalled:this.stalled});return
   }
   if(this.mode==='player'&&!this.sent){
    this.data('loading');this.status('正在打开视频')
@@ -356,7 +377,7 @@ export class Cinema {
   case 'returned':
    if(this.host||this.local)this.end('',true);
    else if(this.opened){
-    this.skipped=this.opened;this.opened=null;this.status('已退出播放 · 点此跟随');
+    this.waitNote();this.skipped=this.opened;this.opened=null;this.status('已退出播放 · 点此跟随');
     this.report('back')
    }
    break;
@@ -365,13 +386,16 @@ export class Cinema {
    document.body.classList.toggle('bt-glass',v);
    if(this.local)this.privatePulse(now());
    this.dock?.resize();break;
+  case 'stall':
+   if(!this.host||this.stalled===v)return;
+   this.stalled=v;this.ack=this.uploaded='';this.refreshHost();break;
   case 'shield':
    if(!this.host)return;
-   this.protected=v;this.ack=this.uploaded='';this.refreshHost();this.toggle();break;
+   this.protected=v;if(v)this.stalled=false;this.ack=this.uploaded='';this.refreshHost();this.toggle();break;
   case 'mode':
    this.mode=v;
    if(this.host){
-    this.sent=null;this.protected=false;this.ack=this.uploaded='';this.toggle();this.refreshHost()
+    this.sent=null;this.protected=this.stalled=false;this.ack=this.uploaded='';this.toggle();this.refreshHost()
    }
    break;
   case 'jpeg':this.upload(v);break;
@@ -440,7 +464,11 @@ export class Cinema {
    if(d.kind==='sync'){this.sent=null;this.ack='';this.refreshHost()}
    else if(d.kind==='report'&&this.flying.has(d.picture)){
     const elapsed=now()-this.flying.get(d.picture);
-    if(elapsed>Math.max(280,(this.link.ping||0)+200))this.lastBusy=now();
+    // End-to-end display receipts include both mobile links and decode.
+    // Adapt to queue *growth*, not absolute distance from the relay.
+    this.best=Math.min((this.best??Infinity)+.6,elapsed);
+    this.late=elapsed>this.best+105?(this.late||0)+1:0;
+    if(this.late>=3)this.lastBusy=now();
     this.flying.delete(d.picture);
     if(d.picture===this.uploaded)this.ack=d.picture
    }
@@ -470,20 +498,66 @@ export class Cinema {
   // a guest's explicit exit until a new video or a deliberate retry.
   if(d.kind==='loading'&&this.mode==='player'&&(this.opened||this.surface||this.skipped))return;
   const changed=this.mode!==d.kind;
-  if(d.kind==='browse'&&this.shown&&d.picture===this.shown)this.lastImage=now();
+  if(d.kind==='browse'&&d.stalled===true){
+   if(!this.waitSince)this.waitSince=now()
+  }else{
+   if(this.waitSince){this.waitSince=0;this.lastImage=now();this.waitNote()}
+   if(d.kind==='browse'&&this.shown&&d.picture===this.shown){this.lastImage=now();this.waitNote()}
+  }
   this.mode=d.kind;
-  if(d.kind!=='browse'||changed)this.clearImage();
+  if(d.kind!=='browse'||changed){this.clearImage();if(d.kind==='browse')this.lastImage=now()}
   if(this.opened||this.surface){this.opened=null;this.call('browse')}
   this.skipped=null;this.recent=null;this.follow.reset();
-  if(d.kind==='browse'&&d.picture&&!this.url)return this.requestPicture();
-  this.status(d.kind==='browse'?'跟随房主浏览':d.kind==='hidden'?'房主已暂停共享':d.kind==='loading'?'房主正在打开视频':'该内容暂不支持同步')
+  if(d.kind==='browse'&&d.picture&&(!this.url||this.shown!==d.picture&&now()-this.lastImage>3000))return this.requestPicture();
+  if(d.kind==='browse'&&this.waitSince)return this.status('等待房主画面恢复');
+  this.status(d.kind==='browse'?'跟随房主浏览':d.kind==='hidden'?(d.reason==='manual'?'房主已暂停共享':d.reason==='privacy'?'此页面已启用隐私保护':'暂时无法共享此页面'):d.kind==='loading'?'房主正在打开视频':'该内容暂不支持同步')
+ }
+ resetTraffic(){
+  this.best=Infinity;this.late=this.skips=0;this.lastBusy=-Infinity;
+  this.ack=this.uploaded='';this.flying?.clear()
+ }
+ closePipe(){
+  clearTimeout(this.pipeTimeout);
+  const previous=this.pipe;
+  this.pipe=null;this.detail=false;this.retryPipe=0;
+  previous?.close(1000,'done');
+  this.resetTraffic()
+ }
+ openPipe(ticket){
+  if(!/^[a-f0-9]{48}$/.test(ticket)||this.local||!this.active||!this.link.openBrowse)return;
+  this.closePipe();
+  let ws;
+  try{ws=this.pipe=this.link.openBrowse()}catch{return}
+  ws.binaryType='arraybuffer';
+  ws.onopen=()=>{if(this.pipe===ws)ws.send(ticket)};
+  ws.onmessage=e=>{
+   if(this.pipe!==ws||!this.active)return;
+   if(e.data==='ready'){
+    clearTimeout(this.pipeTimeout);
+    this.detail=true;this.resetTraffic();
+    if(this.host)this.call('detail','1');
+    else this.data('sync')
+   }else if(this.detail&&e.data instanceof ArrayBuffer)this.frame(e.data,true)
+  };
+  ws.onclose=()=>{
+   if(this.pipe!==ws||!this.active)return;
+   this.closePipe();
+   if(this.host){this.call('detail','0');this.retryPipe=now()+9200}
+   else if(this.mode==='browse')this.data('sync')
+  };
+  ws.onerror=()=>{};
+  this.pipeTimeout=setTimeout(()=>{if(this.pipe===ws&&!this.detail)ws.close(1000,'timeout')},9500)
  }
  upload(value){
-  const ws=this.link.ws;
-  if(!this.host||this.mode!=='browse'||this.hide||this.protected||ws?.readyState!==1)return;
-  if(ws.bufferedAmount>8192){this.lastBusy=now();return}
+  const ws=this.detail?this.pipe:this.link.ws;
+  if(!this.host||this.mode!=='browse'||this.hide||this.protected||this.stalled||ws?.readyState!==1)return;
+  if(ws.bufferedAmount>(this.detail?24576:8192)){
+   if(++this.skips>=2)this.lastBusy=now();
+   return
+  }
+  this.skips=0;
   const data=atob(value);
-  if(data.length>116*1024)return;
+  if(data.length>(this.detail?288:116)*1024)return;
   const out=new Uint8Array(17+data.length);
   out[0]=87;out.set(this.bytes,1);
   for(let i=0;i<data.length;i++)out[17+i]=data.charCodeAt(i);
@@ -495,19 +569,32 @@ export class Cinema {
  }
  clearImage(){
   if(this.url){URL.revokeObjectURL(this.url);this.url=null}
-  this.shown='';this.image.onload=null;this.image.hidden=true;this.image.removeAttribute('src');this.spinner.hidden=false;this.lastImage=0
+  this.waitNote();this.decoding=false;this.nextFrame=null;
+  this.shown='';this.image.onload=this.image.onerror=null;this.image.hidden=true;this.image.removeAttribute('src');this.spinner.hidden=false;this.lastImage=0
  }
- frame(buf){
-  if(!this.active||this.host||this.local||this.mode!=='browse'||buf.byteLength<22||buf.byteLength>116*1024+17)return;
+ frame(buf,detail=false){
+  if(!this.active||this.host||this.local||this.mode!=='browse'||buf.byteLength<22||
+     detail!==!!this.detail||buf.byteLength>(detail?288:116)*1024+17)return;
   const bytes=new Uint8Array(buf);
   if(this.bytes.some((v,i)=>bytes[i+1]!==v)||bytes[17]!==255||bytes[18]!==216)return;
+  // Do not abort a slow decoder by continuously replacing its current
+  // source. Retain only the newest waiting picture and never a backlog.
+  if(this.decoding){this.nextFrame={buf,detail};return}
+  this.decoding=true;
   const url=URL.createObjectURL(new Blob([bytes.subarray(17)],{type:'image/jpeg'}));
   const old=this.url;this.url=url;
-  this.image.onload=()=>{
+  const done=ok=>{
    if(this.url!==url||!this.active)return;
-   this.shown=pictureId(bytes);
-   this.data('report',{picture:this.shown})
+   this.decoding=false;
+   const next=this.nextFrame;this.nextFrame=null;
+   if(ok){
+    this.waitSince=0;this.waitNote();this.lastImage=now();this.shown=pictureId(bytes);
+    this.data('report',{picture:this.shown})
+   }else if(!next){this.clearImage();this.requestPicture()}
+   if(next)this.frame(next.buf,next.detail)
   };
+  this.image.onload=()=>done(true);
+  this.image.onerror=()=>done(false);
   this.image.src=url;this.image.hidden=false;this.spinner.hidden=true;
   if(old)URL.revokeObjectURL(old);
   this.status('跟随房主浏览');this.lastImage=now()

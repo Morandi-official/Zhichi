@@ -257,7 +257,7 @@ async function sessionRecovery(){
  const {Cinema}=await import('../web/cinema.js');
  const seat=host=>Object.assign(Object.create(Cinema.prototype),{
   host,active:true,mode:'browse',link:{ping:70,probe(){},pingAt:0},clock:{offset:0,at:()=>null},
-  status(){},ack:'',uploaded:'',shown:'',bytes:new Uint8Array(16),flying:new Map(),
+  status(s){this.caption=s},hint:{hidden:true,lastElementChild:{}},ack:'',uploaded:'',shown:'',bytes:new Uint8Array(16),flying:new Map(),
   nextPictureRequest:0,image:{removeAttribute(){}},spinner:{},follow:new Follower(),
   room:()=>null,expand(){},openAfter:0
  });
@@ -275,18 +275,34 @@ async function sessionRecovery(){
  const picture=guest.shown;
  assert(picture&&picture===host.ack);
  t+=5500;guest.heartbeat();
- assert(guest.image.hidden);assert.equal(requests,1);
- host.refreshHost();host.refreshHost();
+ assert(!guest.image.hidden&&!guest.hint.hidden);assert.equal(requests,1);
+ assert.match(guest.hint.lastElementChild.textContent,/传输延迟/);
+ guest.heartbeat();guest.heartbeat();
  assert.equal(requests,1,'do not flood the relay with retries');
- t+=1900;host.refreshHost();host.upload(page);
- assert.equal(requests,2);assert.equal(frames,2);
+ t+=1900;guest.heartbeat();host.upload(page);
+ assert(guest.hint.hidden);assert.equal(requests,2);assert.equal(frames,2);
  assert(!guest.image.hidden);assert.equal(guest.shown,picture);
  for(let i=0;i<10;i++){
   t+=1900;host.refreshHost();host.upload(page);guest.heartbeat()
  }
  assert.equal(frames,2,'resume deduplication after the new receipt');
- assert(!guest.image.hidden);
- host.hide=true;host.refreshHost();
+ assert(!guest.image.hidden&&guest.hint.hidden);
+ host.stalled=true;host.refreshHost();
+ t+=1200;guest.heartbeat();
+ assert(!guest.image.hidden&&!guest.hint.hidden);
+ assert.match(guest.hint.lastElementChild.textContent,/暂不可用/);
+ host.stalled=false;host.refreshHost();assert(guest.hint.hidden);
+ // A pending image cannot bring a private screen back after revocation.
+ const extra=new Uint8Array(24);extra.set([255,216,0,0,0,255,217],17);
+ guest.frame(extra.buffer);const decoded=guest.image.onload;
+ guest.frame(extra.slice().buffer);guest.frame(extra.buffer);
+ assert.equal(guest.nextFrame.buf,extra.buffer);
+ host.protected=true;host.refreshHost();decoded();
+ assert(guest.image.hidden&&guest.hint.hidden&&!guest.nextFrame&&!guest.shown);
+ assert.match(guest.caption,/隐私/);
+ guest.incoming({kind:'hidden'});assert.doesNotMatch(guest.caption,/房主已暂停/);
+ host.protected=false;host.hide=true;host.refreshHost();
+ assert.equal(guest.caption,'房主已暂停共享');
  t+=6000;guest.heartbeat();host.upload(page);
  assert(guest.image.hidden);assert.equal(requests,2);assert.equal(frames,2);
 

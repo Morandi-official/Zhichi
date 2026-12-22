@@ -1,6 +1,7 @@
 import {createServer as http} from 'node:http';
 import {createServer as https} from 'node:https';
 import {WebSocketServer} from 'ws';
+import {browseClient,browseLimit} from './browse.mjs';
 import {Hub,maxPayload} from './hub.mjs';
 import {performance} from 'node:perf_hooks';
 export function listen(games,opts={}) {
@@ -17,6 +18,7 @@ export function listen(games,opts={}) {
  }
  const srv=local?http(request):https({minVersion:'TLSv1.2',handshakeTimeout:6500,...opts.tls},request);
  srv.headersTimeout=7500;srv.requestTimeout=9000;srv.keepAliveTimeout=4000;srv.maxConnections=110;
+ const previews=new WebSocketServer({noServer:true,maxPayload:browseLimit,perMessageDeflate:false});
  const rates=new Map();
  // Only cinema JPEGs may exceed the older game and call packet size. The
  // hub enforces separate limits for controls, SDP/ICE and each media type.
@@ -25,11 +27,16 @@ export function listen(games,opts={}) {
  const deny=(socket,code)=>{socket.end('HTTP/1.1 '+code+' Rejected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')};
  srv.on('upgrade',(req,sock,head)=>{
    sock.on('error',()=>sock.destroy());sock.setNoDelay(true);
-   if(req.url!=='/v1/play'||req.method!=='GET')return deny(sock,404);
+   const preview=req.url==='/v1/browse';
+   if((!preview&&req.url!=='/v1/play')||req.method!=='GET')return deny(sock,404);
    if(!local&&req.headers.origin!=='https://appassets.androidplatform.net')return deny(sock,403);
    const now=Date.now(), ip=sock.remoteAddress, slot=rates.get(ip)||{budget:40,time:now};
    slot.budget=Math.min(40,slot.budget+Math.max(0,now-slot.time)/1600)-1;slot.time=now;rates.set(ip,slot);
    if(hub.clients.size>=66||slot.budget<0)return deny(sock,429);
+   if(preview){
+     if(previews.clients.size>=40)return deny(sock,429);
+     previews.handleUpgrade(req,sock,head,ws=>browseClient(hub,ws));return
+   }
    wss.handleUpgrade(req,sock,head,ws=>hub.connect(ws));
  });
  srv.on('clientError',(_e,socket)=>socket.destroy());
@@ -56,7 +63,7 @@ export function listen(games,opts={}) {
  srv.listen(opts.port??0,local?'127.0.0.1':'0.0.0.0',()=>{then=performance.now();run();opts.ready?.(srv.address().port)});
  function close(){
    stopped=true;clearTimeout(timer);clearInterval(reaper);
-   hub.shutdown();wss.close();srv.close();
+   hub.shutdown();wss.close();for(const ws of previews.clients)ws.terminate();previews.close();srv.close();
  }
  return {hub,srv,close,perf};
 }

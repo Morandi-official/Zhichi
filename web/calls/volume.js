@@ -14,17 +14,32 @@ export function volumeSliders(){
   return '<label><span>'+name+'</span><input aria-label="'+name+'" type="range" min="0" max="100" step="1" data-level="'+k+'" value="'+levels[k]+'"><output>'+levels[k]+'%</output></label>'
  }).join('')+'</div>'
 }
+export function mediaLabel(watching){
+ const label=watching?'视频音量':'游戏音量';
+ for(const slider of document.querySelectorAll('#duocall input[data-level="game"]')){
+  slider.setAttribute('aria-label',label);
+  slider.previousElementSibling.textContent=label
+ }
+}
 export function listenLevels(onChange){
- document.addEventListener('input',e=>{
-  const k=e.target?.dataset?.level;
-  if(k!=='game'&&k!=='call')return;
-  const v=Math.round(e.target.valueAsNumber);
+ let last=levels.game||65;
+ function update(k,v){
   if(!Number.isFinite(v)||v<0||v>100)return;
   levels[k]=v;store('level-'+k,v);
   for(const input of document.querySelectorAll('input[data-level="'+k+'"]')){
-   if(input!==e.target)input.value=v;
+   if(input.valueAsNumber!==v)input.value=v;
    input.nextElementSibling.textContent=v+'%'
   }
+  if(k==='game'&&v)last=v;
   onChange(k,volume(k))
- })
+ }
+ document.addEventListener('input',e=>{
+  const k=e.target?.dataset?.level;
+  if(k==='game'||k==='call')update(k,Math.round(e.target.valueAsNumber))
+ });
+ return step=>{
+  if(!Number.isInteger(step))return;
+  update('game',step===0?(levels.game?0:last):Math.max(0,Math.min(100,levels.game+step)));
+  return levels.game
+ }
 }

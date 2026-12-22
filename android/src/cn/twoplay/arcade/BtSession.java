@@ -8,10 +8,18 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Window;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashSet;
 import org.json.JSONArray;
@@ -28,6 +36,33 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final HashSet<Activity> screens = new HashSet<>();
     private final BtBrowse browse;
+    private final BtPlayer.Volume volume = new BtPlayer.Volume();
+    private int mediaLevel = 65;
+    private VolumeWindow keys;
+
+    void setMediaLevel(int percent) {
+        if (percent < 0 || percent > 100) return;
+        mediaLevel = percent;
+        if (inPlayer && front != null) volume.apply(front, mediaLevel);
+    }
+
+    // Independent from the network sampler. BT can create or replace
+    // its player asynchronously, including when the screen is private.
+    private final Runnable applyVolume = new Runnable() {
+        @Override public void run() {
+            if (active() && inPlayer && front != null) {
+                boolean applied = volume.apply(front, mediaLevel);
+                // SurfaceView playback need not schedule a view redraw.
+                handler.postDelayed(this, !applied ? 24 : mediaLevel==0 ? 40 : 160);
+            }
+        }
+    };
+
+    void refreshKeys() {
+        if (keys != null) { keys.close(); keys = null; }
+        if (front != null && active() && home.separateAudio())
+            keys = VolumeWindow.install(home, front);
+    }
     private WebView web;
     private Activity front;
     private Glass glass;
@@ -58,8 +93,11 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         home=main;
         browse=new BtBrowse(new BtBrowse.Sink(){
             @Override public void frame(String jpeg) {
-                if (sharing() && jpeg.length() < 160000)
+                if (sharing() && jpeg.length() <= 394000)
                     event("jpeg",JSONObject.quote(jpeg));
+            }
+            @Override public void stall(boolean on) {
+                if (sharing()) event("stall",Boolean.toString(on));
             }
             @Override public void privacy(boolean blocked) {
                 if (sharing()) event("shield",Boolean.toString(blocked));
@@ -124,6 +162,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 if(glass!=null)glass.update(value);
                 break;
             case "pressure": browse.pressure("1".equals(value));break;
+            case "detail": browse.detail("1".equals(value));break;
             case "shield":
                 if(!host)break;
                 covered="1".equals(value);
@@ -238,8 +277,10 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         handler.removeCallbacksAndMessages(null);
         home.getApplication().unregisterActivityLifecycleCallbacks(this);
         browse.stop();
+        browse.detail(false);
         restore();
         web=null;front=null;sid=null;hitboxes="[]";
+        refreshKeys();
         for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
         screens.clear();
     }
@@ -262,9 +303,10 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     }
     @Override public void onActivityResumed(Activity a){
         if(!active())return;
+        handler.removeCallbacks(applyVolume);
         if(a==home){
             handler.removeCallbacks(lostForeground);
-            front=null;inPlayer=false;browse.stop();
+            front=null;inPlayer=false;browse.stop();refreshKeys();
             event("surface","false");restore();
             if(host||privateVisit){event("returned","null");close();}
             else if(opening!=null){pendingOpen=null;opening=null;event("returned","null");}
@@ -283,21 +325,153 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             decor.addView(glass,new ViewGroup.LayoutParams(-1,-1));
             web.onResume();
             a.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            refreshKeys();
+            home.resumeCallAudio();
+            applyVolume.run();
             event("surface","true");
             syncSource();
         }catch(RuntimeException e){failed();}
     }
     @Override public void onActivityPaused(Activity a){
-        if(front==a){front=null;clearListener();browse.stop();leaving();}
+        if(front==a){
+            front=null;
+            handler.removeCallbacks(applyVolume);
+            refreshKeys();
+            clearListener();browse.stop();leaving();
+        }
     }
     @Override public void onActivityStopped(Activity a){}
     @Override public void onActivitySaveInstanceState(Activity a,Bundle b){}
     @Override public void onActivityDestroyed(Activity a){screens.remove(a);}
 
+    // Window.Callback receives physical keys before the BT activity, even
+    // when the WebView has no focus. Do not move keyboard focus off BT.
+    private static final class VolumeWindow implements InvocationHandler {
+        final MainActivity home;
+        final Activity screen;
+        final Window window;
+        final Window.Callback delegate;
+        final Window.Callback wrapper;
+        private Field manager, gesture;
+        private int volumeAction, dragged;
+        private boolean tracking, attached;
+        private float startY;
+
+        static VolumeWindow install(MainActivity home, Activity screen) {
+            try {
+                return new VolumeWindow(home, screen);
+            } catch (RuntimeException | LinkageError unsupported) {
+                // Preserve the system key path on nonstandard OEM windows.
+                return null;
+            }
+        }
+
+        private VolumeWindow(MainActivity owner, Activity target) {
+            home=owner;screen=target;
+            window=target.getWindow();
+            delegate=window.getCallback();
+            if (delegate==null) throw new IllegalStateException();
+            wrapper=(Window.Callback) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{Window.Callback.class},this);
+            if (BtPlayer.player(screen)) {
+                // These nullable BT fields are dedicated to the native
+                // volume swipe. Its recognizer preserves custom mappings.
+                boolean live=target.getClass().getName().equals(BT+"LivePlayerActivity");
+                try {
+                    gesture=target.getClass().getField(live ? "A" : "V1");
+                    manager=target.getClass().getField(live ? "z" : "S1");
+                    volumeAction=live ? 1 : 2;
+                } catch (ReflectiveOperationException ignored) { manager=null; }
+            }
+            window.setCallback(wrapper);
+            attached=true;
+        }
+
+        void close() {
+            attached=false;
+            if (window.getCallback()==wrapper) window.setCallback(delegate);
+        }
+
+        @Override public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            if (method.getDeclaringClass()==Object.class) {
+                switch (method.getName()) {
+                    case "equals":return proxy==args[0];
+                    case "hashCode":return System.identityHashCode(proxy);
+                    case "toString":return "VolumeWindow";
+                }
+            }
+            if (attached) {
+                if ("dispatchKeyEvent".equals(method.getName())) {
+                    KeyEvent event=(KeyEvent)args[0];
+                    return home.mediaKey(event)||delegate.dispatchKeyEvent(event);
+                }
+                if (manager!=null && "dispatchTouchEvent".equals(method.getName()))
+                    return touch((MotionEvent)args[0]);
+            }
+            try { return method.invoke(delegate,args); }
+            catch (InvocationTargetException failure) { throw failure.getCause(); }
+        }
+
+        private boolean touch(MotionEvent event) {
+            int action=event.getActionMasked();
+            if (action==MotionEvent.ACTION_DOWN) {
+                tracking=true;startY=event.getY();dragged=0;
+                return delegate.dispatchTouchEvent(event);
+            }
+            if (event.getPointerCount()!=1) tracking=false;
+            // While BT classifies this touch, suppress only its direct
+            // writes to STREAM_MUSIC (including its cancel/restore path).
+            Object audio;
+            try {
+                audio=manager.get(screen);
+                manager.set(screen,null);
+            } catch (IllegalAccessException unavailable) {
+                return delegate.dispatchTouchEvent(event);
+            }
+            boolean result;
+            try { result=delegate.dispatchTouchEvent(event); }
+            finally {
+                try { manager.set(screen,audio); } catch (IllegalAccessException ignored) {}
+            }
+            try {
+                if (attached && tracking && action==MotionEvent.ACTION_MOVE &&
+                        gesture.getInt(screen)==volumeAction) {
+                    int h=Math.max(1,window.getDecorView().getHeight());
+                    // As in BT, cap upward changes to 20% per swipe.
+                    int ticks=Math.max(-20,Math.min(4,Math.round((startY-event.getY())*20/h)));
+                    int delta=Math.max(-20,Math.min(20,ticks-dragged));
+                    if (delta!=0) home.mediaStep(5*delta);
+                    dragged=ticks;
+                }
+            } catch (IllegalAccessException ignored) {}
+            if (action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP) tracking=false;
+            return result;
+        }
+    }
+
     // Only the call tile and the controls intercept touches. All remaining
     // events go to the underlying BT activity via normal Android hit testing.
-    private final class Glass extends FrameLayout {
+    private final class Glass extends FrameLayout implements ViewTreeObserver.OnPreDrawListener {
         float[][] regions=new float[0][];
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (inPlayer) getViewTreeObserver().addOnPreDrawListener(this);
+        }
+        @Override protected void onDetachedFromWindow() {
+            ViewTreeObserver observer=getViewTreeObserver();
+            if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+            super.onDetachedFromWindow();
+        }
+        @Override public boolean onPreDraw() {
+            // BT can replace a player or lift its startup mute between
+            // two samples. Reinstate the user's gain before the next draw.
+            if (glass==this && inPlayer && front!=null) volume.apply(front,mediaLevel);
+            return true;
+        }
+        @Override public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (focused && glass==this) home.resumeCallAudio();
+        }
         Glass(Activity a){super(a);setFocusable(false);}
         void update(String raw){
             try{

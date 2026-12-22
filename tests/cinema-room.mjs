@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import WebSocket from 'ws';
 import {listen} from '../server/network.mjs';
 import {catalog} from '../web/catalog.js';
 
-// Two rooms on real local sockets. No network requests for media are needed.
-const main=listen(catalog,{countdown:60});
+// Run locally, optionally with DUO_TEST_TLS pointing to a directory with a
+// test.key / test.crt pair valid for 127.0.0.1. Keep peer verification on.
+const dir=process.env.DUO_TEST_TLS;
+const tls=dir?{key:readFileSync(dir+'/test.key'),cert:readFileSync(dir+'/test.crt')}:null;
+const options=tls?{ca:tls.cert,origin:'https://appassets.androidplatform.net'}:{};
+const main=listen(catalog,{countdown:60,tls});
 await once(main.srv,'listening');
-const server='ws://127.0.0.1:'+main.srv.address().port+'/v1/play';
+const server=(tls?'wss':'ws')+'://127.0.0.1:'+main.srv.address().port+'/v1/play';
 const clients=[];
 const id=randomBytes(8).toString('hex');
 const audio=Buffer.concat([Buffer.from([67,5]),Buffer.from(id,'hex'),Buffer.from([248,255,254])]);
@@ -19,8 +24,8 @@ function frame(sid,size=1600){
  b.write('ffd8ffe0',17,4,'hex');b.write('ffd9',b.length-2,2,'hex');
  return b
 }
-async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1){
- const ws=new WebSocket(server),p={key,ws,msg:[],frames:[]};clients.push(p);
+async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1,browse=0){
+ const ws=new WebSocket(server,options),p={key,ws,msg:[],frames:[]};clients.push(p);
  ws.on('message',(data,binary)=>binary?p.frames.push(data):p.msg.push(JSON.parse(data)));
  p.send=(t,m={})=>ws.send(JSON.stringify({t,...m}));
  p.film=(op,sid,d)=>p.send('cinema',{op,sid,d});
@@ -41,7 +46,7 @@ async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1){
    assert(pong.server>=sent&&pong.server<=Date.now())
  };
  await once(ws,'open');
- p.send('hello',{key,v:1,cinema,call,flash:1});await p.take('hello');
+ p.send('hello',{key,v:1,cinema,call,flash:1,...(browse?{browse}:{})});await p.take('hello');
  return p
 }
 async function quiet(sender,...others){
@@ -75,6 +80,151 @@ async function accept(a,b,sid){
 }
 async function verifyEnd(a,b,sid){
  for(const p of [a,b])assert.deepEqual(await p.event('end'),{t:'cinema',op:'end',sid})
+}
+// Private browse sockets never take part in the room or the game.
+const wait=(socket,event)=>once(socket,event,{signal:AbortSignal.timeout(3500)});
+async function browse(ticket){
+ const ws=new WebSocket(server.replace(/play$/,'browse'),options);
+ const peer={ws,frames:[],control:[]};
+ clients.push(peer);
+ ws.on('message',(data,binary)=>binary?peer.frames.push(data):peer.control.push(data.toString()));
+ await wait(ws,'open');
+ peer.closed=new Promise(resolve=>ws.once('close',resolve));
+ ws.send(ticket);
+ return peer
+}
+async function drain(...peers){
+ for(const {ws} of peers){
+  const pong=wait(ws,'pong');ws.ping();await pong
+ }
+}
+async function connectBrowse(a,b,sid,replay=false){
+ const [one,two]=await Promise.all([a.event('pipe',sid),b.event('pipe',sid)]);
+ assert.match(one.ticket,/^[0-9a-f]{48}$/);
+ assert.match(two.ticket,/^[0-9a-f]{48}$/);
+ assert.notEqual(one.ticket,two.ticket);
+ const x=await browse(one.ticket);
+ await drain(x);
+ assert.deepEqual(x.control,[],'no screen transport before both sockets are bound');
+ x.ws.send(frame(sid));
+ await drain(x);
+ if(replay){
+  const duplicate=await browse(one.ticket);
+  assert.equal(await duplicate.closed,1008);
+ }
+ const y=await browse(two.ticket);
+ await drain(y,x);
+ assert.deepEqual(x.control,['ready']);assert.deepEqual(y.control,['ready']);
+ assert.equal(y.frames.length,0);
+ return [x,y]
+}
+async function dedicated(){
+ const modern=()=>client(1,undefined,1,1);
+ // One old endpoint keeps the original path. New peers never put the
+ // single-use tickets in room snapshots or the path of the socket.
+ const [old,fresh,a,b,c,d]=await Promise.all([client(),modern(),modern(),modern(),modern(),modern()]);
+ await room(fresh,old);
+ const legacy=await invite(fresh,old);await accept(fresh,old,legacy);
+ fresh.film('pipe',legacy);await quiet(fresh,old);
+ fresh.ws.send(frame(legacy));await quiet(fresh,old);
+ assert.deepEqual(old.frames,[frame(legacy)]);
+ fresh.film('end',legacy);await verifyEnd(fresh,old,legacy);
+ const lobby=await room(a,b),r=main.hub.rooms.get(lobby.code);
+ await room(c,d);
+ const other=await invite(c,d);await accept(c,d,other);
+ const [x2,y2]=await connectBrowse(c,d,other);
+ a.send('call',{op:'invite',id,data:{video:true}});await b.take('call',m=>m.id===id);
+ b.send('call',{op:'accept',id});await a.take('call',m=>m.op==='accept');
+ const sid=await invite(a,b);
+ a.film('pipe',sid);await quiet(a,b);
+ await accept(a,b,sid);
+ assert(!JSON.stringify(r.cinema).includes('ticket'));
+ const [x,y]=await connectBrowse(a,b,sid,true);
+ const invalid=await browse('0'.repeat(48));
+ assert.equal(await invalid.closed,1008);
+ const full=frame(sid,288*1024);
+ const malformed=frame(sid);malformed[17]=0;
+ for(const bad of [frame(other),full.subarray(0,-1),audio,malformed])x.ws.send(bad);
+ x.ws.send(full);
+ await drain(x,y,x2,y2);
+ assert.deepEqual(y.frames,[full]);assert(!b.frames.length&&!x.frames.length&&!y2.frames.length);
+ y.frames=[];
+ await sleep(165);
+
+ // A real one-second train of 96 KiB synthetic image envelopes at the
+ // encoder's nominal scroll interval, with microphone and VP8 data on
+ // the main connections in both directions. No decoder or WAN involved.
+ const count=18,scroll=frame(sid,96*1024);
+ const camera=Buffer.concat([Buffer.from([67,3]),Buffer.from(id,'hex'),Buffer.alloc(10000)]);
+ const started=performance.now();
+ for(let i=0;i<count;i++){
+  scroll.writeUInt16BE(i,22);x.ws.send(Buffer.from(scroll));
+  for(const p of [a,b]){
+   p.ws.send(audio);p.ws.send(camera);p.ws.send(audio);p.ws.send(audio)
+  }
+  await sleep(55);
+ }
+ await drain(x,y,a,b);
+ const elapsed=(performance.now()-started)/1000;
+ const numbers=y.frames.map(f=>f.readUInt16BE(22));
+ assert.deepEqual(numbers,Array.from({length:count},(_,i)=>i));
+ for(const p of [a,b]){
+  assert.equal(p.frames.length,count*4);
+  assert.equal(p.frames.filter(f=>f.equals(audio)).length,count*3);
+  assert.equal(p.frames.filter(f=>f.equals(camera)).length,count)
+ }
+ console.log('Dedicated browse',tls?'WSS':'WS','loopback',numbers.length,'frames',
+   (numbers.length/elapsed).toFixed(1),'fps,',(numbers.length*scroll.length*8e-6/elapsed).toFixed(2),
+   'Mbit/s, bidirectional voice and camera delivered');
+ y.frames=[];
+ // Burst limits on picture count and total bytes are independent. Bound
+ // the assertions by elapsed time to tolerate a slow CI host.
+ await sleep(170);
+ const at=Date.now();
+ for(let i=0;i<48;i++)x.ws.send(frame(sid));
+ await drain(x,y);
+ assert(y.frames.length>=1&&y.frames.length<=2+Math.ceil((Date.now()-at)*.024));
+ y.frames=[];
+ await sleep(170);
+ const then=Date.now();
+ for(let i=0;i<7;i++)x.ws.send(full);
+ await drain(x,y);
+ assert(y.frames.length>=1&&y.frames.length*full.length<=384*1024+(Date.now()-then)*2500);
+ assert.equal(y2.frames.length,0);
+ // The guest cannot inject pictures. Losing this lane retains the
+ // underlying consented session, playback control and call.
+ y.ws.send(frame(sid));assert.equal(await y.closed,1008);await x.closed;
+ assert.equal(x.frames.length,0);
+ assert(r.cinema.active&&r.call.active);
+ a.film('data',sid,{kind:'pause'});assert.equal((await b.event('data',sid)).d.kind,'pause');
+ a.film('pipe',sid);await quiet(a,b); // backoff
+ r.cinema.offeredAt=Date.now()-9000;
+ a.film('pipe',sid);
+ const [x3,y3]=await connectBrowse(a,b,sid);
+ x3.ws.send(full);await drain(x3,y3);assert.deepEqual(y3.frames,[full]);
+ b.film('end',sid);await verifyEnd(a,b,sid);
+ await Promise.all([x3.closed,y3.closed]);assert(r.call.active&&!r.cinema);
+ // A second room remains unaffected until its own consent is revoked.
+ x2.ws.send(frame(other));await drain(x2,y2);assert.deepEqual(y2.frames,[frame(other)]);
+ d.send('hide',{on:true});await d.flush();main.hub.reap();
+ await Promise.all([x2.closed,y2.closed]);
+ c.film('end',other);await verifyEnd(c,d,other);
+ // Unused credentials are invalid after explicit cancellation or timeout.
+ const pending=await invite(a,b);await accept(a,b,pending);
+ const first=await a.event('pipe',pending);await b.event('pipe',pending);
+ a.film('end',pending);await verifyEnd(a,b,pending);
+ assert.equal(await (await browse(first.ticket)).closed,1008);
+ const expired=await invite(a,b);await accept(a,b,expired);
+ const unused=await b.event('pipe',expired);await a.event('pipe',expired);
+ main.hub.reap(Date.now()+9000);
+ assert.equal(await (await browse(unused.ticket)).closed,1008);
+ a.film('end',expired);await verifyEnd(a,b,expired);
+ const maximum=await invite(a,b);await accept(a,b,maximum);
+ const [publisher,viewer]=await connectBrowse(a,b,maximum);
+ publisher.ws.send(frame(maximum,288*1024+1));
+ assert.equal(await publisher.closed,1009);await viewer.closed;
+ assert(!viewer.frames.length&&r.cinema.active&&r.call.active);
+ b.film('end',maximum);await verifyEnd(a,b,maximum)
 }
 try{
  // Watching privately while waiting must not expire the room. Only a
@@ -217,6 +367,10 @@ try{
  assert.equal((await closed)[0],1009);
  const tooLarge=once(resumed.ws,'close');
  resumed.ws.send(frame(last,116*1024+1));assert.equal((await tooLarge)[0],1009);
+ await Promise.race([
+  dedicated(),
+  sleep(15000,null,{ref:false}).then(()=>assert.fail('Dedicated browse test timed out'))
+ ]);
  assert.equal(main.hub.stats.errors,0);
  console.log('Cinema relay OK: consent, clocks, host JPEGs, limits, audio and control priority, both seats, old clients, background and teardown')
 }finally{

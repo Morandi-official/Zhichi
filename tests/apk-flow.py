@@ -54,22 +54,24 @@ async def load(route):
  await route.fulfill(status=200,body=release.read(asset[name]),content_type=content_type,headers=h)
 async def bridge(route,p,queue):
  try:
-  async with websockets.connect('ws://127.0.0.1:'+str(int(os.getenv('QA_PORT',4316)))+'/v1/play') as sock:
-   sockets[p]=sock
+  extra=route.url.endswith('/browse')
+  async with websockets.connect('ws://127.0.0.1:'+str(int(os.getenv('QA_PORT',4316)))+('/v1/browse' if extra else '/v1/play')) as sock:
+   if not extra:sockets[p]=sock
    async def forward():
     while True:
      item=await queue.get()
      if item is None:
       await sock.close()
       return
-     if isinstance(item,str):
+     if isinstance(item,str) and not extra:
       v=json.loads(item)
       if v.get('t')=='i':commands.setdefault(p,[]).append(v['a'])
      await sock.send(item)
    sender=asyncio.create_task(forward())
    try:
     async for msg in sock:
-     if isinstance(msg,str):
+     if isinstance(msg,str) and extra:assert msg=='ready'
+     elif isinstance(msg,str):
       frame=json.loads(msg)
       if frame.get('t')=='snap':snapshots[p]=frame['s']
      elif msg[:1]==b'C':
@@ -104,6 +106,7 @@ async def create(b,slot,storage=None):
  p.on('pageerror',lambda e:fault(e.stack))
  await p.route("**/*",load)
  await p.route_web_socket(dest,lambda route:start_bridge(route,p))
+ await p.route_web_socket(dest.replace('/play','/browse'),lambda route:start_bridge(route,p))
  if '--storage' in sys.argv:
   await p.add_init_script("""window.space={cache:2300000,apk:67000000,blade:5000000,ice:2000000,
     drift:206000,box:2100000,papa:8500000,air:2000000,slime:1400000,music:13000000,shared:14000000,other:18794000}
@@ -111,14 +114,14 @@ async def create(b,slot,storage=None):
     appStorage:()=>window.sys=true,buzz(){},landscape(){}}
   """)
  if '--cinema' in sys.argv:
-  await p.add_init_script("""window.br=[];window.prepared=true;window.Duo={cinemaReady:()=>window.prepared,cinema:(s,k,v)=>{window.sessionID=s;br.push({k,v})},buzz(){},landscape(){},edgeToEdge(){},capturePrompt(){return false}};
+  await p.add_init_script("""window.br=[];window.edges=[];window.vols=[];window.prepared=true;window.Duo={mediaLevel:v=>vols.push(v),cinemaReady:()=>window.prepared,cinema:(s,k,v)=>{window.sessionID=s;br.push({k,v})},buzz(){},landscape(){},edgeToEdge:v=>edges.push(v),capturePrompt(){return false}};
    window.btOut=[];
    const send=WebSocket.prototype.send;
    WebSocket.prototype.send=function(b){
-    if(typeof b==="string"){
+    if(typeof b==="string"&&b.startsWith("{")){
      const m=JSON.parse(b);
      if(m.t==="keepRoom"||m.t==="cinema")btOut.push(m)
-    }else if(new Uint8Array(b)[0]===87)btOut.push({t:"picture"});
+    }else if(typeof b!=="string"&&new Uint8Array(b)[0]===87)btOut.push({t:"picture"});
     return send.call(this,b)
    }""")
  await p.goto(base+'index.html')
@@ -690,6 +693,18 @@ async def cinema(p,q):
  assert await p.evaluate('br.filter(v=>v.k==="begin").length===1&&br.find(v=>v.k==="begin").v==="local"')
  await q.wait_for_function('()=>br.some(v=>v.k==="begin"&&v.v==="guest")')
  await q.set_viewport_size({'width':844,'height':390})
+ await p.wait_for_function('()=>br.some(m=>m.k==="detail"&&m.v==="1")')
+ assert await q.evaluate('edges.at(-1)===true')
+ assert await q.evaluate('document.querySelector("#duocall [data-level=game]").ariaLabel==="视频音量"')
+ await q.evaluate('duoMediaKey(-5)')
+ assert await q.evaluate('vols.at(-1)===60')
+ assert await p.evaluate('vols.at(-1)===65')
+ await q.locator('.cw-move').tap();await q.locator('[data-cmd=more]').tap()
+ await q.locator('#duocall [data-level=game]').fill('21')
+ await q.locator('#duocall [data-level=call]').fill('74')
+ await q.locator('[data-cmd=close]').tap()
+ assert await q.evaluate('vols.at(-1)===21&&localStorage["duo_level-call"]==="74"')
+ assert await p.evaluate('vols.at(-1)===65&&localStorage["duo_level-call"]!=="74"')
  call_audio.clear();call_video.clear()
  await inject(p,'surface',True);await inject(p,'mode','browse')
  await p.wait_for_function('()=>br.some(v=>v.k==="rects" && JSON.parse(v.v).length===2)')
@@ -702,6 +717,29 @@ async def cinema(p,q):
   assert not await j.locator('#cinema.bt-private').count()
   await bt(j,'menu');await dock(j,'',j==p)
   await bt(j,'menu');await bt(j,'shrink');await dock(j,'',j==p)
+ # This frame cannot fit the shared 116 KiB lane.
+ large=await p.evaluate("""()=>{
+  const c=document.createElement('canvas');c.width=1728;c.height=1221;
+  const g=c.getContext('2d'),a=g.createImageData(1728,160);let seed=37;
+  g.fillStyle='#25283d';g.fillRect(0,0,c.width,c.height);
+  for(let i=0;i<a.data.length;i+=4){
+   seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+   a.data[i]=a.data[i+1]=a.data[i+2]=seed>>>24;a.data[i+3]=255
+  }
+  g.putImageData(a,0,0);return c.toDataURL('image/jpeg',.82).split(',')[1]
+ }""")
+ assert 116*1024<len(large)*.75<288*1024
+ await inject(p,'jpeg',large)
+ await q.wait_for_function('()=>document.querySelector(".bt-screen").naturalWidth===1728')
+ img=q.locator('.bt-screen');note=q.locator('.bt-stall')
+ old=await img.get_attribute('src')
+ await inject(p,'stall',True);await note.wait_for(state='visible')
+ assert '等待恢复' in await note.inner_text() and await img.get_attribute('src')==old
+ await shot(q,'cinema-stall')
+ await inject(p,'stall',False);await note.wait_for(state='hidden')
+ await inject(p,'shield',True);await img.wait_for(state='hidden')
+ assert not await img.get_attribute('src') and '隐私' in await q.locator('.bt-badge').inner_text()
+ await inject(p,'shield',False);await asyncio.sleep(.2)
  for color in ('#3a4593','#45bac8','#eab032'):
   frame=await p.evaluate("""color=>{
    const c=document.createElement('canvas');c.width=1024;c.height=480;
@@ -719,6 +757,7 @@ async def cinema(p,q):
  assert prev and await q.locator('.bt-screen').get_attribute('src')==prev
  await bt(p,'menu');await bt(p,'hide')
  await q.locator('.bt-screen').wait_for(state='hidden')
+ assert '房主已暂停共享' in await q.locator('.bt-badge').inner_text()
  await inject(p,'jpeg',frame);await asyncio.sleep(.25)
  assert not await q.locator('.bt-screen').get_attribute('src')
  await bt(p,'menu');await bt(p,'hide')
@@ -757,6 +796,7 @@ async def cinema(p,q):
   await j.locator('#cinema').wait_for(state='hidden')
   assert await j.locator('#duocall').is_visible()
   assert await j.evaluate('br.some(v=>v.k==="end")')
+ assert await q.evaluate('edges.at(-1)===false')
  await q.locator('.cw-move').tap();await q.locator('[data-cmd=end]').first.tap()
  await p.locator('#duocall').wait_for(state='hidden')
  assert not faults,faults[:2]

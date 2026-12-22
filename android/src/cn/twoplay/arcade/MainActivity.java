@@ -58,6 +58,7 @@ public final class MainActivity extends Activity {
     private FrameLayout stage;
     private WebView game;
     private boolean foreground, paused, edgeToEdge;
+    private boolean inCall, mediaReady;
     private String lastInsets;
     private final BtSession cinema = new BtSession(this);
     private final CallMedia calls = new CallMedia(this);
@@ -179,7 +180,7 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (!focused) storageOwner=null;
-        if (focused) { immersive(); calls.resume(); }
+        if (focused) { immersive(); calls.resume(); resumeCallAudio(); }
     }
 
     private void startSite() {
@@ -250,7 +251,8 @@ public final class MainActivity extends Activity {
             @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
                 if (game!=v)return;
                 storageOwner=null;
-                calls.end();
+                mediaReady=false;
+                endCall();
                 if (!LocalSite.isStart(url)) {v.stopLoading(); failed(v);}
             }
             @Override public void onPageFinished(WebView v,String url) {
@@ -283,7 +285,7 @@ public final class MainActivity extends Activity {
         if (game==broken)cinema.close();
         if (game!=broken)return;
         storageOwner=null;
-        calls.end();
+        endCall();
         game=null;
         stage.removeView(broken);
         stage.post(new Runnable(){
@@ -342,7 +344,33 @@ public final class MainActivity extends Activity {
                 && (event.getFlags() & MotionEvent.FLAG_WINDOW_IS_OBSCURED)==0)calls.interaction();
         return super.dispatchTouchEvent(event);
     }
+    // Only the local WebView owns the two faders. Never use the system
+    // mixer to implement them, as speaker routes may combine both streams.
+    private void endCall(){
+        inCall=false;
+        cinema.refreshKeys();
+        calls.end();
+    }
+    void resumeCallAudio(){
+        if(inCall && visibleApp(game))calls.startAudio();
+    }
+    boolean separateAudio(){return inCall && mediaReady;}
+    void mediaStep(int step){
+        if(separateAudio() && visibleApp(game) && step>=-100 && step<=100)
+            game.evaluateJavascript("window.duoMediaKey&&window.duoMediaKey("+step+")",null);
+    }
+    boolean mediaKey(KeyEvent event){
+        int code=event.getKeyCode();
+        if(code!=KeyEvent.KEYCODE_VOLUME_UP && code!=KeyEvent.KEYCODE_VOLUME_DOWN &&
+                code!=KeyEvent.KEYCODE_VOLUME_MUTE)return false;
+        if(!separateAudio() || !visibleApp(game))return false;
+        if(event.getAction()==KeyEvent.ACTION_DOWN &&
+                (code!=KeyEvent.KEYCODE_VOLUME_MUTE || event.getRepeatCount()==0))
+            mediaStep(code==KeyEvent.KEYCODE_VOLUME_UP?5:code==KeyEvent.KEYCODE_VOLUME_DOWN?-5:0);
+        return true;
+    }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if(mediaKey(event))return true;
         int code=event.getKeyCode();
         if (event.getAction()==KeyEvent.ACTION_UP &&
                 (code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_CENTER
@@ -389,12 +417,13 @@ public final class MainActivity extends Activity {
         super.onResume();foreground=true;paused=false;gameRefresh();
         if(game!=null){game.onResume();visibility(false);}
         calls.resume();
+        resumeCallAudio();
         immersive();
     }
     private void pauseGame() {
         if(paused)return;
         paused=true;
-        calls.end();
+        endCall();
         if(game!=null){visibility(true);game.onPause();}
     }
     @Override protected void onPause() {
@@ -412,7 +441,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         cinema.dispose();
-        calls.end();
+        endCall();
         if(removeBackHandler!=null){removeBackHandler.run();removeBackHandler=null;}
         if(game!=null){
             WebView old=game;game=null;
@@ -500,12 +529,29 @@ public final class MainActivity extends Activity {
             });
         }
         @JavascriptInterface public boolean capturePrompt(){return calls.prompting();}
+        @JavascriptInterface public void mediaLevel(final int percent){
+            if(percent<0||percent>100)return;
+            runOnUiThread(()->{
+                if(!trusted(owner))return;
+                cinema.setMediaLevel(percent);
+                if(!mediaReady){
+                    mediaReady=true;
+                    cinema.refreshKeys();
+                }
+            });
+        }
         @JavascriptInterface public void callActive(final boolean on){
             runOnUiThread(new Runnable(){
                 @Override public void run(){
                     if(!trusted(owner))return;
-                    if(on){if(visibleApp(owner))calls.startAudio();}
-                    else calls.end();
+                    if(!on){endCall();return;}
+                    // A call can connect while Android is handing the same
+                    // WebView from one BT activity to another. Remember the
+                    // request, but wait for a visible surface to route audio.
+                    if(!visibleApp(owner)&&!cinema.active())return;
+                    inCall=true;
+                    cinema.refreshKeys();
+                    resumeCallAudio();
                 }
             });
         }

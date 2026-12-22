@@ -6,6 +6,21 @@ import {CallRelay,profiles,capabilities} from './relay.js';
 const info=s=>({video:!!s.camera,mute:!!s.muted,...capabilities()});
 const face=front=>({facingMode:{ideal:front?'user':'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:25,max:30}});
 const audio={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1};
+// The gain remains a local fader. Both direct and relayed speech then
+// share rumble removal and a soft knee for peaks that would clip on a
+// phone speaker when mixed with game or movie playback.
+function speechOutput(ctx){
+ const gain=ctx.createGain();
+ const hp=ctx.createBiquadFilter();hp.type='highpass';
+ hp.frequency.value=72;hp.Q.value=.707;
+ const peak=ctx.createWaveShaper(),curve=new Float32Array(2049);
+ for(let i=0;i<curve.length;i++){
+  const x=i/1024-1,a=Math.abs(x);
+  curve[i]=Math.sign(x)*(a<=.65?a:.65+.24*Math.tanh((a-.65)/.24))
+ }
+ peak.curve=curve;gain.connect(hp);hp.connect(peak);peak.connect(ctx.destination);
+ return gain
+}
 function hangup(track){if(track){track.onended=null;track.stop()}}
 const reason={busy:'对方正在通话，请稍后再试',offline:'伙伴不在线',unsupported:'双方都需要更新至 1.4.0',timeout:'对方未接听'};
 function getTracks(mic,video){
@@ -41,7 +56,7 @@ export class Phone{
   if(this.s){this.s.mini=false;this.draw();return}
   const tier=read('callQuality',0);
   const s=this.s={phase:incoming?'incoming':'start',id:incoming?.id||key().slice(0,16),name:peer.name,code:r.code,game:r.game,playing:['play','count'].includes(r.phase),
-   peer:incoming?.data||{},front:true,caller:!incoming,quality:1,tier:[0,1,2,3,4].includes(tier)?tier:0,since:performance.now(),candidates:[]};
+   peer:incoming?.data||{},front:true,caller:!incoming,quality:2,tier:[0,1,2,3,4].includes(tier)?tier:0,since:performance.now(),candidates:[]};
   if(incoming)s.timer=setTimeout(()=>this.expire(s),45000);
   this.draw()
  }
@@ -155,7 +170,7 @@ export class Phone{
    if(data.requestKey===true)s.relay?.requestKey();
    if(data.slow===true&&s.camera){
     const now=performance.now(),fresh=!(s.slowUntil>now);
-    s.slowUntil=now+5100;
+    s.slowUntil=now+(s.playing?5100:1750);
     if(fresh)this.tune(s)
    }
    if(data.noVP===true&&s.peer.vp){s.peer.vp=false;s.relay?.resetVideo()}
@@ -196,7 +211,7 @@ export class Phone{
  }
  connect(s){
   clearTimeout(s.timer);
-  s.output=s.ctx.createGain();s.output.gain.value=volume('call');s.output.connect(s.ctx.destination);
+  s.output=speechOutput(s.ctx);s.output.gain.value=volume('call');
   s.phase='talk';s.since=performance.now();s.mini=s.playing;
   this.mix(true);native?.callActive?.(true);this.draw();
   this.tune(s,true);s.tick=setInterval(()=>this.tune(s),1000);
@@ -255,7 +270,11 @@ export class Phone{
     s.lastRequest=now;
     this.feedback(s,true,repeated)
    },
-   fail:k=>this.send(s,'mode',k==='vp'?{noVP:true}:{noOpus:true}),
+   fail:k=>{
+    if(this.s!==s)return;
+    if(k==='audio')this.finish('当前设备无法转接语音',true);
+    else this.send(s,'mode',k==='vp'?{noVP:true}:{noOpus:true})
+   },
    painted:()=>{if(this.s===s&&!s.picture){s.picture=true;this.draw()}}
   });
   try{relay.start();this.draw();this.tune(s,true)}catch{this.finish('当前设备无法转接通话',true)}
@@ -276,25 +295,31 @@ export class Phone{
    if(this.send(s,'mode',info(s)))s.modeRetries--;
    s.repeatMode=now+3200
   }
-  const severe=this.link.pressured||queue>32000||now<s.slowUntil||now<s.relay?.slowUntil;
-  const busy=severe||queue>14000||this.link.ping>180;
-  // Only report *our* measured congestion. Echoing the peer's feedback
-  // would pin both cameras to the lowest tier for the rest of a call.
-  if(this.link.pressured)this.feedback(s,false,true);
-  // The playing flag covers every game and both sides of solo spectating.
-  // A manual tier is a ceiling, never overwritten by temporary adaptation.
-  const cap=s.tier?s.tier-1:s.playing?1:3;
+  // WebRTC has its own media congestion controller. The room socket's
+  // absolute RTT (or one large screenshot in its queue) says nothing
+  // about available camera bandwidth. Only sustained stalls count on
+  // the relay. While gaming, keep the stricter input/voice safeguards.
+  const game=!!s.playing,transport=!!s.relay&&!game;
+  const high=transport&&queue>32768;
+  const backedUp=high&&s.queueHigh;
+  s.queueHigh=high;
+  const pressure=now<s.slowUntil||now<s.relay?.slowUntil;
+  const severe=game&&(this.link.pressured||queue>32000||pressure);
+  const busy=game?severe||queue>14000:backedUp||pressure;
+  if(game&&this.link.pressured)this.feedback(s,false,true);
+  const cap=s.tier?s.tier-1:game?1:3;
   const chosen=s.tier&&s.tier!==s.lastTier;
   s.lastTier=s.tier;
   let q=Math.min(cap,s.quality);
   if(busy){
    if(severe)q=0;
-   else if(now>=(s.reduceAt||0)){q=Math.max(0,q-1);s.reduceAt=now+1500}
-   s.raiseAt=s.holdUntil=now+3200
+   else if(now>=(s.reduceAt||0)){q=Math.max(0,q-1);s.reduceAt=now+(game?1500:1900)}
+   s.raiseAt=s.holdUntil=now+(game?3200:1800)
   }else{
    if(chosen&&now>=(s.holdUntil||0))q=cap;
-   else if(now>=s.raiseAt)q=Math.min(cap,q+1);
-   if(s.raiseAt==null||q!==s.quality||now>=s.raiseAt)s.raiseAt=now+(s.tier?2400:5000)
+   else if(!high&&now>=s.raiseAt)q=Math.min(cap,q+1);
+   if(s.raiseAt==null||q!==s.quality||!high&&now>=s.raiseAt)
+    s.raiseAt=now+(game&&!s.tier?5000:2400)
   }
   if(force||q!==s.quality){
    s.quality=q;
