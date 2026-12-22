@@ -13,6 +13,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -67,7 +68,7 @@ final class BtPlayer {
     }
 
     /**
-     * Device-only gain, also valid for private/cached playback. Unlike
+     * In-call, device-only mix for streaming, live and cached playback. Unlike
      * sample(), this reads no media identity, files or playback metadata.
      * BT can replace its player in place, or briefly mute it to start a
      * tunneled decoder. Never undo that mute, only one applied by us.
@@ -75,27 +76,52 @@ final class BtPlayer {
     static final class Volume {
         private Field playerField, volumeField;
         private Method setVolume;
-        private WeakReference<Object> muted = new WeakReference<>(null);
+        // Remember only players whose gain we changed. A video detail page
+        // may remain underneath a live player while a call is in progress.
+        private static final class Gain {
+            final float before;
+            float applied;
+            Gain(float value) { before=value; }
+        }
+        private final WeakHashMap<Object,Gain> mixed = new WeakHashMap<>();
+        private Object instance(Activity owner) throws ReflectiveOperationException {
+            Class<?> screen = owner.getClass();
+            if (playerField == null || playerField.getDeclaringClass() != screen)
+                playerField = screen.getField(LIVE.equals(screen.getName()) ? "l" : "k");
+            return playerField.get(owner);
+        }
+        // Return ownership to BT. Respect independent mutes or gain changes
+        // made by the player while the window was paused.
+        void restore(Activity owner) {
+            if (mixed.isEmpty() || !player(owner) || owner.isFinishing() || owner.isDestroyed())return;
+            try {
+                Object p=instance(owner);
+                Gain change=mixed.get(p);
+                if (change==null)return;
+                if (volumeField.getFloat(p)==change.applied && change.applied!=change.before)
+                    setVolume.invoke(p, change.before);
+                mixed.remove(p);
+            } catch (Exception | LinkageError unavailable) {}
+        }
 
         boolean apply(Activity owner, int percent) {
             if (!player(owner) || owner.isFinishing() || owner.isDestroyed()
                     || percent < 0 || percent > 100) return false;
             try {
-                Class<?> screen = owner.getClass();
-                if (playerField == null || playerField.getDeclaringClass() != screen)
-                    playerField = screen.getField(LIVE.equals(screen.getName()) ? "l" : "k");
-                Object instance = playerField.get(owner);
+                Object instance = instance(owner);
                 if (instance == null || !"a.gl".equals(instance.getClass().getName())) return false;
                 if (setVolume == null) {
                     volumeField = instance.getClass().getField("p0");
                     setVolume = instance.getClass().getMethod("h0", float.class);
                 }
                 float current = volumeField.getFloat(instance), desired = percent / 100f;
-                if (current == 0f && muted.get() != instance) return false;
+                Gain change=mixed.get(instance);
+                if (current == 0f && (change==null || change.applied!=0f)) return false;
                 if (current != desired) {
+                    if (change==null)change=new Gain(current);
                     setVolume.invoke(instance, desired);
-                    if (percent == 0) muted = new WeakReference<>(instance);
-                    else muted.clear();
+                    change.applied=desired;
+                    mixed.put(instance,change);
                 }
                 return true;
             } catch (Exception | LinkageError unavailable) {

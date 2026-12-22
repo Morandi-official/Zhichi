@@ -181,7 +181,7 @@ async def create(b,slot,storage=None):
     appStorage:()=>window.sys=true,buzz(){},landscape(){}}
   """)
  if '--cinema' in sys.argv:
-  await p.add_init_script("""window.br=[];window.edges=[];window.vols=[];window.prepared=true;window.Duo={mediaLevel:v=>vols.push(v),cinemaReady:()=>window.prepared,cinema:(s,k,v)=>{window.sessionID=s;br.push({k,v})},buzz(){},landscape(){},edgeToEdge:v=>edges.push(v),capturePrompt(){return false}};
+  await p.add_init_script("""localStorage.setItem('duo_level-game','7');window.br=[];window.edges=[];window.vols=[];window.prepared=true;window.Duo={mediaLevel:v=>vols.push(v),cinemaReady:()=>window.prepared,cinema:(s,k,v)=>{window.sessionID=s;br.push({k,v})},buzz(){},landscape(){},edgeToEdge:v=>edges.push(v),capturePrompt(){return false}};
    window.btOut=[];
    const send=WebSocket.prototype.send;
    WebSocket.prototype.send=function(b){
@@ -724,6 +724,13 @@ async def cinema(p,q):
  await inject(p,'surface',True)
  assert await p.evaluate('btOut.length===1&&btOut[0].t==="keepRoom"&&Object.keys(btOut[0]).length===1')
  assert not await p.locator('[data-bt=keys],.bt-arrows,[data-bt=share]').count()
+ # A full system sheet can stop a private player. Native resumes the
+ # same surface, without asking the page to reopen the player or share.
+ await p.evaluate('duoVisibility(true)')
+ await p.evaluate('duoVisibility(false)')
+ await inject(p,'surface',True)
+ assert await p.evaluate('br.filter(v=>v.k==="begin").length===1&&!br.some(v=>v.k==="end"||v.k==="share")')
+ assert await p.evaluate('vols.length>0&&vols.every(v=>v===65)')
  await dock(p,'',True)
  bar=await p.locator('.bt-badge').bounding_box()
  await p.mouse.move(bar['x']+bar['width']/2,bar['y']+bar['height']/2)
@@ -780,15 +787,20 @@ async def cinema(p,q):
  await q.set_viewport_size({'width':844,'height':390})
  await p.wait_for_function('()=>br.some(m=>m.k==="detail"&&m.v==="1")')
  assert await q.evaluate('edges.at(-1)===true')
- assert await q.evaluate('document.querySelector("#duocall [data-level=game]").ariaLabel==="视频音量"')
+ assert await q.evaluate('document.querySelector("#duocall [data-level=video]").ariaLabel==="视频音量"')
  await q.evaluate('duoMediaKey(-5)')
  assert await q.evaluate('vols.at(-1)===60')
  assert await p.evaluate('vols.at(-1)===65')
  await q.locator('.cw-move').tap();await q.locator('[data-cmd=more]').tap()
- await q.locator('#duocall [data-level=game]').fill('21')
+ await q.locator('#duocall [data-level=video]').fill('21')
  await q.locator('#duocall [data-level=call]').fill('74')
  await q.locator('[data-cmd=close]').tap()
  assert await q.evaluate('vols.at(-1)===21&&localStorage["duo_level-call"]==="74"')
+ assert await q.evaluate('localStorage["duo_level-video"]==="21"&&localStorage["duo_level-game"]==="7"')
+ await q.evaluate('duoMediaKey(0)')
+ assert await q.evaluate('vols.at(-1)===0')
+ await q.evaluate('duoMediaKey(0)')
+ assert await q.evaluate('vols.at(-1)===21')
  assert await p.evaluate('vols.at(-1)===65&&localStorage["duo_level-call"]!=="74"')
  call_audio.clear();call_video.clear()
  await inject(p,'surface',True);await inject(p,'mode','browse')
@@ -979,6 +991,8 @@ async def cinema(p,q):
   assert await j.locator('#duocall').is_visible()
   assert await j.evaluate('br.some(v=>v.k==="end")')
  assert await q.evaluate('edges.at(-1)===false')
+ assert await q.locator('#duocall input[data-level=game]').input_value()=='7'
+ assert await q.evaluate('localStorage["duo_level-game"]==="7"&&localStorage["duo_level-video"]==="21"')
  await q.locator('.cw-move').tap();await q.locator('[data-cmd=end]').first.tap()
  await p.locator('#duocall').wait_for(state='hidden')
  assert not faults,faults[:2]
@@ -1039,6 +1053,41 @@ async def sand_solo(p):
   return [m.bg_music?.clip?.name,...Object.keys(m._musicPool)]
  }""")
  assert {'game_bgm','click','sand_1'}<=set(sounds),sounds
+ # Only skip the rest of the level. Use real touch events for the victory
+ # screen and shop, with a reproducible stock list in this fresh test save.
+ await child.evaluate('''async c=>{
+  const w=c.ownerDocument.defaultView,{view}=await w.System.import('cc')
+  const {default:s}=await w.System.import('chunks:///_virtual/StoragerManager.ts')
+  const all=(n=w.sandDirector.getScene())=>[...n.components,...n.children.filter(c=>c.activeInHierarchy).flatMap(all)]
+  const find=key=>all().find(x=>x[key])
+  const xy=n=>[n.worldPosition.x/view.getVisibleSize().width,1-n.worldPosition.y/view.getVisibleSize().height]
+  const items=()=>all().filter(c=>c.btnBuy&&c._data)
+  const sto=s.instance
+  Object.assign(w,{testShop:{find,items,xy,sto}})
+  sto.shopItem=[2,4,11,5,1,3].map(itemId=>({itemId,discount:1,isSold:false}))
+  sto.Coin=5000;sto.syncData()
+  const guide=find('_refreshGuide')
+  if(guide)guide.node.active=false
+  find('gridRenderer').onGameWin()
+ }''')
+ async def shop_tap(node):
+  x,y=await child.evaluate('c=>{const {find,items,xy}=c.ownerDocument.defaultView.testShop;return xy('+node+')}')
+  await p.touchscreen.tap(rect['x']+rect['width']*x,rect['y']+rect['height']*y)
+  await asyncio.sleep(2)
+ await asyncio.sleep(3)
+ await shop_tap("find('btnShop').btnShop.node")
+ assert await child.evaluate('c=>c.ownerDocument.defaultView.testShop.items().length')==6
+ await shot(p,'sand-shop')
+ # The victory bonus varies with level. Compare with the post-reward balance.
+ coins,slots=await child.evaluate('c=>{const {sto}=c.ownerDocument.defaultView.testShop;return [sto.Coin,sto.PropAddSlot]}')
+ await shop_tap("items()[0].btnBuy.node")
+ await shop_tap("find('itemContainer').closeBtn.node")
+ await shop_tap("find('btnShop').btnShop.node")
+ assert await child.evaluate('c=>c.ownerDocument.defaultView.testShop.items()[0].soldOut.activeInHierarchy')
+ shop=await p.evaluate('JSON.parse(JSON.parse(localStorage.duo_sand_save).ext137)')
+ assert shop['coin']==coins-500 and shop['shopItem'][0]['isSold'] and shop['PropAddSlot']==slots+1
+ print('Shop: 6 offers, purchase, return and reopen',coins,'->',shop['coin'],slots,'->',shop['PropAddSlot'])
+ await shop_tap("find('itemContainer').closeBtn.node")
  await p.set_viewport_size({'width':1060,'height':1500})
  await asyncio.sleep(1)
  await shot(p,'sand-tablet')

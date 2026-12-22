@@ -327,16 +327,16 @@ const live=new Spectate(link,desk,phone,{
 setInterval(()=>together(live.active&&!hidden?live.game:activity(lobby?{...s,room:lobby}:s,hidden,cinema,phone.ready)),1000);
 const adjustMedia=listenLevels((k,value)=>{
  if(k==='call')phone.playback();
+ else if(k==='video')native?.mediaLevel?.(Math.round(value*100));
  else {
-  desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value);session?.fx.sand?.volume(value);
-  native?.mediaLevel?.(Math.round(value*100))
+  desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value);session?.fx.sand?.volume(value)
  }
 });
 window.duoMediaKey=step=>{
  const level=adjustMedia(step);
  if(level!=null)notice((cinema.active?'视频音量 ':'游戏音量 ')+level+'%')
 };
-native?.mediaLevel?.(Math.round(volume('game')*100));
+native?.mediaLevel?.(Math.round(volume('video')*100));
 function transmit(k,data){
  if(!link.hello){if(!link.ws||link.blocked)link.connect(true);notice('联机尚未连接，可先进入单人练习');return false}
  if(!link.send(k,data)){notice('正在重新连接');return false}
@@ -520,7 +520,7 @@ document.addEventListener('pointerup',e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='GoBack'){e.preventDefault();back()}});
 function visibility(on){
  if(hidden===!!on)return;hidden=!!on;
- if(hidden){closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);phone.finish('',true)}
+ if(hidden){closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();
  link.visibility(hidden,!!sharedRoom());

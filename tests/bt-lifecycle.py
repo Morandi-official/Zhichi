@@ -1,0 +1,245 @@
+"""Run the BT activity callbacks on an event-driven JVM fixture, without Android."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "android/src/cn/twoplay/arcade"
+session = (SRC / 'BtSession.java').read_text()
+main = (SRC / 'MainActivity.java').read_text()
+
+
+def section(text, start, stop):
+    pos = text.index(start)
+    return text[pos:text.index(stop, pos)]
+
+
+# Keep the real begin, detach, close, delayed background task, lifecycle
+# callbacks and MainActivity suspension logic. Simulate window attachment,
+# scheduling, audio, native video and Android's lifecycle dispatch.
+TEST = """
+import java.util.*;
+
+class LifecycleCheck {
+    static class Handler {
+        long now;
+        final Map<Runnable,Long> pending=new LinkedHashMap<>();
+        void postDelayed(Runnable r,long ms){pending.put(r,now+ms);}
+        void removeCallbacks(Runnable r){pending.remove(r);}
+        void removeCallbacksAndMessages(Object token){pending.clear();}
+        void advance(long ms){
+            long end=now+ms;
+            while(!pending.isEmpty()){
+                var e=Collections.min(pending.entrySet(),Map.Entry.comparingByValue());
+                if(e.getValue()>end)break;
+                now=e.getValue();
+                Runnable job=e.getKey();pending.remove(job);job.run();
+            }
+            now=end;
+        }
+    }
+    static class Bundle {}
+    static class JSONObject {static String quote(String s){return s;}}
+    static class Color {static int TRANSPARENT;}
+    static class Intent {Intent setClassName(Activity a,String name){return this;}}
+    static class WindowManager {static class LayoutParams {static int FLAG_KEEP_SCREEN_ON;}}
+    static class View {
+        ViewGroup parent;
+        Object getParent(){return parent;}
+    }
+    static class ViewGroup extends View {
+        static class LayoutParams {LayoutParams(int w,int h){}}
+        int attached,removed;
+        void addView(View v,LayoutParams p){assert v.parent==null;v.parent=this;attached++;}
+        void removeView(View v){assert v.parent==this;v.parent=null;removed++;}
+    }
+    static class FrameLayout extends ViewGroup {}
+    static class Glass extends FrameLayout {Glass(Activity a){} void update(String s){}}
+    static class WebView extends View {
+        boolean suspended;
+        void onPause(){suspended=true;}
+        void onResume(){suspended=false;}
+        void setBackgroundColor(int c){}
+    }
+    static class Window {
+        ViewGroup decor=new ViewGroup();
+        View getDecorView(){return decor;}
+        void addFlags(int flags){}
+    }
+    static class Activity {
+        boolean finishing,player;
+        Window window=new Window();
+        Window getWindow(){return window;}
+        boolean isFinishing(){return finishing;}
+        void finish(){finishing=true;}
+        protected void onPause(){}
+        protected void onStop(){}
+    }
+    static class BtPlayer {static boolean player(Activity a){return a.player;}}
+    static class App {
+        boolean registered;
+        void registerActivityLifecycleCallbacks(Session c){assert !registered;registered=true;}
+        void unregisterActivityLifecycleCallbacks(Session c){assert registered;registered=false;}
+    }
+    static class MainActivity extends Activity {
+        final App app=new App();
+        final WebView game=new WebView();
+        final Session cinema=new Session(this);
+        MainActivity(){restoreWeb(game);}
+        App getApplication(){return app;}
+        void startActivity(Intent i){}
+        void restoreWeb(WebView v){window.decor.addView(v,new ViewGroup.LayoutParams(-1,-1));}
+        Object storageOwner;
+        boolean foreground=true,paused,hidden;
+        int callsEnded;
+        void gameRefresh(){}
+        void resumeCallAudio(){}
+        void endCall(){callsEnded++;}
+        void visibility(boolean on){hidden=on;}
+        boolean atHome(){return foreground;}
+        final Calls calls=new Calls();
+        static class Calls {boolean prompting(){return false;}}
+""" + section(main, '    void cinemaBackground()', '    void restoreWeb(') + section(
+    main, '    private void pauseGame()', '    @Override protected void onDestroy()') + """
+    }
+    static class Browse {
+        Activity source;
+        void bind(Activity a){source=a;}
+        void stop(){source=null;}
+        void detail(boolean b){}
+        void dispose(){}
+    }
+    interface Events {
+        void onActivityCreated(Activity a,Bundle b);
+        void onActivityStarted(Activity a);
+        void onActivityResumed(Activity a);
+        void onActivityPaused(Activity a);
+        void onActivityStopped(Activity a);
+        void onActivitySaveInstanceState(Activity a,Bundle b);
+        void onActivityDestroyed(Activity a);
+    }
+    static class Session implements Events {
+        MainActivity home;
+        Session(MainActivity h){home=h;}
+        Handler handler=new Handler();
+        Browse browse=new Browse();
+        String BT="com.chinasoul.bt.",hitboxes="[]";
+        HashSet<Activity> screens=new HashSet<>(),started=new HashSet<>();
+        Runnable applyVolume=()->{},changed=()->{};
+        Activity fastWindow;
+        int streamFps;
+        List<String> events=new ArrayList<>();
+        boolean setupDone(){return true;}
+        boolean isBt(Activity a){return a!=home;}
+        void pausePanel(){}
+        void stopVideo(){}
+        void clearListener(){}
+        void refreshKeys(){}
+        void updateAudioMode(){}
+        void rate(Activity a){}
+        void event(String key,String value){events.add(key);}
+""" + section(session, '    private WebView web;', '    private Runnable unlisten;') + section(
+    session, '    private boolean sharing()', '    // Both seats') + section(
+    session, '    boolean active()', '    boolean visible()') + section(
+    session, '    private void failed()', '    private boolean isBt(') + section(
+    session, '    void begin(WebView', '    // Runs on the UI thread') + section(
+    session, '    private void detach()', '    // Window.Callback') + """
+    }
+    static class Run {
+        final MainActivity h=new MainActivity();
+        final Session s=h.cinema;
+        final Activity page=new Activity(),player=new Activity();
+        Run(String role){
+            s.begin(h.game,"0123456789abcdef0123456789abcdef",role);
+            assert s.active() && s.started.contains(h);
+            h.onPause();
+            s.onActivityPaused(h);
+            s.onActivityCreated(page,null);s.onActivityStarted(page);s.onActivityResumed(page);
+            h.onStop();s.onActivityStopped(h);
+            s.handler.advance(2000);
+            assert s.active() && !h.paused;
+            if(role.equals("host"))assert s.browse.source==page;
+            s.onActivityPaused(page);
+            assert s.browse.source==null;
+            player.player=true;
+            s.onActivityCreated(player,null);s.onActivityStarted(player);s.onActivityResumed(player);
+            s.onActivityStopped(page);
+            assert s.started.size()==1 && s.started.contains(player);
+        }
+        void assertSameWindow(){
+            assert s.front==player && !player.finishing && !page.finishing;
+            assert player.window.decor.attached==1 && player.window.decor.removed==0;
+            assert h.game.parent==s.glass && s.glass.parent==player.window.decor;
+            assert !h.game.suspended && !h.hidden && !h.paused;
+            assert !s.events.contains("background") && !s.events.contains("fail");
+        }
+        void warning(){
+            // The volume warning may pause the foreground Activity without
+            // stopping it. It can stay open longer than either watchdog.
+            s.onActivityPaused(player);
+            assert s.front==null && s.browse.source==null;
+            s.handler.advance(15000);
+            assert s.active() && h.app.registered && h.callsEnded==0;
+            s.onActivityResumed(player);
+            assertSameWindow();
+        }
+        void stop(){
+            s.onActivityPaused(player);s.onActivityStopped(player);
+            assert s.started.isEmpty();
+            s.handler.advance(900);
+            assert s.active() && !h.game.suspended;
+        }
+        void startAgain(){
+            s.onActivityStarted(player);
+            s.handler.advance(2000);
+            assert s.active();
+            s.onActivityResumed(player);
+            assertSameWindow();
+        }
+    }
+    public static void main(String[] args){
+        Run local=new Run("local");
+        local.warning();
+        local.stop();local.s.handler.advance(8000);
+        assert local.h.game.suspended && local.h.hidden && local.h.callsEnded==1;
+        assert local.s.active() && !local.player.finishing && !local.page.finishing;
+        local.startAgain();
+        local.s.close();
+        assert !local.s.active() && local.player.finishing && local.page.finishing;
+
+        Run host=new Run("host");
+        host.warning();
+        host.stop();host.startAgain(); // fast foreground bounce cancels deadline
+        assert host.h.callsEnded==0;
+        host.stop();host.s.handler.advance(8000);
+        assert !host.s.active() && !host.h.app.registered;
+        assert host.player.finishing && host.page.finishing && host.h.callsEnded==1;
+        assert host.h.game.suspended && host.h.hidden && host.h.game.parent==host.h.window.decor;
+        assert Collections.frequency(host.s.events,"background")==1;
+
+        MainActivity guest=new MainActivity();
+        Session s=guest.cinema;
+        s.begin(guest.game,"0123456789abcdef0123456789abcdef","guest");
+        guest.onPause();s.onActivityPaused(guest);s.handler.advance(8000);
+        assert s.active() && guest.callsEnded==0;
+        guest.onStop();s.onActivityStopped(guest);s.handler.advance(2000);
+        assert !s.active() && guest.callsEnded==1;
+        System.out.println("BT lifecycle: 15s warning, same-window resume, private stop/return, shared stop and guest privacy OK");
+    }
+}
+"""
+
+
+def run():
+    root = ROOT / 'lab' / 'fix163'
+    root.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        src = Path(tmp) / 'LifecycleCheck.java'
+        src.write_text(TEST.replace('android.view.WindowManager.', 'WindowManager.'), encoding='utf-8')
+        subprocess.run(['java', '-jar', ROOT / 'tools/ecj.jar', '-17', '-proc:none', '-warn:-unusedPrivate',
+                        '-encoding', 'UTF-8', '-d', tmp, src], check=True, timeout=30)
+        subprocess.run(['java', '-ea', '-cp', tmp, 'LifecycleCheck'], check=True, timeout=20)
+
+
+if __name__ == '__main__':
+    run()

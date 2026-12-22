@@ -315,6 +315,9 @@ public final class MainActivity extends Activity {
     boolean captureFocus(){return hasWindowFocus()||cinema.visible();}
     void cinemaInteraction(){calls.interaction();}
     void cinemaBackground(){pauseGame();}
+    void cinemaForeground(){
+        if(paused){paused=false;visibility(false);}
+    }
     void restoreWeb(WebView owner){
         if(game!=owner || isDestroyed())return;
         owner.setBackgroundColor(NIGHT);
@@ -351,7 +354,7 @@ public final class MainActivity extends Activity {
     private void endCall(){
         inCall=false;
         BtEncoder.setCallActive(false);
-        cinema.refreshKeys();
+        cinema.updateAudioMode();
         calls.end();
     }
     void resumeCallAudio(){
@@ -434,8 +437,9 @@ public final class MainActivity extends Activity {
         cinema.pausePanel();foreground=false;gameRefresh();
         // A runtime permission sheet can pause the host activity. Keep the
         // existing room and tracks until the user responds or truly leaves.
-        if(cinema.active())cinema.leaving();
-        else if(!calls.prompting())pauseGame();
+        // BtSession tracks the visible activity stack across Android
+        // dialogs and navigation between the lobby and player.
+        if(!cinema.active()&&!calls.prompting())pauseGame();
         super.onPause();
     }
     @Override protected void onStop() {
@@ -551,7 +555,7 @@ public final class MainActivity extends Activity {
                 cinema.setMediaLevel(percent);
                 if(!mediaReady){
                     mediaReady=true;
-                    cinema.refreshKeys();
+                    cinema.updateAudioMode();
                 }
             });
         }
@@ -565,7 +569,7 @@ public final class MainActivity extends Activity {
                     // request, but wait for a visible surface to route audio.
                     if(!visibleApp(owner)&&!cinema.active())return;
                     inCall=true;
-                    cinema.refreshKeys();
+                    cinema.updateAudioMode();
                     resumeCallAudio();
                 }
             });

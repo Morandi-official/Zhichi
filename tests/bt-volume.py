@@ -117,6 +117,19 @@ STUBS["cn.twoplay.arcade.BtSession"] = """
     import java.lang.reflect.*;
     public class BtSession {
         private static final String BT="com.chinasoul.bt.";
+        static final class Timer {
+            Runnable pending;
+            void removeCallbacks(Runnable task){if(pending==task)pending=null;}
+            void postDelayed(Runnable task, int ms){assert pending==null;pending=task;}
+        }
+        final Timer handler=new Timer();
+        final MainActivity home=new MainActivity();
+        final BtPlayer.Volume volume=new BtPlayer.Volume();
+        Activity front;
+        boolean inPlayer=true;
+        int mediaLevel=65;
+        boolean active(){return true;}
+        """ + session[session.index("    private VolumeWindow keys;"):session.index("    private WebView web;")] + """
         static Runnable intercept(MainActivity home, Activity screen) {
             return VolumeWindow.install(home,screen)::close;
         }
@@ -192,6 +205,30 @@ public class VolumeCheck {
         assert local.apply(first,63) && first.k.p0==.63f;
         assert local.apply(live,47) && live.l.p0==.47f;
         assert first.k.p0==.63f && other.k.p0==.82f;
+        local.restore(first);assert first.k.p0==1f && live.l.p0==.47f && other.k.p0==.82f;
+        local.restore(live);assert live.l.p0==1f;
+        first.k.p0=.82f;local.restore(first);assert first.k.p0==.82f;
+        assert local.apply(first,0);local.restore(first);assert first.k.p0==.82f;
+        assert local.apply(first,20);first.k.p0=0f;local.restore(first);assert first.k.p0==0f;
+        first.k.p0=1f;assert local.apply(first,10);first.k.p0=.5f;local.restore(first);assert first.k.p0==.5f;
+        // The last call was muted. Opening BT without a call must not touch
+        // the player, intercept its controls or schedule a mixer callback.
+        BtSession s=new BtSession();
+        NativePlayerActivity vod=new NativePlayerActivity();vod.k=new a.gl();
+        s.front=vod;s.home.mediaReady=true;s.setMediaLevel(0);s.updateAudioMode();
+        assert vod.k.changes==0 && s.handler.pending==null && vod.getWindow().getCallback()==vod;
+        s.home.inCall=true;s.updateAudioMode();
+        assert vod.k.p0==0 && s.handler.pending!=null && vod.getWindow().getCallback()!=vod;
+        s.setMediaLevel(21);assert vod.k.p0==.21f;
+        Runnable stale=s.handler.pending;
+        s.home.inCall=false;s.updateAudioMode();stale.run();
+        assert vod.k.p0==1 && s.handler.pending==null && vod.getWindow().getCallback()==vod;
+        s.setMediaLevel(7);assert vod.k.p0==1;
+        s.home.inCall=true;s.updateAudioMode();
+        assert vod.k.p0==.07f;
+        s.front=null;s.home.inCall=false;s.updateAudioMode();
+        s.front=vod;s.updateAudioMode();
+        assert vod.k.p0==1 && s.handler.pending==null;
         inputs(first);inputs(live);inputs(new Activity());
         System.out.println("BT local VOD/live volume, two devices, keys, mute, replacement, swipes and teardown passed.");
     }

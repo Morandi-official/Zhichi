@@ -35,6 +35,9 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private final MainActivity home;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final HashSet<Activity> screens = new HashSet<>();
+    // Paused can still mean visible behind an Android volume warning.
+    // Unlike screens, this set excludes activities on the back stack.
+    private final HashSet<Activity> started = new HashSet<>();
     private final BtBrowse browse;
     private final BtPlayer.Volume volume = new BtPlayer.Volume();
     private int mediaLevel = 65;
@@ -122,14 +125,14 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     void setMediaLevel(int percent) {
         if (percent < 0 || percent > 100) return;
         mediaLevel = percent;
-        if (inPlayer && front != null) volume.apply(front, mediaLevel);
+        if (home.separateAudio() && inPlayer && front != null) volume.apply(front, mediaLevel);
     }
 
     // Independent from the network sampler. BT can create or replace
     // its player asynchronously, including when the screen is private.
     private final Runnable applyVolume = new Runnable() {
         @Override public void run() {
-            if (active() && inPlayer && front != null) {
+            if (active() && inPlayer && front != null && home.separateAudio()) {
                 boolean applied = volume.apply(front, mediaLevel);
                 // SurfaceView playback need not schedule a view redraw.
                 handler.postDelayed(this, !applied ? 24 : mediaLevel==0 ? 40 : 160);
@@ -137,6 +140,13 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         }
     };
 
+    void updateAudioMode() {
+        refreshKeys();
+        handler.removeCallbacks(applyVolume);
+        if (front==null || !inPlayer) return;
+        if (home.separateAudio()) applyVolume.run();
+        else volume.restore(front);
+    }
     void refreshKeys() {
         if (keys != null) { keys.close(); keys = null; }
         if (front != null && active() && home.separateAudio())
@@ -227,6 +237,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             !("host".equals(role)||"guest".equals(role)||"local".equals(role))) return;
         web=owner;sid=id;host="host".equals(role);privateVisit="local".equals(role);
         covered=inPlayer=reported=false;tick=0;opening=null;openedAt=0;
+        // Registration happens after the owner's onStart.
+        started.add(home);
         home.getApplication().registerActivityLifecycleCallbacks(this);
         if (!privateVisit && !setupDone()) { failed();return; }
         if (host||privateVisit) {
@@ -389,19 +401,35 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         web=null;front=null;sid=null;hitboxes="[]";
         refreshKeys();
         for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
-        screens.clear();
+        screens.clear();started.clear();
     }
     void dispose(){close();browse.dispose();}
 
     private final Runnable lostForeground=new Runnable(){ @Override public void run(){
-        if(active() && front==null && !home.atHome()){
-            event("background","null");
-            close();home.cinemaBackground();
+        if(!active() || front!=null || home.atHome() || !started.isEmpty())return;
+        // A full-screen system UI can even stop the private player. Keep
+        // its activity stack, but still suspend WebView and end any call.
+        if (privateVisit && !screens.isEmpty()) {
+            home.cinemaBackground();
+            return;
         }
+        event("background","null");
+        close();home.cinemaBackground();
     }};
-    void leaving(){handler.removeCallbacks(lostForeground);handler.postDelayed(lostForeground,1100);}
+    private void markStarted(Activity a){
+        started.add(a);
+        handler.removeCallbacks(lostForeground);
+    }
+    private void markStopped(Activity a){
+        if(started.remove(a) && started.isEmpty() && active()){
+            handler.removeCallbacks(lostForeground);
+            handler.postDelayed(lostForeground,1100);
+        }
+    }
     @Override public void onActivityCreated(Activity a,Bundle b){if(isBt(a))screens.add(a);}
-    @Override public void onActivityStarted(Activity a){}
+    @Override public void onActivityStarted(Activity a){
+        if(active() && (a==home||isBt(a)))markStarted(a);
+    }
     private void syncSource() {
         if (privateVisit || front==null)return;
         event("mode",JSONObject.quote(inPlayer?"player":"browse"));
@@ -409,32 +437,33 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         if(inPlayer&&!covered)changed.run();
     }
     @Override public void onActivityResumed(Activity a){
-        if(!active())return;
+        if(!active() || (a!=home && !isBt(a)))return;
+        markStarted(a);
         handler.removeCallbacks(applyVolume);
         if(a==home){
-            handler.removeCallbacks(lostForeground);
             front=null;inPlayer=false;browse.stop();refreshKeys();
             event("surface","false");restore();
             if(host||privateVisit){event("returned","null");close();}
             else if(opening!=null){pendingOpen=null;opening=null;event("returned","null");}
             return;
         }
-        if(!isBt(a))return;
-        handler.removeCallbacks(lostForeground);
         screens.add(a);front=a;inPlayer=BtPlayer.player(a);reported=preview=false;tick=0;
         if(!host&&!privateVisit&&!inPlayer){a.finish();return;}
         try {
-            detach();
             ViewGroup decor=(ViewGroup)a.getWindow().getDecorView();
-            glass=new Glass(a);glass.update(hitboxes);
-            web.setBackgroundColor(Color.TRANSPARENT);
-            glass.addView(web,new FrameLayout.LayoutParams(-1,-1));
-            decor.addView(glass,new ViewGroup.LayoutParams(-1,-1));
+            // Keep the existing WebView attached on same-window resumes.
+            if(glass==null || glass.getParent()!=decor || web.getParent()!=glass){
+                detach();
+                glass=new Glass(a);glass.update(hitboxes);
+                web.setBackgroundColor(Color.TRANSPARENT);
+                glass.addView(web,new FrameLayout.LayoutParams(-1,-1));
+                decor.addView(glass,new ViewGroup.LayoutParams(-1,-1));
+            }
             web.onResume();
+            home.cinemaForeground();
             a.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            refreshKeys();
+            updateAudioMode();
             home.resumeCallAudio();
-            applyVolume.run();
             event("surface","true");
             syncSource();
         }catch(RuntimeException e){failed();}
@@ -445,12 +474,12 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             front=null;
             handler.removeCallbacks(applyVolume);
             refreshKeys();
-            clearListener();browse.stop();leaving();
+            clearListener();browse.stop();
         }
     }
-    @Override public void onActivityStopped(Activity a){}
+    @Override public void onActivityStopped(Activity a){markStopped(a);}
     @Override public void onActivitySaveInstanceState(Activity a,Bundle b){}
-    @Override public void onActivityDestroyed(Activity a){screens.remove(a);}
+    @Override public void onActivityDestroyed(Activity a){screens.remove(a);markStopped(a);}
 
     // Window.Callback receives physical keys before the BT activity, even
     // when the WebView has no focus. Do not move keyboard focus off BT.
@@ -573,7 +602,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         @Override public boolean onPreDraw() {
             // BT can replace a player or lift its startup mute between
             // two samples. Reinstate the user's gain before the next draw.
-            if (glass==this && inPlayer && front!=null) volume.apply(front,mediaLevel);
+            if (glass==this && inPlayer && front!=null && home.separateAudio()) volume.apply(front,mediaLevel);
             return true;
         }
         @Override public void onWindowFocusChanged(boolean focused) {

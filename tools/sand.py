@@ -14,6 +14,36 @@ PREFIX = '沙桶消消乐/game/'
 RUNTIME = ('runtime.html', 'host.js', 'offline.js', 'screen.css')
 
 
+def restore_shop(assets):
+    # The original shop manifest reuses four image assets and two animation
+    # clips from the common/game bundles without redirecting their UUIDs.
+    # If they are not already cached, Cocos tries the shop paths and never
+    # mounts the dialog. Keep these lookups local to the original bundle.
+    images = (
+        ('common', '0a5c1960-6e7f-4868-bdcc-80a149d1404b'),
+        ('common', 'edfd1f3e-1801-4cb1-83fa-225ddf35df2a'),
+        ('game', '300bf470-80f4-4f0a-981f-892af621a10d'),
+        ('game', 'a65eb1db-159c-4740-8954-2ddbad67a68b'),
+    )
+    clips = (
+        ('common', '90297db1-d51d-4959-866a-9f2a3678001d'),
+        ('game', '57fa3076-c4e4-4c6b-a79a-c9a45803cc23'),
+    )
+
+    def supply(bundle, asset, folder, ext):
+        path = Path(folder)/asset[:2]/(asset+ext)
+        dest = assets/'shop'/path
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        with (assets/bundle/path).open('rb') as src, dest.open('xb') as dst:
+            shutil.copyfileobj(src, dst)
+
+    for bundle, asset in images:
+        supply(bundle, asset, 'import', '.json')
+        supply(bundle, asset, 'native', '.png')
+    for bundle, asset in clips:
+        supply(bundle, asset, 'import', '.dbbin')
+
+
 def package(archive, output):
     if output.is_symlink() or SOURCE.resolve().is_relative_to(output.resolve()):
         raise ValueError('select a separate output directory')
@@ -44,6 +74,7 @@ def package(archive, output):
                     shutil.copyfileobj(src, dst)
         if count != 1110:
             raise ValueError('incomplete Cocos game')
+        restore_shop(target/'assets')
         # The bundled loading texture is 750 × 1646. Its original sprite
         # frame references four non-existent rows (Cocos error 3301).
         meta = target/'assets/resources/import/02/020178d78.json'
