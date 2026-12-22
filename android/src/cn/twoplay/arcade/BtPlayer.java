@@ -66,6 +66,44 @@ final class BtPlayer {
         }
     }
 
+    /**
+     * Device-only gain, also valid for private/cached playback. Unlike
+     * sample(), this reads no media identity, files or playback metadata.
+     * BT can replace its player in place, or briefly mute it to start a
+     * tunneled decoder. Never undo that mute, only one applied by us.
+     */
+    static final class Volume {
+        private Field playerField, volumeField;
+        private Method setVolume;
+        private WeakReference<Object> muted = new WeakReference<>(null);
+
+        boolean apply(Activity owner, int percent) {
+            if (!player(owner) || owner.isFinishing() || owner.isDestroyed()
+                    || percent < 0 || percent > 100) return false;
+            try {
+                Class<?> screen = owner.getClass();
+                if (playerField == null || playerField.getDeclaringClass() != screen)
+                    playerField = screen.getField(LIVE.equals(screen.getName()) ? "l" : "k");
+                Object instance = playerField.get(owner);
+                if (instance == null || !"a.gl".equals(instance.getClass().getName())) return false;
+                if (setVolume == null) {
+                    volumeField = instance.getClass().getField("p0");
+                    setVolume = instance.getClass().getMethod("h0", float.class);
+                }
+                float current = volumeField.getFloat(instance), desired = percent / 100f;
+                if (current == 0f && muted.get() != instance) return false;
+                if (current != desired) {
+                    setVolume.invoke(instance, desired);
+                    if (percent == 0) muted = new WeakReference<>(instance);
+                    else muted.clear();
+                }
+                return true;
+            } catch (Exception | LinkageError unavailable) {
+                return false;
+            }
+        }
+    }
+
     private static boolean filled(Object value) {
         return value != null && !"".equals(value);
     }

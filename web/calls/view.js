@@ -56,13 +56,15 @@ export class CallView{
    const d=this.drag;if(!d||d.id!==e.pointerId)return;
    this.drag=null;this.moved=d.moved||type!=='pointerup'
   });
-  window.addEventListener('resize',()=>{this.pos=null;this.place()})
+  window.addEventListener('resize',()=>{this.pos=null;this.place()});
+  window.addEventListener('duoInsets',()=>this.place())
  }
  place(){
   const style=this.shell.style;
   if(!this.mini||!this.pos){style.left=style.top='';return}
-  style.left=Math.max(4,Math.min(innerWidth-this.shell.offsetWidth-4,this.pos[0]))+'px';
-  style.top=Math.max(4,Math.min(innerHeight-this.shell.offsetHeight-4,this.pos[1]))+'px'
+  const a=window.duoSafeInsets||{};
+  style.left=Math.max((a.left||0)+4,Math.min(innerWidth-this.shell.offsetWidth-(a.right||0)-4,this.pos[0]))+'px';
+  style.top=Math.max((a.top||0)+4,Math.min(innerHeight-this.shell.offsetHeight-(a.bottom||0)-4,this.pos[1]))+'px'
  }
  draw(s){
   this.mini=!!s?.mini;
@@ -74,7 +76,7 @@ export class CallView{
   this.root.classList.toggle('cw-more',!!more);
   this.place();
   this.close.setAttribute('aria-label',talk?'收起通话':'取消');
-  this.close.hidden=incoming;this.close.innerHTML=sign(talk?'down':'close');
+  this.close.hidden=incoming||wait;this.close.innerHTML=sign(talk?'down':'close');
   this.title.textContent=start?'和'+s.name+'通话':incoming?s.name+'邀请你'+(s.peer.video?'视频通话':'语音通话'):s.name;
   this.stage.hidden=!talk&&!wait;this.remote.hidden=s.relay||!s.peer.video||!talk;
   this.canvas.hidden=!s.relay||!s.peer.video;
@@ -88,14 +90,14 @@ export class CallView{
     talk?
      button('mic','mic',s.muted?'开麦':'静音',s.muted?'cw-offkey':'',s.muted)+
      button('camera','video',s.camera?'关视频':'开视频',s.camera?'':'cw-offkey',!s.camera)+
-     button('more','more',more?'收起设置':'更多',more?'cw-selected':'')+
+     button('more','more',more?'收起':'设置',more?'cw-selected':'')+
      button('end','end','挂断','cw-bye'):
      button('end','end','取消呼叫','cw-bye');
   this.root.querySelector('.duo-faders').hidden=!talk;
-  this.settings.hidden=!(more||start||incoming&&s.peer.video);
+  this.settings.hidden=!more;
   this.aux.hidden=!more;
   this.aux.innerHTML=!more?'':(s.camera?button('flip','flip','翻转镜头'):'')+
-    button('listen','speaker',s.quiet?'恢复对方声音':'关闭对方声音',s.quiet?'cw-offkey':'',s.quiet);
+    button('listen','speaker',s.quiet?'恢复声音':'静音对方',s.quiet?'cw-offkey':'',s.quiet);
   this.quality.value=String(s.tier);
   if(talk){
    const toggle=this.buttons.querySelector('[data-cmd=more]');
@@ -103,13 +105,13 @@ export class CallView{
    toggle.setAttribute('aria-controls','cw-settings')
   }
   this.message.hidden=talk||wait;
-  this.message.textContent=(start||incoming)?'优先直连，必要时通过游戏服务器中继。切到后台或退出房间会挂断。':'请允许本次通话使用所需设备';
+  this.message.textContent=(start||incoming)?'优先直连，必要时中继。退出房间或切到后台将挂断。':'请允许本次通话使用所需设备';
   this.update(s)
  }
  update(s){
   const time=clock(Math.max(0,(performance.now()-s.since)/1000));
   const path=s.relay?'服务器中继':s.connected?'设备直连':'连接中';
-  this.state.textContent=s.phase==='talk'?path+' · '+time+(s.camera?' · '+['180p','360p','540p','720p'][s.quality]+' 上限':''):s.phase==='wait'?'等待对方接听':s.phase==='prepare'?'正在准备设备':'仅限当前房间的两个人';
+  this.state.textContent=s.phase==='talk'?time+(s.details?' · '+path:'')+(s.camera&&s.details?' · '+['180p','360p','540p','720p'][s.quality]+' 上限':''):s.phase==='wait'?'等待对方接听':s.phase==='prepare'?'正在准备设备':'仅限当前房间的两个人';
   this.corner.textContent=s.phase==='talk'?time:'';
   const width=s.relay?this.canvas.width:this.remote.videoWidth;
   const height=s.relay?this.canvas.height:this.remote.videoHeight;

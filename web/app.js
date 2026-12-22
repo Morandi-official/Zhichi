@@ -10,7 +10,7 @@ import {now,native,id,esc,key,read,store,icon as I} from './platform.js';
 import {catalog as games} from './catalog.js';
 import {Link} from './relay.js';
 import {Session,practiceRoom,practiceSlot} from './runtime.js';
-import {listenLevels,volume} from './calls/volume.js';
+import {listenLevels,volume,mediaLabel} from './calls/volume.js';
 import {Phone} from './calls/phone.js';
 import {SoundDesk} from './sound.js';
 import {record,trophies,together,activity} from './progress.js';
@@ -123,7 +123,7 @@ function refreshPause(){
  }
 }
 function signal(life,ping){
- if(life==='offline'){creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end()}
+ if(life==='offline'){creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end('房间连接已断开，请重新邀请一起看')}
  s.net=life;s.ping=ping;
  document.querySelectorAll('[data-net]').forEach(n=>{n.innerHTML=ui.linkText(s)});
  if(s.page==='play')refreshPause()
@@ -294,6 +294,7 @@ const phone=new Phone(link,phoneRoom,notice,on=>{
  if(!on)link.resetMedia()
 });
 const cinema=new Cinema(link,()=>s.room,phone,notice,handle,on=>{
+ mediaLabel(on);
  if(on){clearDialog();desk.suspend()}else if(!hidden)desk.resume()
 });
 const live=new Spectate(link,desk,phone,{
@@ -317,10 +318,18 @@ const live=new Spectate(link,desk,phone,{
  }
 });
 setInterval(()=>together(live.active&&!hidden?live.game:activity(lobby?{...s,room:lobby}:s,hidden,cinema,phone.ready)),1000);
-listenLevels((k,value)=>{
+const adjustMedia=listenLevels((k,value)=>{
  if(k==='call')phone.playback();
- else {desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value)}
+ else {
+  desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value);
+  native?.mediaLevel?.(Math.round(value*100))
+ }
 });
+window.duoMediaKey=step=>{
+ const level=adjustMedia(step);
+ if(level!=null)notice((cinema.active?'视频音量 ':'游戏音量 ')+level+'%')
+};
+native?.mediaLevel?.(Math.round(volume('game')*100));
 function transmit(k,data){
  if(!link.hello){if(!link.ws||link.blocked)link.connect(true);notice('联机尚未连接，可先进入单人练习');return false}
  if(!link.send(k,data)){notice('正在重新连接');return false}

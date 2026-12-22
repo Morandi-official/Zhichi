@@ -62,6 +62,7 @@ public final class CinemaApplication extends Application {
                 if (tv(a)) {
                     initialize().onActivityCreated(a, state);
                     AuthorPages.attach(a);
+                    WebLogin.attach(a);
                     enter(a);
                 }
             }

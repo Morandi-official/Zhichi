@@ -24,7 +24,7 @@ final class LocalSite {
             + "script-src 'self'; style-src 'self' 'unsafe-inline'; "
             + "font-src 'self' data:; img-src 'self' data: blob:; "
             + "media-src 'self' data: blob:; "
-            + "connect-src https://" + HOST + "/ui/ wss://games.example.invalid/v1/play";
+            + "connect-src https://" + HOST + "/ui/ wss://games.example.invalid/v1/play wss://games.example.invalid/v1/browse";
     // Only the local emulator frame can compile WebAssembly. All its fetches
     // stay inside the packed flash directory, including external level XML.
     private static final String FLASH_CSP = "default-src 'none'; base-uri 'none'; "

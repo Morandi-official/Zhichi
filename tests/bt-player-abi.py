@@ -14,6 +14,11 @@ def verify(apk, dexdump):
     space = activities + 'UpSpaceActivity'
     text, data = 'java.lang.String', 'org.json.JSONObject'
     fields = {
+        activities + 'NativeMainActivity': {'I': 'android.view.View[]'},
+        'a.Ly': {'n': 'android.os.Handler', 'M': 'int', 'B': text, 'C': text,
+                 'q': 'android.widget.ImageView', 's': 'android.widget.TextView',
+                 'r': 'android.widget.FrameLayout', 'L0': 'java.util.LinkedHashMap'},
+        'a.P4': {'l': 'int', 'm': 'long', **dict.fromkeys('nop', 'java.lang.Object')},
         space: {'o': 'long', 'l': 'android.os.Handler', 'E': text, 'O': 'boolean', 'P': 'int',
                 'j0': 'a.vZ', 'S': 'boolean', 'w': 'android.widget.ProgressBar', 'x': 'java.util.ArrayList'},
         'a.xs': {'l': 'int', 'm': 'a.SM', 'n': 'int', 'o': 'java.lang.Object',
@@ -25,16 +30,18 @@ def verify(apk, dexdump):
         activities + 'NativePlayerActivity': {
             'k': 'a.gl', 'I0': 'java.lang.String', 'J0': 'long', 'L0': 'long',
             'M0': 'long', 'Q0': 'long', 'T0': 'java.lang.String',
+            'S1': 'android.media.AudioManager', 'V1': 'int',
             'U0': 'java.lang.String', 'b1': 'boolean',
         },
-        activities + 'LivePlayerActivity': {'l': 'a.gl', 'O0': 'int'},
+        activities + 'LivePlayerActivity': {'l': 'a.gl', 'O0': 'int',
+                                          'z': 'android.media.AudioManager', 'A': 'int'},
         'a.AF': {
             **dict.fromkeys(('a', 'b', 'q', 'w', 'x', 'y', 'A'), 'java.lang.String'),
             **dict.fromkeys(('c', 'd', 'o', 'p', 'u'), 'long'),
             'k': 'int', 'n': 'int', 'v': 'boolean', 'z': 'boolean',
         },
         'a.ZH': {'a': 'float'},
-        'a.gl': {'w': 'a.sw'},
+        'a.gl': {'w': 'a.sw', 'p0': 'float'},
         'a.sw': {'a': 'java.lang.Thread', 'h': 'boolean'},
         'com.bumptech.glide.a': {'n': 'a.Sp'},
         'a.gN': {'a': 'a.Y8'},
@@ -43,6 +50,8 @@ def verify(apk, dexdump):
         'a.gC': {'c': 'a.EB'},
     }
     methods = {
+        'a.Ly': {'T': ('void',)},
+        'a.u4': {'t': ('java.util.LinkedHashMap',)},
         'a.Z6': {'r2': (data, 'long', text, 'int', text, 'int'),
                  'Y0': (data, 'long', 'long', text), 'e1': ('a.R10', 'long', text)},
         'a.BF': {
@@ -52,7 +61,7 @@ def verify(apk, dexdump):
         activities + 'LivePlayerActivity': {'n': ('long',)},
         'a.gl': {
             'B': ('long',), 'u': ('long',), 'G': ('long',), 'J': ('int',), 'N': ('boolean',),
-            'H': ('boolean',), 'I': ('a.ZH',), 'V': ('void', 'a.nI'),
+            'H': ('boolean',), 'I': ('a.ZH',), 'V': ('void', 'a.nI'), 'h0': ('void', 'float'),
         },
         'a.sw': {'a': ('void', 'java.lang.Object')},
         'a.nI': {
@@ -77,6 +86,7 @@ def verify(apk, dexdump):
     constructors = {'a.Yp': {'Yp': ('a.Yp', 'java.lang.String')}}
 
     constructors.update({
+        'a.P4': {'P4': ('a.P4', 'a.Ly', 'int', 'long', text, text)},
         'a.xs': {'xs': ('a.xs', space, 'int', text, data, 'a.SM', 'int')},
         'a.Q4': {'Q4': ('a.Q4', space, 'int', text, data, 'int')},
     })
@@ -104,8 +114,9 @@ def verify(apk, dexdump):
         for name, required in contract.items():
             observed = set()
             for item in classes[name].findall(kind):
-                is_static = kind == 'method' and name in ('a.BF', 'com.bumptech.glide.a')
+                is_static = kind == 'method' and name in ('a.BF', 'com.bumptech.glide.a', 'a.u4')
                 is_static |= kind == 'field' and name in ('a.vZ', 'a.Z6')
+                is_static |= kind == 'field' and name == 'a.Ly' and item.get('name') == 'L0'
                 static = 'true' if is_static else 'false'
                 if item.get('visibility') != 'public' or item.get('static') != static:
                     continue
@@ -120,7 +131,7 @@ def verify(apk, dexdump):
             for key, value in required.items():
                 if (key, value) not in observed:
                     raise ValueError(f'Unexpected {kind} {name}.{key}')
-    print('BT public player, download index, event cover loader and author page ABI verified.')
+    print('BT player, local volume, download index, events, cover loader and author ABI verified.')
 
 
 if __name__ == '__main__':

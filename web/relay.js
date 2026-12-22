@@ -40,7 +40,7 @@ export class Link {
      if(sock!==this.ws)return;
      this.last=t();
      const {name,key,avatar}=this.profile;
-     this.send('hello',{v:1,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,spectate:1});
+     this.send('hello',{v:1,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,browse:1,spectate:1});
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;
@@ -108,9 +108,12 @@ export class Link {
    }
    if(this.hello&&t()-this.pingAt>(this.measuring?430:this.history.length<3?780:this.match?1720:3570))this.probe();
  }
+ openBrowse(){return new WebSocket(endpoint.replace(/play$/,'browse'))}
  media(bytes){
    const s=this.ws;
-   if(s?.readyState!==1||s.bufferedAmount>=49000)return false;
+   // An occasional legacy JPEG must not suppress a microphone packet.
+   const limit=bytes[0]===67?(bytes[1]===2||bytes[1]===5?220*1024:124*1024):49000;
+   if(s?.readyState!==1||s.bufferedAmount>=limit)return false;
    s.send(bytes);return true
  }
  send(t,data={}){

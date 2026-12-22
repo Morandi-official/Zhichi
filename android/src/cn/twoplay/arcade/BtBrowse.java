@@ -41,11 +41,13 @@ final class BtBrowse {
     interface Sink {
         void frame(String jpegBase64);
         void privacy(boolean blocked);
+        void stall(boolean unavailable);
     }
 
     private static final String BT = "com.chinasoul.bt.";
     private static final String HOME = BT + "NativeMainActivity";
     private static final int MAX_BYTES = 116 * 1024;
+    private static final int DETAIL_BYTES = 288 * 1024;
     private static final long REFRESH = 1900;
     private static final Pattern PRIVATE = Pattern.compile(
         "二维码|二維碼|扫码|掃碼|扫描登录|扫描登入|确认登录|网页登录|登錄確認|密码|密碼|验证码|驗證碼|"
@@ -67,8 +69,15 @@ final class BtBrowse {
     };
     private Activity source;
     private int generation;
-    private boolean sending, disposed, legacy;
+    private boolean sending, disposed, legacy, detail;
+    // Only the encoder thread owns this small fingerprint. Full-size bitmaps
+    // never survive the frame. A periodic full encode catches fine changes.
+    private final int[] probe = new int[112 * 72];
+    private int previousGeneration = -1, motionQuality = 75;
+    private long previousFingerprint, motionAt;
+    private boolean sharp;
     private Boolean blocked;
+    private boolean waiting;
     private long lastHash = -1, lastSent, changed, slowUntil;
     private int visitCount;
 
@@ -101,6 +110,7 @@ final class BtBrowse {
         generation++;
         source = null;
         blocked = null;
+        waiting = false;
         copies.evictAll();
         lastHash = -1;
         lastSent = changed = 0;
@@ -112,14 +122,29 @@ final class BtBrowse {
         if (thread != null) thread.quitSafely();
     }
 
+    void detail(boolean enabled) {
+        if (detail == enabled) return;
+        detail = enabled;
+        generation++;
+        lastHash = -1; lastSent = changed = slowUntil = 0;
+        schedule(0);
+    }
+
     void pressure(boolean busy) {
-        if (busy) slowUntil = SystemClock.uptimeMillis() + 2800;
+        slowUntil = busy ? SystemClock.uptimeMillis() + 2400 : 0;
     }
 
     private void schedule(long delay) {
         if (source == null || sending) return;
         main.removeCallbacks(tick);
         main.postDelayed(tick, Math.max(0, delay));
+    }
+
+    private void stall(boolean value) {
+        if (waiting == value) return;
+        waiting = value;
+        if (value) lastHash = -1;
+        sink.stall(value);
     }
 
     private void privacy(boolean value) {
@@ -147,6 +172,8 @@ final class BtBrowse {
 
     private boolean safe(View view, View redacted, int depth) {
         if (view.getVisibility() != View.VISIBLE || view == redacted) return true;
+        // Login UI is private even while the QR text/images are changing.
+        if ("a.Ly".equals(view.getClass().getName())) return false;
         if (depth > 64 || ++visitCount > 4096 || view instanceof WebView
                 || view instanceof SurfaceView || view instanceof TextureView) return false;
         if (view instanceof TextView && sensitive((TextView)view)) return false;
@@ -205,8 +232,15 @@ final class BtBrowse {
         if (sending || source == null) return;
         final int rev = generation;
         final long started = SystemClock.uptimeMillis();
-        final boolean slow = started < slowUntil;
+        final boolean slow = started < slowUntil, hd = detail;
         try {
+            // A transient Android dialog or an activity transition is not
+            // a tap on Pause. Do not capture anything without focus.
+            if (!source.hasWindowFocus()) {
+                stall(true);
+                schedule(115);
+                return;
+            }
             Rect hide = new Rect();
             View root = content(source, hide);
             if (root == null) {
@@ -215,7 +249,9 @@ final class BtBrowse {
                 return;
             }
             int x = root.getWidth(), y = root.getHeight();
-            float scale = Math.min(1f, Math.min((slow ? 704f : 1024f)/x, (slow ? 448f : 720f)/y));
+            int maxWidth = hd ? (slow ? 1152 : 1728) : (slow ? 704 : 1024);
+            int maxHeight = hd ? (slow ? 816 : 1224) : (slow ? 448 : 720);
+            float scale = Math.min(1f, Math.min((float)maxWidth/x, (float)maxHeight/y));
             int w = Math.max(1, Math.round(x * scale)), h = Math.max(1, Math.round(y * scale));
             // Record only view drawing operations on the UI thread. Android 9+
             // replays hardware-backed images correctly via createBitmap(Picture).
@@ -234,28 +270,68 @@ final class BtBrowse {
             long avoid = started - lastSent < REFRESH ? lastHash : -1;
             sending = true;
             worker.post(new Runnable() {
-                @Override public void run() { encode(picture, pixels, w, h, started, rev, slow, avoid); }
+                @Override public void run() { encode(picture, pixels, w, h, started, rev, slow, hd, avoid); }
             });
         } catch (ReflectiveOperationException | RuntimeException | OutOfMemoryError failure) {
             legacy = true;
-            privacy(true);
+            stall(true);
             schedule(400);
         }
     }
 
     private void encode(Picture picture, Bitmap pixels, int width, int height,
-                        long started, int rev, boolean slow, long avoid) {
+                        long started, int rev, boolean slow, boolean hd, long avoid) {
         long hash = -1;
         String jpeg = null;
         try {
             if (picture != null && Build.VERSION.SDK_INT >= 28) {
                 pixels = Bitmap.createBitmap(picture, width, height, Bitmap.Config.ARGB_8888);
             }
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream(64000);
-            for (int q = slow ? 53 : 69; q >= 27; q -= 13) {
-                bytes.reset();
-                if (pixels.compress(Bitmap.CompressFormat.JPEG, q, bytes)
-                        && bytes.size() > 0 && bytes.size() <= MAX_BYTES) {
+            boolean moving = false, skip = false;
+            if (hd) {
+                Bitmap small = Bitmap.createScaledBitmap(pixels, 112, 72, true);
+                small.getPixels(probe, 0, 112, 0, 0, 112, 72);
+                if (small != pixels) small.recycle();
+                long fingerprint = width * 31L + height;
+                for (int color : probe) fingerprint = fingerprint * 31 + color;
+                boolean different = previousGeneration != rev || fingerprint != previousFingerprint;
+                if (different) motionAt = started;
+                moving = started - motionAt < 185;
+                skip = !different && avoid != -1 && (moving || sharp);
+                previousGeneration = rev;
+                previousFingerprint = fingerprint;
+                sharp = !moving;
+            }
+            if (skip) {
+                hash = avoid;
+            } else {
+                // During scrolling favor cadence. Once settled, replace the
+                // preview with a sharper image once, even on a slow route.
+                int limit = !hd ? MAX_BYTES : !moving ? DETAIL_BYTES : slow ? 88000 : 144000;
+                int quality = !hd ? (slow ? 53 : 69) : !moving ? 90 : slow ? 66 : motionQuality;
+                if (hd && moving && !slow) {
+                    Bitmap original = pixels;
+                    int nw = Math.max(1, width * 5 / 6), nh = Math.max(1, height * 5 / 6);
+                    pixels = Bitmap.createScaledBitmap(original, nw, nh, true);
+                    if (pixels != original) original.recycle();
+                }
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream(limit);
+                // Very dense covers can exceed the budget even at low quality.
+                // Retry at a smaller size, avoiding a capture error / black frame.
+                for (int pass = 0; pass < 6; ++pass) {
+                    if (pass == 3 || pass == 5) {
+                        Bitmap original = pixels;
+                        pixels = Bitmap.createScaledBitmap(original, Math.max(1, original.getWidth()*2/3),
+                                Math.max(1, original.getHeight()*2/3), true);
+                        if (pixels != original) original.recycle();
+                    }
+                    int q = Math.max(28, quality - (pass < 3 ? pass*12 : pass == 3 ? 10 : 24));
+                    bytes.reset();
+                    if (!pixels.compress(Bitmap.CompressFormat.JPEG, q, bytes)) break;
+                    if (bytes.size() > limit) continue;
+                    if (hd && moving && !slow) {
+                        motionQuality = Math.max(45,Math.min(79,q+(bytes.size()<98000?4:0)));
+                    }
                     byte[] data = bytes.toByteArray();
                     CRC32 crc = new CRC32();
                     crc.update(data);
@@ -286,7 +362,9 @@ final class BtBrowse {
         long now = SystemClock.uptimeMillis();
         if (hash < 0 || !visible(source)) {
             if (hash < 0) { legacy = true; pressure(true); }
-            privacy(true);
+            if (source != null && (source.getWindow().getAttributes().flags
+                    & WindowManager.LayoutParams.FLAG_SECURE) != 0) privacy(true);
+            else stall(true);
             schedule(190);
             return;
         }
@@ -294,10 +372,13 @@ final class BtBrowse {
             if (hash != lastHash) changed = now;
             lastHash = hash;
             lastSent = now;
+            stall(false);
             privacy(false);
             if (rev == generation) sink.frame(jpeg);
         }
-        long interval = now < slowUntil ? 225 : now - changed < 1200 ? 120 : 240;
+        boolean active = now - changed < 620;
+        long interval = detail ? (active ? (now < slowUntil ? 95 : 55) : 120)
+            : (now < slowUntil ? 225 : active ? 120 : 240);
         schedule(interval - (now - started));
     }
 

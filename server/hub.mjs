@@ -1,5 +1,6 @@
 import {SnapWriter,standardFrame} from '../web/wire.js';
 import {randomBytes,randomInt} from 'node:crypto';
+import {offerBrowse,checkBrowse,closeBrowse} from './browse.mjs';
 import {Vault} from './vault.mjs';
 const fast=new Set(['drift','air']);
 const single=new Set(['papa','slime']);
@@ -86,6 +87,7 @@ const guestKinds=new Set(['status','sync','ready','report']);
 function closeCinema(r){
  if(!r.cinema)return;
  const {sid}=r.cinema;
+ closeBrowse(r.cinema);
  r.cinema=null;r.created=Date.now();
  each(r.p,p=>emit(p,{t:'cinema',op:'end',sid}));
 }
@@ -131,8 +133,9 @@ function cinema(hub,p,{op,sid,d},now){
    current.active=true;
    each(r.p,x=>{x.ready=false});
    hub.info(r,now);
-   hub.tell(r,{t:'cinema',op:'start',sid});return
+   hub.tell(r,{t:'cinema',op:'start',sid});offerBrowse(r);return
  }
+ if(op==='pipe'){offerBrowse(r);return}
  if(op!=='data'||!r.p.every(markOnline)||!d||typeof d!=='object'||Array.isArray(d)||
     typeof d.kind!=='string'||!d.kind.length||d.kind.length>64||
     (p.seat!==r.host&&!guestKinds.has(d.kind))||!validEvent(d))return;
@@ -247,8 +250,9 @@ function callMedia(p,b){
  p.videoBytes=Math.min(maxMedia*2,(p.videoBytes??maxMedia*2)+dt*288);
  p.audioBytes=Math.min(maxMedia,(p.audioBytes??maxMedia)+dt*100);
  const bucket=audio?'audioBytes':'videoBytes';
- const audioLimit=r.cinema?.active?maxPayload+8192:32768;
- if(p[bucket]<b.length||dst.bufferedAmount>(audio?audioLimit:8192))return;
+ const audioLimit=r.cinema?.active?maxPayload+maxMedia+8192:32768;
+ const cameraLimit=r.cinema?.active?maxPayload+8192:8192;
+ if(p[bucket]<b.length||dst.bufferedAmount>(audio?audioLimit:cameraLimit))return;
  p[bucket]-=b.length;
  dst.send(b,{binary:true,compress:false})
 }
@@ -468,7 +472,7 @@ export class Hub {
      if(m.v!==1){error(p,'version','需要安装新版应用');return}
      if(typeof m.key!=='string'||!(/^[0-9a-f]{32}$/).test(m.key)){p.ws.close(1008);return}
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
-     p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;
+     p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.browse=p.cinema&&m.browse===1;
      p.spectate=m.spectate===1;
      p.stream=m.delta===1?new SnapWriter():null;
      p.hello=true;emit(p,{t:'hello',v:1,delta:p.stream?1:0});return;
@@ -602,6 +606,7 @@ export class Hub {
  reap(now=Date.now()){
    for(const r of this.rooms.values()){
      if(r.call&&!r.call.active&&now>=r.call.expires)closeCall(r,'timeout');
+     if(r.cinema)checkBrowse(r,now);
      if(r.cinema&&!r.cinema.active&&now>=r.cinema.expires)closeCinema(r);
      if(r.spectate&&!r.spectate.active&&now>=r.spectate.expires)closeSpectate(r);
      each(r.p,p=>{

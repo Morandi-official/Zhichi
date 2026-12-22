@@ -1,6 +1,7 @@
 // Deterministic media callbacks. No network, camera, browser or timers.
 import assert from 'node:assert/strict';
-import {CallRelay,profiles} from '../web/calls/relay.js';
+import {CallRelay,profiles,VoiceConverter} from '../web/calls/relay.js';
+import {VoiceCapture,VoiceBuffer} from '../web/calls/audio-worklet.js';
 
 let clock=1000;
 Object.defineProperty(globalThis,'performance',{value:{now:()=>clock}});
@@ -64,6 +65,75 @@ const id='13579bdf02468ace';
  assert.equal(notices.at(-1).data.video,false)
 }
 
+// Browsing over a stable long-haul link: high base latency and a
+// single queued page must not lock either camera to 180p.
+{
+ const s={id,quality:0,phase:'talk',tier:0,playing:false,mini:true,relay:{},peer:{video:true},camera:{}};
+ const link={ping:219,ws:{bufferedAmount:0},send(){throw Error('false congestion feedback')}};
+ const phone=Object.assign(Object.create(Phone.prototype),{s,link,view:{update(){}}});
+ for(let i=0;i<12;i++){
+  link.ws.bufferedAmount=i===2?116*1024:0;
+  clock+=1000;phone.tune(s)
+ }
+ assert.equal(s.quality,3);
+ link.ws.bufferedAmount=90000;clock+=1000;phone.tune(s);assert.equal(s.quality,3);
+ clock+=1000;phone.tune(s);assert.equal(s.quality,2);
+ link.ws.bufferedAmount=0;
+ for(let i=0;i<4;i++){clock+=1000;phone.tune(s)}
+ assert.equal(s.quality,3);
+ s.tier=2;phone.tune(s,true);assert.equal(s.quality,1);
+ for(let i=0;i<8;i++){clock+=1000;phone.tune(s)}
+ assert.equal(s.quality,1,'keep user ceiling');
+ s.tier=0;s.connected=true;s.relay=null;link.ws.bufferedAmount=96000;
+ for(let i=0;i<7;i++){clock+=1000;phone.tune(s)}
+ assert.equal(s.quality,3,'direct RTC must not depend on page upload')
+}
+
+// Continuous sampling and resampling. A simple "take every third sample"
+// aliases the 12 kHz tone to audible 4 kHz on a 16 kHz peer.
+{
+ const packets=[];
+ const recorder=new VoiceCapture(48000,packet=>packets.push(packet));
+ for(let i=0;i<375;i++)recorder.take(Float32Array.from({length:128},(_,n)=>i*128+n));
+ assert.equal(packets.length,50);
+ for(const [i,packet] of packets.entries()){
+  assert.equal(packet.length,960);
+  assert(packet.every((s,n)=>s===i*960+n))
+ }
+ const tone=(hz,len=960)=>Float32Array.from({length:len},(_,n)=>Math.sin(2*Math.PI*hz*n/48000));
+ const rms=pcm=>Math.sqrt(pcm.reduce((v,s)=>v+s*s,0)/pcm.length);
+ const resampler=new VoiceConverter();
+ const a=tone(12000);resampler.convert(a,48000,16000);
+ const alias=rms(resampler.convert(a,48000,16000));
+ assert(alias<.002,'stop-band rejection');
+ const voice=tone(2500);resampler.convert(voice,48000,16000);
+ const pass=resampler.convert(voice,48000,16000);
+ assert.equal(pass.length,320);assert(Math.abs(rms(pass)-Math.SQRT1_2)<.01);
+ assert.equal(resampler.convert(pass,16000,44100).length,882);
+ assert.equal(resampler.convert(voice,48000,48000),voice);
+ // Native render blocks arrive every 128 samples. Delay every third
+ // network packet by ~10 ms; still get one continuous tone.
+ const ring=new VoiceBuffer(48000),block=new Float32Array(128);
+ let next=0,prev=0,maxStep=0,minRms=1;
+ for(let n=0;n<750;n++){
+  if(n*128>=next*960+(next%3===1?480:0))ring.push(tone(500),next++);
+  ring.render(block);
+  if(n>30)minRms=Math.min(minRms,rms(block));
+  for(const v of block){maxStep=Math.max(Math.abs(v-prev),maxStep);prev=v}
+ }
+ assert(maxStep<.08&&minRms>.55);
+ for(let i=0;i<100;i++){
+  ring.render(block);
+  for(const v of block){assert(Math.abs(v-prev)<.08);prev=v}
+ }
+ assert.equal(rms(block),0);
+ assert(ring.target>50);
+ for(let j=0;j<16;j++)ring.push(tone(500),next++);
+ assert((ring.end-ring.pos)/48<=160,'bound audio backlog after a burst');
+ ring.render(block);assert(Math.abs(block[0])<.01);
+ console.log('Audio: 20ms capture, jitter, stall, fade, rate conversion and anti-aliasing OK',Math.round(20*Math.log10(alias/rms(a)))+' dB alias')
+}
+
 class Codec{
  constructor(cb){this.cb=cb;this.encodeQueueSize=this.decodeQueueSize=0;this.inputs=[]}
  configure(c){this.config=c}
@@ -112,6 +182,35 @@ function setup(){
  const finish=r.sheet.finish;
  r.resetVideo();await finish(new Blob(['late-camera']));
  assert.equal(o.packets.length,count);r.close()
+}
+{
+ const {o,relay:r}=setup();
+ o.playing=()=>false;o.queue=116*1024;o.cap.wide=true;
+ const sent=[];o.send=p=>{sent.push(p);return true};
+ r.speech(new Float32Array(960),48000);
+ assert.equal(sent[0].length,18+960,'24 kHz mono');
+ const c=new DataView(sent[0].buffer);
+ assert.equal(c.getUint16(14),24000);assert.equal(c.getUint16(16),480);
+ o.cap.wide=false;r.speech(new Float32Array(960),48000);
+ assert.equal(sent[1].length,18+640,'legacy PCM');
+ o.queue=0;o.level=3;o.cap.vp=false;
+ o.local={videoWidth:1280,videoHeight:720};
+ r.draw(clock+=100);
+ assert.equal(r.sheet.height,720,'JPEG can use full tier when VP8 is unavailable');
+ await r.sheet.finish(new Blob([new Uint8Array(48000)]));
+ assert.equal(sent[2][1],1);
+ r.close()
+}
+{
+ const {o,relay:r}=setup();
+ o.playing=()=>false;o.level=3;o.local={videoWidth:1280,videoHeight:720};
+ for(let i=0;i<2;i++){
+  r.draw(clock+=380);
+  r.ve.cb.output({timestamp:r.ve.inputs[i][0],type:'key',byteLength:99840});
+  if(!i)assert(!r.slowUntil)
+ }
+ assert(r.slowUntil>clock,'oversize key retries force a lower tier');
+ assert.equal(o.packets.length,0);r.close()
 }
 function packet(kind,seq){
  const b=new ArrayBuffer(30),v=new DataView(b);
