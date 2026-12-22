@@ -10,7 +10,7 @@ const archived={
 }
 const parts=[
  ['blade','双刃战士','#a697ff'],['ice','坏蛋冰淇淋','#64dbe8'],
- ['drift','漂移竞速','#fe8bbf'],['air','飞机大战','#65badc'],['box','僵尸危机 3','#f39679'],['papa','老爹汉堡店历险记','#dda8fc'],['slime','史莱姆实验室','#a7d964'],['music','音乐阁','#68e5bc'],['shared','原作引擎','#819efb'],['other','其他组件','#8d91ad']
+ ['drift','漂移竞速','#fe8bbf'],['air','飞机大战','#65badc'],['box','僵尸危机 3','#f39679'],['papa','老爹汉堡店历险记','#dda8fc'],['slime','史莱姆实验室','#a7d964'],['sand','沙桶消消乐','#ffc669'],['music','音乐阁','#68e5bc'],['shared','原作引擎','#819efb'],['other','其他组件','#8d91ad']
 ]
 const names={slot:'练习存档',seat:'上次选角',flash:'原作存档'}
 const size=n=>{
@@ -20,6 +20,7 @@ const size=n=>{
 }
 const sum=rows=>rows.reduce((n,r)=>n+r.bytes,0)
 function classify(key){
+ if(key==='duo_sand_save')return {kind:'flash',game:'sand'}
  const m=/^duo_(slot|seat)_([a-z]+)$/.exec(key)
  if(m&&(Object.hasOwn(catalog,m[2])||Object.hasOwn(archived,m[2])))return {kind:m[1],game:m[2]}
  const game=flashSaveGame(key)

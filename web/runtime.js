@@ -34,6 +34,13 @@ export class Session{
  start(canvas){
    this.canvas=canvas;canvas.width=this.W;canvas.height=this.H;
    const g=this.g;
+   if(g.mount){
+     // Cocos owns its clock, input, and WebGL surface.
+     this.room.phase='play';this.started=true;
+     this.sound.scene(g.id);this.opt.count(-1);
+     g.mount(canvas,this.fx,this.opt);
+     return
+   }
    const ctx=canvas.getContext('2d',{alpha:false,desynchronized:true})||canvas.getContext('2d');
    this.ctx=ctx;
    this.resolveQuality(now());

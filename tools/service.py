@@ -17,7 +17,7 @@ target=base/'lab'/'configured'
 target.mkdir(exist_ok=True,parents=True)
 for name in ['web','android','tools','server','tests','deploy']:
     shutil.copytree(base/name,target/name,dirs_exist_ok=True,ignore=shutil.ignore_patterns('sdk','home','private','tmp','*.zip','__pycache__'))
-for name in ['package.json','package-lock.json','双刃战士_离线启动包_Windows.zip','坏蛋冰淇淋_44369.swf']:
+for name in ['package.json','package-lock.json','双刃战士_离线启动包_Windows.zip','坏蛋冰淇淋_44369.swf','沙桶消消乐.zip']:
     shutil.copyfile(base/name,target/name)
 for key in ['box','slime','papa']:
     extra=target/'lab/extra'

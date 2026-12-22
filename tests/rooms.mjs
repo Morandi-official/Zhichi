@@ -10,7 +10,7 @@ await new Promise(r=>srv.once('listening',r));
 const url='ws://127.0.0.1:'+srv.address().port+'/v1/play';
 class Client{
   constructor(){this.key=randomBytes(16).toString('hex');this.msg=[];}
-  connect(features={flash:1,spectate:1}){
+  connect(features={flash:1,spectate:1,sand:1}){
     this.ws=new WebSocket(url);
     this.ws.on('message',data=>{const m=JSON.parse(data);this.msg.push(m);if(m.t==='room')this.room=m;if(m.t==='snap')this.snap=m});
     this.ws.on('open',()=>this.send('hello',{key:this.key,name:'拾光✨',avatar:4,v:2,...features}));
@@ -56,7 +56,7 @@ async function legacy(){
 }
 try{
  const all=Object.keys(catalog);
- assert.deepEqual([...all].sort(),['air','blade','box','drift','ice','papa','slime']);
+ assert.deepEqual([...all].sort(),['air','blade','box','drift','ice','papa','sand','slime']);
  const health=await fetch('http://127.0.0.1:'+srv.address().port+'/v1/health');
  assert.deepEqual(await health.json(),{service:'duo',protocol:2,games:all});
  // A protocol 1 client cannot start a mixed-frequency session.

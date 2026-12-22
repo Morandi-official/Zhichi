@@ -17,12 +17,13 @@ import java.util.zip.ZipFile;
 
 /** One signed APK. Read its central directory, never decompress game data. */
 final class StorageStats {
-    private static final String[] KEYS = {"apk","blade","ice","slime","drift","music","shared","other","air","box","papa"};
+    private static final String[] KEYS = {"apk","blade","ice","slime","drift","music","shared","other","air","box","papa","sand"};
     private static final Pattern IMAGE = Pattern.compile("[0-9a-f]{64}\\.0");
     private static volatile long[] installed;
     private Snapshot shown;
 
     private static int category(String name) {
+        if (name.startsWith("assets/sand/")) return 11;
         if (name.startsWith("assets/flash/blade") || name.startsWith("assets/flash/levels/")) return 1;
         if (name.startsWith("assets/flash/ice")) return 2;
         for (int i=1;i<KEYS.length;i++) {

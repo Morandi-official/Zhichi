@@ -6,7 +6,7 @@ import {parse} from 'acorn';
 import assert from 'node:assert/strict';
 // Check generated imports before executing any game code. A previous catalog
 // can outlive an app build and must not bring a retired module into a release.
-const games=['drift','blade','ice','box','papa','slime','air'];
+const games=['drift','blade','ice','box','papa','slime','air','sand'];
 const manifest=parse(fs.readFileSync('web/catalog.js','utf8'),{ecmaVersion:'latest',sourceType:'module'});
 const imports=manifest.body.filter(n=>n.type==='ImportDeclaration').map(n=>n.source.value);
 assert.deepEqual(imports.sort(),games.map(id=>'./games/'+id+'.js').sort(),'Run node tools/registry.mjs --release first');

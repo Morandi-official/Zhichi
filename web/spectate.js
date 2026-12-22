@@ -183,6 +183,20 @@ export class Spectate{
      this.cast={up,refresh:vp=>{up.codec(!!vp);up.refresh(true)},close:()=>{
       mem.movie?.share(null);mem.liveUp=null;up.close()
      }}
+    }else if(m.game==='sand'){
+     // Read only the game's WebGL surface right after Cocos draws, before
+     // the browser discards its back buffer. Never sample the UI, call or
+     // controls, and leave the normal parent canvas render loop alone.
+     const sand=s.fx.sand;
+     const cast=this.cast=new BoardCaster(net,sand);
+     const live=()=>this.cast===cast&&sand.ready&&!this.onHold&&!s.overlay&&!s.hidden;
+     this.disconnect=()=>{sand.onFrame=null;sand.share(null)};
+     sand.onFrame=()=>{
+      if(!live())return;
+      try{cast.afterDraw(performance.now())}
+      catch{this.end(true,'当前设备无法推送画面，已停止直播')}
+     };
+     sand.share((v,r)=>{if(live())cast.up.sound(v,r)})
     }else{
      const cast=this.cast=s.caster=new BoardCaster(net,s);
      const stop=tapSound(this.desk,s,cast.up);
@@ -197,7 +211,7 @@ export class Spectate{
     this.show('<canvas id="live-board"></canvas><span class="live-status">正在连接画面…</span>'+
      '<div class="live-tools"><strong><i></i>'+catalog[m.game].name+'</strong>'+btn('audio','静音游戏')+btn('call','通话')+btn('stop','退出观战')+'</div>','view');
     this.board=this.el.querySelector('canvas');
-    if(m.game==='air')this.el.classList.add('portrait');
+    if(m.game==='air'||m.game==='sand')this.el.classList.add('portrait');
     if(m.game==='ice')this.board.style.imageRendering='pixelated';
     this.viewer=new GameViewer(net,this.board,this.desk);
     if(this.viewer.supported()!==m.vp)this.viewer.refresh()

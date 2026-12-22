@@ -275,8 +275,11 @@ export class Downlink{
  // JPEG decoding is asynchronous. Bound the backlog to one newest
  // frame and never paint a stale decode after a switch back to VP8.
  validSize(w,h){
-  return this.net.board?w>=160&&w<=(this.net.game==='air'?720:1280)&&h>=120&&h<=(this.net.game==='air'?1000:720)&&(w>=h||this.net.game==='air')&&!(w%2||h%2):
-   this.net.game==='papa'?w===700&&h===416:['box','slime'].includes(this.net.game)?w===640&&h===480:
+  if(this.net.board){
+   const vertical=this.net.game==='air'||this.net.game==='sand';
+   return w>=160&&w<=(vertical?720:1280)&&h>=120&&h<=(vertical?1000:720)&&(w>=h||vertical)&&!(w%2||h%2)
+  }
+  return this.net.game==='papa'?w===700&&h===416:['box','slime'].includes(this.net.game)?w===640&&h===480:
    w===550&&(h===550||h===400)
  }
  stillFrame(data){

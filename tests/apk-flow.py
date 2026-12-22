@@ -22,9 +22,10 @@ if direct:
  relay='wss://127.0.0.1:'+str(int(os.environ['QA_PORT']))
  assert re.fullmatch(r'[A-Za-z0-9+/]{43}=',os.environ['QA_TLS_SPKI'])
 flash_csp=constants['FLASH_CSP']
+sand_csp=constants['SAND_CSP']
 base='https://appassets.androidplatform.net/ui/'
 dest='wss://games.example.invalid/v1/play'
-games='blade ice drift air box papa slime'.split()
+games=['sand'] if '--sand' in sys.argv else 'blade ice drift air box papa slime sand'.split()
 movies=('blade','ice','papa','slime','box')
 land=['drift',*movies]
 release=zipfile.ZipFile(apk)
@@ -33,7 +34,10 @@ assert set(asset).issuperset(['app.js','style.css','index.html'])
 assert dest.encode() in release.read(asset['app.js'])
 if direct:csp=csp.replace(dest.removesuffix('/v1/play'),relay)
 assert 'wss://' in csp and base in csp
-assert 'frame-src '+base+'flash/runtime.html;' in csp and 'unsafe-eval' not in csp
+assert 'frame-src '+base+'flash/runtime.html '+base+'sand/runtime.html;' in csp and 'unsafe-eval' not in csp
+assert "script-src "+base+"sand/ 'unsafe-eval';" in sand_csp and sand_csp.endswith('connect-src '+base+'sand/')
+assert all(x not in sand_csp for x in ('wss://','/flash/'))
+assert "frame-src 'none'" in sand_csp and "worker-src 'none'" in sand_csp
 assert "script-src "+base+"flash/ 'wasm-unsafe-eval';" in flash_csp
 assert "connect-src "+base+"flash/" in flash_csp and 'wss://' not in flash_csp and "'unsafe-eval'" not in flash_csp
 assert b'arcadeQA' not in release.read(asset['app.js']) and b'127.0.0.1' not in release.read(asset['app.js'])
@@ -52,13 +56,14 @@ mime={'.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm
 async def load(route):
  url=route.request.url
  name=unquote(url[len(base):].partition('?')[0]) if url.startswith(base) else ''
- runtime=url==constants['RUNTIME']
+ runtime={constants['RUNTIME']:flash_csp,constants['SAND_RUNTIME']:sand_csp}.get(url.partition('#')[0])
  if route.request.method!='GET' or name not in asset or (name.endswith('.html') and name!='index.html' and not runtime):
   fault('unexpected request',url[:100]);await route.abort();return
- h={'Content-Security-Policy':flash_csp if runtime else csp,'X-Frame-Options':'SAMEORIGIN' if runtime else 'DENY',
+ h={'Content-Security-Policy':runtime or csp,'X-Frame-Options':'SAMEORIGIN' if runtime else 'DENY',
     'X-Content-Type-Options':'nosniff','Cache-Control':'no-store','Cross-Origin-Resource-Policy':'same-origin',
     'Referrer-Policy':'no-referrer','Permissions-Policy':('camera=(self), microphone=(self)' if name=='index.html' else 'camera=(), microphone=()')+', geolocation=(), payment=(), usb=()'}
  content_type=mime.get(Path(name).suffix.lower()) or mimetypes.guess_type(name)[0] or 'application/octet-stream'
+ if name.startswith('sand/') and name.endswith(('.txt','.dbbin')):content_type='application/octet-stream'
  await route.fulfill(status=200,body=release.read(asset[name]),content_type=content_type,headers=h)
 async def bridge(route,p,queue):
  try:
@@ -171,7 +176,7 @@ async def create(b,slot,storage=None):
   await p.route_web_socket(dest.replace('/play','/browse'),lambda route:start_bridge(route,p))
  if '--storage' in sys.argv:
   await p.add_init_script("""window.space={cache:2300000,apk:67000000,blade:5000000,ice:2000000,
-    drift:206000,box:2100000,papa:8500000,air:2000000,slime:1400000,music:13000000,shared:14000000,other:18794000}
+    drift:206000,sand:9216648,box:2100000,papa:8500000,air:2000000,slime:1400000,music:13000000,shared:14000000,other:18794000}
    window.Duo={storageStats:()=>JSON.stringify(space),clearGameCache:()=>{const n=space.cache;space.cache=0;return n},
     appStorage:()=>window.sys=true,buzz(){},landscape(){}}
   """)
@@ -208,6 +213,14 @@ async def lobby(p,q,k):
  await tap(p,'ready');await tap(q,'ready')
  await asyncio.gather(*(board(j,k) for j in [p,q]))
 async def board(p,k):
+ if k=='sand':
+  await p.wait_for_function("""()=>{
+   const f=document.querySelector('.sand-wrap iframe')?.contentWindow
+   return f?.sandControl?.ready&&f.sandDirector?.getScene()?.name==='game'&&!!localStorage.duo_sand_save
+  }""",timeout=45000)
+  await p.locator('.sand-load').wait_for(state='hidden')
+  await asyncio.sleep(2)
+  return
  await p.wait_for_selector('#board')
  if k in land:await p.set_viewport_size({'width':844,'height':390})
  await p.locator('#count').wait_for(state='hidden',timeout=37000)
@@ -273,7 +286,7 @@ async def smoke(p,q,k):
 async def practice(p,k,i):
  await tap(p,'detail/'+k)
  await tap(p,'practice/'+k)
- await tap(p,'solo'+str(0 if k in movies or k=='air' else i%2)+'/'+k)
+ if k!='sand':await tap(p,'solo'+str(0 if k in movies or k=='air' else i%2)+'/'+k)
  await board(p,k)
  if k in movies:await movie_ready(p)
  await shot(p,k+'-cpu')
@@ -446,7 +459,7 @@ async def special_controls(p,q):
    await f.wait_for_function("k=>edges.includes('+'+k)&&edges.includes('-'+k)",arg=code,timeout=4400)
    assert not await f.evaluate("edges.includes('+ArrowDown')||edges.includes('+KeyS')")
   if both:
-   assert not await q.locator('iframe[src="flash/runtime.html"]').count()
+   assert not await q.locator('iframe[src="flash/runtime.html"],.sand-wrap iframe').count()
    await shot(q,'special-'+game+'-guest')
   await shot(p,'special-'+game)
   await quit(p)
@@ -515,14 +528,14 @@ async def storage(p):
  # Only disposable browser data. Verify the APK's UI and the delete allowlist
  # without touching the user's web storage or an Android cache.
  prefix='appassets.androidplatform.net/ui/flash/'
- targets={'duo_slot_conquest':'{"label":"第一章 <test>","data":{"test":1}}',
+ targets={'duo_sand_save':'{}','duo_slot_conquest':'{"label":"第一章 <test>","data":{"test":1}}',
           'duo_slot_sky':'old','duo_seat_drift':'1',
           prefix+'slime.swf/slime_laboratory_005':'slime',prefix+'box.swf/BXHD_2PLAY_6':'box',
           'appassets.androidplatform.net//PapaLouie2_3':'third','appassets.androidplatform.net//PapaLouie2_1':'first',
           prefix+'ice.swf/so_badicecream1':'test',prefix+'blade.swf/so_doubleedged1':'test'}
  keep={prefix+'ice.swf/so_badicecream':'sound',prefix+'blade.swf/so_doubleedged2':'other',
        'appassets.androidplatform.net//PapaLouie2_4':'unknown',prefix+'slime.swf/slime_laboratory_006':'other',
-       'duo_slot_other':'not approved','duo_favorites':'["ice"]'}
+       'duo_sand_save_other':'test','duo_slot_other':'not approved','duo_favorites':'["ice"]'}
  await p.evaluate('(data)=>Object.assign(localStorage,data)',{**targets,**keep})
  keep['duo_self']=await p.evaluate('localStorage.duo_self')
  async def act(k):await p.locator('[data-store="'+k+'"]').tap()
@@ -616,17 +629,18 @@ async def spectate(p,q):
  for i,k in enumerate(games):
   if i:
    await tap(p,'chooseNew');await tap(p,'detail/'+k);await tap(p,'choose/'+k)
-  await tap(p,'practice/'+k);await tap(p,'solo0/'+k)
+  await tap(p,'practice/'+k)
+  if k!='sand':await tap(p,'solo0/'+k)
   await board(p,k)
   if k in movies:await movie_ready(p)
-  source=await p.locator('#board').element_handle()
+  source=await p.locator('.sand-wrap iframe' if k=='sand' else '#board').element_handle()
   await same_room(q)
   assert not await q.locator('#board:visible,#live-board:visible').count()
   await tap(p,'emotes');await live(p,'invite')
   await q.locator('[data-live=accept]:visible').first.wait_for()
   assert not await q.locator('#live-board').is_visible(), 'watch started before acceptance'
   await live(q,'accept')
-  if k!='air':await q.set_viewport_size({'width':873,'height':402})
+  if k not in ('air','sand'):await q.set_viewport_size({'width':873,'height':402})
   await q.wait_for_function("""()=>{
     const c=document.querySelector('canvas#live-board');
     if(c?.dataset.ready!=='1'||!c.offsetWidth||c.width<64||c.height<36)return false;
@@ -635,14 +649,14 @@ async def spectate(p,q):
     return new Set(new Uint32Array(ctx.getImageData(0,0,16,9).data.buffer)).size>3
   }""",polling=200,timeout=35000)
   assert not await q.locator('#board').is_visible()
-  assert not await q.locator('iframe[src="flash/runtime.html"]').count()
+  assert not await q.locator('iframe[src="flash/runtime.html"],.sand-wrap iframe').count()
   # Only the source owns the game. A tap on the viewer must not dispatch
   # gameplay input or cause the viewer to enter a second game session.
   commands.clear();call_audio.clear();call_video.clear()
   rect=await q.locator('#live-board').bounding_box()
   await q.touchscreen.tap(rect['x']+rect['width']*.5,rect['y']+rect['height']*.56)
   await shot(q,k+'-spectator')
-  if k=='air':assert await q.evaluate('document.querySelector("#live-board").height>document.querySelector("#live-board").width')
+  if k in ('air','sand'):assert await q.evaluate('document.querySelector("#live-board").height>document.querySelector("#live-board").width')
   await check_call()
   assert not commands.get(q),commands.get(q)
   assert await q.locator('#live-board').is_visible()
@@ -653,7 +667,7 @@ async def spectate(p,q):
   await q.set_viewport_size({'width':393,'height':852})
   await same_room(q)
   await p.locator('#pause').wait_for(state='hidden')
-  assert await source.evaluate("c=>c.isConnected && c===document.querySelector('#board') && c.offsetWidth>0")
+  assert await source.evaluate("c=>c.isConnected && c===document.querySelector('.sand-wrap iframe, #board:not(.sand-stage #board)') && c.offsetWidth>0")
   await tap(p,'menu');await tap(p,'quit');await tap(p,'leave')
   await p.set_viewport_size({'width':393,'height':852})
   await p.locator('#board').wait_for(state='hidden')
@@ -994,6 +1008,50 @@ async def cinema(p,q):
  print('Cinema: solo room, private playback, consent, invitation without reopening, draggable dock, touch controls, call, shield, seek/pause and exit OK.')
 
 
+async def sand_solo(p):
+ ready=asyncio.Event()
+ p.on('console',lambda m:ready.set() if '_refreshGuide' in m.text else None)
+ await tap(p,'detail/sand')
+ await shot(p,'sand-details')
+ await tap(p,'practice/sand')
+ await board(p,'sand')
+ child=p.frame_locator('.sand-wrap iframe').locator('canvas')
+ await child.wait_for()
+ await asyncio.wait_for(ready.wait(),60)
+ await shot(p,'sand-level')
+ info=await child.evaluate('c=>[c.width,c.height,!!c.ownerDocument.defaultView.Duo]')
+ assert info[1]>info[0] and not info[2],info
+ current=await p.evaluate('localStorage.duo_self')
+ assert current and await p.evaluate("JSON.parse(localStorage.duo_sand_save).ext137")
+ assert not await p.evaluate("localStorage.getItem('ext137')")
+ await tap(p,'menu')
+ await p.wait_for_function("document.querySelector('.sand-wrap iframe').contentWindow.sandGame.isPaused()")
+ await tap(p,'close')
+ await p.wait_for_function("!document.querySelector('.sand-wrap iframe').contentWindow.sandGame.isPaused()")
+ await asyncio.sleep(1.5)
+ rect=await child.bounding_box()
+ for x in (.28,.5,.705):
+  await p.touchscreen.tap(rect['x']+x*rect['width'],rect['y']+.635*rect['height'])
+  await asyncio.sleep(2.5)
+ await shot(p,'sand-action')
+ sounds=await child.evaluate("""async c=>{
+  const {default:m}=await c.ownerDocument.defaultView.System.import('chunks:///_virtual/SoundManager.ts')
+  return [m.bg_music?.clip?.name,...Object.keys(m._musicPool)]
+ }""")
+ assert {'game_bgm','click','sand_1'}<=set(sounds),sounds
+ await p.set_viewport_size({'width':1060,'height':1500})
+ await asyncio.sleep(1)
+ await shot(p,'sand-tablet')
+ b=await child.bounding_box()
+ assert 1.76<b['height']/b['width']<1.80 and b['x']>=0 and b['y']>0,b
+ await quit(p)
+ assert not await p.locator('.sand-wrap iframe').count()
+ saved=await p.evaluate('JSON.parse(JSON.parse(localStorage.duo_sand_save).ext137)')
+ assert await p.evaluate('localStorage.duo_self')==current
+ print('Sand: first-level touch, portrait phone and tablet, suspend, resume and local save',info,saved.get('levelNum'),saved.get('gameGuided'))
+ assert not faults,faults[:2]
+
+
 async def main():
  async with async_playwright() as play:
   b=await browser(play)
@@ -1005,11 +1063,12 @@ async def main():
    if '--cinema' in sys.argv:return await cinema(p,q)
    if '--private-live' in sys.argv:return await private_live(p,q)
    if '--spectate' in sys.argv:return await spectate(p,q)
+   if '--sand' in sys.argv:return await sand_solo(p)
    if '--calls' in sys.argv:return await talk(p,q)
    if '--blade-controls' in sys.argv:return await blade_controls(b,p)
    await shot(p,'home')
    for k in sys.argv[1:] or games:
-    if k not in ('papa','slime'):await smoke(p,q,k)
+    if k not in ('papa','slime','sand'):await smoke(p,q,k)
    if not sys.argv[1:]:
     for idx,k in enumerate(games):await practice(p,k,idx)
   except:

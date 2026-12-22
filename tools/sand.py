@@ -1,0 +1,76 @@
+"""Package the supplied local Cocos game. Never run its desktop launcher."""
+import argparse
+import hashlib
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+DIGEST = 'b0bece9acfdfb5884f59672435905c60320a85fc444cf29cabca5b8b0a089b9b'
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT/'web'/'sand'
+PREFIX = '沙桶消消乐/game/'
+RUNTIME = ('runtime.html', 'host.js', 'offline.js', 'screen.css')
+
+
+def package(archive, output):
+    if output.is_symlink() or SOURCE.resolve().is_relative_to(output.resolve()):
+        raise ValueError('select a separate output directory')
+    if output.exists() and (not output.is_dir() or (
+            any(output.iterdir()) and not all((output/f).is_file() for f in RUNTIME))):
+        raise ValueError('refusing to replace an unrelated output directory')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with archive.open('rb') as data, TemporaryDirectory(dir=output.parent) as temp:
+        if hashlib.file_digest(data, 'sha256').hexdigest() != DIGEST:
+            raise ValueError('unexpected 沙桶消消乐.zip digest')
+        target = Path(temp)/'sand'
+        target.mkdir()
+        with ZipFile(data) as z:
+            count = 0
+            for entry in z.infolist():
+                if entry.is_dir() or not entry.filename.startswith(PREFIX):
+                    continue
+                rel = entry.filename[len(PREFIX):]
+                if not re.fullmatch(r'[a-zA-Z0-9_.@/-]+', rel) or rel.startswith('/') or '..' in PurePosixPath(rel).parts:
+                    raise ValueError('unexpected game asset path')
+                count += 1
+                # No desktop wrappers, platform SDK scripts or external launch URLs.
+                if rel in ('index.html', 'gameIndex.html', 'index.js', 'style.css'):
+                    continue
+                path = target/rel
+                path.parent.mkdir(exist_ok=True, parents=True)
+                with z.open(entry) as src, path.open('xb') as dst:
+                    shutil.copyfileobj(src, dst)
+        if count != 1110:
+            raise ValueError('incomplete Cocos game')
+        # The bundled loading texture is 750 × 1646. Its original sprite
+        # frame references four non-existent rows (Cocos error 3301).
+        meta = target/'assets/resources/import/02/020178d78.json'
+        text = meta.read_text(encoding='utf-8')
+        if text.count('1650') != 4 or text.count('825') != 6 or '"loadingbg"' not in text:
+            raise ValueError('unexpected loading sprite metadata')
+        meta.write_text(text.replace('1650','1646').replace('825','823'), encoding='utf-8')
+        # The optional extra-slot dialog has an empty ad-failure handler
+        # that locks even the Close button. Release only that lock. No
+        # reward is granted and no portal account is needed.
+        main = target/'assets/main/index.js'
+        script = main.read_text(encoding='utf-8')
+        fail = '},()=>{})'
+        if script.count(fail) != 1:
+            raise ValueError('unexpected slot dialog')
+        main.write_text(script.replace(fail, "},()=>{a2['_btnLock']=false})"), encoding='utf-8')
+        for name in RUNTIME:
+            shutil.copyfile(SOURCE/name, target/name)
+        if output.exists():
+            shutil.rmtree(output)
+        target.rename(output)
+        print('Sand: verified archive and packaged', count, 'offline resources')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('archive', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    package(args.archive, args.output)

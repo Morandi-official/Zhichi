@@ -18,14 +18,16 @@ final class LocalSite {
     static final String START = "https://" + HOST + "/ui/index.html";
     private static final String FLASH = "https://" + HOST + "/ui/flash/";
     private static final String RUNTIME = FLASH + "runtime.html";
+    private static final String SAND = "https://" + HOST + "/ui/sand/";
+    private static final String SAND_RUNTIME = SAND + "runtime.html";
     private static final String CSP = "default-src 'none'; base-uri 'none'; "
-            + "frame-ancestors 'none'; object-src 'none'; frame-src " + RUNTIME + "; "
+            + "frame-ancestors 'none'; object-src 'none'; frame-src " + RUNTIME + " " + SAND_RUNTIME + "; "
             + "worker-src 'none'; form-action 'none'; "
             + "script-src 'self'; style-src 'self' 'unsafe-inline'; "
             + "font-src 'self' data:; img-src 'self' data: blob:; "
             + "media-src 'self' data: blob:; "
             + "connect-src https://" + HOST + "/ui/ wss://games.example.invalid/v1/play wss://games.example.invalid/v1/browse";
-    // Only the local emulator frame can compile WebAssembly. All its fetches
+    // The local emulator needs WebAssembly. All its fetches
     // stay inside the packed flash directory, including external level XML.
     private static final String FLASH_CSP = "default-src 'none'; base-uri 'none'; "
             + "frame-ancestors 'self'; object-src 'none'; frame-src 'none'; "
@@ -33,6 +35,17 @@ final class LocalSite {
             + "script-src " + FLASH + " 'wasm-unsafe-eval'; style-src 'unsafe-inline'; "
             + "font-src " + FLASH + " data: blob:; img-src " + FLASH + " data: blob:; "
             + "media-src " + FLASH + " data: blob:; connect-src " + FLASH;
+    // The offline Cocos frame has no need for the lobby's sockets, the
+    // microphone, camera, or any scripts from outside its own asset tree.
+    // This pinned Cocos build generates prefab deserializers with Function.
+    // Keep that exception local to this frame and disallow inline scripts.
+    private static final String SAND_CSP = "default-src 'none'; base-uri 'none'; "
+            + "frame-ancestors 'self'; object-src 'none'; frame-src 'none'; "
+            + "worker-src 'none'; form-action 'none'; "
+            + "script-src " + SAND + " 'unsafe-eval'; style-src " + SAND + " 'unsafe-inline'; "
+            + "font-src " + SAND + " data: blob:; img-src " + SAND + " data: blob:; "
+            + "media-src " + SAND + " data: blob:; connect-src " + SAND;
+    private static final Map<String,String> SAND_HEADERS = headers(SAND_CSP, "SAMEORIGIN", false);
     private static final Map<String,String> HEADERS = headers(CSP, "DENY", false);
     private static final Map<String,String> LOBBY_HEADERS = headers(CSP, "DENY", true);
     private static final Map<String,String> RUNTIME_HEADERS = headers(FLASH_CSP, "SAMEORIGIN", false);
@@ -67,7 +80,8 @@ final class LocalSite {
         Uri uri=request.getUrl();
         if (uri == null) return false;
         String url=uri.toString();
-        return RUNTIME.equals(url) || url.startsWith(RUNTIME + "#");
+        return RUNTIME.equals(url) || url.startsWith(RUNTIME + "#")
+                || SAND_RUNTIME.equals(url) || url.startsWith(SAND_RUNTIME + "#");
     }
 
     private static String typeOf(String file) {
@@ -78,6 +92,10 @@ final class LocalSite {
             case "wasm": return file.startsWith("flash/") ? "application/wasm" : null;
             case "swf": return file.startsWith("flash/") ? "application/x-shockwave-flash" : null;
             case "xml": return file.startsWith("flash/") ? "application/xml" : null;
+            // Sand levels and bucket lists are binary MessagePack despite
+            // the .txt suffix. A UTF-8 conversion destroys the level data.
+            case "dbbin": case "txt":
+                return file.startsWith("sand/") ? "application/octet-stream" : null;
             case "css": return "text/css";
             case "json": return "application/json";
             case "svg": return "image/svg+xml";
@@ -136,7 +154,7 @@ final class LocalSite {
             headers=LOBBY_HEADERS;
         } else if (isRuntimeFrame(request)) {
             type="text/html";
-            headers=RUNTIME_HEADERS;
+            headers=name.startsWith("sand/") ? SAND_HEADERS : RUNTIME_HEADERS;
         } else {
             type=typeOf(name);
             if (type == null) return deny();

@@ -3,7 +3,7 @@ import {randomBytes,randomInt} from 'node:crypto';
 import {offerBrowse,checkBrowse,closeBrowse} from './browse.mjs';
 import {Vault} from './vault.mjs';
 const fast=new Set(['drift','air']);
-const single=new Set(['papa','slime']);
+const single=new Set(['papa','slime','sand']);
 const extra=id=>id==='air'||id==='box'||single.has(id);
 const flash=new Set(['blade','ice','box']);
 const available=(games,id)=>(fast.has(id)||flash.has(id)||single.has(id))&&Object.hasOwn(games,id);
@@ -42,6 +42,7 @@ function spectate(hub,p,{op,sid,game,vp,on},now){
    if(!available(hub.games,game))return reject('这款游戏暂不支持观战');
    if(!r.p.every(markOnline))return reject('等搭档上线后再邀请');
    if(!r.p.every(x=>x.spectate))return reject('双方均需更新到支持观战的版本');
+   if(game==='sand'&&!r.p.every(x=>x.sand))return reject('请双方更新智齿组合后再观看沙桶消消乐');
    if(r.cinema)return reject('请先结束一起看');
    if(live)return reject('已有观战邀请或正在直播');
    p.liveInvites=Math.min(4,(p.liveInvites??4)+Math.max(0,now-(p.liveAt??now))/5000);
@@ -476,7 +477,7 @@ export class Hub {
      if(typeof m.key!=='string'||!(/^[0-9a-f]{32}$/).test(m.key)){p.ws.close(1008);return}
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
-     p.spectate=m.spectate===1;
+     p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;
      p.stream=m.delta===1?new SnapWriter():null;
      p.hello=true;emit(p,{t:'hello',v:2,delta:p.stream?1:0});return;
    }
@@ -506,6 +507,9 @@ export class Hub {
      if(extra(m.game)&&(!p.spectate||r?.p.some(x=>x&&!x.spectate))){
        error(p,'game','请更新应用并开启游戏功能');return
      }
+     if(m.game==='sand'&&(!p.sand||r?.p.some(x=>x&&!x.sand))){
+       error(p,'game','请双方更新智齿组合后再选择沙桶消消乐');return
+     }
      if(flash.has(m.game)&&(!p.flash||r?.p.some(x=>x&&!x.flash))){
        error(p,'game','这款游戏需要双方更新智齿组合至 1.3.0');return
      }
@@ -521,6 +525,7 @@ export class Hub {
        const room=typeof m.code==='string'&&this.rooms.get(m.code);
        if(!room){error(p,'missing','房间不存在或已结束');return}
        if(extra(room.game)&&!p.spectate){error(p,'game','请更新应用再加入这个房间');return}
+       if(room.game==='sand'&&!p.sand){error(p,'game','请更新智齿组合后再加入沙桶消消乐房间');return}
        if(flash.has(room.game)&&!p.flash){error(p,'game','请更新应用再加入房间');return}
        const slot=room.p.findIndex(x=>x?.key===p.key);
        if(slot>=0){

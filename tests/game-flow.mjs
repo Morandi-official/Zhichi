@@ -74,6 +74,57 @@ for(const [game,w,h] of [['blade',550,400],['ice',550,550],['box',640,480],['pap
   }
  }
 }
+// Embedded portrait games must be sampled during the engine's after-draw
+// callback, before WebGL discards the framebuffer. A viewer never runs it.
+{
+ globalThis.window=globalThis;
+ globalThis.CanvasRenderingContext2D=class {};
+ const {Spectate}=await import('../web/spectate.js');
+ const {GameViewer}=await import('../web/spectate-media.js');
+ const samples=[],sent=[],messages=[];
+ const ctx={drawImage(c){samples.push(c)},clearRect(){}};
+ const canvas=()=>({width:0,height:0,getContext:()=>ctx,toBlob(cb){this.jpg=cb}});
+ globalThis.document={createElement:canvas,querySelector:()=>null};
+ const sand={canvas:null,ready:false,share(listener){this.sound=listener}};
+ const session={g:{id:'sand'},solo:true,fx:{sand},canvas:canvas()};
+ const watch=Object.assign(Object.create(Spectate.prototype),{
+   link:{hello:true,ws:{bufferedAmount:0},send:(t,m)=>{messages.push(m);return true},media:b=>{sent.push(b);return true}},
+   ui:{session:()=>session,room:()=>({}),phoneRoom:()=>({}),notice(){},blocked:()=>false},
+   phone:{sync(){}},el:{},sid:4,game:'sand',own:true
+ });
+ watch.event({op:'start',sid:4,game:'sand',vp:1});
+ assert(watch.active);
+ const up=watch.cast.up;
+ sand.onFrame();assert(!up.vp);
+ sand.canvas={width:1080,height:2340};
+ sand.onFrame();assert(!samples.length,'do not capture during startup');
+ sand.ready=true;sand.onFrame();
+ assert.deepEqual([up.width,up.height],[462,1000]);assert(up.vp.key);
+ assert.equal(samples.length,1);assert.equal(samples[0],sand.canvas);
+ assert(!session.caster,'the app canvas must not be captured');
+ const sound=()=>sand.sound(new Float32Array([.1,.1,.2,.2]),48000);
+ sound();assert.equal(sent[0][1],2);
+ watch.paused(true);now+=200;sand.onFrame();sound();
+ assert.equal(samples.length,1);assert.equal(sent.length,1);
+ watch.paused(false);sand.onFrame();assert.equal(samples.length,2);
+ watch.event({op:'refresh',sid:4,vp:0});now+=200;sand.onFrame();
+ assert.deepEqual([up.width,up.height],[296,640]);assert(!up.vp);
+ const pending=watch.cast.scaled.jpg,stale=sand.onFrame;
+ watch.end();stale();await pending(new Blob(['late']));
+ assert.equal(sent.length,1);assert.equal(samples.length,3);
+ assert.deepEqual(messages.map(m=>m.on),[true,false]);assert(!sand.onFrame&&!sand.sound);
+ const display=canvas();let ready=0;
+ const view=new GameViewer({round:4,game:'sand',ready(){ready++},sync(){},stall(){}},display,{});
+ try{
+   view.receive(frame(1,3,462,1000));assert(!view.need);
+   const remote={...picture(view.decoder.stamp),displayWidth:462,displayHeight:1000};
+   view.decoder.output(remote);assert(remote.closed);assert.equal(ready,1);
+   assert.deepEqual([display.width,display.height],[462,1000]);
+   assert(!view.validSize(722,1000)&&!view.validSize(462,1002)&&!view.validSize(463,1000));
+   assert(view.validSize(296,640)&&view.validSize(720,1000));
+ }finally{view.close()}
+ console.log('Sand: portrait WebGL source, audio, pause, VP8, JPEG and late frame cleanup OK')
+}
 const link=Object.assign(Object.create(Link.prototype),{
  ev:{gameStream:()=>true},history:[39,38,35,40],match:true,hello:true,
  beat:now,last:now,probe(){this.probes=(this.probes||0)+1},retry(){this.retried=true},

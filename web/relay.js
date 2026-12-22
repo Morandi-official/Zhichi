@@ -40,7 +40,7 @@ export class Link {
      if(sock!==this.ws)return;
      this.last=t();
      const {name,key,avatar}=this.profile;
-     this.send('hello',{v:2,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,browse:1,avc:1,spectate:1});
+     this.send('hello',{v:2,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,browse:1,avc:1,spectate:1,sand:1});
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;
@@ -62,7 +62,7 @@ export class Link {
      if(m.t==='room'){
        this.match=m.phase==='play'||m.phase==='count';
        if(!this.match){this.bootGrace=0;if(!this.measuring)this.resetMedia()}
-       else if(!this.bootGrace&&['blade','ice','box','papa','slime'].includes(m.game)){
+       else if(!this.bootGrace&&['blade','ice','box','papa','slime','sand'].includes(m.game)){
          // A cold WebView can briefly queue socket events during WASM
          // initialization. Allow one short startup window before timing out.
          this.bootGrace=t()+20000

@@ -28,7 +28,7 @@ const kind=g=>g.single?I('cast',14)+'单人观战':I(g.coop?'people':'swords',14
 const one=(value,label)=>'<div><strong>'+value+'</strong><span>'+label+'</span></div>';
 const info=g=>'<div class="facts"><span>'+kind(g)+'</span><span>'+I('time',15)+E(g.duration)+'</span><span>'+I('pad',16)+(g.landscape?'横屏':'竖屏')+'</span></div>';
 export function filter(s){
- return order.filter(k=>games[k]&&(s.cat==='all'||s.cat==='fav'&&s.fav.includes(k)||s.cat==='coop'&&games[k].coop||s.cat==='versus'&&!games[k].coop&&!games[k].single||s.cat==='classic'&&(games[k].flash||Object.hasOwn(highlights,k))))
+ return order.filter(k=>games[k]&&(s.cat==='all'||s.cat==='fav'&&s.fav.includes(k)||s.cat==='coop'&&games[k].coop||s.cat==='versus'&&!games[k].coop&&!games[k].single||s.cat==='classic'&&(games[k].flash||k==='sand'||Object.hasOwn(highlights,k))))
 }
 export const linkText=s=>s.net==='online'?'<i class="dot ok"></i>'+(s.ping==null?'已连接':s.ping+' ms'):s.net==='connecting'?'<i class="dot pending"></i>连接中':'<i class="dot"></i>离线';
 function top(s,title,back,action){
@@ -139,7 +139,7 @@ export function detail(s){
  const g=games[s.detail],saved=practiceSlot(g),rs=life().games[g.id];
  return '<main class="scroll detail"><div class="detail-cover"><div class="wall">'+img(g.id)+'<div class="coverfade"></div>'+actionIcon('home','back','返回',24,'backfloat')+fav(s,g.id)+'</div><section class="intro"><h1>'+g.name+'</h1><p>'+g.tagline+'</p>'+info(g)+'</section>'+bladeTools(g)+'</div>'+
  '<div class="detail-manual">'+screenshots(g)+'<div class="rowtitle"><h3>怎么玩</h3>'+(rs?'<span class="muted">已玩 '+rs.count+' 局</span>':'')+'</div>'+how(g)+(g.save?'<div class="note">'+I('save',19)+'<span>联机进度跟随房主。练习进度另存于本机。</span></div>':'')+'</div></main><div class="actions">'+
- (s.room?button('choose/'+g.id,I('check')+'换成这款游戏','button primary'):button('practice/'+g.id,I('game',20)+(saved?'继续练习':'单人练习'),'button')+button('create/'+g.id,I('people',20)+(g.single?'创建观战房':'创建双人房'),'button primary'))+
+ (s.room?button('choose/'+g.id,I('check')+'换成这款游戏','button primary'):button('practice/'+g.id,I('game',20)+(g.id==='sand'?'单人游玩':saved?'继续练习':'单人练习'),'button')+button('create/'+g.id,I('people',20)+(g.single?'创建观战房':'创建双人房'),'button primary'))+
  '</div>'
 }
 export const tabsHtml=(s)=>nav(s);
@@ -197,12 +197,12 @@ export function my(s){
 }
 export function play(s){
  const g=games[s.room.game],wide=g.landscape;
- const net=s.room.solo?'练习':'<span data-net>'+linkText(s)+'</span>';
+ const net=s.room.solo?(g.id==='sand'?'单人':'练习'):'<span data-net>'+linkText(s)+'</span>';
  const head=wide?'':'<div class="playhead">'+actionIcon('menu','dots','菜单')+'<b>'+g.name+'</b><small>'+net+'</small>'+(s.room.solo?actionIcon('emotes','cast','邀请好友观战'):actionIcon('emotes','chat','快捷语'))+'</div>';
- return '<div id="stage" class="'+(wide?'land':'port')+'" style="--accent:'+g.accent+'">'+head+
+ return '<div id="stage" class="'+(wide?'land':g.id==='sand'?'port sand-stage':'port')+'" style="--accent:'+g.accent+'">'+head+
  '<div id="arena"><canvas id="board"></canvas>'+(wide?actionIcon('menu','dots','菜单',23,'menu')+(s.room.solo?actionIcon('emotes','cast','邀请好友观战',22,'emote'):actionIcon('emotes','chat','快捷语',21,'emote')):'')+
  '<div id="count" hidden></div><div id="reaction" hidden></div><div id="pause" hidden></div></div>'+
- (wide?'':'<div class="footerhint">'+E(g.hint)+'</div>')+'</div>'
+ (wide||g.id==='sand'?'':'<div class="footerhint">'+E(g.hint)+'</div>')+'</div>'
 }
 const checkSetting=(s,k,label)=>button('toggle/'+k,'<span>'+label+'</span><i></i>','toggle '+(s.prefs[k]?'on':''));
 const tiers=[['low','流畅','标准分辨率，适合发热或卡顿时使用'],['auto','自适应','根据屏幕和运行速度调整清晰度'],['high','精细','提升绘制分辨率，耗电较高']];
@@ -224,7 +224,7 @@ function performanceSummary(){
 const settings=s=>{
  const quality=s.prefs.quality||'auto';
  const toggle=checkSetting(s,'music','背景音乐')+checkSetting(s,'sfx','游戏音效')+checkSetting(s,'haptic','触感反馈')+checkSetting(s,'reduce','减少画面震动')+checkSetting(s,'fps30','节电模式 · 30 帧');
- return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.6.1</p>'
+ return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.6.2</p>'
 };
 function avatarGrid(s){
  const gifts=trophies();
@@ -279,12 +279,12 @@ export function dialog(s,kind,arg){
    (practiceSlot(m)?submit('soloResume/'+arg,'继续 · '+E(practiceSlot(m).label))+'<p class="muted">新开练习将替换上次进度</p>':'')+
    '<div class="pairbuttons">'+button('solo0/'+arg,'一号位','button')+button('solo1/'+arg,'二号位','button')+'</div>';break
  }
- case 'leave':title=r.solo?'退出练习？':'退出这个房间？';body='<p class="muted">'+(g.save?'当前进度将保留，下次可继续。':r.solo?'本局练习将结束。':'退出后本局结束，好友会回到等待房间。')+'</p>'+submit('leave','确定退出')+button('close','取消','button full');break;
+ case 'leave':if(g.id==='sand'&&r.solo){title='退出沙桶消消乐？';body='<p class="muted">已保存的关卡进度会留在这台设备上，本关的沙粒布局不会保留。</p>'+submit('leave','退出游戏')+button('close','继续玩','button full');break}title=r.solo?'退出练习？':'退出这个房间？';body='<p class="muted">'+(g.save?'当前进度将保留，下次可继续。':r.solo?'本局练习将结束。':'退出后本局结束，好友会回到等待房间。')+'</p>'+submit('leave','确定退出')+button('close','取消','button full');break;
  case 'overwrite':title='开始新冒险？';body='<p class="muted">双方准备并开始后，将覆盖房主在这款游戏中的旧进度。</p>'+submit('resetSave','改为新开')+button('close','取消','button full');break;
  case 'exit':title='离开智齿组合？';body=submit('appExit','退出应用')+button('close','取消','button full');break;
  case 'menu':
    title=g.name;
-   body='<div class="menurow"><span>'+(r.solo?'练习已暂停':'房间 '+r.code+' · 联机仍在进行')+'</span>'+(r.solo?'':'<span data-net>'+linkText(s)+'</span>')+'</div>'+
+   body='<div class="menurow"><span>'+(r.solo?(g.id==='sand'?'游戏已暂停':'练习已暂停'):'房间 '+r.code+' · 联机仍在进行')+'</span>'+(r.solo?'':'<span data-net>'+linkText(s)+'</span>')+'</div>'+
     (r.solo?button('emotes',I('cast',19)+'好友观战与通话','button full live-practice'):phoneKey())+bladeTools(g,r.solo||r.host===r.seat)+'<div class="menuactions">'+button('how',I('help',19)+'玩法','button')+button('settings',I('settings',19)+'设置','button')+button('quit',I('leave',19)+'退出','button')+'</div>'+submit('close','继续游戏');break;
  case 'emotes':title='快捷语';body='<div class="chatgrid">'+emotions.map((a,i)=>button('say/'+i,a,'button')).join('')+'</div>';break;
  case 'resume':title='回到上次的房间';body='<p class="muted">房间码 '+E(s.code)+'</p>'+submit('resume','重新连接')+button('escape','放弃重连','button full');break;

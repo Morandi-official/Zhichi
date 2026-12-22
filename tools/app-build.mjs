@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
@@ -10,7 +11,7 @@ const prod='wss://games.example.invalid/v1/play';
 const laboratory=process.argv.includes('--lab');
 if(!laboratory && prod.includes('.invalid/'))throw Error('Select a game service with python3 tools/service.py first');
 const host=laboratory?'ws://127.0.0.1:4316/v1/play':prod;
-assert.deepEqual(Object.keys(catalog),['blade','ice','drift','air','box','papa','slime']);
+assert.deepEqual(Object.keys(catalog),['blade','ice','drift','air','box','papa','slime','sand']);
 const dest=path.resolve(lean?'lab/leanweb':laboratory?'lab/fixture':'lab/assets');
 fs.mkdirSync(dest,{recursive:true});
 assert.equal(fs.realpathSync(dest),dest);
@@ -64,8 +65,19 @@ for(const f of media){
  fs.copyFileSync(file,dest+'/'+f)
 }
 const flash=packageFlash(dest);
+// Only the pinned, offline game is extracted. Never package the desktop
+// launcher, source HTML or the ZIP itself. Reject any stale asset types.
+const sandRoot=path.join(dest,'sand');
+const sandZip=process.env.DUO_SAND_ZIP||path.join(process.env.DUO_SWF_ROOT||'.','沙桶消消乐.zip');
+execFileSync('python3',['-I','tools/sand.py',sandZip,sandRoot],{stdio:'inherit'});
+const sand=fs.readdirSync(sandRoot,{recursive:true,withFileTypes:true}).filter(f=>!f.isDirectory()).map(f=>{
+ const name=path.relative(dest,path.join(f.parentPath,f.name)).split(path.sep).join('/');
+ assert(f.isFile()&&(name==='sand/runtime.html'||/^sand\/.+\.(?:js|json|css|dbbin|txt|png|jpg|mp3|wav)$/.test(name)),name);
+ return name
+});
+assert(sand.includes('sand/runtime.html')&&sand.includes('sand/host.js'));
 const files=fs.readdirSync(dest,{recursive:true,withFileTypes:true}).filter(f=>!f.isDirectory());
-const expected=new Set(['app.js','index.html','style.css',...media,...flash]);
+const expected=new Set(['app.js','index.html','style.css',...media,...flash,...sand]);
 assert.equal(files.length,expected.size);
 assert(files.every(f=>f.isFile() && expected.has(path.relative(dest,path.join(f.parentPath,f.name)))));
 console.log({target:host,games:Object.keys(catalog).length,assetCount:files.length,bundleBytes:Buffer.byteLength(code),music:lean?0:tracks.length});

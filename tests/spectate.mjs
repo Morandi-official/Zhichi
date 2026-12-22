@@ -28,7 +28,7 @@ async function client(flags={},key=randomBytes(16).toString('hex')){
  p.event=op=>p.take('spectate',m=>m.op===op);
  p.flush=async()=>{p.send('ping',{time:1});await p.take('pong')};
  await once(ws,'open');
- p.send('hello',{v:2,key,call:1,cinema:1,flash:1,spectate:1,...flags});
+ p.send('hello',{v:2,key,call:1,cinema:1,flash:1,spectate:1,sand:1,...flags});
  await p.take('hello');
  return p
 }
@@ -151,7 +151,7 @@ try{
  const exit=await invite(back,e,'drift',1);back.send('leave');await ended(exit.sid,e,back);
  const [g,h]=await Promise.all([client(),client()]);
  await pair(g,h,'air');
- for(const [i,game] of ['air','box','papa','slime'].entries()){
+ for(const [i,game] of ['air','box','papa','slime','sand'].entries()){
    const [sender,viewer]=i%2?[h,g]:[g,h];
    const m=await invite(sender,viewer,game,i%2);
    await accept(sender,viewer,m);
@@ -161,8 +161,26 @@ try{
    viewer.live('end',m.sid);
    await ended(m.sid,sender,viewer)
  }
+ // A same-protocol older build knows how to spectate, but has no Sand
+ // catalog entry. Reject the room or invite before it reaches that build.
+ const [owner,legacy,observer]=await Promise.all([client(),client({sand:0}),client()]);
+ const mixed=await pair(owner,legacy);
+ owner.send('spectate',{op:'invite',game:'sand'});assert.match((await owner.event('error')).text,/更新/);
+ owner.send('choose',{game:'sand'});assert.match((await owner.take('err')).text,/更新/);
+ assert.equal(mixed.game,'drift');assert(!mixed.spectate);
+ legacy.send('leave');await legacy.take('left');
+ owner.send('choose',{game:'sand'});const room=await owner.take('room',m=>m.game==='sand');
+ legacy.send('join',{code:room.code});assert.match((await legacy.take('err')).text,/更新/);
+ observer.send('join',{code:room.code});await observer.take('room');
+ const sand=await invite(owner,observer,'sand',0);await accept(owner,observer,sand,1);
+ owner.ws.send(frame(sand.sid,3));observer.ws.send(frame(sand.sid,3));
+ observer.send('i',{a:{x:1,y:2},round:0,q:1});await quiet(owner,observer);
+ assert.equal(mixed.phase,'lobby');assert(!mixed.data);
+ assert.deepEqual(observer.frames,[frame(sand.sid,3)]);assert.equal(owner.frames.length,0);
+ assert(!owner.msg.some(m=>m.t==='pad'));
+ observer.live('end',sand.sid);await ended(sand.sid,owner,observer);
  assert.equal(server.hub.stats.errors,0);
- console.log('Spectate OK: seven games, both seats, consent, frame isolation, call, timeout, hide, reconnect and leave')
+ console.log('Spectate OK: eight games, both seats, consent, frame isolation, call, timeout, hide, reconnect and leave')
 }finally{
  for(const p of clients)p.ws.terminate();
  server.close()

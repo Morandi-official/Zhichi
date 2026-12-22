@@ -827,3 +827,13 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
  .duo-room header>img{display:none}
  .duo-room .rowacts .button{font-size:14px}
 }
+
+.art-sand i{background:url(previews/sand-1.webp) 50% 45% / cover}
+.sand-stage .playhead{width:min(100%,max(var(--aw),288px));padding:4px 8px}
+.sand-stage .playhead small{font-size:12px;color:#b2bcd4}
+.sand-stage .playhead .round{width:40px;height:40px}
+.sand-stage #board{display:none}
+.sand-stage #arena{background:#96e4ff;border-radius:14px;overflow:hidden}
+.sand-wrap,.sand-wrap iframe,.sand-load{position:absolute;inset:0;width:100%;height:100%;border:0}
+.sand-wrap iframe{display:block;touch-action:none}
+.sand-load{display:grid;place-items:center;text-align:center;color:#25458b;background:linear-gradient(180deg,#8ce6ff,#fff4ba 80%);padding:20px;font-weight:700}

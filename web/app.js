@@ -86,6 +86,13 @@ function resize(){
    }
    session?.fit(w,h,safe);dialog?.resize?.();return
  }
+ if(game?.id==='sand'){
+   const high=Math.max(100,h-stage.querySelector('.playhead').offsetHeight);
+   const width=Math.min(w,high*750/1334);
+   stage.style.setProperty('--aw',Math.floor(width)+'px');
+   stage.style.setProperty('--ah',Math.floor(Math.min(high,width*2.26))+'px');
+   return
+ }
  const f=land?Math.min(w/1280,h/720):Math.min(w/720,Math.max(120,h-94)/1000);
  stage.style.setProperty('--aw',Math.round((land?1280:720)*f)+'px');
  stage.style.setProperty('--ah',Math.round((land?720:1000)*f)+'px');
@@ -311,7 +318,7 @@ const live=new Spectate(link,desk,phone,{
  closeMenu:()=>{if(dialog)clearDialog()},
  view:on=>{
   if(on&&s.page!=='lobby')goto('lobby');
-  const portrait=live.game==='air';
+  const portrait=!games[live.game]?.landscape;
   if(native?.appOrientation)native.appOrientation(on?(portrait?2:1):0);else native?.landscape(on&&!portrait);
   native?.gameRefresh?.(on&&!prefs.fps30);
   if(!on&&s.room&&!s.room.solo&&s.room.phase==='lobby')goto('lobby')
@@ -321,7 +328,7 @@ setInterval(()=>together(live.active&&!hidden?live.game:activity(lobby?{...s,roo
 const adjustMedia=listenLevels((k,value)=>{
  if(k==='call')phone.playback();
  else {
-  desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value);
+  desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value);session?.fx.sand?.volume(value);
   native?.mediaLevel?.(Math.round(value*100))
  }
 });
@@ -344,7 +351,7 @@ function startPractice(k,h=0,restore=false){
    lobby=s.room;
    if(lobby.players[lobby.seat]?.ready)transmit('ready',{on:false})
  }
- if(g.id==='air'||g.flash)h=0;
+ if(g.id==='air'||g.flash||g.single)h=0;
  else if(restore)h=read('seat_'+k,0);
  else store('seat_'+k,h);
  activate(practiceRoom(g,self,restore,h));
@@ -434,6 +441,7 @@ function handle(a,arg){
  }
  case 'toggle':prefs[arg]=!prefs[arg];if(arg==='fps30')native?.gameRefresh?.(s.page==='play'&&!prefs.fps30);setMusic();document.querySelector('[data-action="toggle/'+arg+'"]')?.classList.toggle('on',prefs[arg]);if(arg==='haptic')buzz(15);if(arg==='sfx')desk.play('bell');break;
  case 'join':case 'settings':case 'how':case 'badge':case 'practice':case 'menu':case 'emotes':
+   if(a==='practice'&&arg==='sand')return startPractice(arg,0,false);
    if(a==='emotes'&&r?.solo)return live.panel();
    if(a==='menu'&&session?.finished)return;
    modal(a,arg);break;

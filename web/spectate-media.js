@@ -2,8 +2,8 @@ import {Uplink,Downlink} from './games/flash/media.js';
 
 // Keep the original aspect ratio. Only extreme ratios or undersized sources
 // need padding to meet the decoder's minimum dimensions.
-function sizeOf(canvas,vp,busy){
- const maxW=vp?(busy?960:1280):(busy?640:854);
+function sizeOf(canvas,vp,busy,portrait=false){
+ const maxW=Math.min(portrait?720:1280,vp?(busy?960:1280):(busy?640:854));
  const vertical=canvas.height>canvas.width;
  const maxH=vertical?(vp?(busy?720:1000):(busy?520:640)):vp?(busy?540:720):(busy?360:480);
  const scale=Math.min(1,maxW/canvas.width,maxH/canvas.height);
@@ -16,18 +16,22 @@ export class BoardCaster{
   this.net=net;
   this.session=session;
   this.vp=!!net.vp;
-  const [w,h]=sizeOf(session.canvas,this.vp,false);
+  this.portrait=net.game==='air'||net.game==='sand';
+  // An invitation can be accepted while the embedded renderer is loading.
+  // Postpone codec creation until we know the first nonzero canvas size.
+  const {canvas}=session;
+  const [w,h]=canvas?.width&&canvas.height?sizeOf(canvas,this.vp,false,this.portrait):[0,0];
   this.up=new Uplink({
    board:true,round:net.round,
    calling:()=>net.calling?.(),pressured:()=>net.pressured?.(),
    pending:()=>net.pending(),write:bytes=>net.write(bytes)
   },w,h);
-  this.up.codec(this.vp)
+  if(w)this.up.codec(this.vp)
  }
  refresh(vp){
   if(this.closed)return;
   if(vp!=null)this.vp=!!vp;
-  this.up.codec(this.vp);
+  if(this.up.width)this.up.codec(this.vp);
   this.up.refresh(true);
   this.up.due=0
  }
@@ -37,11 +41,15 @@ export class BoardCaster{
   if(this.closed)return;
   const up=this.up,src=this.session.canvas;
   if(!src?.width||!src.height||time<up.due-(up.vp?12:2)||up.vp?.encodeQueueSize||(!up.vp&&up.capturing))return;
+  if(!up.width){
+   [up.width,up.height]=sizeOf(src,this.vp,false,this.portrait);
+   up.codec(this.vp)
+  }
   const q=this.net.pending();
   if(q>24000||this.net.pressured?.())up.busyUntil=Math.max(up.busyUntil,time+4000);
   if(q>32000)return;
   const busy=time<up.busyUntil;
-  const [w,h]=sizeOf(src,!!up.vp,busy);
+  const [w,h]=sizeOf(src,!!up.vp,busy,this.portrait);
   if(w!==up.width||h!==up.height){
    // Keep the audio path, sequence numbers and stream ID across resizes.
    const restart=!!up.vp;
@@ -83,7 +91,7 @@ const STALL=1600;
 
 export class GameViewer extends Downlink{
  constructor(net,canvas,desk){
-  const board=net.board??['air','drift'].includes(net.game);
+  const board=net.board??['air','drift','sand'].includes(net.game);
   const link={
    board,game:net.game,round:net.round,sync:()=>net.sync(this.supported()),
    ready:()=>net.ready(),stall:()=>net.stall()
@@ -113,7 +121,7 @@ export class GameViewer extends Downlink{
   try{
    if(this.closed||!this.ctx)return;
    const w=frame.displayWidth||frame.width,h=frame.displayHeight||frame.height;
-   if(!w||!h||w>1280||h>(this.net.game==='air'?1000:720))return;
+   if(!this.validSize(w,h))return;
    if(this.canvas.width!==w||this.canvas.height!==h){
     this.canvas.width=w;this.canvas.height=h
    }
