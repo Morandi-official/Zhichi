@@ -166,7 +166,7 @@ const screenshots=g=>'<div class="rowtitle"><h3>游戏画面</h3><small>点按�
 export function detail(s){
  const g=games[s.detail],saved=practiceSlot(g),rs=life().games[g.id];
  return '<main class="scroll detail"><div class="detail-cover"><div class="wall">'+img(g.id)+'<div class="coverfade"></div>'+actionIcon('home','back','返回',24,'backfloat')+fav(s,g.id)+'</div><section class="intro"><h1>'+g.name+'</h1><p>'+g.tagline+'</p>'+info(g)+'</section>'+bladeTools(g)+'</div>'+
- '<div class="detail-manual">'+screenshots(g)+'<div class="rowtitle"><h3>怎么玩</h3>'+(rs?'<span class="muted">已玩 '+rs.count+' 局</span>':'')+'</div>'+how(g)+(g.save?'<div class="note">'+I('save',19)+'<span>联机进度跟随房主。练习进度另存于本机。</span></div>':'')+'</div></main><div class="actions">'+
+ '<div class="detail-manual">'+screenshots(g)+'<div class="rowtitle"><h3>怎么玩</h3>'+(rs?'<span class="muted">已玩 '+rs.count+' 局</span>':'')+'</div>'+how(g)+(g.id==='sand'&&typeof native?.sandReport==='function'?button('sandReport','沙画启动诊断','button full live-practice'):'')+(g.save?'<div class="note">'+I('save',19)+'<span>联机进度跟随房主。练习进度另存于本机。</span></div>':'')+'</div></main><div class="actions">'+
  (s.room?button('choose/'+g.id,I('check')+'换成这款游戏','button primary'):button('practice/'+g.id,I('game',20)+(g.single?'单人游玩':saved?'继续练习':'单人练习'),'button')+button('create/'+g.id,I('people',20)+(g.single?'创建观战房':'创建双人房'),'button primary'))+
  '</div>'
 }
@@ -258,7 +258,7 @@ function cloudStats(s){
 const settings=s=>{
  const quality=s.prefs.quality||'auto';
  const toggle=checkSetting(s,'music','背景音乐')+checkSetting(s,'sfx','游戏音效')+checkSetting(s,'haptic','触感反馈')+checkSetting(s,'reduce','减少画面震动')+checkSetting(s,'fps30','节电模式 · 30 帧');
- return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+cloudStats(s)+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.7.8</p>'
+ return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+cloudStats(s)+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.7.9</p>'
 };
 function avatarGrid(s){
  const gifts=trophies();

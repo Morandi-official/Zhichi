@@ -5,7 +5,7 @@ import {createReadStream} from 'node:fs';
 import {readdir} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import {join} from 'node:path';
-const [state,minutes='60',activity='all',version='36']=process.argv.slice(2);
+const [state,minutes='60',activity='all',version='41']=process.argv.slice(2);
 if(!state||!Number.isInteger(+minutes)||+minutes<1||+minutes>10080||!Number.isInteger(+version))
  throw Error('Usage: node tools/performance-report.mjs STATE_DIR [minutes] [activity|all] [build]');
 const dir=join(state,'performance'),since=Math.floor(Date.now()/1000)-60*minutes;

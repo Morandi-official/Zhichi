@@ -239,8 +239,11 @@ final class SandHost implements SandFrames.Listener {
         Engine e=engine;
         return owns(id)&&sampling&&e!=null?e.measured():-1;
     }
+    private int lastFault;
+    int lastFault(){return lastFault;}
     void engineFailed(Engine source,int reason) {
         if(engine!=source)return;
+        lastFault=reason;
         if(active()&&home.trusted(ui)){
             ui.evaluateJavascript("window.duoSandEvent&&window.duoSandEvent('"+token+"','error',"+reason+")",null);
         }

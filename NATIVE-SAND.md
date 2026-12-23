@@ -1,6 +1,14 @@
 # 沙画消消消 · Unity 并行验证包
 
-版本 1.7.4（36）至 1.7.8（40）面向 ARM64 安卓设备。应用名仍为「智齿组合」，包名为 `cn.twoplay.arcade.unity`，可以与 1.7.3 同时安装。两者的沙画进度、偏好和本地币包互不覆盖。请保留有旧进度的应用。尚未完成真机验证，正式版继续保留。
+版本 1.7.4（36）至 1.7.9（41）面向 ARM64 安卓设备。应用名仍为「智齿组合」，包名为 `cn.twoplay.arcade.unity`，可以与 1.7.3 同时安装。两者的沙画进度、偏好和本地币包互不覆盖。请保留有旧进度的应用。尚未完成真机验证，正式版继续保留。
+
+## 1.7.9 启动修复与验收范围
+
+S12 表示游戏进程在发出就绪信号前断开。这个编号本身不能确定具体原因。1.7.8 的播放器只从原包 classes3.dex 提取代码，遗漏 classes2.dex 中的帧调度组件。加载 libunity.so 时，JNI_OnLoad 就要为 ChoreographerCallback 和 SwappyDisplayManager 注册三个方法。此时缺少这两个类会触发致命错误。
+
+现在从两个 DEX 精确选取播放器所需的类，构建时逐项比对源包的原生方法声明，打包后再次检查。对照 ARM64 库的直接注册表，1.7.8 具备 39 项，1.7.9 具备全部 42 项。旧包在新增的校验中失败。
+
+云端 ARM64 模拟器在 Android 开机阶段退出。云端的双端流程使用模拟播放器，无法验证真机上的原生库加载。需要在目标 ARM64 手机上从单人入口进入 Unity 主页、开始第一关并完成一次抛桶，再退出重进检查存档。若仍提示 S12，请在游戏详情「怎么玩」下方打开「沙画启动诊断」查看本机摘要。
 
 ## 1.7.8 启动与故障恢复
 
@@ -41,6 +49,9 @@ Unity 的安装包名与合并后的 Android 资源表使用不同命名空间�
 python3 -I tests/sand-process.py
 python3 -I tests/sand-package.py "$SIGNED_APK"
 python3 -I tests/sand-world.py "$SIGNED_APK"
+node tests/sand-report.mjs
+javac -encoding UTF-8 -d lab/sand-exit android/src/cn/twoplay/arcade/SandExit.java $(find tests/exit -name '*.java')
+java -ea -cp lab/sand-exit cn.twoplay.arcade.SandExitCheck
 node tests/sand-native.mjs
 node tests/sand-unity-wallet.mjs
 cc -std=c11 -fsanitize=undefined tests/sand-checkout.c -o lab/checkout && lab/checkout

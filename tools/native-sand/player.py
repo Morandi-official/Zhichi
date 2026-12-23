@@ -1,4 +1,4 @@
-"""Extract the supplied Unity 2022.3.62f3c1 Android player and FMOD only.
+"""Extract the supplied Unity 2022.3.62f3c1 Android player, FMOD and frame pacing bridge.
 
 Run with python3 -I tools/native-sand/player.py SOURCE.apk OUTPUT JAR.
 JAR is the jadx 1.5.7 all-in-one archive with Google's smali tools.
@@ -35,7 +35,16 @@ ENGINE.update(x + suffix for x in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS
               for suffix in ('', '0') if x + suffix != 'R')
 ENGINE.update(x + '1' for x in 'abcdefghi')
 ENGINE.update('a/' + x for x in 'abcdef')
-ALLOW = {NS + name for name in ENGINE} | {'org/fmod/FMODAudioDevice', 'org/fmod/a'}
+PLAYER = {NS + name for name in ENGINE} | {'org/fmod/FMODAudioDevice', 'org/fmod/a'}
+# NativeLoader.load calls libunity's JNI_OnLoad before initJni or UnityMain.
+# Class lookup / RegisterNatives failure for either of these classes invokes
+# JNI FatalError, even on a display where frame pacing itself is disabled.
+# This release puts the callbacks and their D8 helpers in *another* DEX.
+PACER_NS = 'com/google/androidgamesdk/'
+PACER = {PACER_NS + name for name in (
+    'ChoreographerCallback', 'SwappyDisplayManager', 'a', 'b', 'b-IA', 'c', 'd', 'd-IA')}
+INPUTS = {'classes3.dex': PLAYER, 'classes2.dex': PACER}
+ALLOW = PLAYER | PACER
 # libunity.so loads the Unity PlayAssetDelivery wrapper via JNI, including on
 # this APK which does not ship Google Play Core. The original wrapper checks
 # for it via ClassLoader before any use. No Play services are added here.
@@ -50,8 +59,7 @@ def check(ok, reason):
         raise ValueError(reason)
 
 
-def dex_types(data):
-    """Return the type descriptors and definition set, including inner classes."""
+def dex_names(data):
     check(data.startswith(b'dex\n'), 'not a DEX file')
     def number(off):
         return struct.unpack_from('<I', data, off)[0]
@@ -63,15 +71,88 @@ def dex_types(data):
             pos += 1
         s = data[pos+1:data.index(b'\0', pos+1)].decode('utf-8')
         names.append(s)
+    return names
+
+
+def dex_types(data):
+    """Return the type descriptors and definition set, including inner classes."""
+    names = dex_names(data)
+
+    def number(off):
+        return struct.unpack_from('<I', data, off)[0]
+
     defined = {names[number(number(100) + 32*i)][1:-1] for i in range(number(96))}
     check(len(defined) == number(96), 'duplicate class')
     refs = {s.lstrip('[')[1:-1] for s in names if s.lstrip('[').startswith('L')}
     return refs, defined
 
 
+def native_methods(data, selected):
+    """Declared native methods only. A DEX reference alone cannot satisfy JNI."""
+    names = dex_names(data)
+    strings, _, _, _, protos, _, _, _, methods, count, classes = struct.unpack_from('<11I', data, 60)
+
+    def u32(offset):
+        return struct.unpack_from('<I', data, offset)[0]
+
+    def uleb():
+        nonlocal pos
+        value = 0
+        for shift in range(0, 35, 7):
+            part = data[pos]
+            pos += 1
+            value |= (part & 127) << shift
+            if not part & 128:
+                return value
+        raise ValueError('invalid DEX index')
+
+    result = set()
+    for i in range(count):
+        base = classes + 32*i
+        owner = names[u32(base)][1:-1]
+        if owner not in selected:
+            continue
+        pos = u32(base+24)
+        if not pos:
+            continue
+        fields, members, direct, virtual = uleb(), uleb(), uleb(), uleb()
+        for _ in range(2*(fields+members)):
+            uleb()
+        for group in (direct, virtual):
+            index = 0
+            for _ in range(group):
+                index += uleb()
+                flags, code = uleb(), uleb()
+                if not flags & 0x100:
+                    continue
+                cls, proto, name = struct.unpack_from('<HHI', data, methods+8*index)
+                check(names[cls] == 'L'+owner+';' and not code, 'bad JNI declaration')
+                ret, offset = struct.unpack_from('<II', data, protos+12*proto+4)
+                args = struct.unpack_from('<%dH' % u32(offset), data, offset+4) if offset else ()
+                start = u32(strings+4*name)
+                while data[start] & 128:
+                    start += 1
+                method = data[start+1:data.index(b'\0', start+1)].decode('ascii')
+                signature = method+'('+''.join(names[x] for x in args)+')'+names[ret]
+                result.add((owner, signature, bool(flags & 8)))
+    return result
+
+
 def verify(data):
     refs, defined = dex_types(data)
-    check(defined == ALLOW, 'wrong set of Unity or FMOD definitions')
+    check(defined == ALLOW, 'unexpected Unity, FMOD or frame pacing classes: '+str(defined ^ ALLOW))
+    native = native_methods(data, ALLOW)
+    # 49 registrations in libunity plus NativeLoader.load and unload in libmain.
+    check(len(native) == 51, 'incomplete JNI registration set')
+    for owner, signature, static in [
+        (NS+'NativeLoader', 'load(Ljava/lang/String;)Z', True),
+        (NS+'NativeLoader', 'unload()Z', True),
+        (NS+'UnityPlayer', 'initJni(Landroid/content/Context;)V', False),
+        (PACER_NS+'ChoreographerCallback', 'nOnChoreographer(JJ)V', False),
+        (PACER_NS+'SwappyDisplayManager', 'nOnRefreshPeriodChanged(JJJJ)V', False),
+        (PACER_NS+'SwappyDisplayManager', 'nSetSupportedRefreshPeriods(J[J[I)V', False),
+    ]:
+        check((owner, signature, static) in native, 'missing JNI startup method '+owner+'.'+signature)
     check(RESOURCE_PACKAGE.encode() + b'\0' in data, 'Unity resource package missing')
     check(b'duoQueueReady\0' in data, 'UnityMain readiness API missing')
     external = {s for s in refs - defined if not s.startswith(
@@ -315,20 +396,23 @@ def build(source, output, jar, ecj, platform):
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output) as directory:
         tmp = Path(directory)
+        def run(tool, *args):
+            subprocess.run(['java', '-Xmx384m', '-Djava.io.tmpdir=' + str(tmp), '-cp', jar,
+                            'com.android.tools.smali.' + tool + '.Main', *args], check=True)
+        smali = tmp / 'engine'
+        expected = set()
         with source.open('rb') as file:
             check(hashlib.file_digest(file, 'sha256').hexdigest() == SOURCE,
                   'expected the supplied 1.0.2 APK')
             file.seek(0)
             with ZipFile(file) as z:
-                raw = z.read('classes3.dex')
-        check(ALLOW <= dex_types(raw)[1], 'incomplete input player')
-        (tmp / 'source.dex').write_bytes(raw)
-        def run(tool, *args):
-            subprocess.run(['java', '-Xmx384m', '-Djava.io.tmpdir=' + str(tmp), '-cp', jar,
-                            'com.android.tools.smali.' + tool + '.Main', *args], check=True)
-        smali = tmp / 'engine'
-        classes = ','.join('L' + s + ';' for s in sorted(ALLOW))
-        run('baksmali', 'd', '-j', '2', '--classes', classes, '-o', smali, tmp / 'source.dex')
+                for name, selected in INPUTS.items():
+                    raw = z.read(name)
+                    check(selected <= dex_types(raw)[1], 'incomplete player input: '+name)
+                    expected.update(native_methods(raw, selected))
+                    (tmp / name).write_bytes(raw)
+                    classes = ','.join('L' + s + ';' for s in sorted(selected))
+                    run('baksmali', 'd', '-j', '2', '--classes', classes, '-o', smali, tmp / name)
         check(len(list(smali.rglob('*.smali'))) == len(ALLOW), 'unexpected smali count')
         bind_surface_resources(smali)
         bind_host_lifecycle(smali)
@@ -336,10 +420,13 @@ def build(source, output, jar, ecj, platform):
         compile_api(tmp, smali, ecj, platform)
         result = tmp / 'player.dex'
         run('smali', 'a', '-j', '2', '-o', result, smali)
-        verify(result.read_bytes())
+        data = result.read_bytes()
+        verify(data)
+        check(native_methods(data, ALLOW) == expected, 'JNI declaration changed during assembly')
         for name in ('player.dex', 'stubs.jar'):
             (tmp / name).replace(output / name)
-        print('Unity 2022.3.62f3c1: verified', len(ALLOW), 'player and FMOD classes, checked compile API')
+        print('Unity 2022.3.62f3c1: verified', len(ALLOW), 'player, FMOD and pacing classes,',
+              len(expected), 'JNI signatures and compile API')
 
 
 if __name__ == '__main__':

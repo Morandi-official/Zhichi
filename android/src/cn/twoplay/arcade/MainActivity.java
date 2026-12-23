@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
     private String lastInsets;
     private final BtSession cinema = new BtSession(this);
     private final SandHost sand=new SandHost(this);
+    private final SandReport sandReport=new SandReport(this);
     private final CallMedia calls = new CallMedia(this);
     private Runnable removeBackHandler;
     private long lastBuzz, lastCopy;
@@ -507,6 +508,14 @@ public final class MainActivity extends Activity {
         private long reportedAt;
         NativeActions(WebView view){owner=view;}
         private boolean enabled(){return foreground&&trusted(owner);}
+        @JavascriptInterface public void sandReport(){
+            runOnUiThread(()->{
+                if(!enabled()||!hasWindowFocus()||storageOwner!=owner||cinema.active()||
+                        sand.active()||SystemClock.uptimeMillis()-storageTap>1800)return;
+                storageOwner=null;
+                sandReport.preview(sand.lastFault());
+            });
+        }
         @JavascriptInterface public boolean sandNativeReady(){return sand.installed();}
         @JavascriptInterface public void sandStart(final String id){
             runOnUiThread(()->{

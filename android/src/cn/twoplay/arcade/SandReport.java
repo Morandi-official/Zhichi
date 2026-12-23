@@ -1,0 +1,109 @@
+package cn.twoplay.arcade;
+
+import android.app.AlertDialog;
+import android.os.Build;
+import android.system.Os;
+import android.system.OsConstants;
+import android.view.WindowManager;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONObject;
+
+/** Previewed one-shot report for the private sand process. The web layer
+ * cannot supply a URL or any of the fields, read the result or approve a send. */
+final class SandReport {
+    private final MainActivity home;
+    private boolean busy;
+    SandReport(MainActivity home){this.home=home;}
+    private boolean visible(){
+        return home.atHome()&&!home.isFinishing()&&!home.isDestroyed();
+    }
+    private static int page(){
+        try{
+            long kb=Os.sysconf(OsConstants._SC_PAGESIZE)/1024;
+            if(kb==4||kb==16||kb==64)return (int)kb;
+        }catch(RuntimeException ignored){}
+        return 0;
+    }
+    private static String model(){
+        String m=Build.MODEL;
+        return m!=null&&m.matches("[a-zA-Z0-9_. +()-]{1,40}")?m:"Android";
+    }
+    private void result(String title,String text){
+        busy=false;
+        if(!visible())return;
+        try{
+            new AlertDialog.Builder(home).setTitle(title).setMessage(text)
+                .setPositiveButton("知道了",null).show();
+        }catch(WindowManager.BadTokenException gone){}
+    }
+    void preview(int code){
+        if(busy||!visible())return;
+        busy=true;
+        new Thread(()->{
+            try{
+                String exit=SandExit.previous(home.getApplicationContext());
+                int api=Build.VERSION.SDK_INT,kb=page();
+                android.content.pm.PackageInfo pkg=home.getPackageManager().getPackageInfo(home.getPackageName(),0);
+                @SuppressWarnings("deprecation")
+                int version=Build.VERSION.SDK_INT>=28?(int)pkg.getLongVersionCode():pkg.versionCode;
+                JSONObject data=new JSONObject().put("build",version).put("api",api)
+                    .put("model",model()).put("page",kb).put("exit",exit).put("code",code);
+                String info="智齿组合 · 构建 "+version+"\n"+model()+" · Android API "+api+
+                    " · 内存页 "+(kb==0?"未知":kb+" KB")+"\n本次启动故障码  "+(code==0?"无":"S"+code)+
+                    "\n近 7 天最近一次异常退出  "+(exit.isEmpty()?"系统未提供":exit);
+                home.runOnUiThread(()->{
+                    if(!visible()||!home.hasWindowFocus()){busy=false;return;}
+                    if(code==0&&exit.isEmpty()){
+                        result("沙画启动诊断",info+"\n\n当前没有可发送的故障记录。若再次出现故障，请在退出应用前返回这里。");return;
+                    }
+                    String summary=info+"\n\n仅发送以上内容到智齿组合服务器，保留 7 天。退出摘要可能含信号和游戏库内的相对位置，不含系统日志、存档或账号。";
+                    try{
+                        AlertDialog dialog=new AlertDialog.Builder(home).setTitle("沙画启动诊断")
+                            .setMessage(summary)
+                            .setNegativeButton("取消",(d,i)->busy=false)
+                            .setOnCancelListener(d->busy=false)
+                            .setPositiveButton("仅发送这一次",(d,i)->{
+                                if(visible())send(data.toString());else busy=false;
+                            }).show();
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+                    }catch(WindowManager.BadTokenException gone){busy=false;}
+                });
+            }catch(Exception|LinkageError unavailable){
+                home.runOnUiThread(()->result("暂时无法读取诊断","没有发送任何数据。"));
+            }
+        },"SandExitRead").start();
+    }
+    private void send(String body){
+        new Thread(()->{
+            HttpsURLConnection c=null;
+            try{
+                byte[] payload=body.getBytes(StandardCharsets.UTF_8);
+                c=(HttpsURLConnection)new URL(LocalSite.SAND_EXIT).openConnection();
+                c.setConnectTimeout(6000);c.setReadTimeout(6000);
+                c.setInstanceFollowRedirects(false);c.setUseCaches(false);
+                c.setRequestMethod("POST");c.setDoOutput(true);
+                c.setRequestProperty("Content-Type","application/json");
+                c.setRequestProperty("User-Agent","Zhichi-Sand");
+                c.setFixedLengthStreamingMode(payload.length);
+                try(OutputStream out=c.getOutputStream()){out.write(payload);}
+                if(c.getResponseCode()==201){
+                    byte[] bytes=new byte[8];
+                    try(InputStream in=c.getInputStream()){
+                        new java.io.DataInputStream(in).readFully(bytes);
+                    }
+                    String id=new String(bytes,StandardCharsets.US_ASCII);
+                    if(id.matches("[0-9A-F]{8}")){
+                        home.runOnUiThread(()->result("诊断已发送","回执号  "+id+"\n请将这个编号发给开发者，方便核对。"));
+                        return;
+                    }
+                }
+            }catch(Exception ignored){}
+            finally{if(c!=null)c.disconnect();}
+            home.runOnUiThread(()->result("未收到回执","请检查网络后重试。应用不会自动重传。"));
+        },"SandExitSend").start();
+    }
+}

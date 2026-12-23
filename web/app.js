@@ -397,6 +397,7 @@ function handle(a,arg){
  case 'home':if(session)return modal('leave');goto('home');break;
  case 'friends':if(r)goto('lobby');else goto('friends');break;
  case 'storage':goto('storage');break;
+ case 'sandReport':if(s.page==='detail'&&s.detail==='sand')native?.sandReport?.();break;
  case 'studio':goto('studio');break;
  case 'me':goto('my');break;
  case 'focus':s.focus=arg;goto('home',true);break;

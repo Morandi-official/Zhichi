@@ -15,6 +15,7 @@ import java.util.Map;
 /** No proxying. The embedded site gets an HTTPS origin without a listening server. */
 final class LocalSite {
     private static final String HOST = "appassets.androidplatform.net";
+    static final String SAND_EXIT = "https://games.example.invalid/v1/sand-exit";
     static final String START = "https://" + HOST + "/ui/index.html";
     private static final String FLASH = "https://" + HOST + "/ui/flash/";
     private static final String RUNTIME = FLASH + "runtime.html";

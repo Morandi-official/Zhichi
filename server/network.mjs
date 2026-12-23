@@ -3,14 +3,19 @@ import {createServer as https} from 'node:https';
 import {WebSocketServer} from 'ws';
 import {browseClient,browseLimit} from './browse.mjs';
 import {Hub,maxPayload} from './hub.mjs';
+import {sandReports} from './sand-report.mjs';
 import {performance} from 'node:perf_hooks';
 export function listen(games,opts={}) {
  const local=!opts.tls;
  const hub=new Hub(games,opts);
+ const reports=opts.dir?sandReports(opts.dir):null;
  const health=JSON.stringify({service:'duo',protocol:2,games:Object.keys(games)});
  function request(req,res){
    res.setHeader('Cache-Control','no-store');
    res.setHeader('X-Content-Type-Options','nosniff');
+   if(reports&&req.url==='/v1/sand-exit'&&req.method==='POST'){
+     reports.receive(req,res).catch(()=>res.destroy());return
+   }
    if(req.url==='/v1/health'&&req.method==='GET'){
      res.setHeader('Content-Type','application/json');res.end(health);return
    }
@@ -67,7 +72,7 @@ export function listen(games,opts={}) {
  srv.listen(opts.port??0,local?'127.0.0.1':'0.0.0.0',()=>{then=performance.now();run();opts.ready?.(srv.address().port)});
  function close(){
    stopped=true;clearTimeout(timer);clearInterval(reaper);
-   hub.shutdown();wss.close();for(const ws of previews.clients)ws.terminate();previews.close();srv.close();
+   reports?.close();hub.shutdown();wss.close();for(const ws of previews.clients)ws.terminate();previews.close();srv.close();
  }
  return {hub,srv,close,perf};
 }

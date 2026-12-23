@@ -205,7 +205,7 @@ async def create(b,slot,storage=None):
    const a=window.sandTest={token:null,starts:0,stops:0,rect:[],updates:0,held:null,sharing:null,acks:[],faults:[],codecs:[],calls:[],row:[0,0,0,0,0,1],blocked:false,grants:0};
    const check=(t,op)=>{if(!t||t!==a.token)a.faults.push(op+' token')};
    window.Duo={landscape(){},edgeToEdge(){},buzz(){},capturePrompt(){return false},
-    sandNativeReady(){return true},
+    sandNativeReady(){return true},sandReport(){a.previews=(a.previews||0)+1},
     sandStart(t){
      if(a.token||!/^[a-f0-9]{32}$/.test(t)||document.getElementById('arena')?.dataset.sandToken!==t)a.faults.push('start');
      a.starts++;a.token=t;a.rect=[];a.held=a.sharing=null;
@@ -1202,6 +1202,9 @@ async def native_sand(p,q):
   assert not await p.evaluate('sandTest.faults')
  await tap(p,'detail/sand')
  assert not await p.locator('[data-action=sandNative]').count()
+ assert not await p.evaluate('sandTest.previews')
+ await tap(p,'sandReport')
+ assert await p.evaluate('sandTest.previews===1&&!sandTest.starts')
  # Upgrading after a 1.7.7 startup exit must try the isolated player.
  await p.evaluate("localStorage.setItem('duo_sand_launch','1')")
  await tap(p,'practice/sand')
@@ -1320,9 +1323,9 @@ async def native_sand(p,q):
  await p.evaluate("old=>{duoSandEvent(old,'error');sandJpeg(6,false,old)}",token)
  assert await p.locator('.sand-unity-load').is_visible()
  assert await p.evaluate('sandTest.acks')==acks
- await p.evaluate("duoSandEvent(sandTest.token,'error',16)")
+ await p.evaluate("duoSandEvent(sandTest.token,'error',12)")
  await board(p,'sand')
- assert await p.locator('.sand-wrap iframe[data-active]').get_attribute('data-sand-reason')=='S16'
+ assert await p.locator('.sand-wrap iframe[data-active]').get_attribute('data-sand-reason')=='S12'
  await stopped(2)
  assert not await p.locator('.sand-options').count()
  assert await p.evaluate("sandTest.grants===1&&sandTest.row[0]===520")

@@ -15,8 +15,10 @@ assert.deepEqual(Object.keys(catalog),['blade','ice','drift','air','box','papa',
 const dest=path.resolve(lean?'lab/leanweb':laboratory?'lab/fixture':'lab/assets');
 fs.mkdirSync(dest,{recursive:true});
 assert.equal(fs.realpathSync(dest),dest);
+const versionCode=Number(fs.readFileSync('android/AndroidManifest.xml','utf8').match(/android:versionCode="(\d+)"/)?.[1]);
+assert(Number.isSafeInteger(versionCode)&&versionCode>0);
 const bundle=await build({entryPoints:['web/app.js'],bundle:true,minify:true,charset:'utf8',format:'iife',
- platform:'browser',legalComments:'none',target:'chrome73',define:{__PLAY_HOST__:JSON.stringify(host)},write:false});
+ platform:'browser',legalComments:'none',target:'chrome73',define:{__PLAY_HOST__:JSON.stringify(host),__DUO_BUILD__:String(versionCode)},write:false});
 let code=bundle.outputFiles[0].text;
 assert.ok(code.includes(host));
 assert.ok(!code.includes('arcadeQA'));
