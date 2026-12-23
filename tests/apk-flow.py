@@ -729,7 +729,7 @@ async def spectate(p,q):
   await shot(q,k+'-spectator')
   if k=='rabbit':
    # Drive the two original movie buttons through the Android canvas.
-   # The stage coordinates include the mobile control strip.
+   # Full-height 8:5 on phones. On a tablet the spare height becomes a control strip.
    async def river_frame():
     return await p.evaluate("document.querySelector('iframe[src=\"flash/runtime.html\"]').contentWindow.duoMovie.riverScene()")
    for current,target,row in ((16,23,372),(23,29,383)):
@@ -737,8 +737,9 @@ async def spectate(p,q):
      if await river_frame()!=current:break
      rect_h=await p.locator('#board').bounding_box()
      w,h=rect_h['width'],rect_h['height'];unit=min(h/720,w/1280)
-     scale=min((w-202*unit)/720,(h-120*unit)/450)
-     await p.touchscreen.tap(rect_h['x']+w*.5,rect_h['y']+(h-102*unit)/2+(row-225)*scale)
+     scale=min(w/720,h/450)
+     y=0 if h-450*scale>=76*unit else (h-450*scale)/2
+     await p.touchscreen.tap(rect_h['x']+w*.5,rect_h['y']+y+row*scale)
      for _ in range(18):
       await asyncio.sleep(.2)
       if await river_frame()!=current:break

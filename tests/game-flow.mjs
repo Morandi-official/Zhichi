@@ -60,7 +60,10 @@ for(const [game,w,h] of [['blade',550,400],['ice',550,550],['box',640,480],['pap
    // Stop at the real paint boundary, after the watchdog ran, to avoid
    // needing an HTML canvas in the unit test.
    const stop=Error('paint');
-   const c=new Proxy({},{get:()=>{throw stop},set:()=>true});
+   // Reading the canvas to place the app buttons isn't a paint call.
+   const c=new Proxy({canvas:{parentElement:null}},{
+    get:(o,k)=>{if(k==='canvas')return o.canvas;throw stop},set:()=>true
+   });
    for(let t=0;t<15+trial;t+=1000/hz){
     try{draw(game,c,{host:0},fx)}catch(e){if(e!==stop)throw e}
     now+=1000/hz

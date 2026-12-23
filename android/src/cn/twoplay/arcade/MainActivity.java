@@ -154,25 +154,37 @@ public final class MainActivity extends Activity {
         // areas. Only the game controls need to avoid those edges. The keyboard
         // and freeform title bar still resize the entire content area.
         if (expand) {
-            publishInsets(l-ml,t-mt,r-mr,b-mb);
+            // A transparent gesture region can display the game. A physical
+            // notch cannot. Keep both measurements for immersive layouts.
+            int cl=0,ct=0,cr=0,cb=0;
+            if (Build.VERSION.SDK_INT >= 28) {
+                DisplayCutout cut=insets.getDisplayCutout();
+                if (cut!=null) {
+                    cl=Math.max(0,cut.getSafeInsetLeft()-ml);
+                    ct=Math.max(0,cut.getSafeInsetTop()-mt);
+                    cr=Math.max(0,cut.getSafeInsetRight()-mr);
+                    cb=Math.max(0,cut.getSafeInsetBottom()-mb);
+                }
+            }
+            publishInsets(l-ml,t-mt,r-mr,b-mb,cl,ct,cr,cb);
             l=ml;t=mt;r=mr;b=mb;
         } else {
-            publishInsets(0,0,0,0);
+            publishInsets(0,0,0,0,0,0,0,0);
         }
         if (v.getPaddingLeft()!=l || v.getPaddingTop()!=t || v.getPaddingRight()!=r || v.getPaddingBottom()!=b)
             v.setPadding(l,t,r,b);
     }
 
-    private void publishInsets(int l,int t,int r,int b) {
+    private void publishInsets(int l,int t,int r,int b,int cl,int ct,int cr,int cb) {
         if (!trusted(game))return;
-        String values=l+","+t+","+r+","+b;
+        String values=l+","+t+","+r+","+b+","+cl+","+ct+","+cr+","+cb;
         if (values.equals(lastInsets))return;
         lastInsets=values;
-        game.evaluateJavascript("(function(){if(!document.documentElement)return;var a=["+values+"],p={},s=document.documentElement.style;"
+        game.evaluateJavascript("(function(){if(!document.documentElement)return;var a=["+values+"],p={},cut={},s=document.documentElement.style;"
                 +"['left','top','right','bottom'].forEach(function(k,i){"
-                +"p[k]=Math.ceil(a[i]/(window.devicePixelRatio||1));"
+                +"cut[k]=Math.ceil(a[i+4]/(window.devicePixelRatio||1));p[k]=Math.ceil(a[i]/(window.devicePixelRatio||1));"
                 +"s.setProperty('--duo-safe-'+k,p[k]+'px')});"
-                +"window.duoSafeInsets=p;window.dispatchEvent(new Event('duoInsets'))})()",null);
+                +"window.duoCutoutInsets=cut;window.duoSafeInsets=p;window.dispatchEvent(new Event('duoInsets'))})()",null);
     }
 
     @Override public void onConfigurationChanged(Configuration config) {

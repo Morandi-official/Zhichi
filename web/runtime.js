@@ -207,6 +207,14 @@ export class Session{
        safe[k]=Math.round((insets?.[k]||0)*(k==='left'||k==='right'?width/w:height/h));
        if(safe[k]!==this.fx.safe?.[k])shifted=true
      }
+     if(insets?.cutout){
+       const cut={};
+       for(const k of ['left','right','top','bottom']){
+         cut[k]=Math.ceil((insets.cutout[k]||0)*(k==='left'||k==='right'?width/w:height/h));
+         if(cut[k]!==this.fx.safe?.cutout?.[k])shifted=true
+       }
+       safe.cutout=shifted?cut:this.fx.safe.cutout
+     }
      this.fx.safe=safe
    }
    if(resized||shifted)this.release();

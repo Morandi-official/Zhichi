@@ -128,9 +128,10 @@ export function draw(id,c,s,fx){
  const panel=shellFor(id);
  const prev=m.geom;
  if(!prev||W!==prev.W||H!==prev.H||keys!==prev.keys||safe?.left!==prev.left||
-    safe?.right!==prev.right||safe?.top!==prev.top||safe?.bottom!==prev.bottom){
+    safe?.cutout!==prev.cutout||safe?.right!==prev.right||safe?.top!==prev.top||safe?.bottom!==prev.bottom){
   m.layout=panel?panel.fit(W,H,safe,keys):layout(id,W,H,safe,keys);
-  m.geom={W,H,keys,...safe}
+  m.geom={W,H,keys,...safe};
+  panel?.placeButtons?.(c.canvas.parentElement,m.layout)
  }
  const l=m.layout;
  if(!m.start&&fx.running)begin(id,s,fx,now);

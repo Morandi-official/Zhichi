@@ -83,6 +83,11 @@ function resize(){
      // On browsers locked in portrait we turn clockwise. The physical top
      // edge is then the logical left edge, and the right edge becomes top.
      safe=turn?{left:top,top:right,right:bottom,bottom:left}:{left,top,right,bottom};
+     if(game.id==='rabbit'){
+       const cut=k=>Math.max(0,Number(window.duoCutoutInsets?.[k]??parseFloat(css.getPropertyValue('--cutout-'+k)))||0);
+       const left=cut('left'),top=cut('top'),right=cut('right'),bottom=cut('bottom');
+       safe.cutout=turn?{left:top,top:right,right:bottom,bottom:left}:{left,top,right,bottom}
+     }
      for(const k of ['left','right','top'])stage.style.setProperty('--button-'+k,safe[k]+'px');
      stage.style.setProperty('--game-button',Math.max(30,Math.min(48,h*.118))+'px')
    }

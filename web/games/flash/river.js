@@ -6,15 +6,45 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const menuY={16:372,23:383,30:377};
 function fit(W,H,safe={}){
  const u=Math.min(H/720,W/1280);
- const inset=k=>clamp(safe?.[k]||0,0,125*u);
+ const physical=k=>clamp(safe?.cutout?.[k]||0,0,(k==='left'||k==='right'?W:H)*.25);
+ const inset=k=>Math.max(physical(k),clamp(safe?.[k]||0,0,(k==='left'||k==='right'?W:H)*.25));
  const a=inset('left'),b=W-inset('right'),t=inset('top'),d=H-inset('bottom');
- // Reserve both top corners for the app menu and spectate button. Keep
- // the native aspect ratio even on the 3000×2120 tablet and on rotation.
- const scale=Math.min((b-a-2*101*u)/720,(d-t-120*u)/450);
- const w=720*scale,h=450*scale,x=(a+b-w)/2,y=(t+d-102*u-h)/2;
- const rail=(y+h+d)/2;
- return {x,y,w,h,unit:u,panel:this,W,H,scale,rail,
-  lock:{x:b-132*u,y:rail},sound:{x:a+82*u,y:rail}}
+ const L=physical('left'),R=W-physical('right'),T=physical('top'),B=H-physical('bottom');
+ // Fit once, using only real obstructions. The player can see through a
+ // system gesture strip, but a button there would be difficult to press.
+ const scale=Math.min((R-L)/720,(B-T)/450);
+ const w=720*scale,h=450*scale;
+ const x=clamp((W-w)*.5,L,R-w);
+ const dock=d-T-h>=76*u;
+ const y=dock?T:clamp((H-h)*.5,T,B-h);
+ const rail=dock?(y+h+d)*.5:d-51*u;
+ // Wide phones have two side gutters. On near-16:10 devices without
+ // gutters keep the app buttons below the score/lives and off the logs.
+ const left=x-a,right=b-x-w;
+ const wings=!dock&&Math.min(left,right)>=102*u;
+ const top=dock?rail:Math.max(t+54*u,wings?0:y+h*.18);
+ const menu=a+(wings?clamp(left/2,52*u,114*u):54*u);
+ const invite=b-(wings?clamp(right/2,52*u,114*u):54*u);
+ const sx=dock?a+158*u:menu;
+ const lw=dock?136*u:clamp(right-12*u,112*u,172*u);
+ const lx=dock?b-200*u:Math.min(invite,b-lw/2-12*u);
+ // No dedicated row on phones. Align the small thumb with the real log.
+ return {x,y,w,h,unit:u,panel:this,W,H,scale,rail,dock,wings,menu,invite,top,
+  lock:{x:lx,y:rail,w:lw},sound:{x:sx,y:rail}}
+}
+
+function placeButtons(arena,l){
+ if(!arena)return;
+ for(const [name,cx] of [['menu',l.menu],['emote',l.invite]]){
+  const button=arena.querySelector('.round.'+name);
+  if(!button)continue;
+  // The arena can be rotated by CSS. Percentages stay in game coordinates.
+  const size=(l.dock?64:80)*l.unit;
+  Object.assign(button.style,{
+   left:100*(cx-size/2)/l.W+'%',right:'auto',top:100*(l.top-size/2)/l.H+'%',
+   width:100*size/l.W+'%',height:100*size/l.H+'%'
+  })
+ }
 }
 function state(fx,p){
  const scene=fx.mem.movie?.riverScene?.()||0;
@@ -37,7 +67,7 @@ function touch(fx,l,e){
   const owns=kind=>[...p.touches.values()].some(t=>t.kind===kind);
   if(Math.hypot(e.x-l.sound.x,e.y-l.sound.y)<49*u)return 'sound';
   if(scene===29){
-   if(Math.abs(e.x-l.lock.x)<109*u&&Math.abs(e.y-l.lock.y)<51*u){
+   if(Math.abs(e.x-l.lock.x)<l.lock.w/2+8*u&&Math.abs(e.y-l.lock.y)<46*u){
     if(!owns('lock')){
      p.touches.set(e.id,{kind:'lock'});p.mask=1;
      movie.riverHold(true);fx.buzz?.(6)
@@ -45,7 +75,7 @@ function touch(fx,l,e){
     return 'defer'
    }
    const stage=X>=0&&X<=720&&Y>=0&&Y<=450;
-   const rail=e.y>=y+l.h&&e.y<=l.rail+65*u&&X>=low-100&&X<=high+100;
+   const rail=Math.abs(e.y-l.rail)<=58*u&&X>=low-100&&X<=high+100;
    if(!stage&&!rail||owns('move'))return 'defer';
    item={kind:'move'};p.touches.set(e.id,item)
   }else if(menuY[scene]&&!owns('menu')&&Math.abs(X-360)<=92&&Math.abs(Y-menuY[scene])<=28){
@@ -88,7 +118,7 @@ function scenery(c,l){
  c.fillStyle=g;c.fillRect(0,0,W,H);
  // Low-contrast banks, reflections and fireflies stay off the broadcast.
  for(const side of [0,1]){
-  const edge=side?W-x-w:x;
+  const edge=Math.max(0,side?W-x-w:x);
   c.save();if(side){c.translate(W,0);c.scale(-1,1)}
   for(let j=0;j<3;j++){
    const top=H*(.45+j*.1);
@@ -128,7 +158,8 @@ function controls(c,l,p,fx){
  const scene=state(fx,p),u=l.unit;
  const cy=l.rail/u,sx=l.sound.x/u,lock=l.lock.x/u,at=x=>(l.x+x*l.scale)/u;
  c.save();c.scale(u,u);c.lineCap='round';c.lineJoin='round';
- oval(c,sx,cy,36,36,'#ffffff13');
+ const floating=!l.dock&&!l.wings;
+ oval(c,sx,cy,32,32,floating?'#122938b0':'#ffffff1c');
  c.fillStyle=c.strokeStyle='#fff0c9';c.lineWidth=4;
  c.beginPath();c.moveTo(sx-16,cy-6);c.lineTo(sx-9,cy-6);
  c.lineTo(sx+1,cy-15);c.lineTo(sx+1,cy+15);
@@ -141,35 +172,35 @@ function controls(c,l,p,fx){
  }
  c.font='600 26px sans-serif';c.textAlign='center';c.textBaseline='middle';
  if(scene!==29){
-  if(scene){
+  if(scene&&l.dock){
    c.fillStyle='#f7e9c9';
-   c.fillText('左右滑动接兔子   ·   按住定板固定第二根木板',at(360),cy,735)
+   c.fillText('左右滑动接兔子   ·   按住定板固定第二根木板',at(360),cy,630)
   }
   c.restore();return
  }
  const left=at(low),right=at(high),mid=(left+right)/2;
- pill(c,mid,cy,right-left+96,66,'#0a2230');
- pill(c,mid,cy,right-left+12,8,'#80a6a6');
- for(const s of [-1,1]){
-  const x=(s<0?left:right)+s*68;
-  c.strokeStyle='#d8ebd1';c.lineWidth=4;c.beginPath();
-  c.moveTo(x-s*10,cy-12);c.lineTo(x,cy);c.lineTo(x-s*10,cy+12);c.stroke()
- }
+ // The lower water reflection remains visible through the overlay. Its
+ // visual height is independent of the much larger finger target.
+ const slider=l.dock?cy:cy+14;
  const thumb=at(p.aim);
- pill(c,thumb,cy,90,48,'#edb25b');pill(c,thumb,cy-3,90,43,'#ffe6aa');
- c.strokeStyle='#a86c39';c.lineWidth=4;c.beginPath();
+ pill(c,mid,slider,right-left+72,l.dock?46:26,l.dock?'#0a2230':'#112b3a77');
+ pill(c,mid,slider,right-left+5,5,l.dock?'#92b8b9':'#ffffffbf');
+ pill(c,thumb,slider+2,64,34,'#8d582eab');
+ pill(c,thumb,slider-1,64,33,'#ffe3a2');
+ c.strokeStyle='#9d642c';c.lineWidth=3;c.beginPath();
  for(const d of [-1,0,1]){
-  c.moveTo(thumb+10*d,cy-10);c.lineTo(thumb+10*d,cy+4)
+  c.moveTo(thumb+8*d,slider-7);c.lineTo(thumb+8*d,slider+5)
  }
  c.stroke();
- pill(c,lock,cy+5,186,78,'#0a2230');
- pill(c,lock,cy,186,76,p.mask?'#9af5e7':'#fdd68c');
+ const width=l.lock.w/u;
+ pill(c,lock,cy+3,width,62,'#0a2230ac');
+ pill(c,lock,cy,width,61,p.mask?'#9af5e7':'#fdd68c');
  c.strokeStyle=c.fillStyle=p.mask?'#124d50':'#623b1e';c.lineWidth=3;
- for(let a=0;a<6;a++){
-  c.save();c.translate(lock-45,cy);c.rotate(a*Math.PI/3);c.beginPath();
-  c.moveTo(0,0);c.lineTo(0,18);c.moveTo(-5,14);c.lineTo(0,9);c.lineTo(5,14);
+ if(width>=132)for(let a=0;a<6;a++){
+  c.save();c.translate(lock-36,cy);c.rotate(a*Math.PI/3);c.beginPath();
+  c.moveTo(0,0);c.lineTo(0,15);c.moveTo(-4,11);c.lineTo(0,7);c.lineTo(4,11);
   c.stroke();c.restore()
  }
- c.font='bold 30px sans-serif';c.fillText('定板',lock+18,cy+1);c.restore()
+ c.font='bold 28px sans-serif';c.fillText('定板',lock+(width>=132?18:0),cy+1);c.restore()
 }
-export const river={id:'rabbit',width:720,height:450,fit,paint,controls,touch};
+export const river={id:'rabbit',width:720,height:450,fit,placeButtons,paint,controls,touch};

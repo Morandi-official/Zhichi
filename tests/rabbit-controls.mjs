@@ -41,12 +41,44 @@ assert.ok(rabbit.flash&&rabbit.single&&rabbit.landscape&&!rabbit.coop);
 const viewer=new Downlink({game:'rabbit'}, {});
 assert.ok(viewer.validSize(720,450));
 assert.ok(!viewer.validSize(550,400)&&!viewer.validSize(720,448));viewer.close();
-for(const [W,H,safe] of [[1560,720,{}],[1280,905,{}],[3000,2120,{left:70,bottom:65}],
- [844,390,{right:29,left:33,top:10,bottom:16}],[1280,720,{left:108,right:82,top:20,bottom:24}]]){
+const layouts=[
+ [1560,720,{}],[1280,905,{}],[3000,2120,{left:70,top:20,bottom:65}],
+ [844,390,{right:29,left:33,top:10,bottom:16}],[1280,720,{left:108,right:82,top:20,bottom:24}],
+ [1280,591,{left:62,top:58,bottom:21,cutout:{left:62}}],
+ [1280,591,{right:62,top:58,bottom:21,cutout:{right:62}}],
+ [1200,848,{bottom:24}],[1024,768,{bottom:20}],[1024,640,{top:24,bottom:20}],
+ [844,390,{top:38,left:30,bottom:16,cutout:{top:18}}],
+ [800,450,{left:36,top:30,right:12,bottom:16,cutout:{left:36}}],
+ [850,425,{top:0,bottom:0}],[800,400,{left:40,right:40,top:27,bottom:21}]
+];
+for(const [W,H,safe] of layouts){
  const l=river.fit(W,H,safe);
+ const {left=0,right=0,top=0,bottom=0,cutout:cut={}}=safe;
+ const {left:a=0,right:b=0,top:t=0,bottom:d=0}=cut;
  assert.ok(Math.abs(l.w/l.h-1.6)<1e-8);
- assert.ok(l.x>(safe.left||0)&&l.y>=(safe.top||0)&&l.x+l.w<=W-(safe.right||0));
- assert.ok(l.rail-37*l.unit>=l.y+l.h&&l.rail+37*l.unit<=H-(safe.bottom||0));
+ assert.ok(Math.abs(l.scale-Math.min((W-a-b)/720,(H-t-d)/450))<1e-8);
+ assert.ok(l.x>=a-1e-6&&l.y>=t-1e-6&&l.x+l.w<=W-b+1e-6&&l.y+l.h<=H-d+1e-6);
+ if(W===1280&&H===591)assert.ok(Math.abs(l.w-945.6)<1e-6&&l.h===591&&l.w*l.h/(W*H)>.73);
+ if(W===3000)assert.ok(Math.abs(l.w-3000)<1e-6&&Math.abs(l.h-1875)<1e-6&&l.dock);
+ const u=l.unit,buttons={};
+ river.placeButtons({querySelector(key){return buttons[key]={style:{}}}},l);
+ const rects=[{x:l.lock.x,y:l.rail,rx:l.lock.w/2,ry:31*u},{x:l.sound.x,y:l.rail,rx:32*u,ry:32*u}];
+ for(const {style:css} of Object.values(buttons)){
+  const rx=W*parseFloat(css.width)/200,ry=H*parseFloat(css.height)/200;
+  assert.ok(Math.abs(rx-ry)<1e-6);
+  const x=W*parseFloat(css.left)/100+rx,y=H*parseFloat(css.top)/100+ry;
+  // Full score strip and the two moving boards stay clear of both buttons.
+  assert.ok(y-ry>l.y+l.h*.075||x+rx<=l.x||x-rx>=l.x+l.w);
+  assert.ok(y+ry<l.y+l.h*.4||y-ry>l.y+l.h);
+  rects.push({x,y,rx,ry})
+ }
+ for(const [i,r] of rects.entries()){
+  assert.ok(r.x-r.rx>=left-1e-6&&r.x+r.rx<=W-right+1e-6);
+  assert.ok(r.y-r.ry>=top-1e-6&&r.y+r.ry<=H-bottom+1e-6);
+  for(const v of rects.slice(0,i))
+   assert.ok(Math.abs(v.x-r.x)>v.rx+r.rx||Math.abs(v.y-r.y)>v.ry+r.ry)
+ }
+ if(l.dock)assert.ok(l.rail-32*u>=l.y+l.h);
  const fx={mem:{movie,host:true,loaded:true,start:1,layout:l},solo:true};
  const send=(id,x,y,type='down')=>assert.equal(rabbit.touch({}, {id,x,y,type},fx),undefined);
  const stage=(id,x,y,type)=>send(id,l.x+l.scale*x,l.y+l.scale*y,type);
@@ -58,7 +90,7 @@ for(const [W,H,safe] of [[1560,720,{}],[1280,905,{}],[3000,2120,{left:70,bottom:
   stage(7,360,y);stage(7,441,y,'move');stage(7,360,y,'up');
   stage(8,351,180);stage(8,360,y,'up');
   stage(9,358,y);stage(9,358,y,'cancel');
-  rail(8,360);rail(8,360,'up');flush();
+  if(l.dock){rail(8,360);rail(8,360,'up')}flush();
   assert.equal(events.length,0);
   stage(1,336,y+8);stage(1,337,y+7,'up');flush();
   assert.deepEqual(events,[['pointermove',360,y,0],['pointerdown',360,y,1],['pointerup',360,y,0]])
@@ -91,4 +123,4 @@ for(const [W,H,safe] of [[1560,720,{}],[1280,905,{}],[3000,2120,{left:70,bottom:
  assert.deepEqual(events,[['pointermove',360,377,0]])
 }
 movie.end();
-console.log('Rabbit: 5 safe-area layouts, menus, absolute aim, two-finger lock, cancellation, pause, scene changes and spectator size passed');
+console.log('Rabbit: '+layouts.length+' full-size layouts, menus, absolute aim, two-finger lock, cancellation, pause, scene changes and spectator size passed');
