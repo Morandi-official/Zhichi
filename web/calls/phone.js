@@ -15,7 +15,7 @@ function selectedTier(){
 function captureHeight(s){
  if(s.tier===2||(!s.tier&&s.playing&&!s.gameHD))return 360;
  if(s.hot)return s.playing?360:540;
- if(s.tier===4||!s.tier&&(s.warming||s.playing))return 720;
+ if(s.tier===4||s.captureLimited||!s.tier&&(s.warming||s.playing))return 720;
  if((s.phase==='talk'||s.phase==='incoming')&&!s.peer.fhd||s.relay&&!s.relay.fullHD)return 720;
  return 1080
 }
@@ -264,6 +264,7 @@ export class Phone{
    case 'camera':case 'flip':if(this.ready)this.video(s,cmd==='flip'||!s.camera,cmd==='flip');return;
    default:
     if(!/^tier[0245]$/.test(cmd))return;
+    s.captureLimited=false;s.encoderPressure=s.captureStable=null;
     s.tier=Number(cmd[4]);store('callQuality',s.tier);
     if(this.ready)this.tune(s,true)
   }
@@ -424,7 +425,7 @@ export class Phone{
   const finish=()=>{
    if(this.s!==s)return;
    s.resizing=false;
-   if(camera===s.camera&&s.tier)s.lastTier=null;
+   if(camera===s.camera&&s.tier&&!s.captureLimited)s.lastTier=null;
    if(camera===s.camera&&!s.tier&&from===720&&height===1080)s.raiseAt=0;
    this.tune(s,true)
   };
@@ -496,6 +497,26 @@ export class Phone{
   // have proved they can maintain 720p. Avoid a costly resize per tick.
   if(s.warming&&!game&&!s.tier&&s.connected&&s.peer.fhd&&s.quality>=3&&
      now>=s.raiseAt&&!busy&&!high&&!this.congested)s.warming=false;
+  // When the relay cannot even encode 720p, converting a full HD
+  // sensor frame for a 360/540p output just competes with screen decode.
+  // Require repeated local encoder saturation, not link jitter. Maintain
+  // a 30 Hz source and leave healthy 1080p sessions completely alone.
+  const full=transport&&s.camera&&s.connected&&!s.hot&&s.peer.fhd&&s.relay.fullHD&&(!s.tier||s.tier===5);
+  if(!full){
+   s.captureLimited=false;s.encoderPressure=s.captureStable=null
+  }else if(!s.captureLimited){
+   const overload=s.captureHeight===1080&&s.quality<=2&&now<s.relay.easeUntil;
+   if(!overload)s.encoderPressure=null;
+   else if(s.encoderPressure==null)s.encoderPressure=now;
+   else if(now-s.encoderPressure>=1800){
+    s.captureLimited=true;s.captureStable=s.encoderPressure=null
+   }
+  }else if(s.quality<3||busy||high||now<s.relay.easeUntil||this.congested){
+   s.captureStable=null
+  }else if(s.captureStable==null)s.captureStable=now;
+  else if(now-s.captureStable>=4800){
+   s.captureLimited=false;s.captureStable=null
+  }
   this.resizeCamera(s);
   this.inspectRTC(s,now);
   const dims=s.camera?.getSettings?.();

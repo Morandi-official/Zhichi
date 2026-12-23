@@ -17,6 +17,7 @@ import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.util.Base64;
 import android.util.LruCache;
+import android.view.Choreographer;
 import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
@@ -73,7 +74,7 @@ final class BtBrowse {
     };
     private Activity source;
     private int generation;
-    private boolean sending, disposed, legacy, detail;
+    private boolean sending, disposed, legacy, detail, xt;
     // Only the encoder thread owns this small fingerprint. Full-size bitmaps
     // never survive the frame. A periodic full encode catches fine changes.
     private final int[] probe = new int[112 * 72];
@@ -90,9 +91,24 @@ final class BtBrowse {
     private ViewTreeObserver observer;
     private int target, warmFrames;
     private boolean forceKey, primed;
-    private long motionUntil, dueNs, lastDraw, signature, previousSignature;
+    private long motionUntil, lastDraw, signature, previousSignature;
+    private final BtEncoder.Cadence cadence = new BtEncoder.Cadence();
+    private long vsync;
+    private boolean armed;
+    // Read the current vsync before layout, but record only on actual
+    // pre-draw. Never keep requesting callbacks on a stationary window.
+    private final Choreographer.FrameCallback animation = time -> {
+        vsync = time;
+        armed = false;
+    };
     private final ViewTreeObserver.OnPreDrawListener traversal = () -> {
-        if (target > 0 && detail && !sending && source != null) drawStream(false);
+        if (target > 0 && detail && !sending && source != null) {
+            drawStream(false);
+            if (!armed && encoder != null && SystemClock.uptimeMillis() < motionUntil) {
+                armed = true;
+                Choreographer.getInstance().postFrameCallback(animation);
+            }
+        }
         return true;
     };
     private final ViewTreeObserver.OnScrollChangedListener scrolling = this::motion;
@@ -122,6 +138,7 @@ final class BtBrowse {
             worker = new Handler(thread.getLooper());
         }
         source = activity;
+        xt = XtPlayer.activity(activity);
         observe();
         schedule(0);
     }
@@ -131,6 +148,7 @@ final class BtBrowse {
         stopStream();
         generation++;
         source = null;
+        xt = false;
         blocked = null;
         waiting = false;
         copies.evictAll();
@@ -166,7 +184,7 @@ final class BtBrowse {
             stopStream();
         }
         target = fps;
-        dueNs = 0;
+        cadence.reset();
         observe();
         schedule(0);
     }
@@ -194,7 +212,10 @@ final class BtBrowse {
         encoder = null;
         primed = forceKey = false;
         warmFrames = 0;
-        dueNs = motionUntil = lastDraw = 0;
+        if (armed) Choreographer.getInstance().removeFrameCallback(animation);
+        armed = false;
+        cadence.reset();
+        vsync = motionUntil = lastDraw = 0;
         safeLabels.evictAll();
     }
 
@@ -246,7 +267,7 @@ final class BtBrowse {
     }
 
     private boolean sensitive(TextView text) {
-        if (XtPlayer.activity(source) && XtPrivacy.sensitive(text)) return true;
+        if (xt && XtPrivacy.sensitive(text)) return true;
         if (text.getTransformationMethod() instanceof PasswordTransformationMethod) return true;
         int type = text.getInputType() & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION);
         if (type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
@@ -273,6 +294,7 @@ final class BtBrowse {
             signature = signature * 31 + view.getLeft() * 271L + view.getTop();
             signature = signature * 31 + view.getScrollY() + view.getScrollX() * 17L;
             signature = signature * 31 + Float.floatToIntBits(view.getTranslationY());
+            signature = signature * 31 + Float.floatToIntBits(view.getTranslationX());
             if (view instanceof ImageView)
                 signature = signature * 31 + System.identityHashCode(((ImageView)view).getDrawable());
         }
@@ -296,7 +318,7 @@ final class BtBrowse {
         View root = a.findViewById(android.R.id.content);
         if (root == null || !root.isShown() || !root.isAttachedToWindow()
                 || root.getWidth() < 64 || root.getHeight() < 64) return null;
-        if (XtPlayer.activity(a)) {
+        if (xt) {
             root = XtPrivacy.publicContent(a,root);
             if (root == null) return null;
         }
@@ -336,7 +358,15 @@ final class BtBrowse {
     private void drawStream(boolean timer) {
         long now = SystemClock.uptimeMillis();
         long ns = System.nanoTime();
-        if (!timer && !forceKey && ns < dueNs) return;
+        if (!timer && vsync != 0 && ns >= vsync && ns - vsync < 16666667L) ns = vsync;
+        vsync = 0;
+        if (!timer && !forceKey && !cadence.ready(ns)) {
+            // The last scroll step might fall between capture slots. A
+            // normal traversal cancels this retry. With no more traversals,
+            // refresh the final position instead of waiting 1.1 seconds.
+            if (primed && now < motionUntil) schedule(32);
+            return;
+        }
         if ((source.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) {
             forgetEncoder();
             privacy(true);
@@ -355,7 +385,7 @@ final class BtBrowse {
             if (root == null) {
                 forgetEncoder();
                 privacy(true);
-                dueNs = ns + 90000000L;
+                cadence.defer(ns + 90000000L);
                 schedule(170);
                 return;
             }
@@ -375,6 +405,12 @@ final class BtBrowse {
                 }
                 encoder = new BtEncoder(x, y, target, ceiling, new BtEncoder.Listener() {
                     @Override public void ready() { warmFrames = 3; schedule(0); }
+                    @Override public void redraw(long skipped) {
+                        if (generation == rev && lastDraw == skipped) {
+                            primed = false;
+                            schedule(1);
+                        }
+                    }
                     @Override public void failed() { fallback(); }
                     @Override public void frame(String data, boolean key, int w, int h, int fps, int age) {
                         if (generation != rev || source == null) return;
@@ -395,19 +431,16 @@ final class BtBrowse {
                 return;
             }
             if (!encoder.available()) {
-                if (timer) schedule(15);
+                if (timer || forceKey || primed) schedule(15);
                 return;
             }
             int requested = now < slowUntil ? Math.min(30, target) : target;
             if (root.getDisplay() != null)
                 requested = Math.min(requested, Math.max(1, Math.round(root.getDisplay().getRefreshRate())));
             int fps = encoder.rate(requested);
-            long period = 1000000000L / fps;
             if (signature != previousSignature) motion();
             previousSignature = signature;
-            // Phase accumulation prevents a 16.67 ms vsync rounded to 16 ms
-            // from halving the frame rate. Never catch up by sending a burst.
-            dueNs = Math.max(dueNs + period, ns + period / 4);
+            cadence.advance(ns, fps);
             if (primed && warmFrames == 0 && !forceKey && now >= motionUntil && now - lastDraw < 1100) {
                 if (timer) schedule(1100 - (now - lastDraw));
                 return;

@@ -191,6 +191,68 @@ const tick=r=>r.draw(clock+=1000/30);
  assert.equal(r.ve.config.height,720,'immediate backoff');
  assert.equal(requests.length,checks,'no probe on return to 720p');r.close()
 }
+// Simulate a real 30 Hz camera. XT drawing delays some JS deliveries
+// by one refresh while the sensor and hardware encoder keep up.
+{
+ const {r,o,packets}=make();
+ o.local.videoWidth=1920;o.local.videoHeight=1080;o.quality=()=>4;
+ tick(r);await wait();
+ const start=clock+60;
+ for(let i=0;i<180;i++){
+  clock=start+i*1000/30+[17,0,4,0,20,0][i%6];
+  r.draw(clock,{...raw(i),timestamp:1000000+Math.round(i*1000000/30)})
+ }
+ assert.equal(packets.length,180,'preserve 30 Hz through browser callback jitter');
+ assert.equal(r.ve.config.height,1080);
+ const before=packets.length;
+ pending=50000;r.draw(clock+=33,{...raw(181),timestamp:7000000});
+ pending=0;r.draw(clock+=31,{...raw(182),timestamp:7033333});
+ assert.equal(packets.length,before,'capture timing must not override network backoff');
+ r.draw(clock+=38,{...raw(183),timestamp:7066667});
+ assert.equal(packets.length,before+1);
+ r.close()
+}
+// On rotated Android tracks the preview callback supplies mediaTime
+// when the direct frame API cannot be used. Bound overspeed capture,
+// reject duplicates and avoid a burst if presentation time jumps.
+{
+ const {r,o,packets}=make();
+ o.local.currentTime=1;
+ tick(r);await wait();
+ const start=clock+60;
+ for(let i=0;i<120;i++){
+  clock=start+i*1000/60;
+  r.draw(clock,null,1+i/60)
+ }
+ assert.equal(packets.length,60,'60 Hz preview capped at 30');
+ r.draw(clock+=40,null,1+118/60);
+ assert.equal(packets.length,60,'last transmitted picture must not repeat');
+ r.draw(clock+=35,null,12);
+ assert.equal(packets.length,61);
+ for(let i=1;i<=5;i++)r.draw(clock+=1,null,12+i/30);
+ assert.equal(packets.length,61,'no catching up several old frames at once');
+ r.close()
+}
+// Delayed capability probes must not create blank video during promotion.
+// Canceling a promotion keeps the old encoder, and its completed probe is
+// reusable the next time the higher resolution is requested.
+{
+ const {r,o,packets}=make();
+ tick(r);await wait();tick(r);
+ const hd=r.ve,original=Codec.isConfigSupported;
+ let release;
+ Codec.isConfigSupported=c=>c.width===1920&&c.codec.startsWith('avc1.')?
+  new Promise(done=>release=()=>done({supported:true,config:c})):probe(c);
+ o.local.videoWidth=1920;o.local.videoHeight=1080;o.quality=()=>4;
+ for(let i=0;i<8;i++)tick(r);
+ assert.equal(packets.length,9,'live frames while probing FHD');
+ assert.equal(r.ve,hd);
+ o.quality=()=>3;tick(r);release();await wait();
+ assert.equal(r.ve,hd);
+ o.quality=()=>4;tick(r);
+ assert.equal(r.ve.config.height,1080);
+ assert(hd.closed);r.close();Codec.isConfigSupported=original
+}
 // A frame waiting for a track write is closed even if the native writer
 // never settles, or rejects synchronously while the peer turns video off.
 {

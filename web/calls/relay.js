@@ -138,17 +138,17 @@ export class CallRelay{
  source(track){
   this.path=null;this.paths.clear();this.timeoutAt=0;this.avoidFullUntil=0;
   this.capture.attach(track);
-  this.sampled=undefined;this.lastFrame=0;
+  this.sampled=this.capturePTS=undefined;this.lastFrame=0;
   const v=this.o.local;
   if(this.callback!=null)v.cancelVideoFrameCallback?.(this.callback);
   this.callback=null;
   if(!track||this.done)return;
-  const next=()=>{
+  const next=(_,meta)=>{
    if(this.done||v.srcObject?.getVideoTracks?.()[0]!==track)return;
    const t=performance.now();
    if(!this.capture.active(t)){
     this.lastFrame=t;
-    this.draw(t)
+    this.draw(t,null,meta?.mediaTime)
    }
    if(!this.done)this.callback=v.requestVideoFrameCallback(next)
   };
@@ -160,7 +160,7 @@ export class CallRelay{
  // Cache successful and rejected configurations for this resolution. A
  // device losing its second codec during BT launch can retry after the
  // competing session ends. Ignore completions from an obsolete camera.
- select(w,h,p,now){
+ select(w,h,p,now,keep=false){
   const avc=!!this.o.cap.camAvc&&!this.noAvc;
   if(!globalThis.VideoEncoder.isConfigSupported)return encoderConfig(this.avc?AVC:VP,w,h,p,!!this.avc);
   let path=this.path;
@@ -178,7 +178,7 @@ export class CallRelay{
    }
   }
   if(!path.plans){
-   if(now-path.at<200)return null;
+   if(now-path.at<(keep?1200:200))return null;
    return encoderConfig(VP,w,h,p,false)
   }
   if(now>=path.retryAt&&!this.o.playing?.()&&this.o.queued()<8192){
@@ -279,7 +279,7 @@ export class CallRelay{
  resetVideo(){
   const ve=this.ve;
   this.ve=null;this.wait=null;this.upgrade=null;this.jobs.length=0;
-  this.nextKey=0;this.due=0;this.blockDeltas=true;
+  this.nextKey=0;this.due=0;this.capturePTS=undefined;this.blockDeltas=true;
   safeClose(ve)
  }
  requestKey(){
@@ -301,7 +301,7 @@ export class CallRelay{
   this.pressure(now);
   // Give a dropped key one quick retry after the queue drains.
   this.due=Math.max(this.due,now+(now-this.retryLost<1000?300:65));
-  this.retryLost=now;
+  this.capturePTS=undefined;this.retryLost=now;
   this.blockDeltas=true;this.nextKey=0
  }
  get fullHD(){
@@ -325,17 +325,26 @@ export class CallRelay{
   else this.noVP=true;
   this.resetVideo()
  }
- draw(now,source){
+ draw(now,source,mediaTime){
   const v=this.o.local;
-  if(this.done||now+(source&&this.plan?.fps===30?8:2)<this.due||!this.o.camera()||this.wait)return;
+  if(this.done||!this.o.camera()||this.wait)return;
+  // A busy UI thread may deliver one camera callback 16 ms late and
+  // the next on time. Pace by the sensor timeline instead of mistaking
+  // that pair for a 60 Hz source. A camera change, discontinuity or
+  // explicit backoff falls back to the local deadline. Never replay a
+  // backlog or feed two pictures into the encoder in the same burst.
+  const pts=source?source.timestamp/1000:mediaTime*1000;
+  const elapsed=now-this.captureAt,delta=pts-this.capturePTS;
+  const timed=this.ve&&delta>0&&delta<250&&Math.abs(elapsed-delta)<75;
+  if(timed?(elapsed<9||pts+3<this.captureDue):now+(source&&this.plan?.fps===30?8:2)<this.due)return;
   const vw=source?.displayWidth||v.videoWidth,vh=source?.displayHeight||v.videoHeight;
   if(!vw||!vh)return;
-  const media=source?source.timestamp:v.currentTime;
+  const media=source?source.timestamp:(mediaTime??v.currentTime);
   if(media>0&&media===this.sampled&&now<this.nextKey)return;
   // Nothing was encoded yet. Skipping this camera capture does not break
   // the reference chain or warrant another large key frame.
   const playing=this.o.playing?.();
-  if(this.o.queued()>(playing?5200:32768)){this.pressure(now);this.due=now+70;return}
+  if(this.o.queued()>(playing?5200:32768)){this.pressure(now);this.capturePTS=undefined;this.due=now+70;return}
   const vp=!this.noVP&&this.o.cap.vp&&globalThis.VideoEncoder&&globalThis.VideoFrame;
   const short=Math.min(vw,vh);
   const q=this.o.quality();
@@ -347,14 +356,20 @@ export class CallRelay{
    if(this.upgrade!==p){this.upgrade=p;this.changeAt=now+320}
    if(now<this.changeAt)p=this.plan
   }else this.upgrade=null;
-  const full=p===profiles[4];
-  const factor=Math.min(1,p.height/short,(full?1920:1280)/Math.max(vw,vh));
-  const w=Math.max(2,Math.floor(vw*factor/2)*2),h=Math.max(2,Math.floor(vh*factor/2)*2);
-  const resized=w!==this.sheet.width||h!==this.sheet.height;
-  // Drain outstanding frames during a capability probe. Do not tear
-  // down a functioning codec if a transient tier change is cancelled.
-  const config=vp&&this.select(w,h,p,now);
-  if(vp&&!config)return;
+  const factor=Math.min(1,p.height/short,(p===profiles[4]?1920:1280)/Math.max(vw,vh));
+  let w=Math.max(2,Math.floor(vw*factor/2)*2),h=Math.max(2,Math.floor(vh*factor/2)*2);
+  // Probe a higher mode without interrupting the existing stream. Only
+  // reuse the old encoder on a genuine promotion with matching aspect.
+  // Never prolong a downgrade, orientation change or rejected codec.
+  const keep=this.ve&&!playing&&p.height>this.plan.height&&
+   w>=this.sheet.width&&h>=this.sheet.height&&Math.abs(this.sheet.width*vh-this.sheet.height*vw)<=vw*2;
+  let config=vp&&this.select(w,h,p,now,keep);
+  if(vp&&!config){
+   if(!keep||this.txPath?.avc!==this.path?.avc)return;
+   this.path=this.txPath;config=this.txConfig;p=this.plan;
+   w=this.sheet.width;h=this.sheet.height
+  }
+  const full=p===profiles[4],resized=w!==this.sheet.width||h!==this.sheet.height;
   if(this.ve&&(resized||!vp||this.plan!==p||this.txPath!==this.path))this.resetVideo();
   if(resized){this.sheet.width=w;this.sheet.height=h}
   // encodeQueueSize excludes jobs that are already inside a codec.
@@ -369,7 +384,7 @@ export class CallRelay{
   if(this.ve&&(this.ve.encodeQueueSize>0||this.jobs.length>=limit||age>=deadline)){
    this.easeUntil=now+2000;
    this.pressure(now);
-   if(age<deadline){this.due=now+4;return}
+   if(age<deadline){this.capturePTS=undefined;this.due=now+4;return}
    if(this.txConfig?.hardwareAcceleration||this.timeoutAt&&now-this.timeoutAt<4000)return this.videoError(full);
    this.timeoutAt=now;this.resetVideo()
   }
@@ -377,8 +392,11 @@ export class CallRelay{
   // codec/network backpressure and the thermal policy can step down.
   const gap=1000/(vp?p.fps:Math.min(10,p.fps));
   this.sampled=media;
-  this.due=Math.max(this.due+gap,now+gap*.65);
+  this.due=timed?now+gap:Math.max(this.due+gap,now+gap*.65);
   if(vp){
+   this.captureAt=now;
+   this.captureDue=timed&&this.ve?Math.max(this.captureDue+gap,pts+gap*.2):pts+gap;
+   this.capturePTS=pts;
    let frame;
    try{
     if(!this.ve){

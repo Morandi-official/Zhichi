@@ -130,3 +130,33 @@ function makeGuest(){
  guest.close()
 }
 console.log('BT hardware preference, bounded IDR replay, stalled decoder, call contention and privacy OK');
+{
+ const {guest,send,images,reports}=makeGuest();
+ send(1,true);
+ const active=guest.decoder;
+ active.show();raf();
+ active.decodeQueueSize=4;
+ send(2);send(3);
+ assert.equal(active.input.length,3,'short 120 Hz burst should preserve the AVC reference chain');
+ assert(!reports.some(x=>x.key));
+ now+=52;send(4);
+ assert.equal(reports.filter(x=>x.key).length,1);
+ send(5,true);
+ assert.notEqual(guest.decoder,active,'a fresh IDR replaces a blocked decoder');
+ active.show();
+ guest.decoder.show();
+ if(guest.pending)raf();
+ assert.deepEqual(images,[1,5]);
+ guest.close();
+}
+{
+ const {guest,send,reports}=makeGuest();
+ send(1,true);guest.decoder.show();raf();
+ send(3);send(4,true);send(6);
+ assert(guest.repairTimer!=null,'schedule repair if the final delta is lost inside the cooldown');
+ send(7,true);
+ assert.equal(guest.repairTimer,null);
+ send(9);guest.pause();
+ assert.equal(guest.repairTimer,null,'clear all pending repairs on privacy transition');
+ assert.equal(reports.filter(x=>x.key).length,1)
+}

@@ -30,6 +30,7 @@ import java.util.List;
 final class BtEncoder {
     interface Listener {
         void ready();
+        void redraw(long skipped);
         void frame(String base64, boolean key, int w, int h, int fps, int age);
         void failed();
     }
@@ -106,7 +107,9 @@ final class BtEncoder {
             main.postDelayed(watchdog, 780);
         }
         drawing = true;
-        worker.post(() -> draw(picture, started, fps, force));
+        // Only count time waiting on the worker, not expensive UI layout.
+        long queued = confirmed && !force ? SystemClock.uptimeMillis() : -1;
+        worker.post(() -> draw(picture, started, fps, force, queued));
     }
 
     private void complete(Timing stamp, String data, boolean key) {
@@ -155,13 +158,47 @@ final class BtEncoder {
         Timing(long t, int f) { started = t; fps = f; }
     }
 
-    private int targetBitrate(int fps, int width, int height) {
+    static int targetBitrate(int fps, int width, int height, int maximumBitrate) {
         int target = Math.max(2200000, Math.min(12000000, 400000 + fps * 96000));
-        // Static tablet text benefits from a little extra detail. Do
-        // not raise the peak rate allocated for concurrent calls.
+        // Extra text and thumbnail detail on large tablet panels. Preserve
+        // the lower rungs for congested connections and the 12 Mbps cap.
         if (Math.max(width, height) > 1664 && fps >= 60)
-            target = Math.min(12000000, target + 950000);
-        return Math.min(target, maximumBitrate);
+            target += 950000;
+        if (fps >= 60)
+            target = Math.max(target, width * height * fps / 16);
+        return Math.min(Math.min(12000000, target), maximumBitrate);
+    }
+
+    // A pending Picture has no codec references yet. If the worker was
+    // blocked for several refreshes, capture fresh content instead of
+    // spending GPU time and upload bandwidth on old input. Never discard
+    // encoded P-frames, a first picture or a requested sync this way.
+    private final Backlog backlog = new Backlog();
+    static final class Backlog {
+        private boolean replacing;
+        boolean skip(long delay, int fps) {
+            // A continuously busy worker must still make progress. Never
+            // drop the replacement as well. Negative means indispensable.
+            replacing = !replacing && delay > Math.max(32, Math.min(60, 2000 / fps));
+            return replacing;
+        }
+    }
+
+    // Use Android's animation timestamp, ahead of layout and the call
+    // overlay, to pace submitted frames. A late draw must not create a
+    // backlog of overdue slots. Keep fractional cadence (90 on 120 Hz).
+    static final class Cadence {
+        private long due, period;
+        void reset() { due = period = 0; }
+        void defer(long time) { due = time; period = 0; }
+        boolean ready(long time) { return time + 700000L >= due; }
+        void advance(long time, int fps) {
+            long step = 1000000000L / fps;
+            if (period != step || time - due >= step || time + 700000L < due)
+                due = time;
+            period = step;
+            due = Math.max(due + step, time + step / 3);
+        }
     }
 
     // A single cold IDR or UI pause should not lock scrolling to 30 Hz.
@@ -227,10 +264,17 @@ final class BtEncoder {
         return score;
     }
 
+    // At equal hardware capability, keep at least 60 fps and favor
+    // detail over tiny 120 Hz modes. An equal resolution still wins at
+    // the faster cadence. 1664x1184@90 beats 1808x1280@60 on a 3K tablet.
+    static int quality(int w, int h, int fps) {
+        return w * h * (60 + fps);
+    }
+
     private static final class Mode {
         final MediaCodecInfo info;
         final MediaCodecInfo.CodecCapabilities caps;
-        final int w, h, fps, priority, withCamera;
+        final int w, h, fps, priority, withCamera, score;
         Mode(MediaCodecInfo info, MediaCodecInfo.CodecCapabilities caps, List<PerformancePoint> points,
              int w, int h, int fps, int instances, boolean calling) {
             this.info = info; this.caps = caps;
@@ -243,6 +287,7 @@ final class BtEncoder {
             if (fps > 60 && (fit == SOLO || fit == OUTSIDE))
                 limit = fps > 90 && coverage(points, w, h, 90) == DUAL ? 90 : 60;
             withCamera = limit;
+            score = quality(w, h, calling ? limit : fps);
         }
     }
 
@@ -284,7 +329,7 @@ final class BtEncoder {
                 }
             }
             modes.sort((a,b) -> a.priority != b.priority ? a.priority - b.priority :
-                    a.fps != b.fps ? b.fps - a.fps : b.w * b.h - a.w * a.h);
+                    a.score != b.score ? b.score - a.score : b.fps - a.fps);
             for (Mode mode : modes) {
                 for (int attempt = 0; attempt < 2; attempt++) {
                     if (closed) return;
@@ -321,7 +366,7 @@ final class BtEncoder {
         f.setInteger(MediaFormat.KEY_FRAME_RATE, mode.fps);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         maximumBitrate = mode.caps.getVideoCapabilities().getBitrateRange().getUpper();
-        bitrate = targetBitrate(Math.min(mode.fps, initialRate), mode.w, mode.h);
+        bitrate = targetBitrate(Math.min(mode.fps, initialRate), mode.w, mode.h, maximumBitrate);
         f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         // Some vendor components reject just one optional low-delay key.
         // Retry with standard AVC defaults on the same hardware first.
@@ -363,10 +408,19 @@ final class BtEncoder {
         catch (IllegalArgumentException unsupported) { forceSync = false; }
     }
 
-    private void draw(Picture picture, long started, int fps, boolean force) {
+    private void draw(Picture picture, long started, int fps, boolean force, long queued) {
         try {
             if (closed) return;
-            int next = targetBitrate(Math.min(configuredRate, fps), width, height);
+            long delay = queued < 0 || waitKey ? -1 : SystemClock.uptimeMillis() - queued;
+            if (backlog.skip(delay, fps)) {
+                main.post(() -> {
+                    if (closed) return;
+                    complete(new Timing(started, fps), null, false);
+                    listener.redraw(started);
+                });
+                return;
+            }
+            int next = targetBitrate(Math.min(configuredRate, fps), width, height, maximumBitrate);
             if (dynamic && next != bitrate) {
                 Bundle change = new Bundle();
                 change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, next);

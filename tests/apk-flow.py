@@ -756,7 +756,7 @@ async def cinema(p,q):
  assert code==await p.locator('.copycode strong').inner_text()
  await p.evaluate('br.length=btOut.length=0')
  await tap(p,entry)
- await p.set_viewport_size({'width':844,'height':390})
+ await p.set_viewport_size({'width':1500,'height':1060} if '--tablet-host' in sys.argv else {'width':844,'height':390})
  await inject(p,'surface',True)
  await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
  await q.locator('.room-code').wait_for()
@@ -900,6 +900,25 @@ async def cinema(p,q):
   screen=q.locator('canvas.bt-video')
   await screen.wait_for(state='visible',timeout=2500)
   assert await screen.evaluate('(e)=>e.width===1280&&e.height===912&&e.clientHeight===innerHeight')
+  if '--framing' in sys.argv:
+   # A 3000 x 2120 tablet feeding a roughly 20:9 phone. Verify the
+   # actual rendered geometry with the camera inset open, not CSS alone.
+   assert await screen.evaluate('(e)=>getComputedStyle(e).objectFit==="contain" && e.clientWidth===innerWidth')
+   tile=q.locator('#duocall.cw-mini .cw-shell')
+   await tile.wait_for(state='visible')
+   position=await tile.bounding_box()
+   assert position['x']>=(844+390*1280/912)/2-1,position
+   await shot(q,'cinema-tablet-fit')
+   await q.mouse.dblclick(422,195)
+   await q.locator('#cinema.bt-fill').wait_for(timeout=1500)
+   assert await screen.evaluate('(e)=>getComputedStyle(e).objectFit==="cover"')
+   await q.mouse.move(400,205);await q.mouse.down()
+   await q.mouse.move(400,35,steps=7);await q.mouse.up()
+   assert await screen.evaluate('(e)=>getComputedStyle(e).objectPosition.endsWith("100%")')
+   await shot(q,'cinema-tablet-fill')
+   await q.mouse.dblclick(422,195)
+   assert not await q.locator('#cinema.bt-fill').count()
+   print('Guest tablet fit, call gutter, full-bleed pan and restore OK')
   await bt(q,'menu')
   assert 'H.264' in await q.locator('.bt-meter').inner_text()
   assert '1280 × 912' in await q.locator('.bt-meter').inner_text()
@@ -935,11 +954,16 @@ async def cinema(p,q):
  await q.wait_for_function('()=>document.querySelector("img.bt-screen").naturalWidth===1728')
  img=q.locator('img.bt-screen');note=q.locator('.bt-stall')
  old=await img.get_attribute('src')
+ if '--framing' in sys.argv:
+  await q.mouse.dblclick(421,195)
+  assert await img.evaluate('(e)=>getComputedStyle(e).objectFit==="cover"')
  await inject(p,'stall',True);await note.wait_for(state='visible')
  assert '等待恢复' in await note.inner_text() and await img.get_attribute('src')==old
  await shot(q,'cinema-stall')
  await inject(p,'stall',False);await note.wait_for(state='hidden')
  await inject(p,'shield',True);await img.wait_for(state='hidden')
+ if '--framing' in sys.argv:
+  assert not await q.locator('#cinema.bt-fill,.cw-browse-side').count()
  assert not await img.get_attribute('src') and '隐私' in await q.locator('.bt-badge').inner_text()
  await inject(p,'shield',False);await asyncio.sleep(.2)
  for color in ('#3a4593','#45bac8','#eab032'):
@@ -989,7 +1013,7 @@ async def cinema(p,q):
   # is sufficient. Neither device forwards a signed URL or a session key.
   for vid in ('701','702'):
    item=dict(s,id='hg:61935915:1001:'+vid,ms=0)
-   await asyncio.sleep(1.65)
+   await asyncio.sleep(.58)
    await inject(p,'sample',item)
    await q.wait_for_function('(id)=>br.some(v=>v.k==="open"&&JSON.parse(v.v).id===id)',arg=item['id'])
    await inject(q,'sample',item)

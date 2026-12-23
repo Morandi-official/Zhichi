@@ -84,3 +84,15 @@ body.bt-glass,body.bt-glass .bt-scene{background:transparent!important}
  .bt-controls[data-edge] .bt-badge{width:38px;min-height:55px}
  .bt-expanded .bt-tools{max-height:calc((var(--bt-height,92vh) - 2px) / var(--tablet-scale,1))}
 }
+
+/* The same full-bleed viewport for the hardware stream and JPEG fallback. */
+.bt-scene .bt-screen{touch-action:none;object-position:var(--bt-pan,50% 50%);-webkit-touch-callout:none}
+.bt-scene.bt-fill .bt-screen{object-fit:cover;cursor:grab}
+.bt-scene.bt-fill .bt-screen:active{cursor:grabbing}
+/* Use the free margin on a wide phone. A dragged preview keeps its own
+   inline left/top. No extra video surface, filters or background copies. */
+body:not(.bt-glass) #duocall.cw-mini.cw-browse-side .cw-shell{
+ width:var(--cw-room);height:calc(var(--cw-room) * .72);
+ right:max(9px,calc(var(--duo-safe-right,0px) + 6px));
+ top:max(9px,calc(var(--duo-safe-top,0px) + 6px))
+}

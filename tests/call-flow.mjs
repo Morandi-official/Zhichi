@@ -132,6 +132,34 @@ const id='13579bdf02468ace';
  clock+=4000;assert(!phone.congested)
 }
 
+// Do not process 1080p camera frames indefinitely when the relay's own
+// local encoder is saturated at 540p. A healthy RTC or a single spike
+// should have no effect. Recover the selected tier once 720p stabilises.
+{
+ let dims={width:1920,height:1080};
+ const requests=[];
+ const camera={getSettings:()=>dims,async applyConstraints(opts){
+  requests.push(opts);dims={width:opts.width.ideal,height:opts.height.ideal}
+ }};
+ const relay={fullHD:true};
+ const s={id,quality:2,tier:5,lastTier:5,camera,connected:true,peer:{fhd:true},relay,phase:'talk',captureHeight:1080};
+ const phone=Object.assign(Object.create(Phone.prototype),{s,link:{ws:{bufferedAmount:0}},view:{update(){}}});
+ const tick=async(pressure,level)=>{
+  clock+=1000;s.quality=level;s.raiseAt=clock+1500;
+  relay.easeUntil=pressure?clock+1500:0;
+  phone.tune(s);await Promise.resolve()
+ };
+ for(let i=0;i<4;i++)await tick(true,4);
+ await tick(true,2);await tick(false,2);
+ assert.equal(requests.length,0);
+ for(let i=0;i<3;i++)await tick(true,2);
+ assert.equal(requests.length,1);assert.equal(requests[0].height.ideal,720);
+ assert.equal(requests[0].frameRate.ideal,30);
+ for(let i=0;i<6;i++)await tick(false,3);
+ assert.equal(requests.length,2);assert.equal(requests[1].height.ideal,1080);
+ assert.equal(s.quality,4);assert.equal(s.tier,5);
+ console.log('Camera: transient load, sustained local pressure and 1080p recovery OK')
+}
 // Continuous sampling and resampling. A simple "take every third sample"
 // aliases the 12 kHz tone to audible 4 kHz on a 16 kHz peer.
 {

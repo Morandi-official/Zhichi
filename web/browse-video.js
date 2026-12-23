@@ -69,8 +69,12 @@ export class BrowsePace{
   }else{
    this.over=Math.max(0,this.over-1);
    // Static pages and a capped/slow display cannot prove headroom.
-   if(excess>=26||painted<this.fps*.75||camera&&this.fps>=60)this.good=0;
-   else if(++this.good>=6&&t>=this.recover&&this.fps<this.max){
+   // Below 60 a healthy link should recover promptly after a brief
+   // spike, even with a camera attached. Above 60 require a longer
+   // uninterrupted run. Low delivery and static pages still forbid a rise.
+   if(painted<this.fps*.75||camera&&this.fps>=60)this.good=0;
+   else if(excess>=26)this.good=Math.max(0,this.good-2);
+   else if(++this.good>=(this.fps<60?4:6)&&t>=this.recover&&this.fps<this.max){
     this.fps=rates[rates.indexOf(this.fps)+1];this.recover=t+(this.fps<60?1100:1650);this.good=0
    }
   }
@@ -116,6 +120,7 @@ export class BrowseVideo {
  }
  pause(){
   if(this.epoch)this.c.call(this.c.host?'stream':'panel','0');
+  this.cancelRepair();
   this.epoch=0;this.sent.clear();this.dropDecoder();this.pending=null;
   this.waitKey=true;this.losses=0
  }
@@ -165,11 +170,26 @@ export class BrowseVideo {
   this.pace.observe(t,t-sent,d.slow===1,this.busy()||d.call===1,
    d.camera===1||!!this.c.phone?.congested,Number.isFinite(d.fps)?d.fps:0);this.setRate()
  }
+ cancelRepair(){
+  if(this.repairTimer!=null){clearTimeout(this.repairTimer);this.repairTimer=null}
+ }
  requestKey(){
   if(!this.c.host&&this.pending)this.discardPending();
   this.waitKey=true;
-  const t=clock();if(t-this.keyAt<240)return;
-  this.keyAt=t;
+  const t=clock(),delay=240-(t-this.keyAt);
+  // If the very first frame after a repair also gets lost, don't rely
+  // on the next delta arriving (a scroll can stop on exactly that frame).
+  if(delay>0){
+   if(this.repairTimer==null){
+    const epoch=this.epoch;
+    this.repairTimer=setTimeout(()=>{
+     this.repairTimer=null;
+     if(epoch===this.epoch&&this.enabled&&this.waitKey)this.requestKey()
+    },Math.ceil(delay))
+   }
+   return
+  }
+  this.cancelRepair();this.keyAt=t;
   if(this.c.host)this.c.call('keyFrame');
   else this.c.data('report',{v:this.epoch,key:1})
  }
@@ -194,7 +214,7 @@ export class BrowseVideo {
   out[0]=86;out.set(c.bytes,1);
   v.setUint32(17,this.epoch);v.setUint32(21,++this.seq);
   out[25]=key?1:0;v.setUint16(26,w);v.setUint16(28,h);out[30]=Math.min(120,hz);
-  this.waitKey=false;
+  this.cancelRepair();this.waitKey=false;
   if(this.sent.size>=180)this.sent.delete(this.sent.keys().next().value);
   this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);c.countScreen?.(w,h)
  }
@@ -267,7 +287,14 @@ export class BrowseVideo {
   // MediaCodec time to start without repeatedly tearing it down. Keep
   // a short contiguous IDR chain for one asynchronous configure retry.
   const first=this.startup;
-  if(!key&&(first?first.chunks.length>=12||first.bytes+buf.byteLength>524288:this.decoder.decodeQueueSize>3)){
+  // Budget by time. Four waiting access units at 120 Hz represent a
+  // normal 33 ms radio burst, not a broken prediction chain. Never let
+  // the extra high-rate allowance keep a genuinely slow decoder blocked.
+  const depth=this.decoder?.decodeQueueSize||0;
+  const limit=b[30]>=90?4:3;
+  const expired=depth>3&&this.decodeSince!=null&&clock()-this.decodeSince>45;
+  const late=depth>limit||expired;
+  if(!key&&(first?first.chunks.length>=12||first.bytes+buf.byteLength>524288:late)){
    this.requestKey();return
   }
   const data=b.subarray(HEADER);
@@ -277,14 +304,17 @@ export class BrowseVideo {
     const codec=codecString(data);
     if(!codec)return this.fail();
     const spec=codec+'-'+w+'x'+h;
-    if(!this.decoder||this.spec!==spec){
+    // An arriving IDR is itself the recovery point. If the old
+    // hardware queue is stuck, drop that generation, not the new IDR.
+    if(!this.decoder||this.spec!==spec||expired&&!first){
      this.dropDecoder();this.spec=spec;
      config={codec,codedWidth:w,codedHeight:h,optimizeForLatency:true}
-    }else if(this.decoder.decodeQueueSize>3){this.requestKey();return}
+    }else if(late){this.requestKey();return}
     // An IDR on the same stream is independently decodable. Keep the
     // hardware session warm across a gap, but fence every old output.
     if(this.waitKey||n!==this.seq+1)this.minPTS=n*10000
    }
+   if(key)this.cancelRepair();
    this.waitKey=false;this.seq=n;
    // The pipe delivers an owned ArrayBuffer. Transfer it where supported
    // to avoid copying the access unit again on the UI thread.
@@ -305,11 +335,13 @@ export class BrowseVideo {
   // A decoded frame that missed vsync would otherwise spend almost an
   // entire extra refresh waiting for rAF. Submit immediately on a clear
   // lane. Bursts are still coalesced to one pending frame.
-  if(!this.frameId){
-   const elapsed=clock()-this.lastShown;
-   if(this.drawReady&&elapsed>=820/this.hz)this.paint();
-   else this.frameId=requestAnimationFrame(()=>this.paint())
-  }
+  const elapsed=clock()-this.lastShown;
+  if(this.drawReady&&elapsed>=820/this.hz){
+   // The display callback can be late behind a camera conversion. Do
+   // not keep the new decoded frame waiting behind that missed callback.
+   if(this.frameId)cancelAnimationFrame(this.frameId);
+   this.paint()
+  }else if(!this.frameId)this.frameId=requestAnimationFrame(()=>this.paint())
  }
  paint(){
   this.frameId=0;const f=this.pending;this.pending=null;

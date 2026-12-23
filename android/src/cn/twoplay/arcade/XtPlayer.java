@@ -2,6 +2,9 @@ package cn.twoplay.arcade;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
@@ -31,6 +34,7 @@ final class XtPlayer {
     private static final Executor LOOKUP = Executors.newSingleThreadExecutor();
     private static Controls controls;
     private static Field noteView, noteVideo, showVideo;
+    private static final WeakHashMap<Activity, Boolean> fittedNotes = new WeakHashMap<>();
 
     private XtPlayer() {}
 
@@ -49,6 +53,38 @@ final class XtPlayer {
         try {
             return SHOW.equals(a.getClass().getName()) || instance(a) != null;
         } catch (Exception | LinkageError unsupported) { return false; }
+    }
+
+    // The 0.2.16 note player normally occupies only the left 55% of the
+    // screen. Apply the layout part of its "清屏播放" mode on the guest.
+    // Calling its toggle O0() would also force play, even for a paused host.
+    // E0 is the native fullscreen marker, so the original menu and Back can
+    // still reopen the comments. Never override that choice on resume.
+    static void fitGuestNote(Activity a) {
+        if (a == null || !NOTE.equals(a.getClass().getName()) || fittedNotes.containsKey(a)) return;
+        try {
+            if (instance(a) == null) return;
+            Object page = noteView.get(a);
+            Class<?> type = page.getClass();
+            Field fullscreen = type.getField("E0");
+            FrameLayout video = (FrameLayout) type.getField("v").get(page);
+            FrameLayout comments = (FrameLayout) type.getField("u").get(page);
+            View surface = (View) type.getField("d0").get(page);
+            if (video == null || comments == null || surface == null || surface.getParent() != video
+                    || !(video.getParent() instanceof LinearLayout) || comments.getParent() != video.getParent()
+                    || video == comments || video.getVisibility() != View.VISIBLE) return;
+            fittedNotes.put(a, Boolean.TRUE);
+            if (fullscreen.get(page) != null || comments.getVisibility() != View.VISIBLE) return;
+            fullscreen.set(page, video);
+            try {
+                comments.setVisibility(View.GONE);
+            } catch (RuntimeException | LinkageError error) {
+                fullscreen.set(page, null);
+                comments.setVisibility(View.VISIBLE);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
+            // Unknown layouts can keep playing in the original split view.
+        }
     }
 
     // A guest only opens notes for a known video. An unloaded note

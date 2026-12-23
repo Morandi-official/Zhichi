@@ -346,7 +346,12 @@ async function sessionRecovery(){
  other.receive('defer',other.opened);assert.equal(other.opened,null);
  const episode={...note,id:'hg:123456:1001:1029'};
  t+=200;xt.sample(episode);assert.equal(received.length,2);
- t+=1700;xt.sample(episode);assert.equal(received.length,3);assert.equal(other.opened,episode.id)
+ t+=1700;xt.sample(episode);assert.equal(received.length,3);assert.equal(other.opened,episode.id);
+ other.sample({...episode,ready:true});
+ t+=180;xt.sample({...episode,id:'hg:123456:1001:1030'});
+ assert.equal(other.opened,episode.id,'do not launch on an immediate duplicate navigation burst');
+ t+=270;xt.sample({...episode,id:'hg:123456:1001:1031'});
+ assert.equal(other.opened,'hg:123456:1001:1031','ready XT guest can follow a new episode inside 1.55 s')
 }
 const realClock=globalThis.performance;
 try{await sessionRecovery()}

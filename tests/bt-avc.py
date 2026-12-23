@@ -4,7 +4,8 @@ import tempfile, os
 tmp=tempfile.TemporaryDirectory()
 E=Path(tmp.name)
 platform=Path(os.environ.get('ANDROID_SDK_ROOT', 'tools/sdk'))/'android-35/android.jar'
-sp.run(['java','-m','jdk.compiler/com.sun.tools.javac.Main','-cp',str(platform),'-d',str(E/'classes'),'android/src/cn/twoplay/arcade/BtEncoder.java','tests/CheckUnits.java'],check=True)
+sp.run(['java','-m','jdk.compiler/com.sun.tools.javac.Main','-cp',str(platform),'-d',str(E/'classes'),'android/src/cn/twoplay/arcade/BtEncoder.java','tests/CheckUnits.java','tests/CheckAvcBudget.java'],check=True)
+sp.run(['java','-cp',str(E/'classes')+os.pathsep+str(platform),'cn.twoplay.arcade.CheckAvcBudget'],check=True)
 def run(cmd,data=b''):return sp.check_output(cmd,input=data)
 data=run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=640x352:rate=120','-frames:v','72','-c:v','libx264','-threads','2','-tune','zerolatency','-preset','ultrafast','-profile:v','baseline','-x264-params','keyint=24:min-keyint=24:scenecut=0:aud=1','-f','h264','-'])
 def decode(x):

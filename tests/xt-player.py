@@ -34,6 +34,21 @@ STUBS = {
             public boolean isDestroyed(){return false;}
             public void runOnUiThread(Runnable task){task.run();}
         }''',
+    'android.view.View': '''
+        public class View {
+            public static final int VISIBLE=0, GONE=8;
+            public View parent;
+            public int visibility;
+            public boolean broken;
+            public View getParent(){return parent;}
+            public int getVisibility(){return visibility;}
+            public void setVisibility(int value){
+                visibility=value;
+                if (broken && value==GONE) throw new IllegalStateException();
+            }
+        }''',
+    'android.widget.FrameLayout': 'public class FrameLayout extends android.view.View {}',
+    'android.widget.LinearLayout': 'public class LinearLayout extends android.view.View {}',
     'xt164.a.qf': '''
         public class qf {
             public static Thread ui;
@@ -70,6 +85,7 @@ STUBS = {
             public Focus F=new Focus();
             public float e0=1, rendered=1;
             public boolean ad,want=true;
+            public int playRequests;
             public long ms=4250;
             public int state=3;
             public long A(){return ms;}
@@ -78,7 +94,7 @@ STUBS = {
             public boolean H(){return want;}
             public boolean h(){return state==3&&want;}
             public boolean L(){return ad;}
-            public void Y(boolean play){want=play;}
+            public void Y(boolean play){playRequests++;want=play;}
             public void k(long time,int reason){assert reason==5;ms=time;}
             public void p(float speed){m0.o.a=speed;}
             public Item b(){return item;}
@@ -91,6 +107,14 @@ STUBS = {
                 public String f="abcdef1234567890abcdef12",g="private-host-handle";
                 public boolean I;
                 public xt164.a.ub c0,Q;
+                public android.widget.FrameLayout u=new android.widget.FrameLayout(),
+                        v=new android.widget.FrameLayout(),E0;
+                public android.view.View d0=new android.view.View();
+                public Detail(){
+                    u.parent=v.parent=new android.widget.LinearLayout();
+                    d0.parent=v;
+                }
+                public void O0(){throw new AssertionError("native toggle would change playback");}
             }
             public Detail f=new Detail();
         }''',
@@ -132,11 +156,36 @@ public class XtCheck {
         NoteDetailActivity a=new NoteDetailActivity();
         a.f.Q=new ub();
         assert XtPlayer.activity(a)&&XtPlayer.detail(a)&&!XtPlayer.player(a);
+        XtPlayer.fitGuestNote(a);
+        assert a.f.E0==null && a.f.u.visibility==0; // no main player yet
         a.f.I=true;assert !XtPlayer.noteComplete(a);
         a.f.I=false;assert XtPlayer.noteComplete(a);
         assert XtPlayer.sample(a)==null;
         ub p=new ub();a.f.c0=p;
         assert XtPlayer.player(a);
+        p.want=false;
+        XtPlayer.fitGuestNote(a);
+        assert a.f.E0==a.f.v && a.f.u.visibility==8 && a.f.v.visibility==0;
+        assert !p.want && p.playRequests==0 && p.ms==4250;
+        // Native back/menu restored the original split. A focus bounce
+        // or player replacement must respect the guest's decision.
+        a.f.E0=null;a.f.u.visibility=0;
+        XtPlayer.fitGuestNote(a);
+        assert a.f.E0==null && a.f.u.visibility==0;
+        p.want=true;
+        NoteDetailActivity nextNote=new NoteDetailActivity();
+        nextNote.f.c0=p;
+        nextNote.f.d0.parent=nextNote.f.u;
+        XtPlayer.fitGuestNote(nextNote);
+        assert nextNote.f.E0==null && nextNote.f.u.visibility==0;
+        nextNote.f.d0.parent=nextNote.f.v;
+        XtPlayer.fitGuestNote(nextNote);
+        assert nextNote.f.E0==nextNote.f.v && nextNote.f.u.visibility==8;
+        assert p.want && p.playRequests==0 && p.ms==4250;
+        NoteDetailActivity broken=new NoteDetailActivity();
+        broken.f.c0=p;broken.f.u.broken=true;
+        XtPlayer.fitGuestNote(broken);
+        assert broken.f.E0==null && broken.f.u.visibility==0 && p.playRequests==0;
         JSONObject note=XtPlayer.sample(a);
         assert note.opt("id").equals("xhs:"+a.f.f)&&note.opt("ms").equals(4250L);
         assert note.data.keySet().equals(Set.of("id","live","room","bvid","aid","cid","ep",
@@ -171,6 +220,7 @@ public class XtCheck {
         assert mix.apply(a,65);p.e0=0;mix.restore(a);assert p.e0==0;
         assert !mix.apply(a,100)&&!mix.apply(a,101)&&a.f.Q.rendered==1;
         HongguoPlayerActivity show=new HongguoPlayerActivity();
+        XtPlayer.fitGuestNote(show);
         assert XtPlayer.preview(show).opt("id").equals("hg:98765432109876543210:1004:12345");
         show.H=new ub();assert XtPlayer.sample(show)!=null;
         show.k=1;assert XtPlayer.sample(show)==null&&!XtPlayer.adjust(show,400,false,1);
@@ -207,7 +257,9 @@ def verify(apk):
     fields = {
         act+'NoteDetailActivity': {'f':ns+'eo'},
         act+'HongguoPlayerActivity': {'i':'java.lang.Object','j':'int','k':'int','m':string,'H':ns+'ub'},
-        ns+'eo': {'f':string,'c0':ns+'ub','I':'boolean'}, ns+'jl': {'a':string},
+        ns+'eo': {'f':string,'c0':ns+'ub','I':'boolean','d0':ns+'Kp',
+                  'u':'android.widget.FrameLayout','v':'android.widget.FrameLayout',
+                  'E0':'android.widget.FrameLayout'}, ns+'jl': {'a':string},
         ns+'ub': {'F':ns+'c2','e0':'float','m0':ns+'ap','q':ns+'gj'},
         ns+'ap': {'o':ns+'bp'},ns+'bp': {'a':'float'},ns+'c2': {'e':'float'},
         ns+'gj': {'h':'boolean'},ns+'ko': dict.fromkeys(('a','b','r'),string)

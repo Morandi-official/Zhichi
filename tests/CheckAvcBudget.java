@@ -8,6 +8,32 @@ public final class CheckAvcBudget {
         if (!condition) throw new AssertionError();
     }
 
+    private static void cadence(int panel, int rate) {
+        Cadence pacing = new Cadence();
+        long start = 1_000_000_000L;
+        int accepted = 0, previous = -1;
+        for (int i=0; i<panel*10; ++i) {
+            long time = start + i*1_000_000_000L / panel;
+            if (!pacing.ready(time)) continue;
+            if (previous >= 0 && panel % rate == 0)
+                check(i-previous == panel/rate);
+            previous = i;
+            ++accepted;
+            pacing.advance(time,rate);
+            check(!pacing.ready(time));
+        }
+        check(accepted == rate*10);
+        long live = start + 11_000_000_000L;
+        check(pacing.ready(live));
+        pacing.advance(live,rate);
+        check(!pacing.ready(live + 1_000_000L));
+        check(pacing.ready(live + 1_000_000_000L/rate));
+        pacing.defer(live + 90_000_000L);
+        check(!pacing.ready(live + 80_000_000L));
+        pacing.reset();
+        check(pacing.ready(live));
+    }
+
     public static void main(String[] args) {
         // 1080p is 68 rows of 16, not 67.5. Either of these points can
         // represent the total workload, depending on the OEM's fps cap.
@@ -34,6 +60,25 @@ public final class CheckAvcBudget {
         check(rank(DUAL,2,60,true) < rank(UNKNOWN,2,120,true));
         check(rank(SOLO,2,60,true) < rank(DUAL,2,30,true));
         check(rank(SOLO,2,120,false) == rank(DUAL,2,90,false));
+
+        check(quality(1808,1280,60) > quality(1280,912,120));
+        check(quality(1664,1184,90) > quality(1808,1280,60));
+        check(quality(1808,1280,120) > quality(1664,1184,120));
+        check(quality(1808,1280,120) > quality(1808,1280,90));
+        check(targetBitrate(60,1808,1280,20_000_000) == 8_678_400);
+        check(targetBitrate(60,1280,912,20_000_000) == 6_160_000);
+        check(targetBitrate(45,1808,1280,20_000_000) == 4_720_000);
+        check(targetBitrate(120,1920,1280,20_000_000) == 12_000_000);
+        check(targetBitrate(120,1920,1280,7_000_000) == 7_000_000);
+        Backlog queue = new Backlog();
+        check(!queue.skip(32,120) && queue.skip(33,120));
+        check(!queue.skip(55,120)); // a busy worker still sends the replacement
+        check(!queue.skip(33,60) && queue.skip(34,60));
+        check(!queue.skip(-1,60)); // requested sync frame
+        check(!queue.skip(60,30) && queue.skip(61,30));
+        for (int hz:new int[]{60,90,120,144})
+            for (int fps:new int[]{24,30,45,60,90,120})
+                if (fps<=hz) cadence(hz,fps);
 
         setCallActive(true);
         check(budget(120,90) == 90);
@@ -67,6 +112,6 @@ public final class CheckAvcBudget {
         check(activeCodec().equals("b"));
         next.stopped();
         check(activeCodec().isEmpty());
-        System.out.println("AVC concurrent budget, load recovery and active codec lifetime passed");
+        System.out.println("AVC tablet quality, 24–120 Hz scheduling, concurrent budget, stale input, recovery and codec lifetime passed");
     }
 }

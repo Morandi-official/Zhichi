@@ -1,4 +1,5 @@
 import {key,esc,native,now,icon as I} from './platform.js';
+import {BrowseViewport} from './browse-viewport.js';
 import {BrowseVideo} from './browse-video.js';
 import {CinemaDock} from './cinema-dock.js';
 import {Follower,project,publish,media,xtId,RoomTime} from './cinema-sync.js';
@@ -29,7 +30,7 @@ export class Cinema {
    else if(e.target===this.el&&!this.active)this.back()
   };
   window.duoBT=(sid,k,value)=>{if(this.active&&sid===this.nativeSid)this.receive(k,value)};
-  const resize=()=>this.dock?.resize();
+  const resize=()=>{this.dock?.resize();this.viewport?.resize()};
   window.addEventListener('resize',resize);
   window.addEventListener('duoInsets',resize);
   window.addEventListener('blur',()=>{if(this.dock?.drag)this.dock.cancel()});
@@ -230,6 +231,7 @@ export class Cinema {
   this.lastRects='';
   this.renderTools();
   this.canvas=this.el.querySelector('canvas');this.image=this.el.querySelector('img');this.spinner=this.el.querySelector('.bt-load');this.hint=this.el.querySelector('.bt-stall');
+  this.viewport=guest?new BrowseViewport(this):null;
   this.status(this.local?'仅自己可见':(host?'正在打开 ':'等待房主打开 ')+this.product);
   this.expand(false);
   if(guest){native?.edgeToEdge?.(true);native?.landscape?.(true)}
@@ -300,7 +302,8 @@ export class Cinema {
  }
  back(){
   if(this.el.hidden)return false;
-  if(this.active&&this.surface&&(this.host||this.local))this.call('back');
+  if(this.active&&!this.surface&&this.viewport?.zoomed)this.viewport.toggle();
+  else if(this.active&&this.surface&&(this.host||this.local))this.call('back');
   else if(this.active&&!this.expanded)this.expand(true);
   else this.end('',true);
   return true
@@ -316,7 +319,7 @@ export class Cinema {
    this.call('end');
    if(!this.host&&!this.local)native?.edgeToEdge?.(false);
    native?.landscape?.(false);
-   this.quiet(false);this.clearImage()
+   this.quiet(false);this.clearImage();this.viewport=null
   }
   clearInterval(this.pulse);clearTimeout(this.timeout);
   cancelAnimationFrame(this.scheduled);this.scheduled=0;this.dock=null;
@@ -331,6 +334,7 @@ export class Cinema {
   if(!this.meter)this.meter={times:[]};
   const m=this.meter;
   m.w=w;m.h=h;m.times.push(now());
+  if(w&&h)this.viewport?.source(w,h);
   if(m.times.length>260)m.times.splice(0,16)
  }
  showMeter(){
@@ -346,7 +350,8 @@ export class Cinema {
    const avc=this.video?.epoch;
    const codec=avc&&this.host&&native?.browseCodec?.();
    const path=codec?this.product+' 硬编 · '+codec:avc&&!this.host?this.video.decoderStatus?.():'';
-   const text=(path|| (avc?'H.264':'JPEG'))+(!codec&&m.w?'  '+m.w+' × '+m.h:'')+'  ·  '+rate;
+   const hint=this.viewport?.box?.zoom>=1.015?(this.viewport.zoomed?' · 拖动查看，双击还原':' · 双击画面铺满'):'';
+   const text=(path|| (avc?'H.264':'JPEG'))+(!codec&&m.w?'  '+m.w+' × '+m.h:'')+'  ·  '+rate+hint;
    if(line.textContent!==text){line.textContent=text;this.layout()}
   }
   if(line.hidden!==was)this.layout()
@@ -543,7 +548,11 @@ export class Cinema {
    this.mode='player';
    if(this.skipped===d.id)return;
    if(this.opened!==d.id){
-    if(t<this.openAfter)return;
+    // A guest which has already reported a ready XT player can switch
+    // sooner. Keep the full guard for cold starts and deferred retries.
+    const warm=this.xt&&this.opened&&this.recent?.id===this.opened&&this.recent.ready;
+    if(t<(warm?this.switchAfter:this.openAfter))return;
+    this.switchAfter=t+380;
     this.openAfter=t+1550;this.opened=d.id;this.skipped=null;this.recent=null;
     this.status('正在跟随房主');this.report('open');
     const {id,live,room,bvid,aid,cid,ep}=d;
@@ -639,7 +648,7 @@ export class Cinema {
    this.canvas.hidden=true;this.canvas.width=this.canvas.height=1
   }
  }
- clearImage(){this.meter=null;this.clearCanvas();this.clearJpeg()}
+ clearImage(){this.meter=null;this.viewport?.reset();this.clearCanvas();this.clearJpeg()}
  clearJpeg(){
   if(this.url){URL.revokeObjectURL(this.url);this.url=null}
   this.waitNote();this.decoding=false;this.nextFrame=null;

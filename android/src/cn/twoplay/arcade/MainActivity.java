@@ -124,7 +124,7 @@ public final class MainActivity extends Activity {
         if (stage != null) stage.requestApplyInsets();
     }
 
-    private void fitScreen(View v, WindowInsets insets) {
+    void fitScreen(View v, WindowInsets insets) {
         boolean expand=edgeToEdge
                 && getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
         int l=0,t=0,r=0,b=0;

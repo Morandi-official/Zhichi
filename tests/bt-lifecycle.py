@@ -67,7 +67,8 @@ class LifecycleCheck {
         void addFlags(int flags){}
     }
     static class Activity {
-        boolean finishing,player;
+        boolean finishing,player,note;
+        int fitRequests;
         Window window=new Window();
         Window getWindow(){return window;}
         boolean isFinishing(){return finishing;}
@@ -131,11 +132,12 @@ class LifecycleCheck {
         List<String> events=new ArrayList<>();
         boolean agreed(){return true;}
         boolean warmGuest(){return true;}
-        Runnable noteMode=()->{};
         boolean visible(){return front!=null && !front.finishing;}
         static class XtPlayer {
             static boolean player(Activity a){return a.player;}
-            static boolean detail(Activity a){return a.player;}
+            static boolean detail(Activity a){return a!=null && (a.note || a.player);}
+            static boolean noteComplete(Activity a){return a.player;}
+            static void fitGuestNote(Activity a){a.fitRequests++;}
         }
         boolean isBt(Activity a){return a!=home;}
         void pausePanel(){}
@@ -151,7 +153,7 @@ class LifecycleCheck {
     session, '    private void failed()', '    private boolean isBt(') + section(
     session, '    void begin(WebView', '    // Runs on the UI thread') + section(
     session, '    private void beginSharing(', '    private final Runnable samplePlayer=') + section(
-    session, '    private void detach()', '    // Window.Callback') + """
+    session, '    private final Runnable noteMode =', '    // Window.Callback') + """
     }
     static class Run {
         final MainActivity h=new MainActivity();
@@ -206,6 +208,24 @@ class LifecycleCheck {
         }
     }
     public static void main(String[] args){
+        for (String role:List.of("xt:host","xt:local","host","local")){
+            Run view=new Run(role);view.s.handler.advance(320);
+            assert view.page.fitRequests==0 && view.player.fitRequests==0;
+            view.s.close();
+        }
+        for (boolean ready:new boolean[]{false,true}){
+            MainActivity h=new MainActivity();
+            Session viewer=h.cinema;
+            viewer.begin(h.game,"0123456789abcdef0123456789abcdef","xt:guest");
+            Activity note=new Activity();
+            note.player=ready;note.note=true;
+            viewer.onActivityCreated(note,null);viewer.onActivityStarted(note);viewer.onActivityResumed(note);
+            viewer.handler.advance(300);
+            assert note.fitRequests==(ready?1:0);
+            note.player=true;viewer.handler.advance(900);
+            assert note.fitRequests==1 && !note.finishing && viewer.browse.source==null;
+            viewer.close();
+        }
         Run xt=new Run("xt:local");
         assert xt.s.xt && xt.s.privateVisit && xt.s.browse.source==null;
         xt.s.onActivityPaused(xt.player);

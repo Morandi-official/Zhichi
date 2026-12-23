@@ -162,6 +162,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private Glass glass;
     private boolean xt, host, privateVisit, covered, inPlayer, reported, preview;
     private long openedAt;
+    private boolean xtOpened;
     private String opening;
     private Object pendingOpen;
     private String sid;
@@ -332,10 +333,13 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 JSONObject args=new JSONObject(value);
                 String target=args.optString("id");
                 long now=SystemClock.elapsedRealtime();
-                if((!visible()&&!home.visibleApp(web)) || (opening!=null && now-openedAt<1200)){
+                // A matching ready frame confirms the previous navigation.
+                // Keep the original guard on cold opens and repeated retries.
+                int guard=xt && xtOpened && !target.equals(opening) ? 300 : 1200;
+                if((!visible()&&!home.visibleApp(web)) || (opening!=null && now-openedAt<guard)){
                     event("defer",JSONObject.quote(target));return;
                 }
-                opening=target;openedAt=now;
+                opening=target;openedAt=now;xtOpened=false;
                 Object request=new Object();
                 pendingOpen=request;
                 if(!resolve(args,intent->{
@@ -407,6 +411,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                     if(unlisten==null)unlisten=xt ? XtPlayer.observe(front,changed) : BtPlayer.observe(front,changed);
                     JSONObject state=sample();
                     if(state!=null) {
+                        if(xt && !host && opening!=null && opening.equals(state.optString("id")) && state.optBoolean("ready"))
+                            xtOpened=true;
                         state.put("stamp",System.currentTimeMillis());
                         event("sample",state.toString());reported=true;
                     }else if(!reported){
@@ -505,6 +511,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     }
     private void syncSource() {
         if (privateVisit || front==null)return;
+        if (xt && !host && inPlayer) XtPlayer.fitGuestNote(front);
         // A guest note is a pending video while XT resolves it locally.
         // Do not close that page on the host's next loading heartbeat.
         if(host || inPlayer || !xt)event("mode",JSONObject.quote(inPlayer?"player":"browse"));
@@ -687,7 +694,35 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             super.onWindowFocusChanged(focused);
             if (focused && glass==this) home.resumeCallAudio();
         }
-        Glass(Activity a){super(a);setFocusable(false);}
+        Glass(Activity a){
+            super(a);
+            setFocusable(false);
+            // Guest playback lives in a separate TV window. MainActivity's
+            // cutout mode doesn't carry over when Android moves the WebView.
+            if (!xt || host || privateVisit || !XtPlayer.detail(a)) return;
+            Window w=a.getWindow();
+            if(android.os.Build.VERSION.SDK_INT>=28){
+                android.view.WindowManager.LayoutParams p=w.getAttributes();
+                p.layoutInDisplayCutoutMode=android.os.Build.VERSION.SDK_INT>=30
+                        ?android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        :android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                w.setAttributes(p);
+            }
+            if(android.os.Build.VERSION.SDK_INT>=30){
+                w.setDecorFitsSystemWindows(false);
+                android.view.WindowInsetsController bars=w.getInsetsController();
+                if(bars!=null){
+                    bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    bars.hide(android.view.WindowInsets.Type.systemBars());
+                }
+            }
+            // Leave video full bleed. Keep the call controls away from
+            // the camera cutout and system gestures, just as in the lobby.
+            setOnApplyWindowInsetsListener((v,insets)->{
+                if(glass==this)home.fitScreen(v,insets);
+                return insets;
+            });
+        }
         void update(String raw){
             try{
                 JSONArray list=new JSONArray(raw);
