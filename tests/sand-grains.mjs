@@ -11,6 +11,29 @@ const stage=n=>pack(Math.floor((n-1)/25))[(n-1)%25];
 assert.equal(colors.length,18);
 assert(blank>=colors.length);
 const total=a=>a.reduce((n,x)=>n+x,0);
+function checkBelt(g){
+ const cells=g.occupied();
+ assert.equal(g.tracks,Math.max(6,g.slots));
+ assert.equal(cells.length,g.tracks);
+ const expected=Array(g.tracks).fill(null);
+ for(const b of g.belt){
+  assert(Number.isInteger(b.slot)&&b.slot>=0&&b.slot<g.tracks);
+  assert(b.wide===1||b.wide===2);
+  const x=g.pos(b),col=g.column(b);
+  assert(x===null||(x>=0&&x<1));
+  assert(Number.isInteger(col)&&col>=-1&&col<80);
+  if(x===null)assert.equal(col,-1);
+  for(let i=0;i<b.wide;i++){
+   const j=(b.slot+i)%g.tracks;
+   assert.equal(expected[j],null,'overlapping belt tracks');
+   expected[j]=b
+  }
+ }
+ for(let i=0;i<g.tracks;i++)assert.equal(cells[i],expected[i]);
+ assert.equal(cells.filter(Boolean).length,g.used);
+ assert.equal(g.space,g.slots-g.used);
+ assert(g.used<=g.slots&&g.slots<=g.level.max)
+}
 function balance(g){
  // A giant is shared by two queue columns. Count each bucket only once.
  const pots=new Set(g.q.flat());
@@ -33,18 +56,8 @@ function balance(g){
  for(let i=0;i<needed.length;i++)needed[i]+=g.residue[i];
  assert.deepEqual(physical,needed,'pigment mismatch at '+g.level.id+' tick '+g.tick);
  assert.equal(total(physical),g.remaining);
- const slots=new Set();
- for(const b of g.belt){
-  assert(!pots.has(b));
-  assert(b.slot>=0&&b.slot<8);
-  assert(g.pos(b)>=0&&g.pos(b)<1);
-  for(let i=0;i<b.wide;i++){
-   const j=(b.slot+i)%8;
-   assert(!slots.has(j),'overlapping belt slots');slots.add(j)
-  }
- }
- assert.equal(slots.size,g.used);
- assert(g.used<=g.slots&&g.slots<=g.level.max)
+ for(const b of g.belt)assert(!pots.has(b));
+ checkBelt(g)
 }
 function won(g){
  assert.equal(g.status,'win','stage '+g.level.id);
@@ -94,12 +107,20 @@ const stripe={id:1,init:4,max:4,scale:10,map:'A'.repeat(6400),extra:'ABCD',
  assert.equal(a[78*80],6);assert.equal(a[78*80+79],6);
  assert.equal(a[0],blank)
 }
-{
- const g=new Sand(stripe);
+// Choose an interior position whose projected detection column stays put
+// through the next tick. The track bounds and sand bounds are different.
+function sweep(g,age){
  assert(g.place(g.q[0][0]));
- const b=g.belt[0];b.slot=3;b.age=7;
+ const b=g.belt[0];b.age=age;b.slot=2;
+ // Column 35 at the leading edge, well away from either detector bound.
+ g.phase=(.62+8.2*35.25/80)/1.62-b.slot;
+ assert.equal(g.column(b),35);
+ return 35
+}
+{
+ const g=new Sand(stripe),x=sweep(g,7);
  g.step();
- const x=Math.floor(g.pos(b)*80);
+ assert.equal(g.column(g.belt[0]),x);
  assert.equal(g.total-g.remaining,7);
  for(let i=0;i<6;i++)assert.equal(g.grid[79*80+x-i],blank);
  assert.equal(g.grid[79*80+x-6],0);assert.equal(g.grid[79*80+x+1],0);
@@ -107,26 +128,100 @@ const stripe={id:1,init:4,max:4,scale:10,map:'A'.repeat(6400),extra:'ABCD',
  balance(g)
 }
 {
- const g=new Sand(stripe);
- assert(g.place(g.q[0][0]));
- const b=g.belt[0];b.slot=3;b.age=7;
- g.grid.fill(1);g.grid[74*80+35]=0;g.grid[73*80+35]=0;
+ const g=new Sand(stripe),x=sweep(g,7);
+ g.grid.fill(1);g.grid[74*80+x]=0;g.grid[73*80+x]=0;
  g.step();
  assert.equal(g.total-g.remaining,1);
- assert.equal(g.grid[74*80+35],blank);assert.equal(g.grid[73*80+35],0)
+ assert.equal(g.grid[74*80+x],blank);assert.equal(g.grid[73*80+x],0)
 }
 // Outside the banana tutorial the temporary reach covers the bottom
 // 20 rows and reaches 20 columns to the left until the first second ends.
 for(const [age,count] of [[58,1],[59,0]]){
- const g=new Sand({...stripe,id:2});
- assert(g.place(g.q[0][0]));
- const b=g.belt[0];b.slot=3;b.age=age;
+ const g=new Sand({...stripe,id:2}),edge=sweep(g,age)-20;
  g.grid.fill(1);
- g.grid[60*80+15]=0;g.grid[60*80+14]=0;g.grid[59*80+15]=0;
+ g.grid[60*80+edge]=0;g.grid[60*80+edge-1]=0;g.grid[59*80+edge]=0;
  g.step();assert.equal(g.total-g.remaining,count);
- assert.equal(g.grid[60*80+14],0);assert.equal(g.grid[59*80+15],0)
+ assert.equal(g.grid[60*80+edge-1],0);assert.equal(g.grid[59*80+edge],0)
 }
 console.log('Sand reference: per-column refill, prop holes, gravity and absorption OK');
+
+// Unity initializes six equally spaced tracks, independently of how many
+// buckets the level allows. Tutorial 4/4 still leaves two unused tracks.
+{
+ const g=new Sand(stage(1));
+ assert.equal(g.slots,4);checkBelt(g);
+ for(let i=0;i<4;i++){
+  assert(g.place(g.q[i][0]));
+  assert.equal(g.used,i+1);checkBelt(g)
+ }
+ assert.equal(g.space,0);
+ assert.equal(g.occupied().filter(x=>x===null).length,2);
+ g.expand();assert.equal(g.slots,4);
+ const start=g.phase;
+ g.step();assert(Math.abs(g.phase-start-3.2/60/1.62)<1e-9);checkBelt(g);
+ assert(g.force(g.belt[1],false));assert.equal(g.space,1);balance(g)
+}
+{
+ const pots=Array.from({length:8},(_,i)=>[i,80,0,0]);
+ const level={id:2,init:6,max:8,scale:10,map:[...'ABCDEFGH'].map(c=>c.repeat(800)).join(''),
+  extra:'',rows:[pots.slice(0,4),pots.slice(4)]};
+ const limited=new Sand({...level,init:4,max:4});
+ for(const q of limited.q.slice())assert(limited.place(q[0]));
+ const fifth=limited.q[0][0];
+ assert.equal(limited.occupied().filter(x=>x===null).length,2);
+ assert(!limited.place(fifth));assert.equal(limited.moves,4);
+ const start=limited.phase;
+ limited.step();assert(Math.abs(limited.phase-start-2.7/60/1.62)<1e-9);
+ assert(limited.force(limited.belt[0],false));assert(limited.place(fifth));balance(limited);
+ const g=new Sand(level);
+ for(let i=0;i<8;i++){
+  const next=g.q[i%4][0];
+  if(i>=6){
+   assert(!g.place(next));assert.equal(g.space,0);
+   g.expand();assert.equal(g.slots,i+1);assert.equal(g.space,1);checkBelt(g)
+  }
+  assert(g.place(next));assert.equal(g.used,i+1);checkBelt(g)
+ }
+ g.expand();assert.equal(g.slots,8);balance(g);
+ // A returning carrier remains occupied and must not squeeze the other
+ // carriers together on the visible portion of the belt.
+ g.phase=.5;
+ const xs=g.belt.map(b=>g.pos(b)).filter(x=>x!==null).sort((a,b)=>a-b);
+ assert(xs.length>=5&&xs.length<=6);
+ for(let i=1;i<xs.length;i++)assert(Math.abs(xs[i]-xs[i-1]-1.62/9.52)<1e-8);
+ assert.equal(g.used,8);assert.equal(g.space,0);checkBelt(g)
+}
+{
+ // Keep one pot active for a full circuit. There must be a distinct return
+ // phase, plus visible entry/exit zones that do not absorb sand.
+ const g=new Sand({...stripe,init:8,max:8});
+ assert(g.place(g.q[0][0]));
+ const b=g.belt[0],start=g.phase;
+ let onReturn=0,atEdge=0,active=0;
+ for(let i=0;i<600;i++){
+  const before=g.remaining;g.step();
+  assert.equal(g.used,1);
+  const p=g.pos(b),col=g.column(b);
+  if(p===null)onReturn++;
+  else if(col<0)atEdge++;
+  else active++;
+  if(col<0)assert.equal(g.remaining,before);
+  if(i===0)assert(Math.abs(g.phase-start-1.7/60/1.62)<1e-9);
+  checkBelt(g)
+ }
+ assert(onReturn&&atEdge&&active);balance(g)
+}
+{
+ const g=new Sand(stripe);
+ assert(g.place(g.q[0][0]));
+ const b=g.belt[0];b.slot=0;
+ for(const [x,col] of [[-4.201,-1],[-4.199,0],[3.999,79],[4.001,-1]]){
+  g.phase=(x+4.82)/1.62;
+  assert(Math.abs(g.pos(b)-(x+4.82)/9.52)<1e-9);
+  assert.equal(g.column(b),col)
+ }
+}
+console.log('Sand belt: six initial tracks, tutorial quota, expansion, spacing and return OK');
 
 // Structural playthrough. Pick a legal front, then use the conveyor prop to
 // immediately settle its grains. This checks every queue but does not claim
@@ -154,6 +249,7 @@ for(let i=0;i<100;i++){
    const weight=total(group.map(x=>x.qty));
    const before=g.remaining;
    assert(g.place(b));
+   checkBelt(g);
    assert(!group.some(x=>g.pending.includes(x)));
    assert.equal(total(g.belt.map(x=>x.qty)),weight);
    assert(g.used>0&&g.space>=0);
@@ -241,6 +337,7 @@ for(const [n,size] of [[26,2],[173,3],[188,4]]){
  assert.equal(b,g.q[1][0]);assert.equal(b.qty,2400);assert.equal(b.wide,2);
  g.slots=1;assert(!g.place(b));
  g.slots=2;assert(g.place(b));assert.equal(g.used,2);
+ checkBelt(g);
  assert(!g.q[1].includes(b));assert(!g.q[0].includes(b));
  assert(g.force(g.belt[0],false));balance(g)
 }
@@ -249,7 +346,14 @@ for(const [n,size] of [[26,2],[173,3],[188,4]]){
  assert.equal(first.wide,2);assert.equal(second.wide,2);
  assert(!g.place(second));
  assert(g.place(first));assert(g.place(second));assert.equal(g.used,4);
- balance(g)
+ // Force one giant across the old last/first seam. Expanding must keep
+ // both giants contiguous and leave exactly one additional empty cell.
+ g.belt[0].slot=5;g.belt[1].slot=1;g.phase=.997;balance(g);
+ for(const size of [7,8]){
+  g.expand();assert.equal(g.slots,size);assert.equal(g.space,size-4);
+  assert(g.belt.every(b=>b.wide===2));balance(g)
+ }
+ assert(g.force(g.belt[0],false));assert.equal(g.space,6);balance(g)
 }
 {
  // Fill six alternating positions before a large bucket. The simulator
@@ -267,6 +371,7 @@ for(const [n,size] of [[26,2],[173,3],[188,4]]){
  const g=new Sand(stage(2));
  for(const col of [0,1,2])assert(g.place(g.q[col][0]));
  assert.equal(g.used,1);assert(g.belt[0].power);assert.equal(g.belt[0].qty,2000);
+ assert.equal(g.space,5);checkBelt(g);
  const old=g.belt[0],waiting=g.q[0][1];
  assert(!g.force(waiting,false));assert(!g.force(old,true));
  assert(g.force(old,false));assert(!g.force(old,false));
@@ -281,7 +386,7 @@ for(const [n,size] of [[26,2],[173,3],[188,4]]){
  for(let i=0;i<900&&g.status==='play';i++)g.step();
  assert.equal(g.status,'stuck');assert(!g.place(g.q[1][0]));
  const t=g.tick;g.step();assert.equal(g.tick,t);
- g.status='play';g.slots++;assert(g.place(g.q[1][0]));
+ g.status='play';g.expand();assert(g.place(g.q[1][0]));
  for(let i=0;i<3000&&g.status==='play';i++)g.step();
  won(g)
 }
@@ -297,7 +402,7 @@ for(const n of [2,3,6,9,13,18,26,173,188,196,1348,1713,2003,2017,2201,2500]){
  for(let i=0;i<180&&g.status!=='win';i++){
   if(g.status==='stuck'){
    g.status='play';
-   if(g.slots<g.level.max)g.slots++;
+   if(g.slots<g.level.max)g.expand();
    else if(g.belt.length)assert(g.force(choose(g.belt),false))
   }
   const options=g.pending.filter(x=>!g.reason(x));

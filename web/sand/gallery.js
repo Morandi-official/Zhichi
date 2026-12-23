@@ -1,6 +1,6 @@
 import {prices,bundles,supplies,revive} from './prices.js';
 import {giftWindow} from './gifts.js';
-import {Sand,colors,orient,primaryRows} from './grains.js';
+import {Sand,colors,orient,primaryRows,trackPitch} from './grains.js';
 import {paint,round,miniature,theme,ink,cream,tools,icons} from './studio.js';
 const pages=100,perPage=25,last=pages*perPage,refillMs=15*60*1000;
 const clock=ms=>{
@@ -126,7 +126,7 @@ export async function boot(){
   if(type==='sand'){
    sound.play('xisha');
    if(particles.length<95)for(let i=0;i<Math.min(3,n);i++)particles.push({
-    x:x+g.pos(b)*side+(Math.random()-.5)*54,y:y+side-7,vx:115,vy:225,
+    x:x+(g.column(b)+.5)*side/80+(Math.random()-.5)*54,y:y+side-7,vx:115,vy:225,
     t:0,life:.215,size:5+Math.random()*5,color:colors[b.color]});
    return
   }
@@ -250,7 +250,7 @@ export async function boot(){
  function rescue(){
   if(panel!=='stuck'||g.status!=='stuck'||(!g.pending.length&&!g.belt.length)||!charge(rescueCost()))return;
   g.status='play';g.idle=0;panel='';
-  if(g.slots<g.level.max){g.slots++;persist();hint('传送带增加了一个空位');return}
+  if(g.expand()){persist();hint('传送带增加了一个空位');return}
   const pot=g.belt.slice().sort((a,b)=>a.qty-b.qty)[0];
   if(!g.force(pot||g.pending[0],!pot)){
    state.coins+=rescueCost();panel=g.status='stuck';return
@@ -291,24 +291,26 @@ export async function boot(){
   rect(16,track-32,718,80,36,'#5e82a8');
   rect(24,track-26,702,68,32,'#33496d');
   c.save();round(c,24,track-26,702,68,32);c.clip();
-  for(let i=-1;i<9;i++){
-   const xx=24+(i+g.phase%1)*87.75;
-   rect(xx-6,track-26,4,68,2,'#182b4f');
-   c.beginPath();c.moveTo(xx+27,track-10);c.lineTo(xx+47,track+7);c.lineTo(xx+27,track+24);
+  const stride=702*trackPitch;
+  for(let xx=24+(g.phase%1-1)*stride;xx<726+stride/2;xx+=stride){
+   rect(xx+stride/2-2,track-26,4,68,2,'#182b4f');
+   c.beginPath();c.moveTo(xx-10,track-10);c.lineTo(xx+10,track+7);c.lineTo(xx-10,track+24);
    c.lineWidth=12;c.strokeStyle='#53719c';c.stroke()
   }
   c.restore();
+  c.save();round(c,14,track-56,722,106,22);c.clip();
   for(const b of g.belt){
-   const w=85*b.wide,px=26+698*g.pos(b),h=83*Math.min(1,.58+b.age*.065);
-   for(const by of [px,px-698,px+698]){
-    if(by+w/2<24||by-w/2>726)continue;
-    if(tool===2)rect(by-w/2,track-47,w,88,28,'#fff89a');
-    pail(b,by,track-6,w,h);touch('belt'+b.id,by,track-6,w,93,()=>pick(b,false))
-   }
+   const t=g.pos(b);
+   if(t===null)continue;
+   const w=b.wide===2?168:100,px=24+702*t,h=85*Math.min(1,.58+b.age*.065);
+   if(tool===2)rect(px-w/2,track-47,w,88,28,'#fff89a');
+   pail(b,px,track-6,w,h);touch('belt'+b.id,px,track-6,w,93,()=>pick(b,false))
   }
-  const long=g.pending.length>4;
-  rect(long?135:228,track+49,long?480:294,47,23,ink);
-  txt('传送带  '+g.used+' / '+g.slots+(long?'   ·   余 '+g.pending.length+' 桶':''),375,track+73,24,cream,null);
+  c.restore();
+  const long=g.pending.length>4,full=g.space===0;
+  const badge=294+(long?170:0)+(full?96:0);
+  rect(375-badge/2,track+49,badge,47,23,full?'#993f27':ink);
+  txt('传送带  '+g.used+' / '+g.slots+(full?'   ·   已满':'')+(long?'   ·   余 '+g.pending.length+' 桶':''),375,track+73,24,cream,null,badge-30);
   const count=g.q.length,cell=Math.min(660/count,Math.max(114,rowHeight*1.24));
   rect(26,rows+4,698,foot-rows-1,40,'#2546804a');
   c.save();round(c,26,rows+4,698,foot-rows-1,40);c.clip();
@@ -470,7 +472,7 @@ export async function boot(){
    view.c.fillStyle=p.color;
    view.c.fillRect(p.x+p.vx*t,p.y+p.vy*t+(p.party?910:0)*t*t,p.size,p.size*(p.party?1.65:1))
   }
-  const stamp=[g.level.id,g.moves,g.status,panel,page,H].join('|');
+  const stamp=[g.level.id,g.moves,g.used,g.slots,g.status,panel,page,H].join('|');
   if(stamp!==signature){
    signature=stamp;
    Object.assign(canvas.dataset,{stage:g.level.id,status:g.status,panel,

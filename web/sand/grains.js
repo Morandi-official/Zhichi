@@ -7,6 +7,13 @@ const letters=s=>Uint8Array.from(s,x=>x.charCodeAt(0)-65);
 const linked=t=>t>=101&&t<=106;
 const large=t=>t===601||t===602;
 const board=80*80;
+// Sand 1.0.2 uses separate travelling carriers and a level-specific limit.
+// At the tutorial's 4/4 there are still two unused carriers. Extra carriers
+// join the return queue instead of compressing the visible conveyor.
+const startX=-4.82,endX=4.70,gap=1.62,checkStart=-4.2,checkEnd=4;
+const run=(endX-startX)/gap,initialTracks=Math.floor(run)+1;
+export const trackPitch=1/run;
+
 // The bundle stores points by column. Transpose the field into screen coordinates
 // before any settling, so the thumbnails and the falling grains agree.
 export function orient(level){
@@ -21,7 +28,7 @@ export class Sand {
   // Level 101 has [0]. The other 2,499 levels all specify [1,20,20]
   // for a temporary one-second boost when a pot joins the belt.
   this.boostedStart=level.id>1;
-  this.slots=level.init;this.belt=[];this.phase=0;this.combo=0;this.best=0;
+  this.slots=level.init;this.belt=[];this.phase=run-Math.floor(run);this.combo=0;this.best=0;
   this.tick=0;this.last=-200;this.idle=0;this.moves=0;this.status='play';
   this.seed=level.id;this.grid=letters(level.map);this.fall=0;
   // The source distributes each 50-grain block round-robin across 80
@@ -74,6 +81,27 @@ export class Sand {
    if(b.wide===2)depth[i+1]=depth[i]
   }
  }
+ get tracks(){return Math.max(initialTracks,this.slots)}
+ occupied(){
+  const slots=Array(this.tracks).fill(null);
+  for(const b of this.belt)for(let i=0;i<b.wide;i++)slots[(b.slot+i)%slots.length]=b;
+  return slots
+ }
+ expand(){
+  if(this.slots>=this.level.max)return false;
+  const n=this.tracks;
+  this.slots++;
+  if(n===this.tracks)return true;
+  // Rotate the index origin to the entrance. Insert the new carrier behind
+  // the last returning one without splitting a two-carrier bucket at the seam.
+  const shift=Math.floor(this.phase);
+  this.phase-=shift;
+  for(const b of this.belt){
+   b.slot=(b.slot+shift)%n;
+   if(b.slot+b.wide>n)b.slot++
+  }
+  return true
+ }
  get used(){let n=0;for(const b of this.belt)n+=b.wide;return n}
  get space(){return this.slots-this.used}
  group(b){return linked(b.tag)?this.pending.filter(x=>x.tag===b.tag):[b]}
@@ -85,7 +113,7 @@ export class Sand {
   if(b.tag!==5&&this.q[b.col][0]!==b)return '先送出这一列最前面的桶';
   if(b.wide===2&&this.q[b.col+1]?.[0]!==b)return '先移开大桶前面的桶';
   const size=linked(b.tag)?this.group(b).length:b.wide;
-  return this.space<size?(size>1?'连在一起，需要 '+size+' 个空位':'传送带已满'):''
+  return this.space<size?(b.wide===2?'大桶需要 2 个空位':size>1?'连在一起，需要 '+size+' 个空位':'传送带已满'):''
  }
  canMove(){return this.q.some(col=>!this.reason(col[0]))||this.space>0&&this.pending.some(x=>x.tag===5&&!this.reason(x))}
  detach(items){
@@ -109,16 +137,20 @@ export class Sand {
   this.detach(items);
   for(const pot of items){
    const {id,color,wide,qty}=pot;
-   const slots=new Set(this.belt.flatMap(v=>v.wide===2?[v.slot,(v.slot+1)%8]:[v.slot]));
-   let slot=-1,dist=20;
-   for(let j=0;j<8;j++){
-    if(slots.has(j)||wide===2&&slots.has((j+1)%8))continue;
-    const d=Math.abs(((j+.5+this.phase)%8)/8-(pot.col+.5)/this.q.length);
+   const slots=this.occupied(),n=slots.length;
+   let slot=-1,dist=Infinity;
+   // Prefer the first free moving track inside the collection area, as in
+   // FindFreeTrack. A returning track is used only if no visible fit exists.
+   for(let j=0;j<n;j++){
+    if(slots[j]||wide===2&&slots[(j+1)%n])continue;
+    const offset=this.offset(j,wide);
+    const d=offset>=run?2*n-offset:offset<(checkStart-startX)/gap+.5?n+offset:offset;
     if(d<dist){dist=d;slot=j}
    }
    if(slot<0){
-    // A giant needs adjacent physical spaces. Close gaps in a split belt.
-    slot=0;for(const v of this.belt){v.slot=slot;slot+=v.wide}
+    // A giant needs two neighbouring carriers. Close fragmented gaps once.
+    slot=0;
+    for(const v of [...this.belt].sort((a,b)=>a.slot-b.slot)){v.slot=slot;slot+=v.wide}
    }
    const active={id,color,wide,qty,full:qty,slot,age:0,power:false};
    this.belt.push(active);this.event('send',active);
@@ -201,20 +233,31 @@ export class Sand {
   }
   return moved
  }
- pos(b){return ((b.slot+b.wide*.5+this.phase)%8)/8}
+ // Distances are in carrier pitches. The hidden return path still counts
+ // against the limit, but neither renders a duplicate nor takes any sand.
+ offset(slot,wide=1){return (slot+(wide-1)*.5+this.phase)%this.tracks}
+ pos(b){
+  const offset=this.offset(b.slot,b.wide);
+  return offset<run?offset/run:null
+ }
+ column(b){
+  const x=startX+this.offset(b.slot,b.wide)*gap;
+  if(x<checkStart||x>checkEnd)return -1;
+  return Math.min(79,Math.floor((x-checkStart)*80/(checkEnd-checkStart)))
+ }
  step(){
   if(this.status!=='play')return;
   this.tick++;
   if(this.fall&&!this.drop())this.fall=0;
   const speed=this.pending.length?(this.space?1.7:Math.min(5.2,2.7+Math.max(0,this.idle-3)*.5)):3.2;
-  const dp=speed/60;
-  this.phase=(this.phase+dp)%8;
-  this.idle+=dp/8;
+  const dp=speed/(gap*60);
+  this.phase=(this.phase+dp)%this.tracks;
+  this.idle+=dp/this.tracks;
   const g=this.grid;
   for(let k=this.belt.length-1;k>=0;k--){
-   const b=this.belt[k],x=Math.floor(this.pos(b)*80);
+   const b=this.belt[k],x=this.column(b);
    b.age++;
-   if(b.age<8)continue;
+   if(b.age<8||x<0)continue;
    // Sweep from the projected leading edge back across the bucket.
    // At 60 Hz each tick spans the original 15 ms detection interval.
    const boosted=this.boostedStart&&!b.power&&b.age<60;

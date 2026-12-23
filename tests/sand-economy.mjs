@@ -105,6 +105,10 @@ assert.equal(save().coins,520);
 assert.deepEqual(save().items,[3,3,3]);
 function clearTutorial(){
  for(let i=0;i<4;i++)tap('pot'+i);
+ assert(texts.some(s=>s.includes('传送带  4 / 4')&&s.includes('已满')));
+ assert.equal(pails.length,4,'one sprite per visible bucket');
+ const xs=pails.map(p=>p.x).sort((a,b)=>a-b);
+ for(let i=1;i<xs.length;i++)assert(Math.abs(xs[i]-xs[i-1]-702*1.62/9.52)<.01);
  tick(30000);
  assert.equal(screen.dataset.panel,'win')
 }
