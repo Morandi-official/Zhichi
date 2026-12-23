@@ -3,6 +3,8 @@
 export const colors=['#ffffff','#30d183','#46d9ff','#2982f4','#65392d','#b672fd','#ffcaa9','#ffdf48','#ff525b','#92ef4d','#ff7e27','#2d2d2d','#0c7e1c','#9c225e','#696caf','#c8c5ff','#ffc5e0','#c5ffe4'];
 export const blank=255;
 export const primaryRows=5;
+// A carrier is reserved immediately. Sand reaches its mouth at touchdown.
+export const flightTicks=level=>level.id===1?24:19;
 const letters=s=>Uint8Array.from(s,x=>x.charCodeAt(0)-65);
 const linked=t=>t>=101&&t<=106;
 const large=t=>t===601||t===602;
@@ -28,6 +30,7 @@ export class Sand {
   // Level 101 has [0]. The other 2,499 levels all specify [1,20,20]
   // for a temporary one-second boost when a pot joins the belt.
   this.boostedStart=level.id>1;
+  this.flightTicks=flightTicks(level);
   this.slots=level.init;this.belt=[];this.phase=run-Math.floor(run);this.combo=0;this.best=0;
   this.tick=0;this.last=-200;this.idle=0;this.moves=0;this.status='play';
   this.seed=level.id;this.grid=letters(level.map);this.fall=0;
@@ -153,12 +156,12 @@ export class Sand {
     for(const v of [...this.belt].sort((a,b)=>a.slot-b.slot)){v.slot=slot;slot+=v.wide}
    }
    const active={id,color,wide,qty,full:qty,slot,age:0,power:false};
-   this.belt.push(active);this.event('send',active);
+   this.belt.push(active);this.event('send',active,pot);
    const same=this.belt.filter(x=>x.color===color&&!x.power&&x.wide===1);
    if(same.length>=3){
     this.belt=this.belt.filter(x=>!same.includes(x));
     active.qty=active.full=same.reduce((a,x)=>a+x.qty,0);active.power=true;
-    this.belt.push(active);this.event('triple',active)
+    this.belt.push(active);this.event('triple',active,same)
    }
   }
   return true
@@ -257,7 +260,7 @@ export class Sand {
   for(let k=this.belt.length-1;k>=0;k--){
    const b=this.belt[k],x=this.column(b);
    b.age++;
-   if(b.age<8||x<0)continue;
+   if(b.age<this.flightTicks||x<0)continue;
    // Sweep from the projected leading edge back across the bucket.
    // At 60 Hz each tick spans the original 15 ms detection interval.
    const boosted=this.boostedStart&&!b.power&&b.age<60;

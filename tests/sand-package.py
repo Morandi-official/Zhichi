@@ -26,6 +26,18 @@ def check_local_start(bundle, catalog):
     # Both a location and a matching address key must survive packaging.
     scene = scenes.bundle(bundle).files['level0'].objects
     assert all(obj.read().m_IsActive for obj in scene.values() if obj.type.name == 'GameObject')
+    # Awake initializes the local managers before Main.Start queries the
+    # profile. The enabled beach loader must never point at a launcher.
+    controls = {o.read().m_Name for o in scene.values() if o.type.name == 'GameObject'}
+    assert {'UIRoot', 'BeachLoading', 'MintBucket', 'MascotShadow', 'Status'} <= controls
+    assert not {'CloudSaveManager', 'btnload'} & controls
+    assert [m.component.path_id for m in scene[7].read().m_Component] == [21,59,60,61,62]
+    for key, script, enabled in [(59,'Load',0),(66,'BeachLoadingView',1),(73,'Main',1)]:
+        mono = scene[key].read(check_read=False)
+        assert mono.m_Script.read().m_ClassName == script and mono.m_Enabled == enabled
+    for key in (59,66):
+        refs = list(struct.iter_unpack('<iq', scene[key].get_raw_data()[32:]))
+        assert refs[4:6] == [(0,0),(0,14)]
     manager = scene[60].get_raw_data()
     assert manager[32:68] == b''.join(struct.pack('<iq', 0, ref) for ref in (24,38,25))
     prefabs = re.findall(rb'Assets/Addressables/[^\0]+?\.prefab', manager)
@@ -122,6 +134,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     assert not z.testzip()
     engine = z.read('classes6.dex')
     player.verify(engine)
+    player.verify_surface_resources(z.read('resources.arsc'))
     runtime = json.loads(z.read('assets/bin/Data/RuntimeInitializeOnLoads.json'))['root']
     assert [(r['className'], r['methodName']) for r in runtime if r['assemblyName']=='Assembly-CSharp'] == [
         ('PortPopupAds','ResetSession')]

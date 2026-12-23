@@ -7,6 +7,7 @@ Install UnityPy==1.25.4 or point --lib / DUO_UNITY_LIB at its pip target.
 import argparse
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -99,6 +100,53 @@ POSES = {
 }
 
 
+def beach_actors(textures, skeletons):
+    """Store unrotated sprite regions and only the pose channels used at home."""
+    from PIL import Image
+    sheet = Image.new("RGBA", (512, 512))
+    x = y = height = 0
+    actors = {}
+    for stem, source in (("pailHero", "tonzi"), ("crab", "pxie")):
+        skeleton = skeletons[source]
+        bones = skeleton['bones']
+        skin = skeleton['skins'][0]['attachments']
+        slots = [s for s in skeleton['slots'] if 'attachment' in s]
+        pieces = list(POSES[stem][1])
+        if stem == 'pailHero':
+            # The still image used by the loading fallback omits the shadow.
+            pieces.insert(0, (2, 185, 213, 154, False, 0, 0))
+        names = [b['name'] for b in bones]
+        regions = []
+        for slot, (u, v, w, h, rotated, _, _) in zip(slots, pieces, strict=True):
+            spec = skin[slot['name']][slot['attachment']]
+            if abs(spec['width'] - w) > 24 or abs(spec['height'] - h) > 10:
+                raise ValueError("Unexpected home sprite region")
+            if x + w + 2 > sheet.width:
+                x, y, height = 0, y + height + 2, 0
+            if y + h > sheet.height:
+                raise ValueError("Home sprite sheet overflow")
+            tile = textures[stem]
+            if rotated:
+                tile = tile.crop((u, v, u+h, v+w)).transpose(Image.Transpose.ROTATE_270)
+            else:
+                tile = tile.crop((u, v, u+w, v+h))
+            sheet.paste(tile, (x, y))
+            regions.append(dict(bone=names.index(slot['bone']), x=spec.get('x', 0),
+                                y=spec.get('y', 0), angle=spec.get('rotation', 0),
+                                region=[x, y, w, h]))
+            x += w + 2
+            height = max(height, h)
+        actors[stem] = dict(
+            bones=[dict(parent=names.index(b['parent']) if 'parent' in b else -1,
+                        x=b.get('x', 0), y=b.get('y', 0), angle=b.get('rotation', 0)) for b in bones],
+            regions=regions,
+            clips={k: [v['bones'].get(n) for n in names] for k, v in skeleton['animations'].items()})
+    buf = io.BytesIO()
+    sheet.crop((0, 0, sheet.width, y + height)).save(buf, format='PNG', compress_level=9)
+    return {'beachRig.png': buf.getvalue(),
+            'beachRig.json': json.dumps(actors, separators=(',', ':')).encode()}
+
+
 def pose(atlas, size, layers):
     from PIL import Image
     result = Image.new('RGBA', size)
@@ -166,10 +214,16 @@ def collect(assets):
     files = {}
     seen = set()
     art = {}
+    textures, skeletons = {}, {}
     cover_names = {bg for bg, _, _, _ in COVERS}
     cover_names.update(source for *_, layers in COVERS for source, *_ in layers)
     for obj in assets.objects:
         kind = obj.type.name
+        if kind == 'TextAsset':
+            item = obj.read()
+            if item.m_Name in ('tonzi', 'pxie'):
+                skeletons[item.m_Name] = json.loads(item.m_Script)
+            continue
         if kind == 'Texture2D':
             item = obj.read()
             key = item.m_Name, item.m_Width, item.m_Height
@@ -184,6 +238,7 @@ def collect(assets):
                 continue
             image = item.image
             if stem in POSES:
+                textures[stem] = image
                 image = pose(image, *POSES[stem])
             elif stem == 'help':
                 image = image.crop((0, 0, 146, 122))
@@ -223,6 +278,7 @@ def collect(assets):
     if missing:
         raise ValueError('Missing game assets: ' + ', '.join(sorted(missing)))
     files.update(covers(art))
+    files.update(beach_actors(textures, skeletons))
     return files
 
 
@@ -239,7 +295,7 @@ def extract(apk, output, library):
             target = output / ('sound' if path.suffix == '.ogg' else 'art')
             path.replace(target / path.name)
     size = sum(map(len, files.values()))
-    print(f'Sand art: {len(IMAGES) + len(COVERS)} images, {len(SOUNDS)} effects, '
+    print(f'Sand art: {len(IMAGES) + len(COVERS) + 1} images, home rig, {len(SOUNDS)} effects, '
           f'{len(MUSIC)} tracks ({size:,} bytes)')
 
 

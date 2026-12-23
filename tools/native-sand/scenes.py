@@ -10,13 +10,17 @@ from hashlib import sha256
 import struct
 
 SOURCE = '351fc1b7b47a2752913102ac2a8790dcc1aeea2c59d1c5802d20d32bfc42a3df'
-# Preserve local IDs of UIMgr's SandUIRoot (24), UILoading placeholder
-# (38) and camera (25), and all sharedassets and addressable references.
+# Preserve local IDs of UIMgr's SandUIRoot (24), UILoading (38) and camera
+# (25), including the real animated beach loading view and its status text.
 HOST = {1, 2, 3, 6, 7, 10, 11, 20, 21, 23, 24, 25, 26, 27, 28, 29,
-        37, 38, 41, 51, 55, 57, 58, 60, 61, 62, 64}
+        37, 38, 41, 51, 55, 57, 58, 59, 60, 61, 62, 64}
+HOST.update({5, 8, 12, 14, 15, 16, 17, 18, 19, 31, 32, 34, 35, 36,
+             40, 42, 43, 44, 45, 46, 47, 49, 50, 52, 53, 54, 66, 67, 69, 70})
 PLAY = {2: 71, 5: 72, 14: 73, 4: 74, 7: 75, 11: 76}
 SCRIPTS = {51: 'EventSystem', 55: 'StandaloneInputModule', 57: 'GraphicRaycaster',
-           58: 'CanvasScaler', 60: 'UIMgr', 61: 'AudioMgr',
+           52: 'TextMeshProUGUI', 53: 'TextMeshProUGUI', 54: 'TextMeshProUGUI',
+           58: 'CanvasScaler', 59: 'Load', 60: 'UIMgr', 61: 'AudioMgr',
+           66: 'BeachLoadingView', 67: 'BeachLoadingShadowGraphic', 69: 'RawImage', 70: 'Image',
            62: 'AdHandler', 64: 'UniversalAdditionalCameraData', 73: 'Main'}
 
 
@@ -56,21 +60,34 @@ def pointers(value):
             yield from pointers(child)
 
 
+def local_bootstrap(key, raw):
+    # Both scripts have stripped type trees in the supplied 1.0.2 build.
+    # Check the complete component header and serialized pointer list.
+    owner, script, refs = {
+        59: (7, 1867, [21, 20, 38, 25, 68, 14]),
+        66: (16, 1410, [69, 49, 46, 44, 68, 14, 54]),
+    }[key]
+    def encoded(enabled, pointers):
+        return (struct.pack('<iqIIqI', 0, owner, enabled, 1, script, 0)
+                + b''.join(struct.pack('<iq', 0, p) for p in pointers))
+    require(raw == encoded(1, refs), 'unexpected loading view bindings')
+    # In Unity an active GameObject receives Awake before any Start, including
+    # for disabled behaviours. Load.Awake creates the local managers that
+    # PortUIFlow needs. Only Main should start the local game. No login button
+    # or cloud manager is present. BeachLoadingView tolerates an absent button.
+    return encoded(int(key != 59), [0 if p == 68 else p for p in refs])
+
+
 def make_scene(scene, main):
     require(scene.externals == main.externals, 'source scenes use different shared assets')
     scene.objects = {k: obj for k, obj in scene.objects.items() if k in HOST}
-    # The local scene has a camera canvas, event system and empty progress
-    # container, with no remote account/provider or original launcher UI.
-    # AdHandler is the passive UIRoot receiver for the local provider's
-    # unavailable callbacks. It never receives a successful reward here.
-    for key in (7, 21, 38):
+    for key in (59, 66):
+        obj = scene.objects[key]
+        obj.set_raw_data(local_bootstrap(key, obj.get_raw_data()))
+    for key in (21, 38, 44):
         obj = scene.objects[key]
         data = obj.read_typetree()
-        if key == 7:
-            data['m_Component'] = [v for v in data['m_Component']
-                                   if v['component']['m_PathID'] in HOST]
-        else:
-            data['m_Children'] = [v for v in data['m_Children'] if v['m_PathID'] in HOST]
+        data['m_Children'] = [v for v in data['m_Children'] if v['m_PathID'] in HOST]
         obj.save_typetree(data)
 
     # Import both active roots (Main and its directional light). Append types
@@ -116,8 +133,9 @@ def shared_for_play(shared):
     tree = preload.read_typetree()
     slots = [ref for ref in tree['m_Assets'] if ref['m_FileID'] == 1]
     names = [ref['m_PathID'] for ref in slots]
-    require(names.count(1867) == 1 and 1193 not in names, 'unexpected preload scripts')
-    names[names.index(1867)] = 1193
+    require(names.count(590) == names.count(1867) == 1 and 1193 not in names,
+            'unexpected preload scripts')
+    names[names.index(590)] = 1193  # unused CloudSaveManager slot
     for ref, script in zip(slots, sorted(names)):
         ref['m_PathID'] = script
     preload.save_typetree(tree)
@@ -183,12 +201,19 @@ def verify(original: bytes, result: bytes):
             'cubemap stream mismatch')
     preload = b['sharedassets0.assets'].objects[1].read_typetree()['m_Assets']
     for i, obj in first.objects.items():
-        if i in HOST - {7, 21, 27, 38}:
+        if i in HOST - {21, 27, 38, 44, 59, 66}:
             require(obj.get_raw_data() == a['level0'].objects[i].get_raw_data(), 'host changed')
         if obj.type.name == 'MonoBehaviour':
             mono = obj.read(check_read=False)
-            require(mono.m_Enabled and mono.m_Script.read().m_ClassName == SCRIPTS[i],
+            require(mono.m_Enabled == int(i != 59) and mono.m_Script.read().m_ClassName == SCRIPTS[i],
                     'wrong script binding: ' + str(i))
+            if i in (59, 66):
+                raw = obj.get_raw_data()
+                require(raw == local_bootstrap(i, a['level0'].objects[i].get_raw_data()),
+                        'unexpected bootstrap configuration')
+                require(all(f == 0 and (not p or p in first.objects)
+                            for f, p in struct.iter_unpack('<iq', raw[32:])),
+                        'dangling loading view reference')
             require({'m_FileID': 1, 'm_PathID': mono.m_Script.path_id} in preload,
                     'unlisted script in scene')
             link = first.script_types[obj.serialized_type.script_type_index]

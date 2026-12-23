@@ -25,6 +25,7 @@ function screen(H=1334){
   areas.push({x,y,w,h});hits[id]=fn
  }
  const view={
+  press:(id,x,y,draw)=>draw(),
   rect:bounds,txt:s=>text.push(String(s)),icon:(name,x,y,w,h=w)=>bounds(x-w/2,y-h/2,w,h),
   button:(id,x,y,w,h,label,run)=>touch(id,x,y,w+5,h+8,run)
  };

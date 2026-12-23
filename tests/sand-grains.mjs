@@ -118,7 +118,7 @@ function sweep(g,age){
  return 35
 }
 {
- const g=new Sand(stripe),x=sweep(g,7);
+ const g=new Sand(stripe),x=sweep(g,23);
  g.step();
  assert.equal(g.column(g.belt[0]),x);
  assert.equal(g.total-g.remaining,7);
@@ -128,7 +128,7 @@ function sweep(g,age){
  balance(g)
 }
 {
- const g=new Sand(stripe),x=sweep(g,7);
+ const g=new Sand(stripe),x=sweep(g,23);
  g.grid.fill(1);g.grid[74*80+x]=0;g.grid[73*80+x]=0;
  g.step();
  assert.equal(g.total-g.remaining,1);

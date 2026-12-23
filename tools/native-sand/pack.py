@@ -70,6 +70,7 @@ def append(source,root):
     engine=(root/'player'/'player.dex').read_bytes()
     player.verify(engine)
     with ZipFile(apk,'a') as out:
+        player.verify_surface_resources(out.read('resources.arsc'))
         if 'classes6.dex' in out.namelist():
             raise ValueError('Unexpected DEX count')
         out.writestr('classes6.dex',engine,compress_type=ZIP_DEFLATED)

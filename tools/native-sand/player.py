@@ -17,6 +17,7 @@ from zipfile import ZipFile
 SOURCE = 'ae00e72067ce217ff0cedf0ed40a3d9d25f7126415dab8f304892eb3e0cae3c0'
 ROOT = Path(__file__).resolve().parents[2]
 NS = 'com/unity3d/player/'
+RESOURCE_PACKAGE = 'cn.twoplay.arcade'
 # A literal allowlist for this single player version. R (the original app
 # resource index) is deliberately absent. Unity uses getIdentifier by name.
 ENGINE = set("""
@@ -70,12 +71,55 @@ def dex_types(data):
 def verify(data):
     refs, defined = dex_types(data)
     check(defined == ALLOW, 'wrong set of Unity or FMOD definitions')
+    check(RESOURCE_PACKAGE.encode() + b'\0' in data, 'Unity resource package missing')
     external = {s for s in refs - defined if not s.startswith(
         ('android/', 'java/', 'javax/', 'dalvik/', 'org/json/', 'org/xml/', 'org/apache/'))}
     check(external == OPTIONAL, 'unexpected dependencies: ' + str(external ^ OPTIONAL))
     for banned in (b'AdsMgr', b'ADConfig', b'CloudSaveBridge', b'GiftUtils',
                    b'IApplication', b'MainActivity', b'UnityPlayerActivity', b'com/taptap/'):
         check(banned not in data, 'unexpected app dependency ' + repr(banned))
+
+
+def bind_surface_resources(smali):
+    """Only retarget Resources.getIdentifier, never Android app identity.
+
+    AAPT2 --rename-manifest-package changes the installation ID but leaves
+    resources.arsc in the original namespace. The supplied player resolves
+    both the surface ID and its content description by name. Passing the
+    install ID to getIdentifier yields 0 and getString(0) fails in <init>.
+    """
+    for cls, entries in {
+            'UnityPlayer': [('p1', 'p1', 'game_view_content_description')],
+            'i0': [('p1', 'v1', 'unitySurfaceView'), ('p0', 'p0', 'game_view_content_description')],
+    }.items():
+        file = smali / NS / (cls + '.smali')
+        source = file.read_text()
+        for receiver, dest, name in entries:
+            lookup = ('invoke-virtual {' + receiver + '}, Landroid/content/Context;'
+                      '->getPackageName()Ljava/lang/String;\n\n    move-result-object ' + dest)
+            label = '\n\n    const-string v2, "' + name + '"'
+            check(source.count(lookup + label) == 1, 'unexpected resource lookup ' + cls + '.' + name)
+            source = source.replace(lookup + label, 'const-string ' + dest + ', "' + RESOURCE_PACKAGE + '"' + label)
+        file.write_text(source)
+
+
+def verify_surface_resources(resources):
+    """Check the final, combined resources.arsc, after BT + XT packaging."""
+    typ, pos, end, count = struct.unpack_from('<HHII', resources)
+    check(typ == 2 and pos >= 12 and end == len(resources) and count == 1,
+          'unexpected Android resource table')
+    while pos < end:
+        kind, header, size = struct.unpack_from('<HHI', resources, pos)
+        check(8 <= header <= size <= end - pos, 'invalid resource block')
+        if kind == 0x200:  # ResTable_package
+            check(header >= 268, 'missing resource namespace')
+            name = resources[pos+12:pos+268].decode('utf-16le').rstrip('\0')
+            check(name == RESOURCE_PACKAGE, 'surface resources are in a different package')
+            for key in (b'unitySurfaceView', b'game_view_content_description'):
+                check(key + b'\0' in resources[pos+header:pos+size], 'missing surface resource ' + key.decode())
+            return
+        pos += size
+    raise ValueError('missing Android package')
 
 
 def compile_api(tmp, smali, ecj, platform):
@@ -170,6 +214,7 @@ def build(source, output, jar, ecj, platform):
         classes = ','.join('L' + s + ';' for s in sorted(ALLOW))
         run('baksmali', 'd', '-j', '2', '--classes', classes, '-o', smali, tmp / 'source.dex')
         check(len(list(smali.rglob('*.smali'))) == len(ALLOW), 'unexpected smali count')
+        bind_surface_resources(smali)
         compile_api(tmp, smali, ecj, platform)
         result = tmp / 'player.dex'
         run('smali', 'a', '-j', '2', '-o', result, smali)

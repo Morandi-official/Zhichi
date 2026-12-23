@@ -1,8 +1,9 @@
+import {layout,flight,arc,onShelf,softPress,beltX,pitch} from './motion.js';
 import {prices,bundles,supplies,revive} from './prices.js';
 import {daily,readDaily} from './daily.js';
 import {hub,gear,chapterSize,scrollLimit} from './home.js';
 import {giftWindow} from './gifts.js';
-import {Sand,colors,orient,primaryRows,trackPitch} from './grains.js';
+import {Sand,colors,orient,primaryRows} from './grains.js';
 import {paint,round,miniature,theme,ink,cream,tools,icons} from './studio.js';
 const pages=100,perPage=25,last=pages*perPage,refillMs=15*60*1000;
 const clock=ms=>{
@@ -80,7 +81,12 @@ function audio(state){
 export async function boot(){
  const canvas=document.getElementById('GameCanvas'),state=read(),sound=audio(state);
  canvas.setAttribute('aria-label','沙画消消消');document.title='沙画消消消';
- let g,view,H,side,x,y,track,rows,rowHeight,foot,bg;
+ let g,view,H,side,x,y,track,rows,rowHeight,foot,bg,geometry,pressed,merges=[];
+ const origins=new WeakMap();
+ const press=(id,x,y,draw)=>softPress(view.c,pressed,time,id,x,y,draw);
+ function measure(){
+  if(g)({side,x,y,track,rows,foot,rowHeight}=geometry=layout(H,g))
+ }
  let dialog=null,home=false,paid=false,shopFrom='',energyFrom='';
  let tab='home',scroll=0,concedeFrom='',guideFrom='',chapter=-1;
  function refreshEnergy(){
@@ -123,9 +129,7 @@ export async function boot(){
   const h=Math.round(750*canvas.clientHeight/Math.max(1,canvas.clientWidth));
   if(!h||H===h)return;
   H=canvas.height=Math.max(1334,Math.min(1695,h));canvas.width=750;
-  view=paint(canvas,touch);side=Math.min(640,Math.floor((H-200)*.45/8)*8);
-  x=(750-side)/2;y=155;track=y+side+86;rows=track+108;foot=H-151;
-  rowHeight=Math.floor((foot-rows-6)/primaryRows);changed=true
+  view=paint(canvas,touch,press);measure();changed=true
  }
  function win(){
   earned=until=0;winTime=time;
@@ -149,14 +153,28 @@ export async function boot(){
  }
  function effect(type,b,n){
   if(state.vibrate&&(type==='send'||type==='win'))globalThis.navigator?.vibrate?.(type==='send'?10:42);
+  if(type==='send')origins.set(b,{...n,since:null});
+  if(type==='triple')for(const source of n){
+   if(source===b)continue;
+   const from=flight(geometry,g,source,origins.get(source));
+   if(from)merges.push({from,to:b,tick:g.tick,b:source})
+  }
   if(type==='win')return win();
   if(type==='stuck'){panel='stuck';tool=-1;sound.play('lose');return}
   if(type==='sand'){
    sound.play('xisha');
-   if(particles.length<95)for(let i=0;i<Math.min(3,n);i++)particles.push({
-    x:x+(g.column(b)+.5)*side/80+(Math.random()-.5)*54,y:y+side-7,vx:115,vy:225,
-    t:0,life:.215,size:5+Math.random()*5,color:colors[b.color]});
+   const from=x+(g.column(b)+.5)*side/80;
+   // A short curved stream follows the mouth as the carrier moves.
+   const goal=beltX(g.pos(b)??1);
+   if(particles.length<154)for(let i=0;i<Math.min(4,n);i++)particles.push({
+    x:from+(Math.random()-.6)*49,y:y+side-6,b,goal,dx:(Math.random()-.5)*36,
+    t:0,life:.123+Math.random()*.086,size:5+Math.random()*6,color:colors[b.color],lit:Math.random()-.46});
    return
+  }
+  if(type==='done'&&b.slot!=null&&g.pos(b)!==null){
+   const px=beltX(g.pos(b));
+   for(let i=0;i<9;i++)particles.push({x:px,y:track-32,spark:true,vx:Math.cos(i*2.4)*103,
+    vy:Math.sin(i*2.4)*104-120,t:0,life:.29,size:10+i%4,color:'#fff397'})
   }
   if(type==='done'&&g.combo>1)hint(g.combo+' 连击！',900);
   if(type==='triple')hint('同色合成 · 加速收集');
@@ -192,7 +210,7 @@ export async function boot(){
     if(state.energy===5)state.refillAt=Date.now()+refillMs;
     state.energy--
    }
-   g=next;bg=level.bg;home=showHome;
+   g=next;measure();merges=[];bg=level.bg;home=showHome;
    tab='home';scroll=0;chapter=-1;sound.music(home);
    persist();
    panel=home?'home':'';tool=-1;particles=[];until=acc=0;previous=0;changed=true;
@@ -317,82 +335,127 @@ export async function boot(){
   const {c,rect,icon,txt,board,button,linear,pail}=view;
   if(home){
    const now=Date.now();
-   hub({view,H,touch,state,tab,scroll,now,select,settings,shop,energyShop,refreshEnergy,
+   hub({view,H,time,touch,state,tab,scroll,now,select,settings,shop,energyShop,refreshEnergy,
     count:collected(),openChapter,start:()=>start(state.stage),album:()=>gallery(pageOf(Math.max(1,collected()))),
     classic,gift,guide,market:()=>{
      daily({view,H,state,touch,hint,charge,persist,sound,refreshEnergy,shop,gift,now})
     }});
    return
   }
-  icon('bg'+bg,375,H/2,750,H);
-  rect(0,0,750,183,0,linear(0,183,'#1647823d','#16478200'));
-  gear(view,touch,settings);
-  rect(127,26,170,62,31,'#192f5ebf');icon('coin',151,56,65);
-  txt(state.coins,216,58,29,'white',null,90);txt('+',279,55,34,'#fff4a3');
-  touch('shop',210,54,186,90,shop);
-  button('album',649,55,148,60,'图鉴',()=>gallery(pageOf(g.level.id)),'ice',30);
-  button('classic',440,55,219,60,'经典 100 关',classic,'gold',30);
-  txt('第 '+g.level.id+' 关  ·  '+g.level.name,375,113,32,cream,ink,372);
-  if(g.level.hard){rect(39,94,106,41,20,'#bc3970');txt('挑战',92,113,24,'white',null)}
-  view.conveyorBed(track,g.phase,702*trackPitch);
+  const {press}=view;
+  const l=geometry;
+  icon('bg'+bg,375,H/2,750,Math.max(1680,H));
+  view.conveyorBed(track,g.phase,pitch);
+  const width=(side+34)*1.128;
+  icon('ding'+bg,375,y-width*.176,width,width*.513);
   board(g,x,y,side);
-  const prog=1-g.remaining/g.total;
-  rect(x+32,y+side+24,side-64,13,7,'#5e456787');
-  if(prog>0)rect(x+35,y+side+26,(side-70)*prog,9,5,'#88fbb1');
-  c.save();round(c,14,track-56,722,106,22);c.clip();
+  // Leave the top of the field visible and keep all legacy actions reachable.
+  gear(view,touch,settings,y-55);
+  press('shop',108,32,()=>{
+   rect(19,13,159,44,22,'#fff6dc');icon('coin',41,33,55);
+   txt(state.coins,110,36,28,'#af5929',null,102)
+  });
+  touch('shop',103,34,196,68,shop);
+  press('classic',658,34,()=>{
+   rect(577,11,161,48,24,'#214d6dbd');txt('经典 100',658,37,27,'white',null)
+  });
+  touch('classic',658,36,179,70,classic);
+  press('album',679,y-57,()=>{
+   rect(622,y-84,114,55,28,'#214d6dbd');txt('图鉴',679,y-55,27,'white',null)
+  });
+  touch('album',679,y-57,134,76,()=>gallery(pageOf(g.level.id)));
+  rect(262,y-94,226,60,28,'#fffdf9');
+  txt((g.level.hard?'挑战 ':'关卡 ')+g.level.id,375,y-72,30,'#352737',null,200);
+  rect(210,y-63,330,34,17,'#fff');
+  rect(215,y-58,320,24,12,'#75b2cf');
+  const amount=g.total-g.remaining,prog=amount/g.total;
+  if(prog)rect(215,y-58,Math.max(9,320*prog),24,12,'#ffbb2d');
+  rect(275,y-23,206,47,24,'#2e203976');
+  txt('✦',273,y,56,'#ffe73e','#c96520');
+  txt(amount,386,y+1,35,'#fff','#756b79',145);
+  const lift=[];
+  function cast(a,b,air){
+   const {x:px,y:py,w,h,tilt,roll,arch,ground}=a;
+   if(air){
+    c.save();c.globalAlpha=.19-.09*arch;
+    c.fillStyle='#392306';c.beginPath();
+    c.ellipse(px-12-arch*22,ground+h*.34,w*.43,h*.3,-.35,0,2*Math.PI);c.fill();c.restore()
+   }
+   if(tool===2)rect(px-w/2,py-46,w,92,30,'#fff899');
+   if(roll){c.save();c.translate(px,py);c.rotate(roll);c.translate(-px,-py)}
+   pail(b,px,py,w,h,true,tilt,1);
+   if(roll)c.restore()
+  }
+  c.save();c.beginPath();c.rect(20,track-120,710,170);c.clip();
   for(const b of g.belt){
-   const t=g.pos(b);
-   if(t===null)continue;
-   const w=b.wide===2?168:100,px=24+702*t,h=85*Math.min(1,.58+b.age*.065);
-   if(tool===2)rect(px-w/2,track-47,w,88,28,'#fff89a');
-   pail(b,px,track-6,w,h);touch('belt'+b.id,px,track-6,w,93,()=>pick(b,false))
+   const a=flight(l,g,b,origins.get(b));
+   if(!a)continue;
+   // The moving shadow and bucket fly above the tray, never through it.
+   const air=b.age<g.flightTicks;
+   if(air)lift.push([a,b]);else cast(a,b,false);
+   touch('belt'+b.id,air?beltX(g.pos(b)??0):a.x,track-16,a.w,97,()=>pick(b,false))
   }
   c.restore();
-  icon('capacity',103,track+68,138,71);
-  txt(g.used+'/'+g.slots,101,track+68,32,'white','#903e24',96);
+  icon('capacity',99,track+70,138,71);
+  txt(g.used+'/'+g.slots,99,track+69,34,'white','#903e24',96);
   if(!g.space)txt('已满',211,track+65,24,'#fff8e4','#703928');
-  if(g.pending.length>4)txt('余 '+g.pending.length+' 桶',566,track+65,23,'white','#43304e',160);
-  const count=g.q.length,cell=Math.min(660/count,Math.max(114,rowHeight*1.24));
-  rect(26,rows+4,698,foot-rows-1,40,'#2546804a');
-  c.save();round(c,26,rows+4,698,foot-rows-1,40);c.clip();
+  if(g.pending.length>4)txt('余 '+g.pending.length+' 桶',560,track+64,23,'white','#624026',164);
   const list=[],links=new Map();
-  for(let col=0;col<count;col++){
-   const q=g.q[col];
-   for(const b of q){
-    const j=b.row;
-    if(j+b.wide>primaryRows)break;
-    if(col!==b.col)continue;
-    const px=375+cell*(col+b.wide/2-count/2),py=rows+5+(j+b.wide/2)*rowHeight;
-    const drift=b.since==null?0:b.shift*rowHeight*Math.max(0,1-(g.tick-b.since)/15)**2;
-    const current=tool===0||!g.reason(b);
-    list.push({b,px,py,j,current,drift});
-    if(b.tag>=101&&b.tag<=106){
-     const other=links.get(b.tag);
-     if(other){
-      c.save();c.translate((px+other.px)/2,(py+other.py)/2);
-      c.rotate(Math.atan2(py-other.py,px-other.px));
-      icon('lianjieqi',0,0,Math.hypot(px-other.px,py-other.py),47);c.restore()
-     }
-     links.set(b.tag,{px,py})
+  // Back to front gives the front lip priority over a partly obscured row.
+  for(const q of g.q)for(const b of q){
+   if(b.row+b.wide>primaryRows)break;
+   if(q!==g.q[b.col])continue;
+   const ready=tool===0||!g.reason(b);
+   const p=onShelf(l,b,ready,g.tick);
+   list.push({b,p,ready});
+   if(b.tag>=101&&b.tag<=106){
+    const other=links.get(b.tag);
+    if(other){
+     c.save();c.translate((p.x+other.x)/2,(p.y+other.y)/2);
+     c.rotate(Math.atan2(p.y-other.y,p.x-other.x));
+     icon('lianjieqi',0,0,Math.hypot(p.x-other.x,p.y-other.y),47);c.restore()
     }
+    links.set(b.tag,p)
    }
   }
-  for(const {b,px,py,j,current,drift} of list){
-   const h=rowHeight*(current?.99:.86)*b.wide,w=Math.min(h*1.11,cell*.95*b.wide);
-   if(current)rect(px-cell*b.wide*.466,py+drift-rowHeight*b.wide*.45,cell*b.wide*.932,rowHeight*b.wide*.9,25,tool===0?'#fff6b6':'#ffffff98');
-   pail(b,px,py+drift,w,h,current);
-   touch(j===0?'pot'+b.col:'queued'+b.id,px,py,cell*b.wide-2,rowHeight*b.wide,()=>pick(b,true))
+  list.sort((a,b)=>b.b.row-a.b.row);
+  for(const {b,p,ready} of list){
+   const id=b.row===0?'pot'+b.col:'queued'+b.id;
+   const {x:px,y:py,w,h}=p;
+   press(id,px,py,()=>{
+    if(tool===0){
+     c.save();c.beginPath();c.ellipse(px,py+h*.34,w*.61,h*.32,0,0,2*Math.PI);
+     c.strokeStyle='#fff86e';c.lineWidth=7;c.stroke();c.restore()
+    }
+    pail(b,px,py,w,h,ready)
+   });
+   touch(id,px,l.first+l.rowHeight*(b.row+(b.wide-1)*.5),l.cell*b.wide-2,Math.min(l.rowHeight*b.wide,h+12),()=>pick(b,true))
   }
-  c.restore();
-  if(!g.pending.length&&g.status==='play')txt('最后的彩沙正在入桶…',375,(rows+foot)/2,31);
-  else if(g.level.id===1&&g.moves===0)txt('轻点彩桶，接住同色的沙子',375,rows+rowHeight*1.86,31);
+  if(!g.pending.length&&g.status==='play'&&!lift.length)txt('最后的彩沙正在入桶…',375,(rows+foot)/2,31);
+  else if(g.level.id===1&&g.moves===0){
+   const p=list[0].p;
+   icon('help',p.x+87+8*Math.sin(time/200),p.y-31+7*Math.sin(time/200),151,77);
+   txt('轻点彩桶，接住同色的沙子',375,l.first+l.size*1.09,30,'#854025','#ffefac')
+  }
+  for(const [a,b] of lift)cast(a,b,true);
+  for(const merge of merges){
+   const to=flight(l,g,merge.to,origins.get(merge.to));
+   if(!to)continue;
+   const u=Math.min(1,(g.tick-merge.tick)/g.flightTicks);
+   const a=arc(merge.from,to,u);
+   c.save();c.globalAlpha=1-u*u;
+   cast(a,merge.b,true);c.restore()
+  }
+  merges=merges.filter(m=>g.tick-m.tick<g.flightTicks&&g.belt.includes(m.to));
   const base=H-91;
   for(let i=0;i<3;i++){
    const px=105+169*i;
+   press('tool'+i,px,base,()=>{
    if(i===tool)rect(px-69,base-62,138,144,46,'#fff4afd6');
    icon(icons[i]+bg,px,base,109);
    rect(px+24,base-57,52,42,21,'#ff7254');txt(state.items[i]||'+',px+50,base-35,25,'white',null);
-   txt(i===tool?'取消':tools[i],px,base+59,27);touch('tool'+i,px,base+7,148,141,()=>use(i))
+   txt(i===tool?'取消':tools[i],px,base+59,27);
+   });touch('tool'+i,px,base+7,148,141,()=>use(i))
   }
   button('retry',632,base+3,142,72,'重来',()=>{if(g.moves)panel='retry';else return restart()},'ice');
   if(tool!==-1&&time>=until)tip(tool===0?'点击下方任意彩桶消除':'点击传送带上的桶吸满')
@@ -406,6 +469,11 @@ export async function boot(){
   const {c,rect,txt,icon,button}=view;
   const mid=H/2;
   hits=[];rect(0,0,750,H,0,'#0f214ca6');
+  const u=Math.min(1,(time-openedAt)/240);
+  if(u<1){
+   const scale=1-.072*Math.cos(u*7)*(1-u)**2;
+   c.translate(375,mid);c.scale(scale,scale);c.translate(-375,-mid)
+  }
   function card(h,title){
    rect(34,mid-h/2+10,682,h,55,'#264d88');
    rect(34,mid-h/2,682,h,55,cream);
@@ -414,10 +482,13 @@ export async function boot(){
   }
   if(panel==='settings'){
    card(824,'设置');
+   txt('兼容模式',375,mid+382,22,'#697085',null);
    for(const [i,[key,art,title]] of [['music','music','音乐'],['sound','sfx','音效'],['vibrate','vibrate','振动']].entries()){
     const x=184+i*191,on=state[key];
+    view.press(key,x,mid-138,()=>{
     icon(art+(on?'On':'Off'),x,mid-162,142,144);
     txt(title+' · '+(on?'开':'关'),x,mid-57,27,on?'#234878':'#78869c',null);
+    });
     touch(key,x,mid-138,182,213,()=>{
      state[key]=!state[key];persist();
      if(key==='music')sound.music(home);
@@ -558,16 +629,30 @@ export async function boot(){
    button('confirm',375,mid+168,250,72,'重新开始',restart,'ice')
   }
  }
- let winning;
+ let winning,lastPanel,openedAt=0;
  function render(){
   hits=[];scene();
-  if(panel&&!(home&&panel===tab))modal();
+  if(lastPanel!==panel){openedAt=time;lastPanel=panel}
+  if(panel&&!(home&&panel===tab)){view.c.save();modal();view.c.restore()}
   if(time<until)tip(message);
   for(const p of particles){
    const t=p.t;
    if(!p.party&&panel)continue;
-   view.c.fillStyle=p.color;
-   view.c.fillRect(p.x+p.vx*t,p.y+p.vy*t+(p.party?910:0)*t*t,p.size,p.size*(p.party?1.65:1))
+   const c=view.c;
+   c.fillStyle=p.color;
+   if(p.b){
+    const u=t/p.life,end=g.pos(p.b);
+    const target=end===null?p.goal:beltX(end);
+    // A returning carrier cannot pull the last grains across the board.
+    const tx=Math.abs(target-p.goal)>90?p.goal:target;
+    const px=p.x+(tx+p.dx-p.x)*u,py=p.y+(track-34-p.y)*u*u;
+    const size=p.size*(1-.24*u);
+    c.fillRect(px,py,size,size);
+    c.fillStyle=p.lit<0?'#391a4740':'#ffffff77';c.fillRect(px,py,size,size*.44)
+   }else if(p.spark){
+    const u=1-t/p.life,x=p.x+p.vx*t,y=p.y+p.vy*t,s=u*p.size;
+    c.fillRect(x-s,y-2,2*s,4);c.fillRect(x-2,y-s,4,2*s)
+   }else c.fillRect(p.x+p.vx*t,p.y+p.vy*t+910*t*t,p.size,p.size*1.65)
   }
   const stamp=[g.level.id,g.moves,g.used,g.slots,g.status,panel,page,H,scroll,state.daily.sold,state.daily.cycle].join('|');
   if(stamp!==signature){
@@ -582,30 +667,34 @@ export async function boot(){
  canvas.addEventListener('pointerdown',e=>{
   if(!e.isPrimary||held||loading||closed||dialog||panel!==canvas.dataset.panel)return;
   sound.resume(home);canvas.setPointerCapture(e.pointerId);
-  const [px,py]=point(e);drag={px,py,panel,scroll,daily:state.daily,moved:false}
+  const [px,py]=point(e);
+  const hit=hits.slice().reverse().find(h=>Math.abs(px-h.x)<=h.w/2&&Math.abs(py-h.y)<=h.h/2);
+  if(!hit)return;
+  pressed={at:time,id:hit.id};changed=true;
+  drag={px,py,panel,scroll,daily:state.daily,moved:false,hit}
  });
  canvas.addEventListener('pointermove',e=>{
   if(!drag||!e.isPrimary||held||panel!==drag.panel)return;
-  const dy=drag.py-point(e)[1];
+  const [px,py]=point(e),dy=drag.py-py;
+  if(Math.abs(px-drag.px)>32||Math.abs(dy)>28){drag.moved=true;pressed=null;changed=true}
   if(panel==='collection'&&drag.py>210&&drag.py<H-189){
    if(Math.abs(dy)>12)drag.moved=true;
    if(drag.moved){scroll=Math.max(0,Math.min(scrollLimit(H),drag.scroll+dy));changed=true}
    return
   }
-  if(!panel&&drag.py>=rows&&drag.py<foot&&Math.abs(dy)>30)drag.moved=true
+
  });
- canvas.addEventListener('pointercancel',()=>drag=null);
+ canvas.addEventListener('pointercancel',e=>{if(e.isPrimary!==false){pressed=drag=null;changed=true}});
  canvas.addEventListener('pointerup',e=>{
   if(!drag||!e.isPrimary)return;
   const d=drag;drag=null;
+  if(pressed)pressed={...pressed,at:time,up:true};
+  changed=true;
+  const [px,py]=point(e);
+  if(Math.abs(px-d.px)>40||Math.abs(py-d.py)>35)return;
   if(d.moved||closed||held||loading||panel!==d.panel||d.panel==='daily'&&state.daily!==d.daily)return;
-  for(let i=hits.length-1;i>=0;i--){
-   const hit=hits[i];
-   if(Math.abs(d.px-hit.x)>hit.w/2||Math.abs(d.py-hit.y)>hit.h/2)continue;
-   changed=true;
-   Promise.resolve(hit.run()).catch(err=>{console.error(err);hint('读取失败，请重新打开游戏')});
-   break
-  }
+  // Use the original press target. A belt may have advanced by release.
+  Promise.resolve(d.hit.run()).catch(err=>{console.error(err);hint('读取失败，请重新打开游戏')})
  });
  function frame(now){
   if(closed)return;
@@ -614,13 +703,18 @@ export async function boot(){
   if(previous&&now-previous+acc<15&&!changed)return;
   const elapsed=previous?Math.min(100,now-previous):0;
   previous=now;time+=elapsed;
+  if(pressed){
+   changed=true;
+   if(pressed.up&&time-pressed.at>=300)pressed=null
+  }
+  if((panel==='home'&&!dialog)||time-openedAt<265)changed=true;
   if(!panel){
    acc+=elapsed;
    while(acc>=1000/60){g.step();acc-=1000/60}
    changed=true
   }
   if(message&&time>=until){message='';changed=true}
-  if(particles.length){
+  if(particles.length&&(!panel||panel==='win')){
    for(const p of particles)p.t+=elapsed/1000;
    particles=particles.filter(p=>p.t<p.life);changed=true
   }
@@ -636,7 +730,7 @@ export async function boot(){
  });
  resize();await start(state.stage,true);
  window.addEventListener('resize',resize);
- window.sandGame={pause(){held=true;drag=null},resume(){held=false;previous=0;changed=true},isPaused(){return held}};
+ window.sandGame={pause(){held=true;drag=pressed=null},resume(){held=false;previous=0;changed=true},isPaused(){return held}};
  window.sandDirector={on(_,f){afterFrame=f},off(){afterFrame=null;closed=true;dialog?.remove()}};
  window.sandAfterDraw='frame';
  window.dispatchEvent(new Event('sand-ready'));requestAnimationFrame(frame)

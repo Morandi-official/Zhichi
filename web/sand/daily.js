@@ -118,19 +118,25 @@ export function daily({view,H,state,touch,hint,charge,persist,sound,refreshEnerg
   const purchase=()=>buy(i,item,price);
   if(full)button('deal'+i,x,base-47,181,63,'已满',purchase,'ice',29);
   else{
-   icon('green',x,base-45,201,84);touch('deal'+i,x,base-45,205,86,purchase);
+   view.press('deal'+i,x,base-45,()=>{
+   icon('green',x,base-45,201,84);
    icon('coin',x-44,base-47,43);
    txt(price,x+24,base-46,34,'white','#286b24')
+   });touch('deal'+i,x,base-45,205,86,purchase)
   }
  });
 
  const foot=top+height*2+gap,room=H-206-foot,y=foot+room*.35;
- icon('green',375,y,380,124);touch('reroll',375,y,380,116,reroll);
+ view.press('reroll',375,y,()=>{
+ icon('green',375,y,380,124);
  txt('刷新商店',316,y,39,'white','#287626');
  icon('coin',433,y,45);txt(rerollCost,491,y,37,'white','#287626');
+ });touch('reroll',375,y,380,116,reroll);
  const actions=foot+room*.8;
  for(const [id,name,x,run] of [['regular','常规商店',245,()=>shop()],['redeem','福利兑换',505,()=>gift()]]){
+  view.press(id,x,actions,()=>{
   rect(x-108,actions-32,216,64,32,'#515675');
-  txt(name,x,actions,30,'white',null);touch(id,x,actions,230,78,run)
+  txt(name,x,actions,30,'white',null);
+  });touch(id,x,actions,230,78,run)
  }
 }

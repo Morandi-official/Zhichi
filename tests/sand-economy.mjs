@@ -44,8 +44,9 @@ let miniatures=0;
 const ctx=new Proxy({
  globalAlpha:1,
  drawImage(image,x,y,w,h){
-  if(image?.width===136&&image.height===126)pails.push({x:x+w/2,y:y+h/2,h,opacity:this.globalAlpha})
+  if(image?.width===208&&image.height===232)pails.push({x:x+w/2,y:y+h/2,h,opacity:this.globalAlpha})
  },
+ createRadialGradient:()=>({addColorStop:noop}),
  createLinearGradient:()=>({addColorStop:noop}),
  createImageData(w,h){
   if(w===80&&h===80)miniatures++;
@@ -113,7 +114,8 @@ assert.deepEqual(save().items,[3,3,3]);
 function clearTutorial(){
  for(let i=0;i<4;i++)tap('pot'+i);
  assert(texts.includes('4/4')&&texts.includes('已满'));
- assert.equal(pails.length,4,'one sprite per visible bucket');
+ tick(450);
+ assert.equal(pails.length,4,'one sprite per visible bucket after landing');
  const xs=pails.map(p=>p.x).sort((a,b)=>a-b);
  for(let i=1;i<xs.length;i++)assert(Math.abs(xs[i]-xs[i-1]-702*1.62/9.52)<.01);
  tick(30000);

@@ -1,5 +1,6 @@
 // Layered artwork. Cache the little enamel pails, the sand palette and the
 // grain texture instead of building gradients or drawing 6400 paths per frame.
+import {drawPail} from './pail.js';
 import {colors,blank} from './grains.js';
 export const ink='#19355d',cream='#fff7dc';
 export const tools=['消除','打乱','磁铁'],icons=['zt','sx','ct'];
@@ -11,32 +12,8 @@ export function round(c,x,y,w,h,r){
  c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);
  c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()
 }
-function ellipse(c,x,y,a,b,color){
- c.fillStyle=color;c.beginPath();c.ellipse(x,y,a,b,0,0,Math.PI*2);c.fill()
-}
-function mix(col,v){
- const rgb=parseInt(col.slice(1),16);
- return 'rgb('+[16,8,0].map(i=>{const n=(rgb>>i)&255;return Math.round(n+(v<0?n*v:(255-n)*v))}).join(',')+')'
-}
-function glaze(col){
- const tile=surface(136,126),c=tile.getContext('2d');
- ellipse(c,68,115,49,9,'#12295640');
- const g=c.createLinearGradient(12,0,124,0);
- for(const [x,l] of [[0,-.27],[.09,0],[.22,.33],[.46,.1],[.77,-.04],[.94,-.25],[1,.05]])g.addColorStop(x,mix(col,l));
- c.lineWidth=4;c.strokeStyle=mix(col,-.45);c.fillStyle=g;
- c.beginPath();c.moveTo(13,35);c.lineTo(24,101);
- c.bezierCurveTo(27,124,109,124,112,101);c.lineTo(123,35);c.fill();c.stroke();
- c.beginPath();c.moveTo(22,86);c.bezierCurveTo(43,109,102,105,115,84);
- c.lineTo(111,101);c.bezierCurveTo(99,122,37,120,25,102);c.fillStyle='#35164226';c.fill();
- ellipse(c,68,36,63,30,mix(col,-.44));ellipse(c,68,32,62,29,g);
- ellipse(c,68,28,60,25,mix(col,.48));
- ellipse(c,68,30,52,20,mix(col,-.37));ellipse(c,68,36,41,13,mix(col,-.17));
- ellipse(c,41,9,10,3,'#ffffffcc');ellipse(c,26,17,5,3,'#ffffffde');
- c.lineCap='round';c.beginPath();c.moveTo(32,68);c.lineTo(34,82);c.strokeStyle='#ffffff6b';c.lineWidth=6;c.stroke();
- return tile
-}
-const pails=colors.map(glaze);
-const palette=colors.map(col=>{
+const palette=colors.map((col,i)=>{
+ if(i===15)col="#d7d4ff";
  const v=parseInt(col.slice(1),16);
  return ((v&255)<<16)|(v&65280)|(v>>>16)|0xff000000
 });
@@ -47,52 +24,55 @@ export function miniature(level){
  c.putImageData(image,0,0);return canvas
 }
 function dust(){
- const a=surface(640),c=a.getContext('2d'),pixels=c.createImageData(640,640);
+ const a=surface(80),c=a.getContext('2d'),pixels=c.createImageData(80,80);
  const d=new Uint32Array(pixels.data.buffer);
  for(let i=0;i<d.length;i++){
-  const v=Math.random()-.49;
-  d[i]=(v>0?0xffffff:0x241240)|((Math.abs(v)*47)<<24)
+  const v=Math.random()-.53;
+  d[i]=(v>0?0xffffff:0x241240)|((Math.max(0,Math.abs(v)-.30)*255)<<24)
  }
  c.putImageData(pixels,0,0);return a
 }
 // Reuse the UV regions from the ten conveyor materials. Pre-light the fixed
 // frame and one tread when the scene changes, never on an animation tick.
 function conveyor(atlas,bg){
- const frame=surface(750,196),tile=surface(120,76);
+ const frame=surface(750,230),tile=surface(120,76);
  const c=frame.getContext('2d'),t=tile.getContext('2d');
  const fill=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)};
  const slab=(x,y,w,h,side=false)=>c.drawImage(atlas,side?385:40,side?390:255,48,60,x,y,w,h);
- // Raised deck, lower skirt and bevels. Leave the moving bed inset.
- slab(0,1,750,193,true);
- slab(0,2,750,60);
- slab(0,68,750,93);
- fill(0,2,750,60,'#fff4d35a');
- fill(0,64,750,6,'#fffcedba');
- fill(0,69,750,2,'#42264b73');
- fill(0,146,750,10,'#fff4a04d');
- fill(0,157,750,6,'#57284250');
- fill(0,183,750,7,'#ffefaf59');
- fill(0,190,750,5,'#42264880');
- for(const x of [0,660]){
-  c.save();round(c,x===0?-17:x,0,107,194,17);c.clip();
-  slab(x,0,90,194,true);
-  c.save();c.translate(x+45,61);c.rotate(-Math.PI/2);
-  c.drawImage(atlas,167,249,146,96,-61,-45,122,90);c.restore();
-  fill(x,0,90,4,'#fff6c245');
-  fill(x,121,90,4,'#5a2c412e');fill(x,186,90,8,'#301d477d');
+ const light=bg===1?'#00280c':'#101414';
+ fill(0,137,750,47,'#563a232f');
+ fill(0,181,113,43,'#563a2336');fill(636,181,114,43,'#563a2336');
+ slab(30,59,685,108,true);
+ slab(47,61,661,94);
+ c.globalCompositeOperation='lighter';fill(47,61,661,94,light);c.globalCompositeOperation='source-over';
+ fill(66,62,616,6,'#fff5b86e');
+ fill(66,144,616,6,'#fff8994d');
+ fill(49,155,660,2,'#60333125');
+ for(let i=0;i<2;i++){
+  c.save();if(i){c.translate(750,0);c.scale(-1,1)}
+  // Outer casing, inner bevel, return lip and shaded front face.
+  c.beginPath();c.moveTo(82,3);c.lineTo(101,79);c.lineTo(79,140);c.fillStyle='#5024189e';c.fill();
+  c.beginPath();c.moveTo(0,32);c.lineTo(83,32);c.lineTo(85,118);c.lineTo(94,153);
+  c.lineTo(113,156);c.lineTo(113,193);c.lineTo(0,193);c.closePath();c.clip();
+  slab(0,0,115,194,true);
+  c.globalCompositeOperation='lighter';fill(0,0,115,186,bg===1?'#031504':'#0c0907');c.globalCompositeOperation='source-over';
+  fill(0,181,114,8,'#fff5d74e');fill(0,189,114,4,'#3313366e');c.restore();
+  const x=i?659:-7;
+  c.save();round(c,x,0,98,120,8);c.clip();
+  slab(x,0,98,120);
+  c.globalCompositeOperation='lighter';fill(x,0,98,120,light);c.globalCompositeOperation='source-over';
+  fill(x,0,98,3,'#fff7ce59');fill(x,117,98,3,'#8851414a');
   c.restore()
  }
- // The beach lighting makes the amber caps warmer than the raw material.
- c.globalCompositeOperation='lighter';
- fill(0,2,750,155,bg===1?'#00280c':'#101414');
- fill(0,157,750,31,'#031504');
- c.globalCompositeOperation='source-over';
- fill(90,62,5,99,'#311b432a');fill(655,62,5,99,'#311b432a');
  t.drawImage(atlas,62,8,14,50,0,0,120,76);
- t.drawImage(atlas,135,16,32,32,34,12,52,52);
- t.drawImage(atlas,109,20,8,16,0,0,5,76);
+ t.drawImage(atlas,135,16,32,32,30,8,61,61);
+ t.drawImage(atlas,109,20,8,16,0,0,6,76);
  t.globalCompositeOperation='lighter';t.fillStyle='#081d27';t.fillRect(0,0,120,76);
- return {frame,tile,atlas}
+ const arrow=surface(55,72),a=arrow.getContext('2d');
+ a.translate(27.5,36);a.rotate(-Math.PI/2);
+ a.drawImage(atlas,196,273,88,50,-36,-27.5,72,55);
+ a.globalCompositeOperation='lighter';a.fillStyle=light;a.fillRect(-36,-27.5,72,55);
+ return {frame,tile,atlas,arrow}
 }
 const art=new Map(),grain=dust();
 let machine;
@@ -111,7 +91,7 @@ export async function theme(bg){
  // Limit decoded backgrounds to the current theme.
  for(const key of art.keys())if(!keys.includes(key))art.delete(key)
 }
-export function paint(canvas,touch){
+export function paint(canvas,touch,press){
  const c=canvas.getContext('2d',{alpha:false}),tile=surface(80),t=tile.getContext('2d');
  const image=t.createImageData(80,80),data=new Uint32Array(image.data.buffer);
  c.lineJoin='round';c.textAlign='center';c.textBaseline='middle';
@@ -127,45 +107,59 @@ export function paint(canvas,touch){
  function icon(name,x,y,w,h=w){c.drawImage(art.get(name),x-w/2,y-h/2,w,h)}
  function button(id,x,y,w,h,label,run,color='blue',size=30){
   const [a,b,d]=({blue:['#5ee0ff','#2983ef','#1552ad'],gold:['#ffe776','#ffac28','#cd6624'],green:['#a3f969','#45c86c','#20805d'],ice:['#fff','#dfedff','#81a6d9']})[color];
+  press(id,x,y,()=>{
   const l=x-w/2,r=y-h/2;
   rect(l-3,r-3,w+6,h+11,h*.42,ink);rect(l,r+5,w,h,h*.4,d);
   rect(l,r,w,h,h*.4,linear(r,h,a,b));rect(l+13,r+4,w-26,5,3,'#ffffff80');
   txt(label,x,y,size,color==='ice'?ink:'white',color==='ice'?null:d,w-12);
+  });
   touch(id,x,y,w+5,h+8,run)
  }
  function conveyorBed(track,phase,stride){
   c.drawImage(machine.frame,0,track-108);
-  c.save();c.beginPath();c.rect(90,track-37,570,76);c.clip();
-  // Every shovel shares its carrier's origin, including after expansion.
+  c.save();c.beginPath();c.moveTo(85,track-37);c.lineTo(659,track-37);c.lineTo(659,track+11);
+  c.lineTo(651,track+39);c.lineTo(94,track+39);c.lineTo(85,track+11);c.closePath();c.clip();
   for(let x=24+(phase%1-1.5)*stride;x<660;x+=stride){
    const left=Math.round(x);
    c.drawImage(machine.tile,left,track-37,Math.round(x+stride)-left,76)
   }
-  c.restore()
+  c.restore();
+  for(const x of [-1,660]){
+   c.save();c.beginPath();c.rect(x,track-100,85,105);c.clip();
+   const offset=phase%1;
+   for(let j=-1;j<=1;j++){
+    const dx=x+43+(offset+j-.5)*85;
+    c.globalAlpha=Math.min(1,Math.max(0,(81-Math.abs(dx-x-43))/42));
+    c.drawImage(machine.arrow,dx-27,track-86)
+   }
+   c.restore()
+  }
  }
  function board(g,x,y,w){
   for(let i=0;i<6400;i++)data[i]=g.grid[i]===blank?0:palette[g.grid[i]];
   t.putImageData(image,0,0);
-  rect(x-16,y-12,w+32,w+34,35,'#1926458a');
-  rect(x-15,y-15,w+30,w+31,35,'#fffcef');
-  rect(x-6,y-6,w+12,w+12,26,'#3d5888');
-  c.save();round(c,x,y,w,w,20);c.clip();
-  c.fillStyle='#253857';c.fillRect(x,y,w,w);
+  rect(x-20,y-9,w+40,w+40,27,'#43271f30');
+  rect(x-18,y-12,w+36,w+39,26,'#583a2947');
+  rect(x-17,y-15,w+34,w+32,24,linear(y,w+17,'#fffae0','#fffbe4'));
+  rect(x-10,y-8,w+20,w+17,20,'#fffff3');
+  c.save();round(c,x,y,w,w,8);c.clip();
+  c.fillStyle='#4c413e';c.fillRect(x,y,w,w);
   c.imageSmoothingEnabled=false;c.drawImage(tile,x,y,w,w);
-  c.drawImage(grain,x,y,w,w);c.restore()
+  c.drawImage(grain,x,y,w,w);
+  c.fillStyle=linear(y,30,'#4636193e','#46361900');c.fillRect(x,y,w,30);
+  c.restore()
  }
- function pail(b,x,y,w,h,front=true){
-  if(!front)c.globalAlpha=.78;
+ function pail(b,x,y,w,h,front=true,tilt=0,lift=0){
   const {tag,color}=b;
   if(tag===2||tag===3||tag===4){
+   if(!front)c.globalAlpha=.85;
    icon(({2:'wenhao',3:'bingkuai',4:'xiangzi'})[tag],x,y,w,h);
    if(b.need){
     rect(x-w*.23,y-h*.17,w*.46,h*.35,h*.13,ink);
     txt(b.need,x,y,h*.26,'white',null)
    }
   }else{
-   c.drawImage(pails[color],x-w/2,y-h/2,w,h);
-   txt(Math.ceil(b.qty/10),x,y+h*.126,h*.32,'white',ink,w*.62);
+   drawPail(c,b,x,y,w,h,front,tilt,lift);
    if(tag===1)icon('suo',x,y-h*.24,h*.41,h*.48);
    if(tag===501)c.drawImage(art.get('key'),48,2,58,104,x-h*.16,y-h*.69,h*.33,h*.59);
    if(tag===5||b.power)txt(b.power?'★':'羽',x,y-h*.28,h*.29,'#fff9a5');
@@ -173,5 +167,5 @@ export function paint(canvas,touch){
   }
   c.globalAlpha=1
  }
- return {c,txt,rect,icon,button,board,pail,linear,conveyorBed}
+ return {c,txt,rect,icon,button,board,pail,linear,conveyorBed,press}
 }
