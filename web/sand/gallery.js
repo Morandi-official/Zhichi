@@ -38,7 +38,7 @@ export async function boot(){
  let g,view,H,side,x,y,track,rows,rowHeight,foot,bg;
  let held=false,closed=false,afterFrame=null,acc=0,previous=0,frames=0,changed=true;
  let panel='',tool=-1,loading=false,page=0,album=[],currentPage=-1,levels;
- let message='',until=0,time=0,particles=[],earned=0,winTime=0,scroll=0,hits=[],signature='';
+ let units=1,lastDeal=-1000,message='',until=0,time=0,particles=[],earned=0,winTime=0,scroll=0,hits=[],signature='';
  function persist(){localStorage.setItem('album',JSON.stringify({...state,won:[...state.won]}))}
  function hint(s,duration=1700){message=s;until=time+duration;changed=true}
  function touch(id,x,y,w,h,run){hits.push({id,x,y,w,h,run})}
@@ -55,8 +55,9 @@ export async function boot(){
   if(!state.won.has(g.level.id)){
    state.won.add(g.level.id);state.streak++;
    earned=(g.level.hard?50:25)*(state.streak>=6?3:state.streak>=3?2:1);
-   state.coins+=earned;state.stage=Math.min(last,g.level.id+1);persist()
-  }
+   state.stage=Math.min(last,g.level.id+1)
+  }else earned=g.level.hard?15:5;
+  state.coins=Math.min(9999999,state.coins+earned);persist();
   sound.play('win');tool=-1;panel='win';
   for(let i=0;i<82;i++)particles.push({x:375,y:H*.51,vx:(Math.random()-.5)*850,vy:-330-Math.random()*850,
    t:0,life:1+Math.random(),size:7+Math.random()*9,color:colors[i%11],party:true})
@@ -110,10 +111,18 @@ export async function boot(){
   if(!state.won.has(g.level.id)&&g.moves)state.streak=0;
   return start(g.level.id)
  }
- function shop(){panel='shop';tool=-1;until=0}
- function buy(i){
-  if(state.coins<prices[i])return hint('通关未收集的沙画，赚取更多金币');
-  state.coins-=prices[i];state.items[i]++;persist();sound.play('unlock');hint(tools[i]+'道具 +1',1000)
+ function shop(){panel='shop';units=1;tool=-1;until=0}
+ function cost(i){return prices[i]*(units===3?2.5:1)}
+ function charge(coins){
+  if(time-lastDeal<450)return false;
+  if(state.coins<coins){hint('还差 '+(coins-state.coins)+' 金币，通关或重玩可获得');return false}
+  lastDeal=time;state.coins-=coins;return true
+ }
+ function buy(i,shown){
+  if(panel!=='shop'||units!==shown)return;
+  if(state.items[i]+units>99999)return hint('道具已满');
+  if(!charge(cost(i)))return;
+  state.items[i]+=units;persist();sound.play('unlock');hint(tools[i]+'道具 +'+units,1000)
  }
  function use(i){
   if(tool===i){tool=-1;until=0;return}
@@ -131,18 +140,30 @@ export async function boot(){
   if(tool!==-1){
    if(lower!==(tool===0))return hint(tool===0?'选择下方待出发的桶':'选择传送带上的桶');
    const i=tool;
-   if(g.force(b,lower)){state.items[i]--;persist();tool=-1;until=0}
+   // force can finish the level synchronously. Include the consumed item
+   // in win's single save, or restore it if the selected bucket went away.
+   if(state.items[i]<=0){tool=-1;return}
+   state.items[i]--;
+   if(!g.force(b,lower)){state.items[i]++;return}
+   if(panel!=='win')persist();
+   tool=-1;until=0
   }else if(lower){
    const reason=g.reason(b);
    if(reason)hint(reason);else{g.place(b);scroll=0}
   }
  }
+ function rescueCost(){
+  return g.slots<g.level.max?(g.slots===g.level.init?60:100):190
+ }
  function rescue(){
+  if(panel!=='stuck'||g.status!=='stuck'||(!g.pending.length&&!g.belt.length)||!charge(rescueCost()))return;
   g.status='play';g.idle=0;panel='';
-  if(g.slots<g.level.max){g.slots++;hint('传送带增加了一个空位');return}
+  if(g.slots<g.level.max){g.slots++;persist();hint('传送带增加了一个空位');return}
   const pot=g.belt.slice().sort((a,b)=>a.qty-b.qty)[0];
-  if(pot)g.force(pot,false);else g.force(g.pending[0],true);
-  hint('已帮你装满一桶')
+  if(!g.force(pot||g.pending[0],!pot)){
+   state.coins+=rescueCost();panel=g.status='stuck';return
+  }
+  if(g.status!=='win'){persist();hint('已帮你装满一桶')}
  }
  function scene(){
   const {c,rect,icon,txt,board,button,linear,pail}=view;
@@ -262,15 +283,17 @@ export async function boot(){
    return
   }
   if(panel==='shop'){
-   card(828,'道具商店');icon('coin',305,mid-268,54);txt(state.coins,402,mid-267,34,ink,null);
+   const shown=units;
+   card(828,'道具商店');icon('coin',126,mid-262,52);txt(state.coins,222,mid-261,33,ink,null,132);
+   button('units',496,mid-263,328,74,units===1?'单件  /  切换三件装':'三件装  /  切换单件',()=>{units=4-units;until=0},'ice',25);
    for(let i=0;i<3;i++){
     const py=mid-138+i*144;
     rect(69,py-66,612,132,27,'#e9f3ff');icon(icons[i]+bg,145,py,110);
     txt(tools[i]+'  × '+state.items[i],333,py-25,32,ink,null);
     txt(['移除一个待出发的桶','重新排列普通桶','吸满一个移动的桶'][i],334,py+25,23,'#386091',null,244);
-    button('buy'+i,565,py,167,77,prices[i]+' 金币',()=>buy(i),'gold',27)
+    button('buy'+i,565,py,167,77,cost(i)+' 金币',()=>buy(i,shown),state.coins>=cost(i)?'gold':'ice',27)
    }
-   txt('首通得金币，连过 3 关双倍、6 关三倍',375,mid+259,25,ink,null);
+   txt(units===1?'首通 25 或 50 金币，重玩也有奖励':'三件装每份比单买三次省下半件的金币',375,mid+259,25,ink,null);
    button('back',375,mid+338,258,76,'返回游戏',back);
    return
   }
@@ -280,7 +303,7 @@ export async function boot(){
    rect(375-a/2-7,mid-250-7,a+14,a+14,25,'#ffcc42');
    c.save();round(c,375-a/2,mid-250,a,a,18);c.clip();c.imageSmoothingEnabled=false;
    c.drawImage(winning,375-a/2,mid-250,a,a);c.restore();
-   txt(earned?'金币 +'+earned+'    ·    连续通关 '+state.streak+' 次':'沙画已收录在图鉴中',375,mid+165,32,'#995522',null);
+   txt(earned<25?'重玩奖励  +'+earned+' 金币':'金币 +'+earned+'    ·    连续通关 '+state.streak+' 次',375,mid+165,32,'#995522',null);
    txt('最高 '+g.best+' 连击    ·    已收集 '+state.won.size+' 幅',375,mid+228,27,ink,null);
    const next=g.level.id<last?g.level.id+1:Array.from({length:last},(_,i)=>i+1).find(id=>!state.won.has(id));
    button('album',211,mid+331,232,88,'图鉴',()=>gallery(pageOf(g.level.id)),'ice');
@@ -289,9 +312,9 @@ export async function boot(){
   }
   const stuck=panel==='stuck';
   card(505,stuck?'暂时没有空位':'重新开始本关？');
-  txt(stuck?'目前没有彩桶能接到同色沙粒。':'本关的彩桶会回到初始位置。',375,mid-78,29,ink,null);
+  txt(stuck?'持有 '+state.coins+' 金币，重新挑战免费':'本关的彩桶会回到初始位置。',375,mid-78,29,ink,null);
   if(stuck){
-   button('rescue',375,mid+53,454,92,g.slots<g.level.max?'加一个空位，继续玩':'帮我装满一桶',rescue,'green',33);
+   button('rescue',375,mid+53,480,92,(g.slots<g.level.max?'本关加一格':'装满一桶复活')+' · '+rescueCost()+' 金币',rescue,state.coins>=rescueCost()?'green':'ice',31);
    button('retry',375,mid+168,250,72,'重新挑战',restart,'ice')
   }else{
    button('back',375,mid+53,454,92,'继续玩',back,'green',33);

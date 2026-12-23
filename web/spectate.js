@@ -51,11 +51,22 @@ export class Spectate{
   const enabled=!!value&&this.active;
   if(enabled===this.perfActive)return;
   this.perf=enabled?new GameStats():null;
+  this.cast?.sand?.diagnostics?.(enabled);
   const stream=this.cast?.up||this.viewer;
   if(stream?.net)stream.net.perf=this.perf
  }
  perfSample(){
-  return this.perf?.sample({tx:this.cast,rx:this.viewer})||{}
+  // A Unity SurfaceView is rendered outside the WebView. Absent local
+  // draws are unmeasured, not a 0 FPS stall. Keep the measured JPEG rate
+  // and all guest or browser rendering data.
+  const noDraws=this.cast?.nativeSand&&!this.perf?.draws;
+  const sample=this.perf?.sample({tx:this.cast,rx:this.viewer})||{};
+  if(noDraws){
+   delete sample.gDrawFps;delete sample.gGapMs;
+   const fps=this.cast.sand?.drawRate?.();
+   if(Number.isInteger(fps)&&fps>=0&&fps<=360)sample.gDrawFps=fps
+  }
+  return sample
  }
  send(op,data={}){
   if(this.link.hello&&this.link.send('spectate',{op,sid:this.sid,...data}))return true;
@@ -81,14 +92,15 @@ export class Spectate{
   const r=this.ui.room(),p=r?.players[1-r.seat];
   const online=p?.online&&this.link.hello;
   const caption=this.cast?'正在直播':this.sid?'等待好友接受':'邀请好友观战';
+  const unity=s.fx.sand?.native;
   const hint=this.cast?'只有 '+esc(p?.name||'好友')+' 能看到本局游戏。结束直播后可以继续玩。':
    this.sid?'邀请 45 秒内有效。等待时可以继续游戏。':
    !r?'创建双人房，把房间码发给好友。对方加入后，再邀请观看当前这局。':
    !online?'把房间码发给好友，等好友加入后再邀请。':
-   '邀请 '+esc(p.name)+' 看你的游戏画面并听游戏声。对方不能操作游戏。';
+   '邀请 '+esc(p.name)+(unity?' 看你的游戏画面。对方不能操作游戏。':' 看你的游戏画面并听游戏声。对方不能操作游戏。');
   const action=this.sid?btn('stop',this.cast?'结束直播':'取消邀请'):
    !r?btn('create','创建观战房','primary'):online?btn('invite','邀请观战','primary'):'';
-  this.show('<div class="panel live-card"><small>'+icon('cast',18)+' '+s.g.name+'</small><h2>'+caption+'</h2><p>'+hint+'</p>'+
+  this.show('<div class="panel live-card"><small>'+icon('cast',18)+' '+s.g.name+'</small><h2>'+caption+'</h2><p>'+hint+(unity?' 原生试玩不传游戏声，通话可照常使用。':'')+'</p>'+
    (r&&!this.sid?btn('copy','房间码　<b>'+r.code+'</b>　'+icon('copy',16),'full live-code'):'')+
    '<div>'+btn('back','继续游戏')+(online?btn('call','通话'):'')+action+'</div></div>','manage');
   s.hold(true);
@@ -117,6 +129,9 @@ export class Spectate{
    case 'copy':if(r)this.ui.copy(r.code);break;
    case 'back':this.dismiss();break;
    case 'invite':
+    if(this.ui.session()?.fx.sand?.native&&!this.ui.session().fx.sand.ready){
+     this.ui.notice('请等原生游戏载入后再邀请好友');break
+    }
     if(this.send('invite',{game:this.ui.session().g.id})){
      this.offered=true;this.dismiss()
     }
@@ -194,6 +209,17 @@ export class Spectate{
      this.cast={up,refresh:vp=>{up.codec(!!vp);up.refresh(true)},close:()=>{
       mem.movie?.share(null);mem.liveUp=null;up.close()
      }}
+    }else if(m.game==='sand'&&s.fx.sand?.native){
+     const sand=s.fx.sand;
+     if(!sand.ready){this.end(true,'请等游戏载入后再邀请好友');return}
+     const up=new Uplink({...net,board:true},0,0);
+     const cast=this.cast={nativeSand:true,sand,up,refresh:()=>up.refresh(),close:()=>up.close()};
+     this.disconnect=()=>sand.shareVideo(null);
+     sand.shareVideo((jpeg,w,h,ms)=>{
+      if(this.cast!==cast||!sand.ready||this.onHold||s.overlay||s.hidden||document.hidden)return false;
+      // A native capture is an outgoing video frame, not a Unity render tick.
+      return up.nativeJpeg(jpeg,w,h,ms)
+     })
     }else if(m.game==='sand'){
      // Read only the game's WebGL surface right after Cocos draws, before
      // the browser discards its back buffer. Never sample the UI, call or
@@ -224,6 +250,13 @@ export class Spectate{
     this.board=this.el.querySelector('canvas');
     if(m.game==='air'||m.game==='sand')this.el.classList.add('portrait');
     if(m.game==='ice')this.board.style.imageRendering='pixelated';
+    if(m.game==='sand'){
+     // No audio track is signalled for native games. Only present a mute
+     // switch after the standard/classic game's first audio arrives.
+     const audio=this.el.querySelector('[data-live=audio]');
+     audio.hidden=true;
+     net.hear=()=>audio.hidden=false
+    }
     this.viewer=new GameViewer(net,this.board,this.desk);
     if(this.viewer.supported()!==m.vp)this.viewer.refresh()
    }

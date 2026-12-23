@@ -153,7 +153,7 @@ function activate(room){
  if(!g)return notice('请更新应用后再进入');
  s.nextRoom=null;s.dispatch=false;closeRunner();s.room=room;
  goto('play');
- session=new Session(g,room,{classic:room.classic,sound:desk,prefs,buzz,turn:()=>turn,ping:()=>s.ping,
+ session=new Session(g,room,{classic:room.classic,nativeSand:room.nativeSand,endSandShare:()=>live.end(true),sound:desk,prefs,buzz,turn:()=>turn,ping:()=>s.ping,
    calling:()=>phone.ready,pressured:()=>link.pressured,binary:b=>link.media(b),pending:()=>link.ws?.bufferedAmount??Infinity,
    act:a=>link.send('i',a),frozen:()=>!room.solo&&s.net!=='online',
    notice,count:c=>{
@@ -362,7 +362,7 @@ function transmit(k,data){
  if(!link.send(k,data)){notice('正在重新连接');return false}
  return true;
 }
-function startPractice(k,h=0,restore=false,classic=false){
+function startPractice(k,h=0,restore=false,classic=false,nativeSand=false){
  const g=games[k];
  if(!g)return;
  if(!s.room&&s.code)return notice('正在恢复联机房间');
@@ -374,7 +374,7 @@ function startPractice(k,h=0,restore=false,classic=false){
  if(g.id==='air'||g.flash||g.single)h=0;
  else if(restore)h=read('seat_'+k,0);
  else store('seat_'+k,h);
- const solo=practiceRoom(g,self,restore,h);solo.classic=classic;activate(solo);
+ const solo=practiceRoom(g,self,restore,h);solo.classic=classic;solo.nativeSand=nativeSand;activate(solo);
  if(lobby)phone.sync();diagnostics.check()
 }
 function handle(a,arg){
@@ -473,6 +473,7 @@ function handle(a,arg){
    if(a==='menu'&&session?.finished)return;
    modal(a,arg);break;
  case 'close':closeDialog();break;
+ case 'sandNative':startPractice('sand',0,false,false,true);break;
  case 'sandClassic':startPractice('sand',0,false,true);break;
  case 'soloResume':startPractice(arg,0,true);break;
  case 'solo0':case 'solo1':startPractice(arg,a==='solo1'?1:0);break;

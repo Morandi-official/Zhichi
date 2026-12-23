@@ -1,0 +1,227 @@
+package cn.twoplay.arcade;
+
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.RectF;
+import android.os.Build;
+import android.os.PowerManager;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import org.json.JSONArray;
+
+/** Local, opt-in native game layer. The WebView stays in the same foreground
+ * activity so the existing partner, permissions and call tracks are retained. */
+final class SandHost implements SandFrames.Listener {
+    interface Engine {
+        View view();
+        void focus(boolean value);
+        void changed(Configuration config);
+        void resumePlay();
+        void pausePlay();
+        void dispose();
+        void measure(boolean enabled);
+        int measured();
+        void quality(int hz,int percent);
+        void lowMemory();
+    }
+
+    private static final String CLASS = "cn.twoplay.arcade.LocalPlayer";
+    private final MainActivity home;
+    private final RectF call = new RectF();
+    private WebView ui;
+    private FrameLayout parent;
+    private volatile String token;
+    private SandFrames capture;
+    private volatile Engine engine;
+    private volatile boolean sampling;
+    private SurfaceView surface;
+    private boolean foreground, held, sharing, calling, resumed, touching, laidOut, rendered;
+    private int left, top, width, height, volume=100;
+
+    SandHost(MainActivity owner) { home = owner; }
+    boolean installed() {
+        try {
+            return android.os.Process.is64Bit() &&
+                Engine.class.isAssignableFrom(Class.forName(CLASS, false, home.getClassLoader()));
+        } catch (ClassNotFoundException | LinkageError absent) { return false; }
+    }
+    boolean active() { return token != null; }
+    boolean owns(String id) { return token != null && token.equals(id); }
+    private boolean live() { return active() && home.visibleApp(ui); }
+    private boolean visible() { return live() && foreground && laidOut && !held; }
+    private void notifyWeb(String event) {
+        if (live()) ui.evaluateJavascript("window.duoSandEvent&&window.duoSandEvent('"+token+"','"+event+"')", null);
+    }
+
+    void prepare(WebView web, FrameLayout container, String id, boolean inCall) {
+        if(active() || id==null || !id.matches("[A-Za-z0-9]{8,40}") ||
+           !home.visibleApp(web) || web.getParent()!=container || !installed())return;
+        token=id; parent=container; ui=web; foreground=true; calling=inCall;
+        // A frame-local bridge alone must not be able to open an Android game.
+        web.evaluateJavascript("(function(){var n=document.getElementById('arena');return !!n&&n.dataset.sandToken==='"+id+"'})()",ok->{
+            if(!owns(id))return;
+            if(!"true".equals(ok)||!live()){stop();return;}
+            try {
+                if(engine==null)engine=(Engine)Class.forName(CLASS).getConstructor(MainActivity.class).newInstance(home);
+                View player=engine.view();
+                if(player.getParent()!=null)throw new IllegalStateException("Game already attached");
+                player.setVisibility(View.INVISIBLE);
+                parent.addView(player,0,new FrameLayout.LayoutParams(1,1));
+                web.setBackgroundColor(Color.TRANSPARENT);
+                if(laidOut)layout();
+                findSurface(id,0);
+                sync();
+            } catch(ReflectiveOperationException | RuntimeException | LinkageError failed) {
+                notifyWeb("error");stop();
+            }
+        });
+    }
+    private static SurfaceView child(View v) {
+        if(v instanceof SurfaceView)return (SurfaceView)v;
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++){
+                SurfaceView s=child(g.getChildAt(i));
+                if(s!=null)return s;
+            }
+        }
+        return null;
+    }
+    private void findSurface(String id,int attempt) {
+        if(!owns(id)||engine==null)return;
+        surface=child(engine.view());
+        if(surface==null){
+            if(attempt<80)ui.postDelayed(()->findSurface(id,attempt+1),100);
+            else{notifyWeb("error");stop();}
+            return;
+        }
+        capture=new SandFrames(surface,this);sync();
+    }
+    void bounds(String id,String json) {
+        if(!owns(id)||json==null||json.length()>400)return;
+        try{
+            JSONArray a=new JSONArray(json);
+            if(a.length()!=8)return;
+            int w=ui.getWidth(), h=ui.getHeight();
+            float[] b=new float[8];
+            for(int i=0;i<8;i++){
+                double n=a.getDouble(i);
+                if(!Double.isFinite(n)||n<-.01||n>1.01)return;
+                b[i]=(float)n*((i&1)==0?w:h);
+            }
+            if(b[2]<80||b[3]<128||b[0]+b[2]>w+3||b[1]+b[3]>h+3)return;
+            call.set(b[4],b[5],b[4]+b[6],b[5]+b[7]);
+            int x=Math.round(b[0]),y=Math.round(b[1]),pw=Math.round(b[2]),ph=Math.round(b[3]);
+            if(laidOut&&x==left&&y==top&&width==pw&&height==ph)return;
+            left=x;top=y;width=pw;height=ph;laidOut=true;
+            if(engine!=null && engine.view().getParent()==parent){layout();sync();}
+        }catch(org.json.JSONException ignored){}
+    }
+    private void layout() {
+        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(width,height);
+        p.leftMargin=ui.getLeft()+left-parent.getPaddingLeft();
+        p.topMargin=ui.getTop()+top-parent.getPaddingTop();
+        engine.view().setLayoutParams(p);
+        engine.view().setVisibility(View.VISIBLE);
+    }
+    void state(String id,boolean pause,boolean cast,boolean diagnostics) {
+        if(!owns(id))return;
+        held=pause;sharing=cast;sampling=cast&&diagnostics;sync();
+    }
+    void activity(boolean value){foreground=value;sync();}
+    void call(boolean value){calling=value;sync();}
+    void focus(boolean value){if(resumed&&engine!=null)engine.focus(value);}
+    void changed(Configuration c){if(engine!=null)engine.changed(c);}
+    void trim(){if(engine!=null)engine.lowMemory();}
+    void volume(String id,int value){
+        if(!owns(id)||value<0||value>100)return;
+        volume=value;
+        if(resumed&&rendered)engine.quality(0,volume);
+    }
+    @SuppressWarnings("deprecation")
+    void rate(boolean fast) {
+        if(surface==null||!resumed||!rendered)return;
+        PowerManager power=home.getSystemService(PowerManager.class);
+        boolean limited=power==null||power.isPowerSaveMode()||
+                (Build.VERSION.SDK_INT>=29&&power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE);
+        int target=fast?60:30;
+        try{
+            float hz=home.getWindowManager().getDefaultDisplay().getRefreshRate();
+            if(fast&&!limited)target=hz>=119?120:hz>=89&&hz<=91?90:60;
+            Surface s=surface.getHolder().getSurface();
+            if(Build.VERSION.SDK_INT>=30&&s.isValid())
+                s.setFrameRate(target,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+        }catch(RuntimeException unavailable){/* compositor chooses */}
+        engine.quality(target,volume);
+    }
+    private void sync() {
+        boolean start=visible();
+        if(capture!=null)capture.configure(start,start&&sharing&&rendered,calling);
+        if(engine!=null)engine.measure(start&&sampling&&sharing&&rendered);
+        if(engine==null||start==resumed)return;
+        if(start && engine.view().getParent()!=parent)return;
+        resumed=start;
+        if(start){
+            engine.resumePlay();
+            engine.focus(home.hasWindowFocus());
+            rate(home.fastGame());
+        }else{
+            touching=false;engine.focus(false);engine.pausePlay();
+        }
+    }
+    // Preserve the Android MotionEvent timestamps, history and pointer IDs.
+    // Keep a drag with its original target, even after it crosses the call tile.
+    boolean dispatch(MotionEvent e) {
+        if(!resumed||!rendered||engine==null)return false;
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            int[] p=new int[2];ui.getLocationInWindow(p);
+            float x=e.getX()-p[0],y=e.getY()-p[1];
+            touching=x>=left&&x<left+width&&y>=top&&y<top+height&&!call.contains(x,y);
+        }
+        if(!touching)return false;
+        MotionEvent local=MotionEvent.obtain(e);
+        try{
+            int[] p=new int[2];engine.view().getLocationInWindow(p);
+            local.offsetLocation(-p[0],-p[1]);engine.view().dispatchTouchEvent(local);
+        }finally{
+            local.recycle();
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)touching=false;
+        }
+        return true;
+    }
+    @Override public void rendered() {
+        if(!active())return;
+        rendered=true;notifyWeb("rendered");rate(home.fastGame());sync();
+        String id=token;
+        ui.postDelayed(()->{if(owns(id))rate(home.fastGame());},1800);
+    }
+    @Override public void frame(int id,String jpeg,int w,int h,int ms) {
+        if(!visible()||!sharing||!rendered){if(capture!=null)capture.ack(id,true);return;}
+        ui.evaluateJavascript("window.duoSandFrame&&window.duoSandFrame('"+token+"',"+id+",'"+jpeg+"',"+w+","+h+","+ms+")",null);
+    }
+    void ack(String id,int frame,boolean congested) {
+        if(owns(id)&&capture!=null)capture.ack(frame,congested);
+    }
+    int measured(String id){
+        Engine e=engine;
+        return owns(id)&&sampling&&e!=null?e.measured():-1;
+    }
+    void stoppedByEngine() {
+        if(active()){notifyWeb("closed");stop();}
+    }
+    void stop() {
+        if(!active())return;
+        if(capture!=null)capture.close();
+        capture=null;surface=null;held=true;sharing=sampling=false;sync();
+        if(engine!=null&&engine.view().getParent()==parent)parent.removeView(engine.view());
+        ui.setBackgroundColor(0xff101127);
+        token=null;ui=null;parent=null;volume=100;rendered=laidOut=held=touching=false;call.setEmpty();
+    }
+    void destroy(){stop();if(engine!=null){engine.dispose();engine=null;}}
+}

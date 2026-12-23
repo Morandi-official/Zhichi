@@ -99,11 +99,16 @@ export class GameViewer extends Downlink{
   };
   // SoundDesk creates its bus lazily and may replace it on resume.
   super(link,{mem:{mute:false},get audio(){return desk?.bus}});
+  this.hear=net.hear;
   this.canvas=canvas;
   this.ctx=canvas.getContext('2d',{alpha:false,desynchronized:true})||canvas.getContext('2d');
   this.status='waiting';
   this.opened=performance.now();
   this.timer=setTimeout(()=>this.watch(),STALL)
+ }
+ sound(data){
+  if(this.hear){this.hear();this.hear=null}
+  super.sound(data)
  }
  supported(){return this.decoder&&!this.closed?1:0}
  receive(bytes){

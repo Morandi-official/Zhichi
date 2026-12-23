@@ -1,7 +1,9 @@
 // The local game frame owns simulation on the playing device. There is no second copy
 // advancing on the room service or viewer.
 import {create,input,view,step,bot} from './flash/state.js';
+import {mountNativeSand} from './sand-native.js';
 function mount(board,fx,opt){
+ if(opt.nativeSand)return mountNativeSand(board,fx,opt);
  const wrap=document.createElement('div');
  wrap.className='sand-wrap';
  const frame=document.createElement('iframe');

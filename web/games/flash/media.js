@@ -276,6 +276,22 @@ export class Uplink{
    }catch{}finally{this.capturing=false}
   },'image/jpeg',this.jpegQuality)
  }
+ // Android already JPEG-encodes the consented Unity surface. Reuse the
+ // ordinary F/1 board packet without an extra decode, canvas or re-encode.
+ nativeJpeg(jpeg,w,h,elapsed){
+  if(this.closed||typeof jpeg!=='string'||!jpeg.length||jpeg.length>Math.ceil((LIMIT-8)/3)*4||
+    !Number.isInteger(w)||!Number.isInteger(h)||w<160||h<120||w>720||h>1000||w%2||h%2)return false;
+  const net=this.net,pending=net.pending();
+  if(pending>27000)return false;
+  const data=atob(jpeg);
+  if(data.length<4||data.length+8>LIMIT||data.charCodeAt(0)!==255||data.charCodeAt(1)!==216)return false;
+  const out=packet(net.round,1,++this.seq,data.length);
+  for(let i=0;i<data.length;i++)out[8+i]=data.charCodeAt(i);
+  if(!net.write(out))return false;
+  this.width=w;this.height=h;
+  net.perf?.video(w,h,3,false,elapsed,out.byteLength);
+  return pending<14000&&!net.pressured?.()
+ }
  sound(mono,rate){
   if(this.closed||this.net.pending()>46000)return;
   const stride=rate>=32000?2:1,n=Math.floor(mono.length/stride);

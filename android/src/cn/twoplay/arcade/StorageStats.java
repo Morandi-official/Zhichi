@@ -23,7 +23,9 @@ final class StorageStats {
     private Snapshot shown;
 
     private static int category(String name) {
-        if (name.startsWith("assets/sand/")) return 11;
+        if (name.startsWith("assets/sand/") || name.startsWith("assets/aa/") ||
+            name.startsWith("assets/bin/Data/") || name.equals("classes6.dex") ||
+            name.matches("lib/arm64-v8a/lib(unity|main|il2cpp|duo_sand|_burst_generated)\\.so")) return 11;
         if (name.startsWith("assets/flash/blade") || name.startsWith("assets/flash/levels/")) return 1;
         if (name.startsWith("assets/flash/ice")) return 2;
         for (int i=1;i<KEYS.length;i++) {
