@@ -24,6 +24,8 @@ public class SandExitCheck {
  public static void main(String[] args){
    test("");
    ApplicationExitInfo e=new ApplicationExitInfo();ctx.am.rows.add(e);
+   assert SandExit.previous(ctx,e.getTimestamp()+1).isEmpty();
+   assert SandExit.previous(ctx,e.getTimestamp()).equals("R5S11");
    test("R5S11");e.trace=cat(f(6,43),f(10,cat(f(1,6),f(2,"SIGABRT".getBytes()))));
    test("R5S6");
    byte[] main=thread(43,

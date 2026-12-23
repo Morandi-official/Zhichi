@@ -152,6 +152,17 @@ const tick=r=>r.draw(clock+=1000/30);
  clock+=850;tick(r);assert(hw.closed);
  tick(r);assert.equal(r.ve.config.codec,'vp8');r.close()
 }
+// A busy WebView can still report one queued submission at a 30 Hz
+// camera callback. Admit only one fresh overlap on a healthy hardware path.
+{
+ const {r,o}=make();o.playing=()=>true;
+ tick(r);await wait();tick(r);
+ const hw=r.ve;
+ hw.encode=()=>{};tick(r);hw.encodeQueueSize=1;
+ tick(r);assert.equal(r.jobs.length,2);
+ tick(r);assert.equal(r.jobs.length,2,'no further capture behind two outstanding jobs');
+ r.close()
+}
 // A late third priming input still starts the codec. Keep the inset
 // track across a resize, but release it as soon as video is turned off.
 {

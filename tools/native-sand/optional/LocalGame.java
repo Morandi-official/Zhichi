@@ -85,6 +85,9 @@ public final class LocalGame {
 
     public LocalGame(UnityPlayer p,Host a){player=p;home=a;}
     // The player is not in a view hierarchy. The app owns the Android Surface.
+    public void queueReady(Runnable reached){
+        player.queueGLThreadEvent(()->main.post(reached));
+    }
     public void surfaceChanged(){player.sendSurfaceChangedEvent();}
     public static void vibrate(){
         LocalGame game=current;

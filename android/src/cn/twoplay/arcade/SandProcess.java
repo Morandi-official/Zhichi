@@ -22,7 +22,8 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
         TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13;
-    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28;
+    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29;
+    private static final int GAME_WINDOW=5815;
     private final MainActivity owner;
     private final SandHost host;
     private final SurfaceView target;
@@ -30,7 +31,8 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     private Messenger channel;
     private boolean bound,closed,fault,ready,draw,run,focus,measure,attached;
     private int launch;
-    private boolean opening;
+    private volatile boolean opening;
+    private boolean waitingFocus;
     private int ticket,hz=60,gain=100;
     private volatile int fps=-1;
     private volatile long sampled;
@@ -91,10 +93,20 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     @Override public boolean windowActive(){return opening&&!closed&&!fault;}
     private void openWindow(){
         if(launch==0||opening||closed||fault||!run||!draw||!owner.atHome())return;
+        // Rotation can temporarily move focus after the tap. Keep bounds
+        // and lifecycle messages until the foreground window is usable.
+        if(!owner.hasWindowFocus()){
+            if(!waitingFocus){
+                waitingFocus=true;
+                target.postDelayed(()->{waitingFocus=false;openWindow();},100);
+            }
+            return;
+        }
         opening=true;
+        host.progress(this,35);
         try{
-            owner.startActivity(new Intent().setClassName(owner,"cn.twoplay.arcade.SandActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra("launch",launch));
+            owner.startActivityForResult(new Intent().setClassName(owner,"cn.twoplay.arcade.SandActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra("launch",launch),GAME_WINDOW);
             target.postDelayed(()->{if(!ready&&!closed)fail(26);},15000);
         }catch(RuntimeException denied){fail(26);}
     }
@@ -104,6 +116,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
             case WINDOW:
                 if(!opening&&!ready){launch=m.arg1;openWindow();}
                 break;
+            case GL_READY:host.progress(this,37);break;
             case READY:
                 if(!ready){ready=true;sync();}
                 break;
@@ -160,10 +173,18 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         Surface s=target.getHolder().getSurface();
         if(!s.isValid())return;
         attached=true;
+        host.progress(this,36);
         send(ATTACH,target.getWidth(),target.getHeight(),s);
         send(PLAY,focus?1:0,0,null);
         send(QUALITY,hz,gain,null);
         if(measure)send(MEASURE,1,0,null);
+    }
+    @Override public void retrySurface(){
+        if(!ready||!attached||!draw||!run||closed||fault)return;
+        Surface s=target.getHolder().getSurface();
+        if(!s.isValid())return;
+        send(ATTACH,target.getWidth(),target.getHeight(),s);
+        send(FOCUS,owner.hasWindowFocus()?1:0,0,null);
     }
     @Override public View view(){return target;}
     @Override public void focus(boolean on){focus=on;if(run&&attached)send(FOCUS,on?1:0,0,null);}
@@ -182,6 +203,9 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         if(closed)return;
         if(run)pausePlay();
         closed=true;hideDialog();pending.clear();
+        // Finish the launched window even if the Unity process cannot
+        // service onDestroy. The owning WebView must remain interactive.
+        if(opening)try{owner.finishActivity(GAME_WINDOW);}catch(RuntimeException ignored){}
         target.getHolder().removeCallback(this);
         if(bound){
             try{owner.unbindService(this);}catch(IllegalArgumentException gone){}

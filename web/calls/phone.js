@@ -412,6 +412,7 @@ export class Phone{
    id:s.id,ctx:s.ctx,output:s.output,cap:s.peer,mic:s.mic,local:this.view.me,remote:this.view.canvas,
    stagger:!s.caller,small:()=>!!s.mini,camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,playing:()=>s.playing,
    queued:()=>this.link.ws?.bufferedAmount??Infinity,
+   pressured:()=>this.link.pressured||this.urgent,
    send:bytes=>this.s===s&&this.link.media(bytes),
    requestKey:()=>{
     const now=performance.now(),repeated=now-s.lastRequest<1900;
@@ -423,7 +424,9 @@ export class Phone{
     if(k==='audio')this.finish('当前设备无法转接语音',true);
     else this.send(s,'mode',k==='avc'?{noAvc:true}:k==='vp'?{noVP:true}:k==='fhd'?{noFHD:true}:{noOpus:true})
    },
-   audioLag:()=>{if(s.peer.fhd&&!s.playing)this.send(s,'mode',{audioLag:true})},
+   // The sender also needs audio feedback while sharing a game. Without
+   // this, modem queues can starve speech without filling bufferedAmount.
+   audioLag:()=>{if(s.peer.fhd)this.send(s,'mode',{audioLag:true})},
    paintInset:()=>{if(this.s===s)s.insetMeter?.add()},
    painted:()=>{if(this.s===s&&!s.picture){s.picture=true;this.draw()}}
   });
@@ -503,8 +506,10 @@ export class Phone{
   const backedUp=s.backedUp=high&&s.queueHigh;
   s.queueHigh=high;
   const pressure=now<s.slowUntil||now<s.relay?.slowUntil;
-  const severe=game&&(this.link.pressured||queue>32000||pressure);
-  const busy=game?severe||queue>14000:backedUp||pressure;
+  const severe=game&&(this.link.pressured||queue>32000||now<s.slowUntil);
+  // Local codec load or a pair of late speech packets is a reason to
+  // ease the upload. Reserve the emergency tier for real link pressure.
+  const busy=game?severe||queue>14000||pressure||now<s.peerLagUntil:backedUp||pressure;
   if(game&&this.link.pressured)this.feedback(s,false,true);
   // Start games conservatively. Earn the 720p ceiling only after an
   // uninterrupted interval with clean audio, input and hardware headroom.

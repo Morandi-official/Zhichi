@@ -750,7 +750,10 @@ async def spectate(p,q):
    assert not await p.locator('#scrim:visible').count()
    await asyncio.sleep(.6)
    await shot(q,'rabbit-received')
-   assert await q.evaluate("document.querySelector('#live-board').width===720&&document.querySelector('#live-board').height===450")
+   if '--sustained' in sys.argv:
+    await asyncio.sleep(28)
+    assert await q.locator('#live-board').is_visible()
+   assert await q.evaluate("(c=>c.width===720&&c.height===450||c.width===512&&c.height===320)(document.querySelector('#live-board'))")
    assert not await p.locator('[data-action=keyboard]:visible,[data-action=arrange]:visible').count()
   if k in ('air','sand'):assert await q.evaluate('document.querySelector("#live-board").height>document.querySelector("#live-board").width')
   await check_call()
@@ -1205,8 +1208,8 @@ async def native_sand(p,q):
  assert not await p.evaluate('sandTest.previews')
  await tap(p,'sandReport')
  assert await p.evaluate('sandTest.previews===1&&!sandTest.starts')
- # Upgrading after a 1.7.7 startup exit must try the isolated player.
- await p.evaluate("localStorage.setItem('duo_sand_launch','service-1')")
+ # Upgrading after a 1.8.0 startup exit must try the isolated player.
+ await p.evaluate("localStorage.setItem('duo_sand_launch','activity-2')")
  await tap(p,'practice/sand')
  await p.locator('.sand-unity-load').wait_for()
  token=await p.evaluate("sandTest.token")
@@ -1323,9 +1326,10 @@ async def native_sand(p,q):
  await p.evaluate("old=>{duoSandEvent(old,'error');sandJpeg(6,false,old)}",token)
  assert await p.locator('.sand-unity-load').is_visible()
  assert await p.evaluate('sandTest.acks')==acks
- await p.evaluate("duoSandEvent(sandTest.token,'error',16)")
+ await p.evaluate("window.Duo.sandCancel=t=>{if(t===sandTest.token)duoSandEvent(t,'error',38)}")
+ await p.locator('.sand-unity-load button').click(timeout=4000)
  await board(p,'sand')
- assert await p.locator('.sand-wrap iframe[data-active]').get_attribute('data-sand-reason')=='S16'
+ assert await p.locator('.sand-wrap iframe[data-active]').get_attribute('data-sand-reason')=='S38'
  await stopped(2)
  assert not await p.locator('.sand-options').count()
  assert await p.evaluate("sandTest.grants===1&&sandTest.row[0]===520")

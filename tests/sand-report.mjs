@@ -11,10 +11,11 @@ const summary={api:35,build:41,model:'Test Device',page:16,code:12,exit:'R5S6-U1
 const body=JSON.stringify(summary);
 assert.deepEqual(parseReport(body),summary);
 assert(!parseReport(']'));
-for(const patch of [{page:8},{code:999},{model:'s\nr'},{model:'x'.repeat(41)},{api:'35'},
+for(const patch of [{page:8},{code:39},{code:999},{model:'s\nr'},{model:'x'.repeat(41)},{api:'35'},
  {code:0,exit:''},{log:'foo'},{exit:'R5S6-G20'},{exit:'R5S6-G0'},{code:27},{exit:'R5S6-A1000'},{exit:'R5S6-U1-I2-M3-D4'},
  {model:'/proc/cpuinfo'},{exit:'R5S6-M0000000000000'},{build:40},{exit:'SIGABRT: blah'}])
   assert.equal(parseReport(JSON.stringify({...summary,...patch})),undefined,JSON.stringify(patch));
+for(let code=32;code<=38;code++)assert(parseReport(JSON.stringify({...summary,build:43,code,exit:''})));
 for(let g=1;g<=19;g++)assert(parseReport(JSON.stringify({...summary,build:42,code:26,exit:'R5S6-U7123F8-U712114-U6EBF78-G'+g})));
 for(const exit of ['','R3S9','R5S6-G2','R5S6-G3','R5S6-U4AD-IAB-B1','R5S0'])
   assert(parseReport(JSON.stringify({...summary,exit})));

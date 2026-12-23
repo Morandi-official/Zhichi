@@ -40,7 +40,7 @@ globalThis.VideoDecoder=class{
 for(const [game,w,h,ceiling,bitrate] of [
  ['ice',550,550,30,2100000],['blade',550,400,30,1650000],
  ['box',640,480,50,2900000],['slime',640,480,30,2350000],
- ['rabbit',720,450,30,2350000],['papa',700,416,30,2350000],['air',720,1000,60,4650000],
+ ['rabbit',720,450,25,2350000],['papa',700,416,30,2350000],['air',720,1000,60,4650000],
  ['drift',1280,720,60,4650000]
 ]){
  let delivered=0,slow=false;
@@ -62,7 +62,7 @@ for(const [game,w,h,ceiling,bitrate] of [
  run(ceiling*2);
  assert.equal(delivered-start,ceiling*2);
  slow=true;run(3);
- assert.equal(encoder.config.framerate,30);
+ assert.equal(encoder.config.framerate,game==='rabbit'?25:30);
  assert.equal(encoder.config.bitrate,net.board?880000:620000);
  slow=false;
  run(ceiling*3);

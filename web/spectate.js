@@ -172,7 +172,10 @@ export class Spectate{
     if(!this.sid||this.own||this.accepted)return;
     this.desk.unlock();
     this.accepted=true;
-    if(!this.send('accept',{vp:globalThis.VideoDecoder&&globalThis.EncodedVideoChunk?1:0}))this.end();
+    {
+     const vp=globalThis.VideoDecoder&&globalThis.EncodedVideoChunk?1:0;
+     if(!this.send('accept',{vp,...(vp&&this.game==='rabbit'?{avc:1}:{})}))this.end()
+    }
     break;
    case 'stop':this.end(true);break;
    case 'call':
@@ -210,7 +213,7 @@ export class Spectate{
   }
   if(!this.sid||this.sid!==m.sid)return;
   if(m.op==='end'){this.end(false,this.active?'观战已结束':'观战邀请已结束');return}
-  if(m.op==='refresh'&&this.cast&&!this.onHold){this.cast.refresh(m.vp);return}
+  if(m.op==='refresh'&&this.cast&&!this.onHold){this.cast.refresh(m.vp,m.avc);return}
   if(m.op==='pause'&&this.viewer){
    this.peerPaused=m.on;
    this.status(m.on?'好友已暂停':this.viewer.status==='ready'?'':'正在同步画面…');
@@ -221,11 +224,11 @@ export class Spectate{
   if(!r||m.game!==this.game||this.ui.blocked()||(this.own?(!s?.solo||s.g.id!==m.game||s.finished):(!this.accepted||s))){
    this.end(true);return
   }
-  const net={round:m.sid,game:m.game,vp:m.vp,calling:()=>this.phone.ready,
-   pressured:()=>this.link.pressured||this.link.ping>170,
+  const net={round:m.sid,game:m.game,vp:m.vp,avc:m.avc===1,calling:()=>this.phone.ready,
+   pressured:()=>this.link.pressured||this.link.ping>170||!!this.phone.urgent,
    pending:()=>this.link.ws?.bufferedAmount??Infinity,
    write:b=>this.sid===m.sid&&this.link.media(b),
-   sync:vp=>{if(!this.peerPaused&&this.sid===m.sid)this.send('refresh',{vp})},
+   sync:(vp,avc)=>{if(!this.peerPaused&&this.sid===m.sid)this.send('refresh',{vp,...(avc===0?{avc:0}:{})})},
    ready:()=>{this.board.dataset.ready='1';if(!this.peerPaused)this.status('')},
    stall:()=>{if(!this.peerPaused)this.status('正在同步画面…')}
   };
@@ -238,7 +241,7 @@ export class Spectate{
      const up=mem.liveUp=new Uplink(net,w,h);
      up.codec(!!m.vp);
      mem.movie?.share((v,r)=>up.sound(v,r));
-     this.cast={up,refresh:vp=>{up.codec(!!vp);up.refresh(true)},close:()=>{
+     this.cast={up,refresh:(vp,avc)=>{if(avc===0)up.disableAvc();up.codec(!!vp);up.refresh(true)},close:()=>{
       mem.movie?.share(null);mem.liveUp=null;up.close()
      }}
     }else if(m.game==='sand'){

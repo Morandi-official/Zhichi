@@ -21,6 +21,7 @@ final class SandHost implements SandFrames.Listener {
     interface Engine {
         View view();
         boolean windowActive();
+        void retrySurface();
         void focus(boolean value);
         void changed(Configuration config);
         void resumePlay();
@@ -43,10 +44,33 @@ final class SandHost implements SandFrames.Listener {
     private volatile Engine engine;
     private volatile boolean sampling;
     private SurfaceView surface;
-    private boolean foreground, held, sharing, calling, resumed, touching, laidOut, rendered;
+    private volatile boolean foreground;
+    private boolean held, sharing, calling, resumed, touching, laidOut, rendered;
     private int left, top, width, height, volume=100;
 
-    SandHost(MainActivity owner) { home = owner; }
+    private final SandLaunch launch;
+    SandHost(MainActivity owner) {
+        home=owner;
+        launch=new SandLaunch(owner,this::timedOut,this::refreshSurface);
+    }
+    private void timedOut(int code){
+        if(active())engineFailed(engine,code);
+    }
+    private void refreshSurface(){
+        if(active()&&engine!=null&&resumed&&!rendered){
+            engine.retrySurface();
+            if(capture!=null)capture.retry();
+        }
+    }
+    void progress(Engine source,int code){
+        if(active()&&engine==source)launch.mark(code);
+    }
+    boolean cancelLoading(){
+        if(!active()||!launch.pending())return false;
+        engineFailed(engine,launch.phase());return true;
+    }
+    boolean ownsWindow(){return foreground&&windowActive();}
+    @Override public void blackBuffer(){if(launch.phase()>=36)launch.mark(38);}
     boolean installed() { return SandProcess.installed(home); }
     boolean windowActive(){return active()&&engine!=null&&engine.windowActive();}
     boolean active() { return token != null; }
@@ -60,12 +84,14 @@ final class SandHost implements SandFrames.Listener {
     void prepare(WebView web, FrameLayout container, String id, boolean inCall) {
         if(active() || id==null || !id.matches("[A-Za-z0-9]{8,40}") ||
            !home.visibleApp(web) || web.getParent()!=container || !installed())return;
+        launch.begin();
         token=id;blocked=true; parent=container; ui=web; foreground=true; calling=inCall;
         // A frame-local bridge alone must not be able to open an Android game.
         web.evaluateJavascript("(function(){var n=document.getElementById('arena');return !!n&&n.dataset.sandToken==='"+id+"'})()",ok->{
             if(!owns(id))return;
             if(!"true".equals(ok)||!live()){stop();return;}
             try {
+                launch.mark(34);
                 if(engine==null)engine=new SandProcess(home,this);
                 View player=engine.view();
                 if(player.getParent()!=null)throw new IllegalStateException("Game already attached");
@@ -132,7 +158,7 @@ final class SandHost implements SandFrames.Listener {
         if(!owns(id))return;
         held=pause;sharing=cast;sampling=cast&&diagnostics;sync();
     }
-    void activity(boolean value){foreground=value;sync();}
+    void activity(boolean value){foreground=value;launch.foreground(value);sync();}
     void call(boolean value){calling=value;sync();}
     void focus(boolean value){if(resumed&&engine!=null)engine.focus(value);}
     void changed(Configuration c){if(engine!=null)engine.changed(c);}
@@ -193,7 +219,7 @@ final class SandHost implements SandFrames.Listener {
             touching=x>=left&&x<left+width&&y>=top&&y<top+height&&!call.contains(x,y);
         }
         if(!touching)return false;
-        if(blocked){touching=false;return true;}
+        if(blocked){touching=false;return !launch.pending();}
         MotionEvent local=MotionEvent.obtain(e);
         try{
             int[] p=new int[2];engine.view().getLocationInWindow(p);
@@ -206,7 +232,7 @@ final class SandHost implements SandFrames.Listener {
     }
     @Override public void rendered() {
         if(!active()||rendered)return;
-        rendered=true;notifyWeb("rendered");rate(home.fastGame());sync();
+        launch.picture();rendered=true;notifyWeb("rendered");rate(home.fastGame());sync();
         ui.removeCallbacks(recheck);ui.postDelayed(recheck,1800);
     }
     @Override public void frame(int id,String jpeg,int w,int h,int ms) {
@@ -224,7 +250,7 @@ final class SandHost implements SandFrames.Listener {
             String payload=data!=null&&data.length==6?java.util.Arrays.toString(data):"null";
             ui.evaluateJavascript("window.duoSandWallet&&window.duoSandWallet('"+id+"',"+ticket+","+payload+")",null);
         };
-        if("touch".equals(command)){blocked=false;return;}
+        if("touch".equals(command)){if(rendered){launch.finish(0);blocked=false;}return;}
         if("block".equals(command)){blocked=true;return;}
         if(engine==null||!resumed||!rendered){reply.accept(null);return;}
         if("read".equals(command)||"init".equals(command)){
@@ -241,11 +267,10 @@ final class SandHost implements SandFrames.Listener {
         Engine e=engine;
         return owns(id)&&sampling&&e!=null?e.measured():-1;
     }
-    private int lastFault;
-    int lastFault(){return lastFault;}
+    int lastFault(){return launch.latest();}
     void engineFailed(Engine source,int reason) {
         if(engine!=source)return;
-        lastFault=reason;
+        launch.finish(reason);
         if(active()&&home.trusted(ui)){
             ui.evaluateJavascript("window.duoSandEvent&&window.duoSandEvent('"+token+"','error',"+reason+")",null);
         }
@@ -254,6 +279,7 @@ final class SandHost implements SandFrames.Listener {
     }
     void stop() {
         if(!active())return;
+        launch.finish(0);
         if(capture!=null)capture.close();
         capture=null;surface=null;held=true;sharing=sampling=false;sync();
         if(engine!=null&&engine.view().getParent()==parent)parent.removeView(engine.view());

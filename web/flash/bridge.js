@@ -75,7 +75,7 @@
  HTMLCanvasElement.prototype.getContext=function(type,opts){
   const gl=context.call(this,type,/webgl/.test(type)?{...opts,preserveDrawingBuffer:true}:opts);
   if(present&&/webgl/.test(type))try{observed(gl)}catch{} // older WebViews use timed capture
-  if(present&&game==='blade'&&type==='2d')try{observeCanvas(gl)}catch{}
+  if(present&&(game==='blade'||game==='rabbit')&&type==='2d')try{observeCanvas(gl)}catch{}
   return gl
  };
  const connect=AudioNode.prototype.connect;
@@ -387,7 +387,9 @@
   }
   player=window.RufflePlayer.newest().createPlayer();
   document.body.appendChild(player);api=player.ruffle();
-  await api.load({url:id+'.swf',...config,...(id==='rabbit'?{forceScale:true}:{}),preferredRenderer:id==='blade'?'canvas':'wgpu-webgl'});
+  // Avoid a WebGL readback on every frame of Rabbit during video calls.
+  // The same 2D renderer also feeds the local HUD and spectator encoder.
+  await api.load({url:id+'.swf',...config,...(id==='rabbit'?{forceScale:true}:{}),preferredRenderer:id==='blade'||id==='rabbit'?'canvas':'wgpu-webgl'});
   ready=true;
   if(game==='blade'||game==='ice'||game==='box'||game==='rabbit')api.traceObserver=observe;
   if(halt)api.suspend();

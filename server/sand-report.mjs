@@ -12,7 +12,7 @@ export function parseReport(body){
  if(!Number.isInteger(r.build)||r.build<41||r.build>9999||
     !Number.isInteger(r.api)||r.api<26||r.api>99||![0,4,16,64].includes(r.page)||
     typeof r.model!=='string'||!/^[A-Za-z0-9_. +()-]{1,40}$/.test(r.model)||
-    !Number.isInteger(r.code)||!(r.code===0||r.code>=10&&r.code<=17||r.code>=21&&r.code<=26||r.code>=30&&r.code<=32)||
+    !Number.isInteger(r.code)||!(r.code===0||r.code>=10&&r.code<=17||r.code>=21&&r.code<=26||r.code>=30&&r.code<=38)||
     typeof r.exit!=='string'||r.exit!==''&&!/^R[0-9]{1,2}S[0-9]{1,2}(?:-[UIMBD][0-9A-F]{1,7}){0,3}(?:-G(?:[1-9]|1[0-9]))?$/.test(r.exit)||
     !(r.exit||r.code))return;
  return {build:r.build,api:r.api,model:r.model,page:r.page,code:r.code,exit:r.exit}

@@ -45,20 +45,21 @@ final class SandReport {
         busy=true;
         new Thread(()->{
             try{
-                String exit=SandExit.previous(home.getApplicationContext());
+                android.content.Context ctx=home.getApplicationContext();
                 int api=Build.VERSION.SDK_INT,kb=page();
                 android.content.pm.PackageInfo pkg=home.getPackageManager().getPackageInfo(home.getPackageName(),0);
+                String exit=SandExit.previous(ctx,Math.max(pkg.lastUpdateTime,SandLaunch.recent(ctx)));
                 @SuppressWarnings("deprecation")
                 int version=Build.VERSION.SDK_INT>=28?(int)pkg.getLongVersionCode():pkg.versionCode;
                 JSONObject data=new JSONObject().put("build",version).put("api",api)
                     .put("model",model()).put("page",kb).put("exit",exit).put("code",code);
                 String info="智齿组合 · 构建 "+version+"\n"+model()+" · Android API "+api+
-                    " · 内存页 "+(kb==0?"未知":kb+" KB")+"\n本次启动故障码  "+(code==0?"无":"S"+code)+
-                    "\n近 7 天最近一次异常退出  "+(exit.isEmpty()?"系统未提供":exit);
+                    " · 内存页 "+(kb==0?"未知":kb+" KB")+"\n最近启动阶段或故障码  "+(code==0?"无":"S"+code)+
+                    "\n最近启动后的异常退出（最多 7 天）  "+(exit.isEmpty()?"系统未提供":exit);
                 home.runOnUiThread(()->{
                     if(!visible()||!home.hasWindowFocus()){busy=false;return;}
                     if(code==0&&exit.isEmpty()){
-                        result("沙画启动诊断",info+"\n\n当前没有可发送的故障记录。若再次出现故障，请在退出应用前返回这里。");return;
+                        result("沙画启动诊断",info+"\n\n当前没有可发送的故障记录。若再次出现故障，可在重新打开应用后返回这里。");return;
                     }
                     String summary=info+"\n\n仅发送以上内容到智齿组合服务器，保留 7 天。退出摘要可能含信号和游戏库内的相对位置，不含系统日志、存档或账号。";
                     try{

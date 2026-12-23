@@ -18,15 +18,16 @@ final class SandExit {
     private SandExit() {}
     private static final long WEEK = 7L*24*60*60*1000;
 
-    static String previous(Context ctx) {
+    static String previous(Context ctx) {return previous(ctx,0L);}
+    static String previous(Context ctx,long since) {
         if(Build.VERSION.SDK_INT<30 || Looper.myLooper()==Looper.getMainLooper())return "";
-        try{return Recent.find(ctx);}
+        try{return Recent.find(ctx,since);}
         catch(RuntimeException|LinkageError unavailable){return "";}
     }
 
     // Keep references to ApplicationExitInfo out of pre-Android 11 class loading.
     private static final class Recent {
-        static String find(Context ctx) {
+        static String find(Context ctx,long since) {
             ActivityManager am=ctx.getSystemService(ActivityManager.class);
             String pkg=ctx.getPackageName(), process=pkg+":sand";
             long now=System.currentTimeMillis();
@@ -34,7 +35,7 @@ final class SandExit {
             for(ApplicationExitInfo e:am.getHistoricalProcessExitReasons(pkg,0,64)){
                 if(e==null||!process.equals(e.getProcessName())||e.getPackageUid()!=android.os.Process.myUid())continue;
                 long when=e.getTimestamp();
-                if(when>now||when<now-WEEK||last!=null&&last.getTimestamp()>=when)continue;
+                if(when<since||when>now||when<now-WEEK||last!=null&&last.getTimestamp()>=when)continue;
                 switch(e.getReason()){
                     case ApplicationExitInfo.REASON_SIGNALED:
                     case ApplicationExitInfo.REASON_CRASH_NATIVE:

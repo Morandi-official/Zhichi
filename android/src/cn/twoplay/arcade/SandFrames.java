@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class SandFrames implements SurfaceHolder.Callback {
     interface Listener {
         void rendered();
+        void blackBuffer();
         void frame(int id, String packet, int width, int height, int elapsedMs);
     }
 
@@ -100,6 +101,8 @@ final class SandFrames implements SurfaceHolder.Callback {
     int getCapturedFps() {
         return visible && sharing && SystemClock.uptimeMillis() - lastSent < 1200 ? fps : 0;
     }
+
+    void retry(){if(!ready&&!closed&&visible)reset();}
 
     void close() {
         if (closed) return;
@@ -569,7 +572,11 @@ final class SandFrames implements SurfaceHolder.Callback {
             final String data = payload;
             final boolean success = ok;
             final int size = length;
-            if (!stopped) main.post(() -> finished(this, w, h, started, success, data, size));
+            if (!stopped) main.post(() -> {
+                if(q==0&&!success&&code==PixelCopy.SUCCESS&&worker==this&&!closed&&!ready)
+                    listener.blackBuffer();
+                finished(this, w, h, started, success, data, size);
+            });
         }
 
         void release() {

@@ -1,5 +1,5 @@
 import {codecFromSps,hardware} from './calls/hardware.js';
-import {Uplink,Downlink} from './games/flash/media.js';
+import {Uplink,Downlink,RABBIT_AVC} from './games/flash/media.js';
 
 // Keep the original aspect ratio. Only extreme ratios or undersized sources
 // need padding to meet the decoder's minimum dimensions.
@@ -175,7 +175,11 @@ export class GameViewer extends Downlink{
  constructor(net,canvas,desk){
   const board=net.board??['air','drift','sand'].includes(net.game);
   const link={
-   board,game:net.game,round:net.round,sync:vp=>net.sync(vp??this.supported()),
+   board,game:net.game,round:net.round,deferVP:net.game==='rabbit'&&!!net.avc,
+   rabbitScale:net.game==='rabbit'&&!!net.avc,
+   // A decoder error may race a pause, when refresh messages are muted.
+   // Repeat the downgrade on resume and subsequent key requests.
+   sync:(vp,avc)=>net.sync(vp??this.supported(),net.game==='rabbit'&&this.avcFailed?0:avc),
    ready:()=>net.ready(),stall:()=>net.stall()
   };
   // SoundDesk creates its bus lazily and may replace it on resume.
@@ -185,13 +189,19 @@ export class GameViewer extends Downlink{
   this.ctx=canvas.getContext('2d',{alpha:false,desynchronized:true})||canvas.getContext('2d');
   this.status='waiting';
   this.opened=performance.now();
-  this.timer=setTimeout(()=>this.watch(),STALL)
+  this.stallMs=net.game==='rabbit'?600:STALL;
+  this.timer=setTimeout(()=>this.watch(),this.stallMs)
  }
  sound(data){
   if(this.hear){this.hear();this.hear=null}
   super.sound(data)
  }
- supported(){return !this.closed&&(this.decoder||this.avc||this.avcAuto&&!this.avcFailed)?1:0}
+ supported(){return !this.closed&&(this.decoder||this.avc||this.net.deferVP&&!this.avcFailed||this.avcAuto&&!this.avcFailed)?1:0}
+ enableVP(){
+  this.net.deferVP=false;
+  this.closeAVC();this.activeHW=false;this.need=true;
+  if(!this.decoder&&globalThis.VideoDecoder&&globalThis.EncodedVideoChunk)this.startDecoder()
+ }
  closeAVC(){
   const old=this.avc;this.avc=null;
   try{old?.close()}catch{}
@@ -200,13 +210,19 @@ export class GameViewer extends Downlink{
   if(this.closed)return;
   this.closeAVC();
   this.need=true;
+  if(this.net.game==='rabbit'){
+   this.avcFailed=true;
+   this.enableVP();
+   this.net.sync(this.decoder?1:0,0);
+   return
+  }
   if(this.avcHW)this.avcAuto=true;
   else this.avcFailed=true;
   this.net.sync(this.avcFailed?0:1)
  }
  receiveAVC(v,key,now){
   const w=v.getUint16(12),h=v.getUint16(14),seq=v.getUint32(4);
-  if(this.avcFailed||!fitsSand(w,h))return;
+  if(this.avcFailed||!(this.net.game==='rabbit'?this.validSize(w,h):fitsSand(w,h)))return;
   this.net.perf?.incoming(seq,v.byteLength);
   const bytes=new Uint8Array(v.buffer,16);
   const busy=this.avc?.decodeQueueSize>2;
@@ -215,7 +231,7 @@ export class GameViewer extends Downlink{
   }
   if(key){
    const spec=codecFromSps(bytes);
-   if(!spec){this.refresh();return}
+   if(!spec){if(this.net.deferVP)this.failAVC();else this.refresh();return}
    if(!this.avc||this.spec!==spec||this.aw!==w||this.ah!==h||busy){
     // Release VP8 and stale still-frame jobs before claiming another codec.
     super.fallback();this.closeAVC();
@@ -250,14 +266,21 @@ export class GameViewer extends Downlink{
    if(v.getUint8(0)!==70||v.getUint16(2)!==(this.net.round&65535))return;
    const kind=v.getUint8(1);
    if(kind===3||kind===4){
-    if(this.net.game==='sand'&&v.byteLength>20&&v.getUint32(8)===SAND_AVC){
-     this.receiveAVC(v,kind===3,performance.now());return
+    if(v.byteLength>20){
+     const tag=v.getUint32(8);
+     if(this.net.game==='rabbit'&&tag===RABBIT_AVC){
+      if(this.net.deferVP)this.receiveAVC(v,kind===3,performance.now());
+      return
+     }
+     if(this.net.game==='sand'&&tag===SAND_AVC){
+      this.receiveAVC(v,kind===3,performance.now());return
+     }
     }
-    if(kind===3&&this.net.game==='sand'&&!this.decoder&&v.byteLength>=18&&
+    if(kind===3&&(this.net.game==='sand'||this.net.deferVP)&&!this.decoder&&v.byteLength>=18&&
        this.validSize(v.getUint16(14,true)&16383,v.getUint16(16,true)&16383)){
      // Switching back to the classic board preserves the spectator room.
-     this.closeAVC();this.activeHW=false;this.need=true;
-     if(globalThis.VideoDecoder&&globalThis.EncodedVideoChunk)this.startDecoder()
+     this.enableVP();
+     if(!this.decoder)this.net.sync(0)
     }
     this.lastVP=performance.now()
    }else if(kind===1&&this.avc)this.closeAVC()
@@ -291,7 +314,7 @@ export class GameViewer extends Downlink{
  watch(){
   if(this.closed)return;
   const now=performance.now(),gap=now-(this.lastAt||this.opened);
-  if(gap>=STALL){
+  if(gap>=this.stallMs){
    if(this.status!=='stalled'){
     this.status='stalled';
     this.net.stall()
@@ -299,11 +322,11 @@ export class GameViewer extends Downlink{
    if(this.closed)return;
    // A broken decoder can still appear configured. Only disable VP8 when
    // packets keep arriving but the decoder cannot produce a picture.
-   if(this.avc&&gap>2900&&now-this.lastAVC<STALL)this.failAVC();
-   else if(this.decoder&&gap>4400&&now-this.lastVP<STALL)this.fallback();
+   if(this.avc&&gap>(this.net.deferVP?1200:2900)&&now-this.lastAVC<STALL)this.failAVC();
+   else if(this.decoder&&gap>(this.net.game==='rabbit'?1800:4400)&&now-this.lastVP<STALL)this.fallback();
    else this.requestKey()
   }
-  if(!this.closed)this.timer=setTimeout(()=>this.watch(),gap>=STALL?720:Math.max(1,STALL-gap))
+  if(!this.closed)this.timer=setTimeout(()=>this.watch(),gap>=this.stallMs?Math.min(720,this.stallMs):Math.max(1,this.stallMs-gap))
  }
  close(){
   if(this.closed)return;

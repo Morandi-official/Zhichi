@@ -54,6 +54,41 @@ const sizes=packets.map(q=>Buffer.byteLength(JSON.stringify(q)));
 console.log('Two-seat gating, privacy, opt-out and congestion OK, sample bytes',sizes);
 assert(Math.max(...sizes)<=1250);
 
+// Spectator samples must survive brief video bursts but never accumulate
+// packets or cross a watch, permission, peer or socket boundary.
+{
+ let watchReads=0,callReads=0,enabled=true;
+ const seen=[],watch={active:true,sid:91,perfSample(){watchReads++;return {gTxFps:25}}};
+ const mic={...phone,perfSample(){callReads++;return {cTxFps:30}}};
+ const bus={...link,ws:{readyState:1,bufferedAmount:0},send(t,p){seen.push(p);return true}};
+ const diag=new PairedPerformance({link:bus,phone:mic,live:watch,cinema,session:()=>session,
+   room:()=>room,enabled:()=>enabled,eco:()=>false});
+ diag.ready=true;
+ const poll=(t,n)=>{bus.ws.bufferedAmount=n;diag.check(t)};
+ poll(0,0);poll(2000,5600);poll(3000,7000);
+ assert.equal(watchReads+callReads,0,'a queued picture does not reset either counter');
+ poll(4000,4096);
+ assert.equal(seen.length,1);assert.equal(seen[0].build,43);
+ assert.deepEqual([seen[0].data.span,seen[0].data.gTxFps,seen[0].data.cTxFps],[4000,25,30]);
+ poll(8999,0);assert.equal(seen.length,1);
+ for(let t=9000;t<17000;t+=1000)poll(t,4097);
+ assert.deepEqual([watchReads,callReads],[1,1]);
+ poll(17000,46000);poll(18000,0);
+ assert.deepEqual([watchReads,callReads],[2,2],'discard the saturated window at 13 seconds');
+ assert.equal(seen.length,1,'no queued sample replay');
+ poll(22000,0);assert.equal(seen.length,2);assert.equal(seen[1].data.span,5000);
+ poll(27000,5000);enabled=false;poll(27200,0);
+ assert(!watch.perfActive&&!mic.perfActive);
+ enabled=true;poll(28000,0);poll(30000,5300);
+ watch.onHold=true;poll(30100,0);assert(!watch.perfActive&&!mic.perfActive);
+ watch.onHold=false;poll(32000,0);poll(34000,5300);
+ bus.ws={readyState:1,bufferedAmount:0};poll(34100,0);
+ assert.equal(seen.length,2);
+ poll(36100,0);assert.equal(seen.length,3);
+ assert.equal(seen.at(-1).data.span,2000);
+ console.log('Spectator burst deferral, congestion expiry, opt-out, pause and reconnect OK')
+}
+
 const peers=[0,1].map(seat=>({hello:true,seat,ws:{readyState:1}}));
 const r={p:peers,phase:'play',game:'blade',round:3,host:0};
 peers.forEach(p=>p.room=r);

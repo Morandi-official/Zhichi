@@ -182,7 +182,7 @@ pkg='cn.twoplay.arcade.'
 imp='import android.content.*;import android.os.*;import android.view.*;import java.util.*;import java.util.function.Consumer;import android.content.res.Configuration;'
 shell=Path('android/src/cn/twoplay/arcade')
 iface=re.search(r'interface Engine \{.*?\n    \}',(shell/'SandHost.java').read_text(),re.S)[0]
-cls(pkg+'SandHost',iface+'\n List<Integer> errors=new ArrayList<>(); void engineFailed(Engine source,int reason){errors.add(reason);source.dispose();}',imports=imp)
+cls(pkg+'SandHost',iface+'\n List<Integer> stages=new ArrayList<>(); void progress(Engine s,int code){stages.add(code);} List<Integer> errors=new ArrayList<>(); void engineFailed(Engine source,int reason){errors.add(reason);source.dispose();}',imports=imp)
 # Trap only the private player's call to System.exit in this JVM fixture.
 cls(pkg+'System','''
  public static final java.io.PrintStream out=java.lang.System.out;
@@ -195,11 +195,13 @@ cls(pkg+'System','''
  }
 ''')
 cls(pkg+'MainActivity','''
- SandPlayerService svc;int binds,unbound;boolean ok=true,home=true;
+ SandPlayerService svc;int binds,unbound,finished;boolean ok=true,home=true,focused=true;
  boolean denied,delayed,badPath,autoResume;
  SandActivity window;Intent launch;
  boolean atHome(){return home;}
- public void startActivity(Intent i){
+ public void finishActivity(int n){assert n==5815;finished++;}
+ public void startActivityForResult(Intent i,int n){
+  assert n==5815;
   assert launch==null;
   assert i.getComponent().name.equals("cn.twoplay.arcade.SandActivity");
   assert i.getIntExtra("launch",0)!=0;
@@ -219,7 +221,7 @@ cls(pkg+'MainActivity','''
  }
  public void unbindService(ServiceConnection c){unbound++;new Handler(Looper.getMainLooper()).post(svc::onDestroy);}
  public boolean isDestroyed(){return false;}public boolean isFinishing(){return false;}
- public Window getWindow(){return new Window();} public boolean hasWindowFocus(){return true;}
+ public Window getWindow(){return new Window();} public boolean hasWindowFocus(){return focused;}
 ''',extends='extends Context',imports=imp)
 unity='com.unity3d.player.'
 cls(unity+'IUnityPlayerLifecycleEvents','void onUnityPlayerUnloaded();void onUnityPlayerQuitted();',typ='interface')
@@ -258,15 +260,75 @@ cls(unity+'LocalGame','''
  public interface Host{void haptic();void note(String text);void request(int id,int cost,String title,String text);}
  public LocalGame(UnityPlayer p,Host h){}
  public void active(boolean v){}
+ public static int glDelay;
+ public void queueReady(Runnable r){new Handler(Looper.getMainLooper()).postDelayed(r,glDelay);}
  public void surfaceChanged(){events.add("surface");}
  public void sync(int g,int a,int b,int c,int d,Consumer<int[]> cb){events.add("read"+g);cb.accept(new int[]{g<0?720:g,3,3,3,2,root});}
  public void commit(int a,int b,int c,int d,Consumer<int[]> cb){cb.accept(new int[]{c,3,3,d,2,root});}
  public void qualityChanged(int hz,int gain){events.add("quality"+hz+"/"+gain);}
  public void measure(boolean m){} public int measured(){return 60;}public void answer(int id,int price){}
 ''',imports=imp+'import static com.unity3d.player.UnityPlayer.*;')
+cls(pkg+'SandFocusCheck','''
+ void stages(Integer... values){
+  assert host.stages.equals(Arrays.asList(values)):host.stages;
+  assert host.errors.isEmpty():host.errors;
+ }
+ void unfocused(){
+  app.focused=false;
+  ready=true;
+  proc.resumePlay();proc.focus(false);valid();Looper.tick(250);
+  check();stages();
+  assert app.binds==1 && app.launch==null && !proc.windowActive();
+ }
+ void regain(){
+  unfocused();
+  app.focused=true;proc.focus(true);
+  Looper.tick(49);stages();check();
+  Looper.tick(1);stages(35,36);check("open","attach","surface","resume","focustrue");
+  assert app.binds==1 && proc.windowActive();
+  Looper.tick(249);stages(35,36);
+  Looper.tick(1);stages(35,36,37);
+  // A watchdog refresh should replace the surface handle and restore focus,
+  // without creating a second window, loading a second scene or resuming twice.
+  Surface old=surface;
+  proc.retrySurface();Looper.tick(0);
+  assert old.released && surface.isValid();
+  check("attach","surface","focustrue");
+  proc.pausePlay();proc.retrySurface();Looper.tick(0);check("focusfalse","pause");
+  proc.resumePlay();Looper.tick(1000);check("resume","focustrue");stages(35,36,37);
+  proc.dispose();proc.dispose();Looper.tick(20000);
+  assert app.finished==1 && app.unbound==1;
+  stages(35,36,37);
+ }
+ void pauseBeforeFocus(){
+  unfocused();
+  proc.pausePlay();app.focused=true;proc.focus(true);Looper.tick(5000);
+  assert app.launch==null;
+  stages();check();
+  proc.resumePlay();Looper.tick(0);stages(35,36);
+  check("open","attach","surface","resume","focustrue");
+  // Delayed GL acknowledgement from a discarded process must be ignored.
+  proc.dispose();Looper.tick(20000);stages(35,36);
+  assert app.finished==1 && app.unbound==1;
+ }
+ void cancelBeforeFocus(){
+  unfocused();
+  proc.dispose();app.focused=true;Looper.tick(20000);
+  assert app.launch==null && app.unbound==1 && app.finished==0;
+  stages();check();
+ }
+ public static void main(String[] args){
+  com.unity3d.player.LocalGame.glDelay=250;
+  new SandFocusCheck().regain();
+  new SandFocusCheck().pauseBeforeFocus();
+  new SandFocusCheck().cancelBeforeFocus();
+  System.out.println("Focus recovery, GL_READY ordering, surface retry and stale callback guards passed.");
+ }
+''',extends='extends SandProcessCheck',imports=imp+'import static com.unity3d.player.UnityPlayer.*;')
 run(['java','-Xmx256m','-Djava.io.tmpdir='+str(base),'-jar','tools/ecj.jar','-source','8','-target','8','-warn:none','-proc:none','-d',out,*src.rglob('*.java'),shell/'SandProcess.java','tools/native-sand/LocalPlayer.java','tools/native-sand/optional/SandActivity.java','tools/native-sand/optional/SandPlayerService.java','tests/SandProcessCheck.java'],check=True)
 result=run(['java','-ea','-cp',out,pkg+'SandProcessCheck'],check=True,text=True,stdout=PIPE)
 print(result.stdout,end='')
 if not result.stdout.rstrip().endswith('exact API/process exit guards passed.'):
  raise AssertionError('Fixture ended before final shutdown checks')
+run(['java','-ea','-cp',out,pkg+'SandFocusCheck'],check=True)
 tmp.cleanup()

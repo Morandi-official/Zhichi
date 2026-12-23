@@ -34,7 +34,7 @@ function sendPause(r,live,now){
  live.sentPause=live.paused;live.nextPause=now+125;
  emit(r.p[1-live.seat],{t:'spectate',op:'pause',sid:live.sid,on:live.paused})
 }
-function spectate(hub,p,{op,sid,game,vp,on},now){
+function spectate(hub,p,{op,sid,game,vp,avc,on},now){
  if(!p.hello)return;
  const r=p.room;
  if(r?.spectate&&!r.spectate.active&&now>=r.spectate.expires)closeSpectate(r);
@@ -78,10 +78,14 @@ function spectate(hub,p,{op,sid,game,vp,on},now){
  if(!num(vp,1))return;
  if(op==='accept'&&!live.active){
    live.active=true;
-   hub.tell(r,{t:'spectate',op:'start',sid,game:live.game,seat:live.seat,vp})
- }else if(op==='refresh'&&live.active&&now-(live.refreshAt??0)>=250){
+   // Only a consenting new Rabbit viewer may opt in. Older senders ignore
+   // the extra field and their VP8 / JPEG remain decodable by either build.
+   live.avc=live.game==='rabbit'&&vp===1&&avc===1;
+   hub.tell(r,{t:'spectate',op:'start',sid,game:live.game,seat:live.seat,vp,...(live.avc?{avc:1}:{})})
+ }else if(op==='refresh'&&live.active&&(live.avc&&avc===0||now-(live.refreshAt??0)>=250)){
    live.refreshAt=now;
-   emit(r.p[live.seat],{t:'spectate',op,sid,vp})
+   if(live.avc&&avc===0)live.avc=false;
+   emit(r.p[live.seat],{t:'spectate',op,sid,vp,...(live.game==='rabbit'&&!live.avc&&avc===0?{avc:0}:{})})
  }
 }
 const maxSDP=48*1024;

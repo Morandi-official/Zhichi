@@ -573,7 +573,7 @@ function visibility(on){
   }
  }
 }
-document.addEventListener('visibilitychange',()=>{if(cinema.active||document.hidden&&native?.capturePrompt?.())return;visibility(document.hidden)});
+document.addEventListener('visibilitychange',()=>{if(cinema.active||document.hidden&&(native?.capturePrompt?.()||native?.sandWindowVisible?.()===true))return;visibility(document.hidden)});
 window.addEventListener('pagehide',()=>visibility(true));
 window.addEventListener('pageshow',()=>visibility(false));
 window.duoVisibility=visibility;

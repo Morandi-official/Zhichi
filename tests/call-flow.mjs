@@ -363,4 +363,51 @@ const frame=seq=>({timestamp:seq*40000,width:640,height:360,close(){this.closed=
  for(let i=0;i<20;i++){phone.tune(s);clock+=1000}
  assert.equal(s.gameHD,false,'hold off on another camera resize')
 }
+// 30 Hz camera + a 25 Hz game. Exercise a burst before and after encode,
+// including mic priority, deadline expiry, in-flight references and hangup.
+{
+ const {o,relay:r}=setup();
+ o.local={videoWidth:1280,videoHeight:720};o.level=3;
+ const step=(ms=34)=>r.draw(clock+=ms);
+ step();const ve=r.ve;ve.emit(0);
+ o.queue=7200;step();
+ o.queue=0;step();
+ assert.equal(ve.inputs.length,2,'short game burst must not block the next camera frame');
+ const normal={setTimeout,clearTimeout},timers=new Map();
+ let tick=0;
+ globalThis.setTimeout=(cb,ms)=>{timers.set(++tick,{cb,ms});return tick};
+ globalThis.clearTimeout=id=>timers.delete(id);
+ const drain=(delay=5)=>{
+  assert.equal(timers.size,1);
+  const [serial,{cb,ms}]=timers.entries().next().value;
+  assert.equal(ms,5);timers.delete(serial);
+  clock+=delay;cb()
+ };
+ try{
+  o.queue=11000;ve.emit(1);r.speech(new Float32Array(320));
+  assert.deepEqual(o.packets,[3,2],'speech never waits for camera');
+  step(3);assert.equal(ve.inputs.length,2);
+  drain();o.queue=0;drain();assert.deepEqual(o.packets,[3,2,4]);
+  step(21);assert.equal(ve.inputs[2][1],false,'short overlap avoids replacement IDR');
+  o.queue=11000;ve.emit(2);drain(24);
+  assert(!timers.size&&r.blockDeltas,'late camera must not queue stale media');
+  o.queue=0;step(90);assert(ve.inputs[3][1]);
+  ve.emit(3);assert.deepEqual(o.packets,[3,2,4,3]);
+  step();o.queue=12000;ve.emit(4);assert.equal(timers.size,1);
+  r.close();assert.equal(timers.size,0,'cancel pending write on hangup')
+ }finally{Object.assign(globalThis,normal)}
+}
+{
+ const s={id,quality:4,phase:'talk',tier:5,lastTier:5,playing:true,connected:true,mini:true,
+    relay:{fullHD:true},peer:{fhd:true,video:true},camera:{}};
+ const link={ws:{bufferedAmount:0},send(){return true}};
+ const phone=Object.assign(Object.create(Phone.prototype),{s,link,view:{update(){}}});
+ await phone.event({op:'mode',id,data:{audioLag:true}});
+ assert(phone.urgent,'the game uplink sees remote voice disruption');
+ phone.tune(s);assert.equal(s.quality,3,'load feedback eases one tier at a time');
+ assert.equal(s.tier,5,'retain selected tier');
+ clock+=3300;assert(!phone.urgent);
+ phone.tune(s);assert.equal(s.quality,4);
+ link.pressured=true;phone.tune(s);assert.equal(s.quality,0,'real link pressure remains an emergency')
+}
 console.log('Calls: adaptive tiers, voice priority, bounded camera work, key repair and late callbacks passed');

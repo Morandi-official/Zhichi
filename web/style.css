@@ -899,6 +899,9 @@ html.sand-unity #stage:before{content:none}
 html.sand-unity #arena{box-shadow:0 0 0 100vmax #0c0e20}
 html.sand-unity .playhead{position:relative;z-index:1}
 .sand-unity-load{position:absolute;bottom:7%;left:50%;transform:translateX(-50%);border-radius:22px;padding:9px 18px;background:#121433dc;white-space:nowrap;pointer-events:none}
+.sand-unity-load:not([hidden]){display:flex;gap:10px;align-items:center;padding:6px 6px 6px 16px;font-size:14px;max-width:96%;box-shadow:0 3px 16px #0003}
+.sand-unity-load button{pointer-events:auto;border-radius:20px;min-height:40px;border:1px solid #b4baff47;background:#383663;color:#f5f5ff;font:inherit;font-weight:600;padding:0 13px;touch-action:manipulation}
+.sand-unity-load button:active{background:#4f4884}
 .sand-unity-failed{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:#141531;padding:30px;text-align:center}
 
 .sand-stage .sand-options{display:flex;gap:7px;flex:1;justify-content:center;align-items:center}

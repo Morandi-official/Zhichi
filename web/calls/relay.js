@@ -278,7 +278,9 @@ export class CallRelay{
  // lifetimes. Don't restart the encoder just to request an intra frame.
  resetVideo(){
   const ve=this.ve;
+  if(this.wait?.retry!=null)clearTimeout(this.wait.retry);
   this.ve=null;this.wait=null;this.upgrade=null;this.jobs.length=0;
+  this.busyAt=undefined;
   this.nextKey=0;this.due=0;this.capturePTS=undefined;this.blockDeltas=true;
   safeClose(ve)
  }
@@ -325,6 +327,38 @@ export class CallRelay{
   else this.noVP=true;
   this.resetVideo()
  }
+ // A game picture and a camera picture may finish in the same event-loop
+ // turn. Keep at most one already-compressed camera packet for one short
+ // drain interval. This never holds audio, game input or a second picture.
+ sendPicture(ve,data,key,config,at){
+  const playing=this.o.playing?.(),queued=this.o.queued();
+  if(queued>(playing?8200:124*1024)){
+   if(!playing||queued>32768||this.jobs.length||this.o.pressured?.())return this.lost();
+   const until=performance.now()+16;
+   const job=this.wait={};
+   const again=()=>{
+    if(this.done||this.wait!==job||ve!==this.ve)return;
+    const pending=this.o.queued(),now=performance.now();
+    if(now<until-4&&pending>8200&&pending<=32768&&!this.o.pressured?.()){
+     job.retry=setTimeout(again,5);return
+    }
+    this.wait=null;
+    if(!this.o.camera()||!this.o.cap.vp||now>until||pending>8200)return this.lost();
+    this.writePicture(data,key,config,at)
+   };
+   job.retry=setTimeout(again,5);
+   return
+  }
+  this.writePicture(data,key,config,at)
+ }
+ writePicture(data,key,config,at){
+  if(!this.o.send(data))return this.lost();
+  const {width:w,height:h,hardwareAcceleration:hw}=config;
+  const avc=config.codec!==VP;
+  this.perf?.sent(w,h,avc?1:2,hw,data.length-HEADER,at);
+  this.tx.add(w,h,(avc?'H.264':'VP8')+(hw?' 优先硬编':' 自动'));
+  if(key){this.largeAt=null;this.blockDeltas=false}
+ }
  draw(now,source,mediaTime){
   const v=this.o.local;
   if(this.done||!this.o.camera()||this.wait)return;
@@ -344,7 +378,16 @@ export class CallRelay{
   // Nothing was encoded yet. Skipping this camera capture does not break
   // the reference chain or warrant another large key frame.
   const playing=this.o.playing?.();
-  if(this.o.queued()>(playing?5200:32768)){this.pressure(now);this.capturePTS=undefined;this.due=now+70;return}
+  const queued=this.o.queued();
+  if(queued>(playing?5200:32768)){
+   // Skip this sensor frame on an isolated game burst. A 70 ms backoff
+   // would also discard the next two healthy 30 Hz camera frames.
+   const burst=playing&&queued<=32768&&!this.o.pressured?.()&&this.busyAt==null;
+   this.busyAt??=now;
+   if(!burst)this.pressure(now);
+   this.capturePTS=undefined;this.due=now+(burst?12:70);return
+  }
+  this.busyAt=undefined;
   const vp=!this.noVP&&this.o.cap.vp&&globalThis.VideoEncoder&&globalThis.VideoFrame;
   const short=Math.min(vw,vh);
   const q=this.o.quality();
@@ -381,7 +424,11 @@ export class CallRelay{
   const priming=config?.hardwareAcceleration&&this.blockDeltas;
   const limit=config?.hardwareAcceleration&&age<(priming?260:105)?3:2;
   const deadline=priming?350:850;
-  if(this.ve&&(this.ve.encodeQueueSize>0||this.jobs.length>=limit||age>=deadline)){
+  // A single fresh hardware submission can still be on its way to
+  // MediaCodec at the next capture callback. Permit double buffering
+  // here, but never build an unbounded queue or relax software limits.
+  const overlap=config?.hardwareAcceleration&&this.jobs.length===1&&age<50&&queued<4096&&!this.o.pressured?.();
+  if(this.ve&&(this.ve.encodeQueueSize>(overlap?1:0)||this.jobs.length>=limit||age>=deadline)){
    this.easeUntil=now+2000;
    this.pressure(now);
    if(age<deadline){this.capturePTS=undefined;this.due=now+4;return}
@@ -423,7 +470,6 @@ export class CallRelay{
       // A queued delta may finish after a replacement key was submitted.
       // Only a successful key *write* restores the remote reference.
       if(!key&&this.blockDeltas)return;
-      if(this.o.queued()>(this.o.playing?.()?8200:124*1024))return this.lost();
       const data=this.out(avc?(key?6:7):(key?3:4),chunk.byteLength,w,h);
       if(!data){
        // Detailed key pictures can exceed the wire bound.
@@ -438,10 +484,7 @@ export class CallRelay{
       }
       chunk.copyTo(data.subarray(HEADER));
       if(avc&&!annexB(data.subarray(HEADER),key))return this.videoError(full);
-      if(!this.o.send(data))return this.lost();
-      this.perf?.sent(w,h,avc?1:2,config.hardwareAcceleration,chunk.byteLength,chunk.timestamp/1000);
-      this.tx.add(w,h,(avc?'H.264':'VP8')+(config.hardwareAcceleration?' 优先硬编':' 自动'));
-      if(key){this.largeAt=null;this.blockDeltas=false}
+      this.sendPicture(ve,data,key,config,chunk.timestamp/1000)
      },error:()=>{if(!this.done&&this.ve===ve)this.videoError(full)}});
      this.plan=p;
      ve.configure(config)

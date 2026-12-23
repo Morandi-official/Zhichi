@@ -159,6 +159,17 @@ assert.equal(observed.size,0);
 assert.equal(arena.dataset.sandToken,undefined);
 fx.sand.close();
 assert.deepEqual(events,['start','end']);
+let fallbackCount=0;
+mountNativeSand(board,fx,{sandFallback:(id,reason)=>{assert.equal(reason,31);fallbackCount++}});
+document.hidden=true;
+window.Duo.sandWindowVisible=()=>true;onVisibility();
+assert.equal(sync.at(-1)[0],false);
+window.Duo.sandWindowVisible=()=>false;onVisibility();
+assert.equal(sync.at(-1)[0],true);
+delete window.Duo.sandWindowVisible;document.hidden=false;onVisibility();
+assert.equal(status.child.textContent,'进入兼容模式');
+status.child.onclick();status.child.onclick();assert.equal(fallbackCount,1);
+assert.equal(window.duoSandEvent,undefined);
 console.log('Native sand: token, touch bounds, JPEG framing, congestion, pause, revoke, fallback and cleanup OK');
 
 // Hardware surface capture uses the same room, round and frame limits as

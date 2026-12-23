@@ -26,7 +26,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private LocalPlayer player;
     private Surface surface;
     private boolean ready,playing,dead,monitor,settled;
-    private boolean appFocus,windowFocus;
+    private boolean appFocus,windowFocus,waitingGL;
     private int hz=60,gain=100;
     private long deadline;
 
@@ -118,6 +118,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         }
         appFocus=focused;
         player.windowFocusChanged(appFocus||windowFocus);
+        if(!waitingGL){
+            waitingGL=true;
+            player.game.queueReady(()->{if(!dead)post(GL_READY,0,0,null);});
+        }
     }
     private void pause(){
         if(!playing)return;

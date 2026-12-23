@@ -493,6 +493,7 @@ public final class MainActivity extends Activity {
     }
 
     private void back() {
+        if(sand.cancelLoading())return;
         final WebView owner=game;
         if(!trusted(owner)){finish();return;}
         owner.evaluateJavascript("(function(){if(typeof window.duoBack!=='function')return false;"
@@ -532,10 +533,14 @@ public final class MainActivity extends Activity {
                 sandReport.preview(sand.lastFault());
             });
         }
+        @JavascriptInterface public boolean sandWindowVisible(){return sand.ownsWindow();}
+        @JavascriptInterface public void sandCancel(final String id){
+            runOnUiThread(()->{if(trusted(owner)&&sand.owns(id))sand.cancelLoading();});
+        }
         @JavascriptInterface public boolean sandNativeReady(){return sand.installed();}
         @JavascriptInterface public void sandStart(final String id){
             runOnUiThread(()->{
-                if(!enabled()||cinema.active()||!hasWindowFocus()||game.getParent()!=stage)return;
+                if(!enabled()||cinema.active()||game.getParent()!=stage)return;
                 storageOwner=null;
                 sand.prepare(owner,stage,id,inCall);
             });

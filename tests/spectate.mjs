@@ -161,6 +161,16 @@ try{
    viewer.live('end',m.sid);
    await ended(m.sid,sender,viewer)
  }
+ // AVC is only offered on an explicit Rabbit viewer request. Downgrading
+ // must go through even immediately after the normal key-frame request.
+ const rabbit=await invite(g,h,'rabbit',0);
+ h.send('spectate',{op:'accept',sid:rabbit.sid,vp:1,avc:1});
+ for(const peer of [g,h])assert.deepEqual(await peer.event('start'),{...rabbit,op:'start',vp:1,avc:1});
+ h.live('refresh',rabbit.sid,1);
+ assert.equal((await g.event('refresh')).vp,1);
+ h.send('spectate',{op:'refresh',sid:rabbit.sid,vp:1,avc:0});
+ assert.deepEqual(await g.event('refresh'),{t:'spectate',op:'refresh',sid:rabbit.sid,vp:1,avc:0});
+ h.live('end',rabbit.sid);await ended(rabbit.sid,g,h);
  // A same-protocol older build knows how to spectate, but has no Sand
  // catalog entry. Reject the room or invite before it reaches that build.
  const [owner,legacy,observer]=await Promise.all([client(),client({sand:0,rabbit:0}),client()]);

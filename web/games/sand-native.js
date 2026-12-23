@@ -5,6 +5,11 @@ export function nativeSandReady(){
  catch{return false}
 }
 
+// A translucent Unity Activity can hide the WebView without hiding the game.
+export function sandHidden(){
+ if(!document.hidden)return false;
+ try{return window.Duo?.sandWindowVisible?.()!==true}catch{return true}
+}
 function normalized(element){
  const empty=[0,0,0,0];
  if(!element||element.hidden||!innerWidth||!innerHeight)return empty;
@@ -22,11 +27,30 @@ export function mountNativeSand(board,fx,opt){
  const status=document.createElement('div');
  status.className='sand-unity-load';
  status.setAttribute('role','status');
- status.textContent='正在准备沙画…';
+ const caption=document.createElement('span');
+ caption.textContent='正在准备沙画…';status.append(caption);
+ if(opt.sandFallback){
+  const cancel=document.createElement('button');
+  cancel.type='button';cancel.textContent='进入兼容模式';
+  cancel.onclick=()=>{
+   if(stopped||status.hidden||cancel.disabled)return;
+   cancel.disabled=true;
+   try{
+    if(typeof host.sandCancel==='function'){
+     host.sandCancel(token);
+     if(!stopped)cancelTimer=setTimeout(()=>{if(!status.hidden)failure(31)},450);
+     return
+    }
+   }catch{}
+   failure(31)
+  };
+  status.append(cancel)
+ }
  board.after(status);
- let stopped=false,held=false,suspended=false,measure=false,receiver=null,frameId=0,lastBounds='',timer,remaining=45000,started;
+ let stopped=false,held=false,suspended=false,measure=false,receiver=null,frameId=0,lastBounds='',timer,cancelTimer,remaining=19000,started;
  const api=fx.sand={
   native:true,ready:false,token,
+  started(){clearTimeout(cancelTimer);status.hidden=true},
   volume(value){
    if(!stopped&&Number.isFinite(value))host.sandVolume?.(token,Math.round(100*Math.max(0,Math.min(value,1))))
   },
@@ -36,7 +60,7 @@ export function mountNativeSand(board,fx,opt){
   },
   diagnostics(enable){measure=!!enable;signal()},
   drawRate(){
-   if(stopped||!measure||!receiver||held||suspended||document.hidden)return -1;
+   if(stopped||!measure||!receiver||held||suspended||sandHidden())return -1;
    try{return host.sandDrawRate?.(token)??-1}catch{return -1}
   },
   codec(on){
@@ -63,7 +87,7 @@ export function mountNativeSand(board,fx,opt){
  }
  function signal(){
   if(stopped)return;
-  const paused=held||suspended||document.hidden;
+  const paused=held||suspended||sandHidden();
   try{host.sandState(token,paused,!paused&&api.ready&&!!receiver,measure)}catch{failure();return}
   if(timer!=null){
    clearTimeout(timer);timer=null;
@@ -80,7 +104,7 @@ export function mountNativeSand(board,fx,opt){
  function stop(){
   if(stopped)return;
   stopped=true;receiver=null;api.ready=false;
-  clearTimeout(timer);cancelAnimationFrame(frameId);
+  clearTimeout(timer);clearTimeout(cancelTimer);cancelAnimationFrame(frameId);
   resize?.disconnect();motion.disconnect();
   document.removeEventListener('visibilitychange',signal);
   window.removeEventListener('resize',queueLayout);
@@ -108,14 +132,16 @@ export function mountNativeSand(board,fx,opt){
  function event(t,op,reason){
   if(t!==token||stopped)return;
   if(op==='rendered'&&!api.ready){
-   api.ready=true;status.hidden=true;signal();if(!stopped)opt.sandRendered?.(token)
+   api.ready=true;signal();
+   if(!opt.sandRendered)api.started();
+   else if(!stopped){caption.textContent='正在载入进度…';opt.sandRendered(token)}
   }else if(op==='error'||op==='closed')failure(reason)
  }
  function frame(t,id,data,w,h,ms){
   if(t!==token||stopped||!Number.isInteger(id))return;
   let clear=false;
   try{
-   if(api.ready&&receiver&&!held&&!suspended&&!document.hidden)clear=receiver(data,w,h,ms)===true
+   if(api.ready&&receiver&&!held&&!suspended&&!sandHidden())clear=receiver(data,w,h,ms)===true
   }catch{opt.castError?.()}
   finally{try{host.sandAck(token,id,!clear)}catch{failure()}}
  }

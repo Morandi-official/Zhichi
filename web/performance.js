@@ -1,7 +1,7 @@
 // A diagnostic window belongs to a single live activity. No offline queue,
 // persistent client identifier, screen pixels, audio or input values.
 import {metric} from './performance-fields.js';
-export const build=typeof __DUO_BUILD__==='number'?__DUO_BUILD__:41;
+export const build=typeof __DUO_BUILD__==='number'?__DUO_BUILD__:43;
 function scope(r,session,live,cinema,phone){
  if(!r||r.solo||r.paused||r.players?.length!==2||!r.players[0]?.online||!r.players[1]?.online)return;
  const call=phone.ready&&phone.s?.connected?phone.s.id:null;
@@ -46,6 +46,10 @@ export class PairedPerformance{
    }
    if(now<this.due)return;
    const span=Math.round(now-this.since);
+   // A spectator video write may coincide with a poll. Keep the live
+   // counters until a clear poll, with no pending packet, retry timer or
+   // extra traffic. Bound the window even if every poll hits a burst.
+   if(kind==='watch'&&span<13000&&link.ws.bufferedAmount>4096)return;
    this.since=now;this.due=now+5000;
    const data={span,...source?.perfSample(),...call&&phone.perfSample()};
    // Never queue a sample ahead of time-critical controls/audio or replay
