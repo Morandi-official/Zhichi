@@ -129,7 +129,14 @@ class LifecycleCheck {
         Activity fastWindow;
         int streamFps;
         List<String> events=new ArrayList<>();
-        boolean setupDone(){return true;}
+        boolean agreed(){return true;}
+        boolean warmGuest(){return true;}
+        Runnable noteMode=()->{};
+        boolean visible(){return front!=null && !front.finishing;}
+        static class XtPlayer {
+            static boolean player(Activity a){return a.player;}
+            static boolean detail(Activity a){return a.player;}
+        }
         boolean isBt(Activity a){return a!=home;}
         void pausePanel(){}
         void stopVideo(){}
@@ -143,6 +150,7 @@ class LifecycleCheck {
     session, '    boolean active()', '    boolean visible()') + section(
     session, '    private void failed()', '    private boolean isBt(') + section(
     session, '    void begin(WebView', '    // Runs on the UI thread') + section(
+    session, '    private void beginSharing(', '    private final Runnable samplePlayer=') + section(
     session, '    private void detach()', '    // Window.Callback') + """
     }
     static class Run {
@@ -198,6 +206,21 @@ class LifecycleCheck {
         }
     }
     public static void main(String[] args){
+        Run xt=new Run("xt:local");
+        assert xt.s.xt && xt.s.privateVisit && xt.s.browse.source==null;
+        xt.s.onActivityPaused(xt.player);
+        xt.s.host=true;
+        xt.s.beginSharing(10);xt.s.handler.advance(320);
+        assert xt.s.privateVisit && xt.s.browse.source==null;
+        xt.s.onActivityStarted(xt.page);xt.s.onActivityResumed(xt.page);
+        xt.s.handler.advance(160);
+        assert !xt.s.privateVisit && xt.s.browse.source==xt.page;
+        xt.s.close();
+        Run cancelled=new Run("xt:local");
+        cancelled.s.onActivityPaused(cancelled.player);
+        cancelled.s.host=true;cancelled.s.beginSharing(10);
+        cancelled.s.close();cancelled.s.handler.advance(1800);
+        assert !cancelled.s.active() && cancelled.s.browse.source==null;
         Run local=new Run("local");
         local.warning();
         local.stop();local.s.handler.advance(8000);

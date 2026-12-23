@@ -127,6 +127,11 @@ STUBS["cn.twoplay.arcade.BtSession"] = """
         final BtPlayer.Volume volume=new BtPlayer.Volume();
         Activity front;
         boolean inPlayer=true;
+        boolean xt;
+        static class XtPlayer { static class Volume {
+            boolean apply(Activity a,int percent){throw new AssertionError();}
+            void restore(Activity a){throw new AssertionError();}
+        }}
         int mediaLevel=65;
         boolean active(){return true;}
         """ + session[session.index("    private VolumeWindow keys;"):session.index("    private WebView web;")] + """

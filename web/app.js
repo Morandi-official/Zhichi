@@ -361,7 +361,7 @@ function handle(a,arg){
  const r=s.room;
  if(!['close','avatar','toggle'].includes(a))desk.play('tap');
  switch(a){
- case 'cinema':clearDialog();cinema.intro();break;
+ case 'cinema':clearDialog();cinema.intro(arg==='xt');break;
  case 'call':clearDialog();phone.open();break;
  case 'home':if(session)return modal('leave');goto('home');break;
  case 'friends':if(r)goto('lobby');else goto('friends');break;

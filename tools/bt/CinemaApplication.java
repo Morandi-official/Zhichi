@@ -48,6 +48,7 @@ public final class CinemaApplication extends Application {
 
     @Override public void onCreate() {
         super.onCreate();
+        XtRuntime.install(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             private boolean tv(Activity activity) {
                 return activity.getClass().getName().startsWith(TV);

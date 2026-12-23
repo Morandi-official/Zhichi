@@ -15,8 +15,11 @@ export class RoomTime {
  at(t){return this.offset===null?null:t+this.offset}
 }
 const clamp=(a,x,b)=>Math.min(Math.max(x,a),b);
+export function xtId(id){
+ return typeof id==='string'&&/^(?:xhs:[0-9a-f]{24}|hg:[0-9]{1,30}:(?:1001|1004):[0-9]{1,30})$/.test(id)
+}
 export function media(d){
- return !!d&&typeof d.id==='string'&&/^(?:vod:(?:av\d{1,16}|BV[0-9a-zA-Z]{10}):\d{1,16}:\d{1,16}|live:\d{1,10})$/.test(d.id)&&
+ return !!d&&typeof d.id==='string'&&(xtId(d.id)?!d.live&&!d.cached&&d.bvid===''&&d.room===0&&d.aid===0&&d.cid===0&&d.ep===0:/^(?:vod:(?:av\d{1,16}|BV[0-9a-zA-Z]{10}):\d{1,16}:\d{1,16}|live:\d{1,10})$/.test(d.id))&&
   ['room','aid','cid','ep','ms'].every(k=>Number.isSafeInteger(d[k])&&d[k]>=0)&&typeof d.bvid==='string'&&d.bvid.length<=12&&
   d.ms<=2678400000&&typeof d.speed==='number'&&d.speed>=.125&&d.speed<=5&&
   ['play','running','ready','live'].every(k=>typeof d[k]==='boolean')

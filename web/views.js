@@ -95,11 +95,37 @@ const theatre=`<svg class="cinema-scene" aria-hidden="true" viewBox="0 0 260 128
  <g fill="#191943"><path d="M0 122q21-19 56-9 11-9 20-2 14-6 22 13l28 4H0zm190 6q6-10 21-9 8-15 21-8 12-15 28-12v29Z"/></g>
  <g fill="#ffdd88"><circle cx="76" cy="99" r="1.6"/><circle cx="91" cy="92" r="1.1"/><circle cx="232" cy="89" r="1.5"/><circle cx="213" cy="106" r="1"/><circle cx="242" cy="101" r="1.3"/></g>
 </svg>`;
+const balloon=`<svg class="cinema-scene" aria-hidden="true" viewBox="0 0 260 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+  <linearGradient id="xt-sky" x2="0" y2="1"><stop stop-color="#ac416e"/><stop offset=".62" stop-color="#ff9883"/><stop offset="1" stop-color="#ffe1a4"/></linearGradient>
+  <linearGradient id="xt-ball" x2=".95" y2=".4"><stop stop-color="#ffcd75"/><stop offset=".33" stop-color="#ff8a51"/><stop offset="1" stop-color="#da284d"/></linearGradient>
+  <linearGradient id="xt-silk" x2=".86" y2=".62"><stop stop-color="#fffbd8"/><stop offset="1" stop-color="#ffc178"/></linearGradient>
+  <path id="xt-cloud" d="M0 0q1-9 12-8c2-15 24-18 30-4q13-5 17 6 7 0 10 6z"/>
+ </defs>
+ <path fill="url(#xt-sky)" d="M0 0h260v128H0z"/>
+ <circle cx="167" cy="73" r="32" fill="#ffda8e" opacity=".4"/><circle cx="167" cy="73" r="23" fill="#ffecad"/>
+ <g fill="#fff0ce" opacity=".68"><use href="#xt-cloud" x="104" y="62"/><use href="#xt-cloud" x="224" y="88"/><use href="#xt-cloud" x="52" y="90"/></g>
+ <path fill="#eb7973" d="M0 100 32 63 82 95 115 84 152 100 191 78 213 96 260 72V128H0z"/>
+ <path fill="#bc5376" d="m0 92 58-19 76 35 39-10 54 15 33-15v30H0z"/>
+ <path fill="#853565" d="M0 121q70-48 150-6 40 12 110-5v18H0z"/>
+ <g transform="translate(207 47)">
+  <g stroke="#783047" stroke-width="1.4"><path d="M-22 10-8 47M22 10 8 47M-6 14-5 48M6 14 5 48"/></g>
+  <path fill="url(#xt-ball)" d="M-35-4a35 33 0 1 1 70 0q0 14-23 33l-3 4H-9l-3-4Q-35 10-35-4"/>
+  <path fill="url(#xt-silk)" d="M-3-37Q-42-18-9 31h4Q-17-18-3-37M3-37Q42-18 9 31H5Q17-18 3-37"/>
+  <path d="M-33 5q5 8 13 3 7 7 13 1 7 7 14 0 6 6 13-1 8 5 13-3" stroke="#ffebae" stroke-width="1.8"/>
+  <rect x="-11" y="29" width="22" height="5" rx="2" fill="#773348"/>
+  <path fill="#ffedc2" d="M-12 48v-9l4 3q3-2 5 0l4-3v9z"/><path d="M0 48q-2-7 4-7-1-7 1-7t2 7h2q0-6 2-6t1 7q2 2 1 6" fill="white"/>
+  <path d="M-9 45h1m3 0h1m8 0h1m4 0h1" stroke="#5b273d" stroke-width="1.7"/>
+  <path fill="#a04145" d="M-13 47h26l-3 12h-20z"/><path d="M-13 48h26M-8 52h16M-8 55h16" stroke="#ffb25d" stroke-width="2"/>
+ </g>
+ <path d="M138 31q5-1 8 5 0-6 6-8m-22 16q3-1 6 2 0-4 4-5m92 57q4-1 6 2 0-4 4-5" stroke="#923356" stroke-width="2" stroke-linecap="round"/>
+ <g fill="#fff2b9"><path d="m162 11 1 5 5 1-5 1-1 5-1-5-5-1 5-1zm83 36 1 4 4 1-4 1-1 4-1-4-4-1 4-1z"/><circle cx="245" cy="21" r="2"/><circle cx="150" cy="74" r="1.5"/></g>
+</svg>`;
 function cinemaEntry(s,location){
  const r=s.room,room=location==='room';
  const alone=room&&r.seat===r.host&&!r.players[1-r.seat]?.online;
- const subtitle=!room?'一起逛 B 站，边看边聊':alone?'仅自己可见，好友来了再邀请':r.seat===r.host?'邀请好友同步看视频':'跟着房主一起选片';
- return button('cinema',theatre+'<span class="cinema-caption"><b><em>BT</em>'+(alone?'先自己看':'一起看')+I('right',18)+'</b><small>'+subtitle+'</small></span>','cinema-entry cinema-'+location)
+ const entry=(xt,art,name)=>button(xt?'cinema/xt':'cinema',art+'<span class="cinema-caption"><b><em>'+(xt?'XT':'BT')+'</em>'+name+'</b><small>'+(alone?'先自己看':'一起看')+I('right',13)+'</small></span>','cinema-pick'+(xt?' xt-pick':''));
+ return '<div class="cinema-entry cinema-'+location+'">'+entry(false,theatre,'B 站')+entry(true,balloon,'小红书')+'</div>'
 }
 export function home(s){
  const filtered=filter(s);
@@ -147,7 +173,7 @@ export function friends(s){
  const first=games[s.focus]||games[filter({...s,cat:'all'})[0]];
  return '<main class="scroll friend-page">'+top(s,'好友房间',null,'<span class="signal" data-net>'+linkText(s)+'</span>')+
  '<div class="illustrated"><span class="doodles">'+I('star',25,true)+I('plus',19)+I('star',16,true)+'</span>'+portrait(0,82)+portrait(1,82)+'</div><h2 class="center">一起看视频、玩游戏、聊天</h2><div class="panel"><h3>加入好友的房间</h3>'+joinField()+'</div>'+
- '<div class="panel"><h3>邀请好友</h3><p class="muted">建房后，将房间码分享给对方。</p>'+button('create/'+first.id,sign('video')+' 创建双人房','button full primary')+'<div class="friend-picks">'+button('chooseNew',I('game',20)+'选游戏','button')+button('cinema',I('play',18,true)+'BT 一起看','button cinema-entry')+'</div></div></main>'+nav(s)
+ '<div class="panel"><h3>邀请好友</h3><p class="muted">建房后，将房间码分享给对方。</p>'+button('create/'+first.id,sign('video')+' 创建双人房','button full primary')+'<div class="friend-picks">'+button('chooseNew',I('game',20)+'选游戏','button')+button('cinema',I('play',18,true)+'BT 一起看','button cinema-entry')+button('cinema/xt','XT 一起看','button')+'</div></div></main>'+nav(s)
 }
 export function joinField(){
  return '<form id="enter"><label for="code" class="hidden">房间码</label><input class="field code" maxlength="56" type="text" id="code" placeholder="输入 6 位房间码" inputmode="numeric" autocomplete="off"><button type="submit" class="button primary full">加入房间 '+I('arrow',18)+'</button></form>'
@@ -224,7 +250,7 @@ function performanceSummary(){
 const settings=s=>{
  const quality=s.prefs.quality||'auto';
  const toggle=checkSetting(s,'music','背景音乐')+checkSetting(s,'sfx','游戏音效')+checkSetting(s,'haptic','触感反馈')+checkSetting(s,'reduce','减少画面震动')+checkSetting(s,'fps30','节电模式 · 30 帧');
- return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.6.3</p>'
+ return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.6.4</p>'
 };
 function avatarGrid(s){
  const gifts=trophies();

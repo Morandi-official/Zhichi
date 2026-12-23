@@ -12,6 +12,10 @@ const live={...vod,id:'live:99',live:true,room:99,bvid:'',aid:0,cid:0,ms:0,durat
 const percentile=(a,p)=>Math.round([...a].sort((x,y)=>x-y)[Math.ceil(a.length*p/100)-1]);
 
 function units(){
+ const clip={...vod,id:'xhs:abcdef1234567890abcdef12',bvid:'',aid:0,cid:0};
+ assert(media(clip)&&media({...clip,id:'hg:123456:1004:453945'}));
+ for(const bad of [{id:'xhs:short'},{id:clip.id+'?token=invalid'},{id:'hg:6:0:4'},{id:'hg:6:1001:xyz'},
+                  {cached:true},{live:true},{aid:3},{bvid:vod.bvid},{ep:4},{room:2}])assert(!media({...clip,...bad}));
  const c=new RoomTime();
  assert.equal(c.at(1),null);
  for(const [s,e,v] of [[0,2600,epoch],[12,7,epoch],[0,15,undefined],[0,14,0]])c.probe(s,e,v);
@@ -256,7 +260,7 @@ async function sessionRecovery(){
  globalThis.performance={now:()=>t};
  const {Cinema}=await import('../web/cinema.js');
  const seat=host=>Object.assign(Object.create(Cinema.prototype),{
-  host,active:true,mode:'browse',link:{ping:70,probe(){},pingAt:0},clock:{offset:0,at:()=>null},
+  host,xt:false,active:true,mode:'browse',link:{ping:70,probe(){},pingAt:0},clock:{offset:0,at:()=>null},
   status(s){this.caption=s},hint:{hidden:true,lastElementChild:{}},ack:'',uploaded:'',shown:'',bytes:new Uint8Array(16),flying:new Map(),
   nextPictureRequest:0,image:{removeAttribute(){}},spinner:{},follow:new Follower(),
   room:()=>null,expand(){},openAfter:0
@@ -324,7 +328,25 @@ async function sessionRecovery(){
  assert.deepEqual(calls,['open','open']);
  host.sample({...live});assert.equal(guest.opened,live.id);
  host.hide=true;host.refreshHost();
- assert.deepEqual(calls,['open','open','open','browse'])
+ assert.deepEqual(calls,['open','open','open','browse']);
+ const xt=seat(true),other=seat(false),received=[];
+ xt.xt=other.xt=true;
+ xt.mode='player';xt.data=(kind,d)=>other.incoming({kind,...d});
+ other.data=(kind,d)=>xt.incoming({kind,...d});
+ other.call=(op,args)=>received.push([op,args]);
+ const note={...vod,id:'xhs:abcdef1234567890abcdef12',bvid:'',cid:0,aid:0};
+ other.incoming({kind:'media',...vod});
+ assert.equal(received.length,0);
+ xt.sample({...note});assert.equal(received[0][1].id,note.id);
+ t+=2000;
+ xt.sample({...note,id:'hg:123456:1001:1029'});
+ assert.equal(received[1][1].id,'hg:123456:1001:1029');
+ assert.equal(other.follow.ref.id,'hg:123456:1001:1029');
+ other.receive('defer',note.id);assert.equal(other.opened,'hg:123456:1001:1029');
+ other.receive('defer',other.opened);assert.equal(other.opened,null);
+ const episode={...note,id:'hg:123456:1001:1029'};
+ t+=200;xt.sample(episode);assert.equal(received.length,2);
+ t+=1700;xt.sample(episode);assert.equal(received.length,3);assert.equal(other.opened,episode.id)
 }
 const realClock=globalThis.performance;
 try{await sessionRecovery()}

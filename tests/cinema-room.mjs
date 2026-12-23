@@ -24,7 +24,7 @@ function frame(sid,size=1600){
  b.write('ffd8ffe0',17,4,'hex');b.write('ffd9',b.length-2,2,'hex');
  return b
 }
-async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1,browse=0,avc=0){
+async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1,browse=0,avc=0,xt=0){
  const ws=new WebSocket(server,options),p={key,ws,msg:[],frames:[]};clients.push(p);
  ws.on('message',(data,binary)=>binary?p.frames.push(data):p.msg.push(JSON.parse(data)));
  p.send=(t,m={})=>ws.send(JSON.stringify({t,...m}));
@@ -46,7 +46,7 @@ async function client(cinema=1,key=randomBytes(16).toString('hex'),call=1,browse
    assert(pong.server>=sent&&pong.server<=Date.now())
  };
  await once(ws,'open');
- p.send('hello',{key,v:2,cinema,call,flash:1,...(browse?{browse}:{}),...(avc?{avc}:{})});await p.take('hello');
+ p.send('hello',{key,v:2,cinema,call,xt,flash:1,...(browse?{browse}:{}),...(avc?{avc}:{})});await p.take('hello');
  return p
 }
 async function quiet(sender,...others){
@@ -323,6 +323,30 @@ async function dedicated(){
  b.film('end',maximum);await verifyEnd(a,b,maximum)
 }
 try{
+ {
+  const actor=()=>client(1,undefined,1,0,0,1);
+  const a=await actor(),b=await actor();
+  await room(a,b);
+  a.send('cinema',{op:'invite',app:'xt'});
+  const {sid,app}=await b.event('invite');
+  assert.equal(app,'xt');assert.equal((await a.event('invite')).app,app);
+  b.film('accept',sid);await quiet(a,b);
+  b.send('cinema',{op:'accept',sid,app});
+  for(const p of [a,b])assert.equal((await p.event('start')).app,app);
+  const clip={kind:'media',id:'xhs:abcdef1234567890abcdef12',live:false,room:0,bvid:'',aid:0,cid:0,ep:0,
+   ms:111,duration:60000,play:true,running:true,speed:1,ready:true};
+  a.film('data',sid,{...clip,extra:'test'});
+  a.film('data',sid,{...clip,id:'vod:BV123456789A:22:0'});
+  await quiet(a,b);
+  a.film('data',sid,clip);
+  assert.deepEqual((await b.event('data')).d,clip);
+  a.film('end',sid);await verifyEnd(a,b,sid);
+  const old=await client(),cur=await actor();
+  await room(cur,old);
+  cur.send('cinema',{op:'invite',app:'xt'});
+  assert.match((await cur.event('error')).text,/更新/);
+  await quiet(cur,old)
+ }
  // Watching privately while waiting must not expire the room. Only a
  // visible host can refresh it. No other seat learns of a private visit.
  const owner=await client(),peer=await client();

@@ -2,6 +2,7 @@ import {SnapWriter,standardFrame} from '../web/wire.js';
 import {randomBytes,randomInt} from 'node:crypto';
 import {offerBrowse,checkBrowse,closeBrowse} from './browse.mjs';
 import {Vault} from './vault.mjs';
+import {media as validSample,xtId} from '../web/cinema-sync.js';
 const fast=new Set(['drift','air']);
 const single=new Set(['papa','slime','sand']);
 const extra=id=>id==='air'||id==='box'||single.has(id);
@@ -99,7 +100,9 @@ function validEvent(value,depth=0){
  return depth<10&&Object.keys(value).every(k=>k!=='__proto__'&&k!=='constructor'&&
    k!=='prototype'&&validEvent(value[k],depth+1))
 }
-function cinema(hub,p,{op,sid,d},now){
+// XT's data channel carries the public media identifier and clock only.
+const xtKeys=new Set(['kind','id','ms','speed','ready','running','play','duration','live','room','bvid','aid','cid','ep','when','latency']);
+function cinema(hub,p,{op,sid,d,app},now){
  if(!p.hello)return;
  const r=p.room;
  if(r?.cinema&&!r.cinema.active&&now>=r.cinema.expires)closeCinema(r);
@@ -118,28 +121,34 @@ function cinema(hub,p,{op,sid,d},now){
    if(!r||r.phase!=='lobby'||p.seat!==r.host)return reject('请由房主在大厅发起观影');
    if(!r.p.every(markOnline))return reject('等伙伴上线后再邀请');
    if(!r.p.every(x=>x.cinema))return reject('请更新应用并开启一起看');
+   if(app!==undefined&&app!=='xt')return reject('不支持此观影入口');
+   if(app==='xt'&&!r.p.every(x=>x.xt))return reject('两人都需更新智齿组合后才能共享 XT');
    if(r.spectate)return reject('请先结束观战');
    if(current)return reject('已有观影邀请或正在一起看');
    p.filmInvites=Math.min(4,(p.filmInvites??4)+Math.max(0,now-(p.filmInviteAt??now))/5000);
    p.filmInviteAt=now;
    if(p.filmInvites<1)return reject('邀请太频繁，请稍后重试');
    p.filmInvites--;
-   r.cinema={sid:randomBytes(16).toString('hex'),active:false,expires:now+45000};
-   hub.tell(r,{t:'cinema',op,sid:r.cinema.sid});return
+   r.cinema={app,sid:randomBytes(16).toString('hex'),active:false,expires:now+45000};
+   hub.tell(r,{t:'cinema',op,sid:r.cinema.sid,app});return
  }
  if(!current||current.sid!==sid||r.phase!=='lobby')return;
  if(!current.active){
-   if(op!=='accept'||p.seat===r.host)return;
+   if(op!=='accept'||p.seat===r.host||app!==current.app)return;
    if(!r.p.every(markOnline)){closeCinema(r);return}
    current.active=true;
    each(r.p,x=>{x.ready=false});
    hub.info(r,now);
-   hub.tell(r,{t:'cinema',op:'start',sid});offerBrowse(r);return
+   hub.tell(r,{t:'cinema',op:'start',sid,app:current.app});offerBrowse(r);return
  }
  if(op==='pipe'){offerBrowse(r);return}
  if(op!=='data'||!r.p.every(markOnline)||!d||typeof d!=='object'||Array.isArray(d)||
     typeof d.kind!=='string'||!d.kind.length||d.kind.length>64||
     (p.seat!==r.host&&!guestKinds.has(d.kind))||!validEvent(d))return;
+ if(current.app==='xt'&&d.kind==='media'&&(
+    !xtId(d.id)||!validSample(d)||!Number.isSafeInteger(d.duration)||
+    (d.when!=null&&!Number.isFinite(d.when))||(d.latency!=null&&!Number.isFinite(d.latency))||
+    Object.keys(d).some(k=>!xtKeys.has(k))))return;
  const dst=r.p[1-p.seat];
  if(dst.ws.bufferedAmount>=maxPayload+8192)return;
  const packet=JSON.stringify({t:'cinema',op,sid,d});
@@ -365,7 +374,7 @@ export class Hub {
  }
  tell(r,m){each(r.p,x=>emit(x,m))}
  info(r,now=Date.now()) {
-   const players=r.p.map(x=>x?{name:x.name,avatar:x.avatar,ready:x.ready,online:markOnline(x),call:x.call?1:0,cinema:x.cinema?1:0,spectate:x.spectate?1:0}:null);
+   const players=r.p.map(x=>x?{name:x.name,avatar:x.avatar,ready:x.ready,online:markOnline(x),call:x.call?1:0,cinema:x.cinema?1:0,...(x.xt?{xt:1}:{}),spectate:x.spectate?1:0}:null);
    each(r.p,(x,i)=>emit(x,{t:'room',code:r.code,seat:i,host:r.host,game:r.game,players,phase:r.phase,round:r.round,
      paused:r.paused,tally:r.tally,wait:r.phase==='count'?Math.max(0,Math.ceil(r.begin-now)):0,
      save:r.saveLabel||null,restore:r.restore}));
@@ -476,7 +485,7 @@ export class Hub {
      if(m.v!==2){error(p,'version','请安装智齿组合 1.5.9 或更新版本');return}
      if(typeof m.key!=='string'||!(/^[0-9a-f]{32}$/).test(m.key)){p.ws.close(1008);return}
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
-     p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
+     p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.xt=p.cinema&&m.xt===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;
      p.stream=m.delta===1?new SnapWriter():null;
      p.hello=true;emit(p,{t:'hello',v:2,delta:p.stream?1:0});return;

@@ -237,13 +237,13 @@ def resources(apk):
     return groups
 
 
-def verify(tmp, source, tv):
+def verify(tmp, source, tv, additional=0):
     dest = tmp/'aligned.apk'
     names = resources(source)
     own = resources(tmp/'app.apk')
     check(names.keys().isdisjoint(own))
     content = resources(dest)
-    check(len(content) == len(names)+len(own))
+    check(len(content) == len(names)+len(own)+additional)
     for key, value in {**names, **own}.items():
         if key in own:
             value = [line.replace('mipmap/ic_launcher', 'mipmap/duo_desktop') for line in value]

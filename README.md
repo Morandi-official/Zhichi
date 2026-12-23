@@ -1,5 +1,7 @@
 # 智齿组合
 
+**1.6.4 (26)** 新增 [XT](https://github.com/chinasoul/XT/releases/tag/v0.2.16) 一起看。在大厅或双人房点「XT 小红书」，可单独浏览，也能和朋友边通话边看笔记、视频或红果短剧。XT 的账号和使用须知独立于 BT，两台设备都需要更新。
+
 **1.6.3 (25)** 修复《沙桶消消乐》结算页点商店无反应的问题。保留原有金币、道具和售出记录。BT 单独播放时使用播放器原音量，通话期间分别记住游戏、视频和通话音量。系统音量提示短暂盖住播放器时保留当前页面，系统听力保护照常生效。
 
 **1.6.2 (24)** 新增《沙桶消消乐》，大厅共 8 款游戏。点「单人游玩」直接进关。点「创建观战房」与好友组队，进入游戏后点右上角的观战图标邀请好友。观战者可以和你通话，只有游玩端能点桶。双方都需要安装支持沙桶的版本。
@@ -81,6 +83,15 @@
 相伴记录在各自设备上累计，只按本地日期和活动类型记录时长。旧版没有记录的时间无法补算。点头像可以从 20 位原创伙伴中选择已解锁的角色，点「换个昵称」可试用与角色配套的名字，保存前不更改原名。
 
 平板的大厅、好友房间、音乐阁及个人页跟随系统方向，横屏可用双栏。已按 12.1 英寸、3000 × 2120 及反向尺寸检查布局。游戏沿用各自的游玩方向，《双刃战士》用希腊纹饰填充较高屏幕的剩余区域，保留原画面比例和输入坐标。
+
+## XT 一起看
+
+1. 两人安装同一版应用，各自点「XT 小红书 → 单独打开 XT」。阅读原作者的使用须知，自行决定是否继续。需要登录时先单独操作。
+2. 房主创建房间，分享房间码。可以先自己看，等搭档加入后从浮动菜单邀请，也可以两人到齐后点「XT 小红书 → 邀请并共享 XT」。只有搭档确认后才会开始共享。
+3. 在房间或浮动菜单里发起语音或视频通话。房主可以直接滑动、选片、暂停和定位。搭档能看见公开的浏览内容和搜索结果。想临时停止时点「暂停共享」，需要恢复跟随时点「重新同步」。
+4. 打开视频后各自从平台获取内容。平台可能要求本机登录、地区或内容权限。客机无法打开时，请先结束共享，单独打开 XT 确认该账号能正常观看，再重新邀请。不会转发另一人的登录状态或播放地址。
+
+XT 面向个人学习与设备测试。内置版本沿用平台硬件解码，关闭了外部调试广播、局域网服务、安装更新和额外解码插件下载。集成和验证细节见 [同步设计](BT.md)。
 
 ## BT 一起看
 
@@ -330,10 +341,14 @@ bash tools/android-shell.sh --self-test
 node tools/registry.mjs --release
 node tools/app-build.mjs
 # BT_APK 指向使用者自行提供的官方 BT v0.9.45 universal.apk
-bash tools/bt-shell.sh "$PWD/lab/assets" "$BT_APK"
+# XT_APK 使用官方 xhsTV_v0.2.16.apk，JADX_JAR 使用 jadx 1.5.7 压缩包内的 lib/jadx-1.5.7-all.jar
+bash tools/bt-shell.sh "$PWD/lab/assets" "$BT_APK" "$XT_APK" "$JADX_JAR"
 bash tools/sign.sh release/DuoPlay.apk lab/bt-shell.apk
 source tools/emu.env
 python3 -B tests/bt-player-abi.py release/DuoPlay.apk
+python3 -B tests/xt-urls.py release/DuoPlay.apk
+python3 -B tests/xt-player.py release/DuoPlay.apk
+python3 -B tests/xt-privacy.py release/DuoPlay.apk
 python3 -B tests/bt-dash.py
 python3 -B tests/bt-cache.py
 node tools/server-build.mjs

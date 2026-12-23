@@ -112,7 +112,7 @@ final class BtBrowse {
         if (!HOME.equals(name) && !(BT + "VideoDetailActivity").equals(name)
                 && !(BT + "PgcDetailActivity").equals(name)
                 && !(BT + "UpSpaceActivity").equals(name)
-                && !(BT + "DynamicDetailActivity").equals(name)) {
+                && !(BT + "DynamicDetailActivity").equals(name) && !XtPrivacy.browser(name)) {
             privacy(true);
             return;
         }
@@ -246,6 +246,7 @@ final class BtBrowse {
     }
 
     private boolean sensitive(TextView text) {
+        if (XtPlayer.activity(source) && XtPrivacy.sensitive(text)) return true;
         if (text.getTransformationMethod() instanceof PasswordTransformationMethod) return true;
         int type = text.getInputType() & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION);
         if (type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
@@ -295,6 +296,10 @@ final class BtBrowse {
         View root = a.findViewById(android.R.id.content);
         if (root == null || !root.isShown() || !root.isAttachedToWindow()
                 || root.getWidth() < 64 || root.getHeight() < 64) return null;
+        if (XtPlayer.activity(a)) {
+            root = XtPrivacy.publicContent(a,root);
+            if (root == null) return null;
+        }
         View redacted = null;
         if (HOME.equals(a.getClass().getName())) {
             // Public tab index & views in the pinned 0.9.45 build. Refuse an

@@ -527,6 +527,7 @@ public final class MainActivity extends Activity {
             return BtSession.refreshLimit(MainActivity.this);
         }
         @JavascriptInterface public boolean cinemaReady(){return cinema.setupDone();}
+        @JavascriptInterface public boolean xtReady(){return cinema.xtReady();}
         @JavascriptInterface public void cinema(final String sid, final String action, final String arg) {
             if (sid==null||!sid.matches("[a-f0-9]{32}")||action==null||action.length()>12||arg==null||arg.length()>3072)return;
             runOnUiThread(()->cinemaCommand(owner,sid,action,arg));

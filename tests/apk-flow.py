@@ -181,7 +181,7 @@ async def create(b,slot,storage=None):
     appStorage:()=>window.sys=true,buzz(){},landscape(){}}
   """)
  if '--cinema' in sys.argv:
-  await p.add_init_script("""localStorage.setItem('duo_level-game','7');window.br=[];window.edges=[];window.vols=[];window.prepared=true;window.Duo={mediaLevel:v=>vols.push(v),cinemaReady:()=>window.prepared,cinema:(s,k,v)=>{window.sessionID=s;br.push({k,v})},buzz(){},landscape(){},edgeToEdge:v=>edges.push(v),capturePrompt(){return false}};
+  await p.add_init_script("""localStorage.setItem('duo_level-game','7');window.br=[];window.edges=[];window.vols=[];window.prepared=true;window.Duo={mediaLevel:v=>vols.push(v),cinemaReady:()=>window.xtTest||window.prepared,xtReady:()=>!window.xtTest||window.prepared,cinema:(s,k,v)=>{window.sessionID=s;br.push({k,v})},buzz(){},landscape(){},edgeToEdge:v=>edges.push(v),capturePrompt(){return false}};
    window.btOut=[];
    const send=WebSocket.prototype.send;
    WebSocket.prototype.send=function(b){
@@ -708,19 +708,29 @@ async def cinema(p,q):
   clip=[base64.b64encode(part).decode() for part in re.split(b'(?=\x00\x00\x00\x01\x09)',raw) if part]
   assert len(clip)==60
   for j in (p,q):await j.evaluate("Duo.browseHz=()=>120")
+ xt='--xt' in sys.argv
+ entry='cinema/xt' if xt else 'cinema'
+ prefix='xt:' if xt else ''
+ if xt:
+  for j in (p,q):await j.evaluate('window.xtTest=true')
+  await shot(p,'xt-home')
+  await p.set_viewport_size({'width':1500,'height':1060})
+  await shot(p,'xt-tablet')
+  await p.set_viewport_size({'width':393,'height':852})
  await p.evaluate('window.prepared=false')
- await tap(p,'cinema');await shot(p,'cinema-first')
+ await tap(p,entry);await shot(p,'cinema-first')
+ assert ('XT' if xt else 'BT') in await p.locator('.bt-ticket').inner_text()
  assert await p.locator('[data-bt=local]').is_visible()
  assert not await p.locator('[data-bt=create]').count()
  await bt(p,'close')
  await p.evaluate('window.prepared=true')
- await tap(p,'cinema');await shot(p,'cinema-intro')
+ await tap(p,entry);await shot(p,'cinema-intro')
  await bt(p,'create')
  code=await p.locator('.copycode strong').inner_text()
  assert '先自己看' in await p.locator('.cinema-entry').inner_text()
  await shot(p,'cinema-alone')
- await tap(p,'cinema')
- await p.wait_for_function('()=>br.some(v=>v.k==="begin"&&v.v==="local")')
+ await tap(p,entry)
+ await p.wait_for_function('(v)=>br.some(x=>x.k==="begin"&&x.v===v)',arg=prefix+'local')
  await inject(p,'surface',True)
  assert await p.evaluate('btOut.length===1&&btOut[0].t==="keepRoom"&&Object.keys(btOut[0]).length===1')
  assert not await p.locator('[data-bt=keys],.bt-arrows,[data-bt=share]').count()
@@ -745,7 +755,7 @@ async def cinema(p,q):
  await p.locator('#cinema').wait_for(state='hidden')
  assert code==await p.locator('.copycode strong').inner_text()
  await p.evaluate('br.length=btOut.length=0')
- await tap(p,'cinema')
+ await tap(p,entry)
  await p.set_viewport_size({'width':844,'height':390})
  await inject(p,'surface',True)
  await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
@@ -782,8 +792,8 @@ async def cinema(p,q):
  assert await p.evaluate('br.every(v=>v.k!=="share"&&v.k!=="end")')
  await bt(q,'accept')
  await p.wait_for_function('()=>br.some(v=>v.k==="share")')
- assert await p.evaluate('br.filter(v=>v.k==="begin").length===1&&br.find(v=>v.k==="begin").v==="local"')
- await q.wait_for_function('()=>br.some(v=>v.k==="begin"&&v.v==="guest")')
+ assert await p.evaluate('v=>br.filter(x=>x.k==="begin").length===1&&br.find(x=>x.k==="begin").v===v',prefix+'local')
+ await q.wait_for_function('(v)=>br.some(x=>x.k==="begin"&&x.v===v)',arg=prefix+'guest')
  await q.set_viewport_size({'width':844,'height':390})
  await p.wait_for_function('()=>br.some(m=>m.k==="detail"&&m.v==="1")')
  assert await q.evaluate('edges.at(-1)===true')
@@ -956,8 +966,15 @@ async def cinema(p,q):
  await inject(p,'mode','player')
  s=dict(id='vod:BV1xx411c79H:13:0',bvid='BV1xx411c79H',aid=2,cid=13,ep=0,room=0,live=False,
         ready=True,speed=1,ms=12000,duration=450000,play=True,running=True)
- await inject(p,'sample',s)
- await q.wait_for_function('()=>br.some(v=>v.k==="open" && JSON.parse(v.v).cid===13)')
+ if xt:
+  await inject(p,'sample',s) # reject cross-app navigation
+  await inject(p,'sample',dict(s,id='xhs:bad',aid=0,cid=0,bvid=''))
+  s.update(id='xhs:abcdef1234567890abcdef12',aid=0,cid=0,bvid='')
+ await inject(p,'sample',dict(s,privateField='dummy') if xt else s)
+ await q.wait_for_function('(id)=>br.some(v=>v.k==="open" && JSON.parse(v.v).id===id)',arg=s['id'])
+ if xt:
+  assert await q.evaluate('br.filter(v=>v.k==="open").length===1')
+  assert await p.evaluate('!JSON.stringify(btOut).includes("privateField")')
  await inject(q,'surface',True);await inject(q,'mode','player')
  await inject(q,'sample',dict(s,ms=1800))
  await q.wait_for_function('()=>br.some(v=>v.k==="adjust" && JSON.parse(v.v).ms>=12000)')
@@ -967,17 +984,28 @@ async def cinema(p,q):
   await inject(q,'sample',dict(s,ms=12400+115*n))
   if await q.evaluate('br.some(v=>v.k==="adjust" && JSON.parse(v.v).ms===28000 && !JSON.parse(v.v).play)'):break
  else:raise AssertionError('Missing pause/seek command')
- # Only two matching local copies enable the tight loop. UI reflects the
- # native samples in both directions, and the open command has no paths.
- cached=dict(s,ms=28000,play=False,running=False,cached=True)
- await inject(p,'sample',cached)
- await p.wait_for_function('()=>btOut.some(v=>v.d?.kind==="media"&&v.d.cached===true)')
- for n in range(16):
-  await inject(q,'sample',cached)
-  if await p.locator('.bt-badge').filter(has_text='双端缓存').count():break
-  await asyncio.sleep(.12)
- else:raise AssertionError('Missing dual cache acknowledgement')
- await q.locator('.bt-badge').filter(has_text='房主已暂停').wait_for()
+ if xt:
+  # Switch provider and episode without ending the call. A new public ID
+  # is sufficient. Neither device forwards a signed URL or a session key.
+  for vid in ('701','702'):
+   item=dict(s,id='hg:61935915:1001:'+vid,ms=0)
+   await asyncio.sleep(1.65)
+   await inject(p,'sample',item)
+   await q.wait_for_function('(id)=>br.some(v=>v.k==="open"&&JSON.parse(v.v).id===id)',arg=item['id'])
+   await inject(q,'sample',item)
+  assert await q.evaluate('br.filter(v=>v.k==="open").length===3')
+ else:
+  # Only two matching local copies enable the tight loop. UI reflects the
+  # native samples in both directions, and the open command has no paths.
+  cached=dict(s,ms=28000,play=False,running=False,cached=True)
+  await inject(p,'sample',cached)
+  await p.wait_for_function('()=>btOut.some(v=>v.d?.kind==="media"&&v.d.cached===true)')
+  for n in range(16):
+   await inject(q,'sample',cached)
+   if await p.locator('.bt-badge').filter(has_text='双端缓存').count():break
+   await asyncio.sleep(.12)
+  else:raise AssertionError('Missing dual cache acknowledgement')
+  await q.locator('.bt-badge').filter(has_text='房主已暂停').wait_for()
  assert await q.evaluate('br.filter(v=>v.k==="open").every(v=>Object.keys(JSON.parse(v.v)).every(k=>["id","live","room","bvid","aid","cid","ep","ms"].includes(k)))')
  await inject(p,'mode','browse')
  await q.wait_for_function('()=>br.some(v=>v.k==="browse")')
@@ -1000,10 +1028,10 @@ async def cinema(p,q):
  for j in (p,q):
   await j.set_viewport_size({'width':393,'height':852})
   await j.evaluate('br.length=btOut.length=0')
- await tap(p,'cinema');await shot(p,'cinema-invite')
+ await tap(p,entry);await shot(p,'cinema-invite')
  await bt(p,'invite');await bt(q,'accept')
  for j,role in ((p,'host'),(q,'guest')):
-  await j.wait_for_function('(name)=>br.some(v=>v.k==="begin"&&v.v===name)',arg=role)
+  await j.wait_for_function('(name)=>br.some(v=>v.k==="begin"&&v.v===name)',arg=prefix+role)
  if '--avc' in sys.argv:
   await p.wait_for_function("()=>br.some(m=>m.k==='stream'&&m.v==='60')",timeout=4500)
   await q.wait_for_function("()=>br.some(m=>m.k==='panel'&&m.v==='1')",timeout=4500)
