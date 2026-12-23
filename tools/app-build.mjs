@@ -76,7 +76,7 @@ for(const tool of ['sand-world','sand-art'])execFileSync('python3',['-I','tools/
 execFileSync('python3',['-I','tools/sand-icon.py',sandRoot],{stdio:'inherit'});
 const sand=fs.readdirSync(sandRoot,{recursive:true,withFileTypes:true}).filter(f=>!f.isDirectory()).map(f=>{
  const name=path.relative(dest,path.join(f.parentPath,f.name)).split(path.sep).join('/');
- assert(f.isFile()&&(name==='sand/runtime.html'||/^sand\/.+\.(?:js|json|css|dbbin|txt|png|jpg|mp3|wav)$/.test(name)),name);
+ assert(f.isFile()&&(name==='sand/runtime.html'||/^sand\/.+\.(?:js|json|css|dbbin|txt|png|jpg|mp3|ogg|wav)$/.test(name)),name);
  return name
 });
 assert(sand.includes('sand/runtime.html')&&sand.includes('sand/host.js')&&sand.includes('sand/launcher.png'));

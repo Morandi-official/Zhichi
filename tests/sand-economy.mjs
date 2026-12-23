@@ -55,7 +55,7 @@ const ctx=new Proxy({
 },{get:(o,k)=>o[k]??noop});
 const canvas=()=>({
  dataset:{},clientWidth:750,clientHeight:1534,
- getContext:()=>ctx,getBoundingClientRect:()=>({left:0,top:0,width:750,height:1534}),
+ getContext:()=>ctx,getBoundingClientRect(){return {left:0,top:0,width:this.clientWidth,height:this.clientHeight}},
  setAttribute:noop,setPointerCapture:noop,
  addEventListener(name,fn){this[name]=fn}
 });
@@ -78,6 +78,13 @@ async function play(seed){
  screen=canvas();
  await boot();tick();
  assert.equal(screen.dataset.status,'play');
+ assert.equal(screen.dataset.panel,'home');
+ writes.length=0
+}
+async function begin(seed){
+ await play(seed);
+ await navigate('continue');
+ assert.equal(screen.dataset.panel,'');
  writes.length=0
 }
 function tap(key,elapsed=20){
@@ -100,7 +107,7 @@ function reject(key){
 }
 
 // An ordinary first win and replay without invoking internal reward functions.
-await play();
+await begin();
 assert.equal(save().coins,520);
 assert.deepEqual(save().items,[3,3,3]);
 function clearTutorial(){
@@ -122,6 +129,10 @@ await navigate('album');await navigate('level1');
 clearTutorial();
 assert.equal(save().coins,550);assert.equal(save().streak,1);
 assert.deepEqual(save().won,[1]);
+await navigate('home');
+assert.equal(screen.dataset.panel,'home');
+assert.equal(screen.dataset.stage,2);
+assert.equal(save().streak,1);
 
 // Every SKU at exact balance and at one coin short. Validate debouncing,
 // displayed price, inventory limits, reload, and no side-effects on refusal.
@@ -162,7 +173,7 @@ assert.equal(writes.length,2);
 // A second tap received before the next repaint must not purchase from
 // a closed panel or use a quantity that was not displayed to the user.
 for(const action of ['back','units']){
- await play({coins:2000,items:[0,0,0]});
+ await begin({coins:2000,items:[0,0,0]});
  tap('shop');tap(action,0);
  reject('buy0');
  assert.equal(save().coins,2000);
@@ -186,7 +197,7 @@ function stall(){
  tick(600)
 }
 for(const balance of [119,319,699,700,800]){
- await play({stage:2,won:[1],coins:balance,streak:3});
+ await begin({stage:2,won:[1],coins:balance,streak:3});
  let left=balance;
  for(const price of [120,200,380]){
   stall();
@@ -209,6 +220,19 @@ for(const balance of [119,319,699,700,800]){
   assert.deepEqual(save().items,[3,3,3])
  }
 }
+// A full belt must allow a free return home, even without rescue funds.
+await begin({won:[1],coins:0,streak:1});
+stall();
+await navigate('concede');
+assert.equal(screen.dataset.panel,'concede');
+await navigate('confirm');
+assert.equal(screen.dataset.panel,'lost');
+await navigate('home');
+assert.equal(screen.dataset.panel,'home');
+assert.equal(save().streak,0);
+assert.equal(save().energy,5);
+assert.equal(save().coins,0);
+assert.deepEqual(save().won,[1]);
 
 // Use the regular prop UI to finish a challenge. The save containing the
 // victory should always reflect the cost of the final tool.
@@ -227,7 +251,7 @@ for(const [stage,streak,replay,reward] of [
 ]){
  await play({stage,coins:80,items:[200,0,0],streak,won:Array.from({length:stage-1+Number(replay)},(_,i)=>i+1)});
  if(replay){await navigate('album');await navigate('level'+stage)}
- else if(screen.dataset.panel==='home')await navigate('continue');
+ else await navigate('continue');
  const used=finishWithTools();
  const finished=save();
  assert.equal(finished.coins,80+reward);
@@ -248,7 +272,7 @@ async function album(expected,action='album'){
  assert.equal(miniatures-before,expected.length,'rendered a locked picture');
  assert.equal(expected.length+Object.keys(hits()).filter(k=>k.startsWith('locked')).length,25)
 }
-await play({won:[]});
+await begin({won:[]});
 await album([]);
 assert(!hits().page1&&!hits().resume);
 reject('locked1');
@@ -259,7 +283,7 @@ assert.equal(screen.dataset.stage,1);
 
 // An older save may have skipped a level. Preserve valid later wins, wallet,
 // props and receipts without exposing those pictures before filling the gap.
-await play({stage:2500,won:[1,3,5,27,2500,3,0,-1,2501,'4'],coins:713,
+await begin({stage:2500,won:[1,3,5,27,2500,3,0,-1,2501,'4'],coins:713,
  items:[100,2,1],gifts:['003'],giftDevice:'a'.repeat(32)});
 assert.equal(screen.dataset.stage,2);
 assert.equal(save().stage,2);
@@ -281,6 +305,49 @@ await play();
 assert.equal(screen.dataset.panel,'home');
 assert.equal(screen.dataset.stage,4);
 assert.deepEqual(save().gifts,['003']);
+
+// The chapter list and direct album share the same continuous unlock rule.
+// Viewing a chapter, a locked picture or the daily store costs no energy.
+await play({won:sequence(499),energy:4});
+const beforeBrowse=save();
+tap('tab0');
+assert.equal(screen.dataset.panel,'collection');
+reject('chapter2');
+assert.equal(screen.dataset.panel,'collection');
+await album(sequence(25),'chapter1');
+tap('back');assert.equal(screen.dataset.panel,'collection');
+tap('tab2');assert.equal(screen.dataset.panel,'daily');
+tap('regular');assert.equal(screen.dataset.panel,'shop');
+tap('back');assert.equal(screen.dataset.panel,'daily');
+tap('tab1');assert.equal(screen.dataset.panel,'home');
+assert.deepEqual(save(),beforeBrowse);
+await play({won:sequence(500)});
+tap('tab0');
+await album([],'chapter2');
+assert(hits().locked501&&!hits()['page-1']&&!hits().page1);
+reject('locked501');
+await play({won:sequence(501)});
+tap('tab0');
+await album([501],'chapter2');
+reject('locked502');
+await navigate('level501');
+assert.equal(screen.dataset.stage,501);
+assert.equal(screen.dataset.panel,'');
+
+// On a shorter portrait canvas the last chapter is below the fold. Dragging
+// over a collected chapter must scroll without accidentally opening it.
+await play({won:sequence(2001)});
+screen.clientHeight=1334;
+window.dispatchEvent(new Event('resize'));tick();
+tap('tab0');
+assert(!hits().chapter5);
+const drag={isPrimary:true,pointerId:3,clientX:375,clientY:990};
+screen.pointerdown(drag);
+drag.clientY=480;
+screen.pointermove(drag);screen.pointerup(drag);tick();
+assert.equal(screen.dataset.panel,'collection');
+await album([2001],'chapter5');
+assert.equal(save().energy,5);
 
 // Page bounds follow the last collected level, including an exact page
 // boundary. The +10 jump must not let a player bypass locked content.
@@ -322,13 +389,91 @@ const realTime=Date.now,period=15*60*1000;
 let now=1800000000000;
 Date.now=()=>now;
 const home={won:[1,2,3],coins:600,items:[100,0,0]};
+// The discounted shuffle should charge the wallet exactly once, even if
+// two taps beat the first repaint. Its sold marker persists after reopening.
+await play({...home,energy:5});
+tap('tab2');
+tap('deal3',0);tap('deal3');
+assert.equal(save().coins,500);
+assert.deepEqual(save().items,[100,1,0]);
+assert.equal(save().daily.sold,8);
+const sold=save();
+await play();tap('tab2');
+assert.deepEqual(save(),sold);
+assert(!hits().deal3,'sold item should not remain interactive');
+tap('reroll');
+assert.equal(save().coins,460);
+assert.equal(save().daily.sold,0);
+assert(hits().deal3);
+assert.equal(save().energy,5);
+
+// A returning profile opens on the map, and settings persist independently of
+// starting a round. Cancelling a concession resumes the very same board.
+await play({...home,streak:3,energy:5});
+assert.equal(save().sound,true);
+tap('settings');
+assert.equal(screen.dataset.panel,'settings');
+assert(!hits().concede);
+tap('guide');assert.equal(screen.dataset.panel,'guide');
+tap('back');assert.equal(screen.dataset.panel,'settings');
+tap('music');tap('vibrate');tap('sound');tap('back');
+assert.equal(save().sound,false);
+assert.equal(screen.dataset.panel,'home');
+await play();
+assert.equal(save().sound,false);
+assert.equal(save().music,false);
+assert.equal(save().vibrate,false);
+assert.equal(save().energy,5);
+await navigate('continue');
+assert.equal(save().energy,4);
+tap('pot0');tap('settings');
+assert.equal(screen.dataset.panel,'settings');
+tap('sound');assert.equal(save().sound,true);
+const beforeConcede=save();
+tap('concede');assert.equal(screen.dataset.panel,'concede');
+tick(30000);
+tap('back');assert.equal(screen.dataset.panel,'settings');
+tap('back');assert.equal(screen.dataset.panel,'');
+assert(hits().belt1,'leaving settings should resume the paused round');
+assert.deepEqual(save(),beforeConcede);
+tap('settings');tap('concede');await navigate('confirm');
+assert.equal(screen.dataset.panel,'lost');
+assert.deepEqual(save(),{...beforeConcede,streak:0});
+await navigate('home');
+assert.equal(screen.dataset.panel,'home');
+assert.equal(screen.dataset.stage,4);
+assert.deepEqual(save(),{...beforeConcede,streak:0});
+await navigate('continue');
+assert.equal(screen.dataset.panel,'');
+assert(!hits().belt1);
+assert.equal(save().energy,3);
+assert.equal(save().refillAt,now+period);
+
+// Surrendering a replay preserves the main route and its streak. With the
+// last heart spent, retry offers energy but cannot block the Home button.
+await play({...home,streak:3,energy:1});
+tap('tab0');
+await navigate('chapter1');await navigate('level1');
+assert.equal(screen.dataset.stage,1);
+assert.equal(save().energy,0);
+tap('settings');tap('concede');tap('confirm',0);tap('confirm');
+assert.equal(screen.dataset.panel,'lost');
+await navigate('retry');
+assert.equal(screen.dataset.panel,'energy');
+tap('back');assert.equal(screen.dataset.panel,'lost');
+await navigate('home');
+assert.equal(screen.dataset.panel,'home');
+assert.equal(screen.dataset.stage,4);
+assert.equal(save().streak,3);
+assert.equal(save().energy,0);
+
 await play({...home,energy:1,refillAt:now-2*period});
 assert.equal(save().energy,4);
 assert.equal(save().refillAt,now+period);
 await play({...home,energy:1,refillAt:now-9*period});
 assert.equal(save().energy,5);
 assert.equal(save().refillAt,0);
-await play({won:[1],energy:0,items:[100,0,0]});
+await begin({won:[1],energy:0,items:[100,0,0]});
 assert.equal(screen.dataset.panel,'');
 finishWithTools();
 assert.equal(save().stage,3);assert.equal(save().energy,0);
@@ -405,7 +550,7 @@ function sprite(key){
  assert(p,'no bucket drawn at '+key);
  return p
 }
-await play({won:[1]});
+await begin({won:[1]});
 assert.equal(sprite('pot0').opacity,1);
 assert(sprite('queued5').opacity<1&&sprite('queued5').h<sprite('pot0').h);
 reject('queued5');
@@ -415,7 +560,7 @@ tap('tool0');assert.equal(sprite('queued5').opacity,1);
 tap('queued5');
 assert.equal(save().items[0],2);
 assert(!hits().queued5&&hits().pot0);
-await play({won:[1]});
+await begin({won:[1]});
 tap('pot0');tap('pot0');
 assert(hits().belt1&&!hits().belt5,'moving next bucket should not launch accidentally');
 tick(300);tap('pot0');
@@ -446,4 +591,4 @@ assert(hits().belt9&&!hits().queued9&&hits().pot0&&hits().queued5);
 assert.deepEqual(save().items,[3,3,3]);
 assert.equal(storage.get('duo_self'),'profile');
 assert.equal(storage.get('duo_sand_save'),'classic');
-console.log('Sand economy: 2500 stages, 75000 base / 224800 streak, shop, inventory, rescues, reward persistence, album, energy and selection OK');
+console.log('Sand economy: 2500 stages, 75000 base / 224800 streak, home, chapters, settings, concede, shop, inventory, rescues, reward persistence, album, energy and selection OK');

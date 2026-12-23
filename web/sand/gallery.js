@@ -1,4 +1,6 @@
 import {prices,bundles,supplies,revive} from './prices.js';
+import {daily,readDaily} from './daily.js';
+import {hub,gear,chapterSize,scrollLimit} from './home.js';
 import {giftWindow} from './gifts.js';
 import {Sand,colors,orient,primaryRows,trackPitch} from './grains.js';
 import {paint,round,miniature,theme,ink,cream,tools,icons} from './studio.js';
@@ -22,15 +24,17 @@ function read(){
  const won=new Set((Array.isArray(s?.won)?s.won:[]).filter(id=>clamp(id)));
  const first=firstUncleared(won);
  return {shared:1,stage:first<=last?first:Math.max(11,clamp(s?.stage)),won,
+  daily:readDaily(s?.daily),sound:s?.sound!==false,music:s?.music!==false,vibrate:s?.vibrate!==false,
   giftDevice:/^[a-f0-9]{32}$/.test(s?.giftDevice)?s.giftDevice:'',
   gifts:(Array.isArray(s?.gifts)?s.gifts:[]).filter(id=>typeof id==='string'&&/^\d{3,4}$/.test(id)).slice(0,4096),
   energy:clamp(s?.energy,5,5),refillAt:clamp(s?.refillAt,Number.MAX_SAFE_INTEGER),
   unlimited:clamp(s?.unlimited,Number.MAX_SAFE_INTEGER),
   coins:clamp(s?.coins,9999999,520),streak:clamp(s?.streak),items:tools.map((_,i)=>clamp(s?.items?.[i],99999,3))}
 }
-function audio(){
+function audio(state){
  const sounds=new Map(),lastPlayed=new Map();
- let context,output;
+ let context,output,track,trackName,started=false;
+ const songs=new Map();
  try{
   context=new AudioContext();output=context.createGain();output.gain.value=.5;output.connect(context.destination);
   for(const key of ['click_tongzi','unlock','ice_cube','win','lose','xisha','wancheng','hc']){
@@ -38,9 +42,31 @@ function audio(){
     .then(buf=>sounds.set(key,buf)).catch(()=>{})
   }
  }catch{}
+ // Music shares the game audio bus and spectator mix, never the call bus.
+ function music(home){
+  if(!context||!started||context.state==='closed')return;
+  const name=state.music?(home?'bgm1':'bgm2'):'';
+  if(trackName===name)return;
+  trackName=name;
+  if(track){track.stop();track=null}
+  if(!name)return;
+  if(!songs.has(name))songs.set(name,fetch('sound/'+name+'.ogg').then(r=>r.arrayBuffer())
+    .then(a=>context.decodeAudioData(a)));
+  songs.get(name).then(buffer=>{
+   if(track||trackName!==name||context.state==='closed')return;
+   track=context.createBufferSource();track.loop=true;track.buffer=buffer;
+   const volume=context.createGain();volume.gain.value=.33;
+   track.connect(volume);volume.connect(output);track.start()
+  }).catch(()=>{songs.delete(name);if(trackName===name)trackName=null})
+ }
  return {
-  resume(){if(context?.state==='suspended')context.resume().catch(()=>{})},
+  resume(home){
+   if(context?.state==='suspended')context.resume().catch(()=>{});
+   started=true;music(home)
+  },
+  music,
   play(name,rate=1){
+   if(!state.sound)return;
    const buf=sounds.get(name);if(!buf)return;
    const now=context.currentTime;
    if(now-(lastPlayed.get(name)??-2)<(name==='xisha'?.32:.06))return;
@@ -52,10 +78,11 @@ function audio(){
  }
 }
 export async function boot(){
- const canvas=document.getElementById('GameCanvas'),state=read(),sound=audio();
+ const canvas=document.getElementById('GameCanvas'),state=read(),sound=audio(state);
  canvas.setAttribute('aria-label','沙画消消消');document.title='沙画消消消';
  let g,view,H,side,x,y,track,rows,rowHeight,foot,bg;
- let dialog=null,home=false,paid=false,shopFrom='',energyFrom='',cover;
+ let dialog=null,home=false,paid=false,shopFrom='',energyFrom='';
+ let tab='home',scroll=0,concedeFrom='',guideFrom='',chapter=-1;
  function refreshEnergy(){
   const now=Date.now();
   if(state.energy===5)state.refillAt=0;
@@ -121,6 +148,7 @@ export async function boot(){
    t:0,life:1+Math.random(),size:7+Math.random()*9,color:colors[i%11],party:true})
  }
  function effect(type,b,n){
+  if(state.vibrate&&(type==='send'||type==='win'))globalThis.navigator?.vibrate?.(type==='send'?10:42);
   if(type==='win')return win();
   if(type==='stuck'){panel='stuck';tool=-1;sound.play('lose');return}
   if(type==='sand'){
@@ -152,22 +180,20 @@ export async function boot(){
   try{
    const level=(await load(pageOf(id)))[(id-1)%perPage];
    await theme(level.bg);
-   const charged=collected()>=2&&!refreshEnergy();
-   const showHome=opening&&(collected()>=3||charged&&!state.energy);
+   const unlimited=refreshEnergy(),charged=collected()>=2&&!unlimited;
+   const showHome=opening;
    if(!showHome&&charged&&!state.energy){
     if(g&&bg!==level.bg)await theme(bg);
     energyShop();changed=true;return
    }
    const next=new Sand(level,effect);
-   if(showHome){
-    cover=new Image();cover.src='launcher.png';await cover.decode()
-   }
    paid=charged&&!showHome;
    if(paid){
     if(state.energy===5)state.refillAt=Date.now()+refillMs;
     state.energy--
    }
    g=next;bg=level.bg;home=showHome;
+   tab='home';scroll=0;chapter=-1;sound.music(home);
    persist();
    panel=home?'home':'';tool=-1;particles=[];until=acc=0;previous=0;changed=true;
    if(home)return;
@@ -177,11 +203,21 @@ export async function boot(){
   }finally{loading=false}
  }
  function collected(){return state.won.size===last?last:state.stage-1}
- function albumLast(){return pageOf(Math.max(1,collected()))}
+ const chapterPages=chapterSize/perPage;
+ function albumFirst(){return chapter<0?0:chapter*chapterPages}
+ function albumLast(){
+  const end=pageOf(Math.max(1,collected()));
+  return chapter<0?end:Math.max(albumFirst(),Math.min(end,albumFirst()+chapterPages-1))
+ }
+ function select(next){tab=panel=next;scroll=0;chapter=-1;until=0}
+ function openChapter(index){
+  if(collected()<index*chapterSize)return hint('再收集 '+(index*chapterSize-collected())+' 幅作品解锁');
+  chapter=index;return gallery(albumFirst())
+ }
  async function gallery(p){
   if(loading)return;
   loading=true;
-  p=Math.max(0,Math.min(albumLast(),p));
+  p=Math.max(albumFirst(),Math.min(albumLast(),p));
   try{
    // Don't even rasterise a future picture. A locked slot has only a number.
    album=(await load(p)).map(({id,...level})=>({id,
@@ -189,14 +225,14 @@ export async function boot(){
    page=p;panel='album';tool=-1;until=0;changed=true
   }finally{loading=false}
  }
- function back(){panel=home?'home':g.status==='play'?'':g.status;tool=-1;until=0}
+ function back(){panel=home?tab:g.status==='play'?'':g.status;tool=-1;until=0}
  function restart(){
   if(!g.moves&&g.status==='play')return back();
   if(!state.won.has(g.level.id)&&g.moves)state.streak=0;
   return start(g.level.id)
  }
  function gift(){
-  if(dialog||panel!=='shop')return;
+  if(dialog||!['home','daily','shop'].includes(panel))return;
   dialog=giftWindow(state,persist,()=>!closed,ok=>{
    dialog=null;changed=true;
    if(ok)sound.play('unlock')
@@ -257,30 +293,45 @@ export async function boot(){
   }
   if(g.status!=='win'){persist();hint('已帮你装满一桶')}
  }
+ function settings(){
+  if(panel&&panel!=='home')return;
+  panel='settings';tool=-1;until=0
+ }
+ function guide(){guideFrom=panel;panel='guide';until=0}
+ function concede(){
+  if(home||!['settings','stuck'].includes(panel))return;
+  concedeFrom=panel;panel='concede';until=0
+ }
+ function giveUp(){
+  if(panel!=='concede')return;
+  // One attempt was already paid for on entry. A loss never debits again.
+  if(!state.won.has(g.level.id))state.streak=0;
+  paid=false;panel='lost';particles=[];persist();sound.play('lose')
+ }
+ function toHome(){return start(state.stage,true)}
+ function classic(){
+  if(dialog||loading||held||window.sandControl?.saveError)return hint('请先检查存储空间');
+  window.sandControl?.classic?.()
+ }
  function scene(){
   const {c,rect,icon,txt,board,button,linear,pail}=view;
-  icon('bg'+bg,375,H/2,750,H);
-  rect(0,0,750,183,0,linear(0,183,'#1647823d','#16478200'));
-  rect(24,26,170,62,31,'#192f5ebf');icon('coin',51,56,65);
-  txt(state.coins,117,58,29,'white',null,90);txt('+',183,55,34,'#fff4a3');
-  touch('shop',111,54,184,90,shop);
-  button('album',649,55,148,60,'图鉴',()=>gallery(pageOf(g.level.id)),'ice',30);
-  button('classic',375,46,238,60,'经典 100 关',()=>{
-   if(dialog||loading||held||window.sandControl?.saveError)return hint('请先检查存储空间');
-   window.sandControl?.classic?.()
-  },'gold',30);
   if(home){
-   const mid=H*.5;
-   rect(96,mid-432,558,852,58,'#1839658f');
-   rect(96,mid-446,558,852,58,'#fffcf5');
-   c.save();round(c,215,mid-389,320,320,66);c.clip();
-   c.drawImage(cover,215,mid-389,320,320);c.restore();
-   txt('沙画消消消',375,mid-1,59,'#24427c',null);
-   txt('已点亮 '+collected()+' 幅沙画',375,mid+68,30,'#416490',null);
-   button('energy',375,mid+164,416,80,energyLabel()+'  ＋',energyShop,'ice',32);
-   button('continue',375,mid+293,425,110,'继续第 '+state.stage+' 关',()=>start(state.stage),'green',42);
+   const now=Date.now();
+   hub({view,H,touch,state,tab,scroll,now,select,settings,shop,energyShop,refreshEnergy,
+    count:collected(),openChapter,start:()=>start(state.stage),album:()=>gallery(pageOf(Math.max(1,collected()))),
+    classic,gift,guide,market:()=>{
+     daily({view,H,state,touch,hint,charge,persist,sound,refreshEnergy,shop,gift,now})
+    }});
    return
   }
+  icon('bg'+bg,375,H/2,750,H);
+  rect(0,0,750,183,0,linear(0,183,'#1647823d','#16478200'));
+  gear(view,touch,settings);
+  rect(127,26,170,62,31,'#192f5ebf');icon('coin',151,56,65);
+  txt(state.coins,216,58,29,'white',null,90);txt('+',279,55,34,'#fff4a3');
+  touch('shop',210,54,186,90,shop);
+  button('album',649,55,148,60,'图鉴',()=>gallery(pageOf(g.level.id)),'ice',30);
+  button('classic',440,55,219,60,'经典 100 关',classic,'gold',30);
   txt('第 '+g.level.id+' 关  ·  '+g.level.name,375,113,32,cream,ink,372);
   if(g.level.hard){rect(39,94,106,41,20,'#bc3970');txt('挑战',92,113,24,'white',null)}
   view.conveyorBed(track,g.phase,702*trackPitch);
@@ -361,6 +412,60 @@ export async function boot(){
    rect(44,mid-h/2+10,662,h-20,47,'#fffcf4');
    txt(title,375,mid-h/2+74,46,'#24427c',null)
   }
+  if(panel==='settings'){
+   card(824,'设置');
+   for(const [i,[key,art,title]] of [['music','music','音乐'],['sound','sfx','音效'],['vibrate','vibrate','振动']].entries()){
+    const x=184+i*191,on=state[key];
+    icon(art+(on?'On':'Off'),x,mid-162,142,144);
+    txt(title+' · '+(on?'开':'关'),x,mid-57,27,on?'#234878':'#78869c',null);
+    touch(key,x,mid-138,182,213,()=>{
+     state[key]=!state[key];persist();
+     if(key==='music')sound.music(home);
+     if(key==='sound')sound.play('click_tongzi');
+     if(key==='vibrate'&&state.vibrate)globalThis.navigator?.vibrate?.(35)
+    })
+   }
+   button('guide',375,mid+56,388,78,'玩法说明',guide,'ice',32);
+   if(!home)button('concede',375,mid+166,388,79,'认输',concede,'gold',34);
+   else txt('每 15 分钟恢复 1 点体力',375,mid+170,27,ink,null);
+   button('back',375,mid+295,448,102,home?'返回主页':'继续游戏',back,'green',39);
+   return
+  }
+  if(panel==='guide'){
+   card(926,'玩法说明');
+   for(const [i,[key,title,body]] of [
+    ['pailHero','接住同色彩沙','点最前排的小桶，装满后自动离开。'],
+    ['suo','观察机关','钥匙开锁，送桶化冰，连桶一起走。'],
+    ['refresh','留意传送带','同色三桶可合成，带满可以用道具。'],
+    ['health','体力与认输','前两关免费，此后开局扣 1 点，胜利返还。'],
+    ['tabBook','收藏与重玩','通关点亮沙画，已点亮的作品可以重玩。']
+   ].entries()){
+    const y=mid-252+123*i;
+    icon(key,142,y,82,key==='suo'||key==='pailHero'?99:86);
+    txt(title,425,y-23,31,'#255dac',null);
+    txt(body,425,y+24,23,ink,null,471)
+   }
+   button('back',375,mid+365,368,88,'知道了',()=>{panel=guideFrom},'green',34);
+   return
+  }
+  if(panel==='concede'){
+   card(577,'确认认输？');
+   txt('第 '+g.level.id+' 关将从头开始',375,mid-95,33,ink,null,580);
+   txt(paid?'本次体力不返还，认输不会额外扣除体力':'本次认输不会扣除体力',375,mid-32,26,'#5c7092',null);
+   txt(!state.won.has(g.level.id)&&state.streak?'当前 '+state.streak+' 次连胜将中断':'已收藏的沙画和通关记录都会保留',375,mid+24,27,'#9c5b2d',null);
+   button('back',216,mid+158,255,97,'取消',()=>{panel=concedeFrom},'ice',33);
+   button('confirm',524,mid+158,277,97,'确认认输',giveUp,'gold',33);
+   return
+  }
+  if(panel==='lost'){
+   card(690,'本次挑战结束');
+   icon('pailHero',375,mid-82,127,154);
+   txt('第 '+g.level.id+' 关  ·  '+g.level.name,375,mid+59,35,ink,null,566);
+   txt(energyLabel(),375,mid+122,26,'#607598',null);
+   button('home',227,mid+232,267,98,'主页',toHome,'blue',38);
+   button('retry',530,mid+232,268,98,'再试一次',()=>start(g.level.id),'green',34);
+   return
+  }
   if(panel==='album'){
    card(1090,'沙画图鉴');
    txt('已收集 '+collected()+' / 2,500    ·    '+(collected()?'点选已通关的沙画重玩':'通关后点亮第一幅沙画'),375,mid-405,26,ink,null);
@@ -386,14 +491,14 @@ export async function boot(){
    }
    const by=mid+355;
    for(const n of [-10,-1,1,10]){
-    const p=Math.max(0,Math.min(albumLast(),page+n));
+    const p=Math.max(albumFirst(),Math.min(albumLast(),page+n));
     if(p===page||Math.abs(n)===10&&Math.abs(p-page)<10)continue;
     button('page'+n,375+Math.sign(n)*(Math.abs(n)===10?246:136),by,96,65,
      Math.abs(n)===10?(n>0?'+10':'−10'):(n>0?'›':'‹'),()=>gallery(p),p===page?'ice':'blue',Math.abs(n)===10?26:45)
    }
-   txt(albumLast()?(page+1)+' / '+(albumLast()+1):'每页收集 25 幅沙画',375,by,26,ink,null);
+   txt(albumLast()>albumFirst()?(page+1-albumFirst())+' / '+(albumLast()+1-albumFirst()):'每页收集 25 幅沙画',375,by,26,ink,null);
    const resume=home||g.status==='win'||state.stage!==g.level.id;
-   button('back',resume?207:375,mid+467,resume?270:340,79,home?'返回首页':g.status==='win'?'返回结算':resume?'返回游戏':'继续第 '+state.stage+' 关',back,resume?'ice':'green',31);
+   button('back',resume?207:375,mid+467,resume?270:340,79,home?(tab==='collection'?'返回收藏':'返回主页'):g.status==='win'?'返回结算':resume?'返回游戏':'继续第 '+state.stage+' 关',back,resume?'ice':'green',31);
    if(resume)button('resume',518,mid+467,295,79,'继续第 '+state.stage+' 关',()=>start(state.stage),'green',31);
    return
   }
@@ -436,8 +541,9 @@ export async function boot(){
    txt(earned<25?'重玩奖励  +'+earned+' 金币':'金币 +'+earned+'    ·    连续通关 '+state.streak+' 次',375,mid+165,32,'#995522',null);
    txt('最高 '+g.best+' 连击    ·    已收集 '+collected()+' 幅',375,mid+228,27,ink,null);
    const next=state.stage;
-   button('album',211,mid+331,232,88,'图鉴',()=>gallery(pageOf(g.level.id)),'ice');
-   button('next',504,mid+331,299,88,next===g.level.id+1?'下一关':'继续第 '+next+' 关',()=>start(next),'green',33);
+   button('home',154,mid+331,152,88,'主页',toHome,'blue');
+   button('album',332,mid+331,152,88,'图鉴',()=>gallery(pageOf(g.level.id)),'ice');
+   button('next',551,mid+331,241,88,next===g.level.id+1?'下一关':'继续第 '+next+' 关',()=>start(next),'green',32);
    return
   }
   const stuck=panel==='stuck';
@@ -445,7 +551,8 @@ export async function boot(){
   txt(stuck?'持有 '+state.coins+' 金币，'+(collected()<2?'本关重试免费':energyLabel()):collected()<2?'本关的彩桶会回到初始位置。':energyLabel()+'，重试将重新布置彩桶。',375,mid-78,29,ink,null);
   if(stuck){
    button('rescue',375,mid+53,480,92,(g.slots<g.level.max?'本关加一格':'装满一桶复活')+' · '+rescueCost()+' 金币',rescue,state.coins>=rescueCost()?'green':'ice',31);
-   button('retry',375,mid+168,250,72,'重新挑战',restart,'ice')
+   button('concede',233,mid+168,221,72,'认输',concede,'gold');
+   button('retry',509,mid+168,238,72,'重新挑战',restart,'ice')
   }else{
    button('back',375,mid+53,454,92,'继续玩',back,'green',33);
    button('confirm',375,mid+168,250,72,'重新开始',restart,'ice')
@@ -454,7 +561,7 @@ export async function boot(){
  let winning;
  function render(){
   hits=[];scene();
-  if(panel&&panel!=='home')modal();
+  if(panel&&!(home&&panel===tab))modal();
   if(time<until)tip(message);
   for(const p of particles){
    const t=p.t;
@@ -462,7 +569,7 @@ export async function boot(){
    view.c.fillStyle=p.color;
    view.c.fillRect(p.x+p.vx*t,p.y+p.vy*t+(p.party?910:0)*t*t,p.size,p.size*(p.party?1.65:1))
   }
-  const stamp=[g.level.id,g.moves,g.used,g.slots,g.status,panel,page,H].join('|');
+  const stamp=[g.level.id,g.moves,g.used,g.slots,g.status,panel,page,H,scroll,state.daily.sold,state.daily.cycle].join('|');
   if(stamp!==signature){
    signature=stamp;
    Object.assign(canvas.dataset,{stage:g.level.id,status:g.status,panel,
@@ -473,20 +580,25 @@ export async function boot(){
  let drag=null;
  const point=e=>{const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)*750/r.width,(e.clientY-r.top)*H/r.height]};
  canvas.addEventListener('pointerdown',e=>{
-  if(!e.isPrimary||held||loading||closed||dialog)return;
-  sound.resume();canvas.setPointerCapture(e.pointerId);
-  const [px,py]=point(e);drag={px,py,panel,moved:false}
+  if(!e.isPrimary||held||loading||closed||dialog||panel!==canvas.dataset.panel)return;
+  sound.resume(home);canvas.setPointerCapture(e.pointerId);
+  const [px,py]=point(e);drag={px,py,panel,scroll,daily:state.daily,moved:false}
  });
  canvas.addEventListener('pointermove',e=>{
-  if(!drag||!e.isPrimary||drag.panel||drag.py<rows||drag.py>foot||held)return;
+  if(!drag||!e.isPrimary||held||panel!==drag.panel)return;
   const dy=drag.py-point(e)[1];
-  if(Math.abs(dy)>30)drag.moved=true
+  if(panel==='collection'&&drag.py>210&&drag.py<H-189){
+   if(Math.abs(dy)>12)drag.moved=true;
+   if(drag.moved){scroll=Math.max(0,Math.min(scrollLimit(H),drag.scroll+dy));changed=true}
+   return
+  }
+  if(!panel&&drag.py>=rows&&drag.py<foot&&Math.abs(dy)>30)drag.moved=true
  });
  canvas.addEventListener('pointercancel',()=>drag=null);
  canvas.addEventListener('pointerup',e=>{
   if(!drag||!e.isPrimary)return;
   const d=drag;drag=null;
-  if(d.moved||closed||held||loading||panel!==d.panel)return;
+  if(d.moved||closed||held||loading||panel!==d.panel||d.panel==='daily'&&state.daily!==d.daily)return;
   for(let i=hits.length-1;i>=0;i--){
    const hit=hits[i];
    if(Math.abs(d.px-hit.x)>hit.w/2||Math.abs(d.py-hit.y)>hit.h/2)continue;

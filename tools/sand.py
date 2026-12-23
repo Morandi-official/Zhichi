@@ -11,7 +11,7 @@ DIGEST = 'b0bece9acfdfb5884f59672435905c60320a85fc444cf29cabca5b8b0a089b9b'
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT/'web'/'sand'
 PREFIX = '沙桶消消乐/game/'
-RUNTIME = ('runtime.html', 'host.js', 'offline.js', 'screen.css', 'gallery.js', 'grains.js', 'studio.js', 'gifts.js', 'prices.js', 'classic.js')
+RUNTIME = ('runtime.html', 'host.js', 'offline.js', 'screen.css', 'gallery.js', 'home.js', 'daily.js', 'grains.js', 'studio.js', 'gifts.js', 'prices.js', 'classic.js')
 
 
 def restore_shop(assets):

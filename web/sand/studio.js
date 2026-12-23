@@ -97,7 +97,10 @@ function conveyor(atlas,bg){
 const art=new Map(),grain=dust();
 let machine;
 export async function theme(bg){
- const keys=['coin','suo','wenhao','bingkuai','xiangzi','lianjieqi','key','capacity',...['bg','belt','ding',...icons].map(s=>s+bg)];
+ const keys=['gear','health','infinite','bghome','path','pail','pailHero','crab','friends','gift','help',
+  'green','tabBar','tabActive','tabBook','tabHome','shandian','magnet','refresh','remove','sold',
+  'chapter1','chapter2','chapter3','chapter4','chapter5','sfxOn','sfxOff','musicOn','musicOff',
+  'vibrateOn','vibrateOff','coin','suo','wenhao','bingkuai','xiangzi','lianjieqi','key','capacity',...['bg','belt','ding',...icons].map(s=>s+bg)];
  await Promise.all(keys.map(async key=>{
   if(art.has(key))return;
   const image=new Image();image.src='art/'+key+(key.startsWith('bg')?'.jpg':'.png');

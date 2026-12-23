@@ -291,6 +291,7 @@ async def practice(p,k,i):
  await tap(p,'practice/'+k)
  if k!='sand':await tap(p,'solo'+str(0 if k in movies or k=='air' else i%2)+'/'+k)
  await board(p,k)
+ if k=='sand':await sand_hit(p,'continue')
  if k in movies:await movie_ready(p)
  await shot(p,k+'-cpu')
  await quit(p)
@@ -635,6 +636,7 @@ async def spectate(p,q):
   await tap(p,'practice/'+k)
   if k!='sand':await tap(p,'solo0/'+k)
   await board(p,k)
+  if k=='sand':await sand_hit(p,'continue')
   if k in movies:await movie_ready(p)
   source=await p.locator('.sand-wrap iframe[data-active]' if k=='sand' else '#board').element_handle()
   await same_room(q)
@@ -1130,7 +1132,11 @@ async def sand_world(p,q):
    const d=document.querySelector('.sand-wrap iframe[data-active]')?.contentDocument?.getElementById('GameCanvas')?.dataset
    return d&&Object.entries(state).every(([key,v])=>d[key]===String(v))
   }""",arg=state,timeout=65000)
- async def hit(name):await sand_hit(p,name)
+ async def hit(name,panel=None):
+  await sand_hit(p,name)
+  if panel is not None:await wait_for({'panel':panel})
+ async def progress():
+  return await p.evaluate('JSON.parse(JSON.parse(localStorage.duo_sand_world).album)')
  async def bench(classic):
   # Count completed Cocos draws or the new renderer's completed frames,
   # under the same Chromium flags and viewport, during live sand movement.
@@ -1159,7 +1165,7 @@ async def sand_world(p,q):
    await shot(p,'sand-red-pail-details')
   await tap(p,'practice/sand')
   await board(p,'sand')
-  await wait_for({'stage':stage,'status':'play','panel':''})
+  await wait_for({'stage':stage,'status':'play','panel':'home'})
   assert await child.evaluate("c=>c.height>c.width&&!c.ownerDocument.defaultView.Duo")
  async def fitted():
   b=await child.bounding_box()
@@ -1168,7 +1174,28 @@ async def sand_world(p,q):
  ready=asyncio.Event()
  p.on('console',lambda m:ready.set() if '_refreshGuide' in m.text else None)
  await play(1)
- assert await p.evaluate('JSON.parse(JSON.parse(localStorage.duo_sand_world).album).coins')==520
+ initial_home=await progress()
+ assert initial_home['coins']==520 and initial_home['energy']==5
+ await fitted()
+ await shot(p,'sand-world-home')
+ await hit('tab0','collection')
+ await shot(p,'sand-world-collection')
+ await hit('chapter2','collection')
+ await hit('chapter1','album')
+ await hit('locked1','album')
+ await hit('back','collection')
+ await hit('tab2','daily')
+ await shot(p,'sand-world-daily')
+ await hit('regular','shop')
+ await hit('back','daily')
+ await hit('tab1','home')
+ await hit('settings','settings')
+ assert initial_home['sound']
+ await hit('sound')
+ assert not (await progress())['sound']
+ await hit('sound')
+ await hit('back','home')
+ assert await progress()==initial_home
  main=await child.element_handle()
  await sand_switch(p,True)
  await sand_balances(p)
@@ -1177,7 +1204,8 @@ async def sand_world(p,q):
  await p.touchscreen.tap(rect['x']+.28*rect['width'],rect['y']+.635*rect['height'])
  classic=await bench(True)
  await sand_switch(p,False)
- await wait_for({'stage':1,'panel':''})
+ await wait_for({'stage':1,'panel':'home'})
+ await hit('continue','')
  assert await main.evaluate("c=>c.isConnected")
  await sand_balances(p)
  await fitted()
@@ -1243,9 +1271,37 @@ async def sand_world(p,q):
  await hit('back');await wait_for({'stage':2,'panel':''})
  await hit('pot0');await hit('retry');await hit('confirm')
  await wait_for({'stage':2,'status':'play','panel':''})
+ # Cancelling the confirmation keeps the round alive. Giving up returns
+ # to the map via the loss screen, with no extra payment or new unlock.
+ await hit('pot0')
+ before_exit=await progress()
+ await hit('settings','settings')
+ await shot(p,'sand-world-settings')
+ await hit('concede','concede')
+ await shot(p,'sand-world-concede')
+ await hit('back','settings')
+ await hit('back','')
+ assert await progress()==before_exit
+ await hit('settings','settings')
+ await hit('concede','concede')
+ await hit('confirm','lost')
+ await shot(p,'sand-world-lost')
+ await hit('home','home')
+ assert await progress()=={**before_exit,'streak':0}
+ await wait_for({'stage':2})
+ await hit('tab0','collection')
+ await hit('chapter1','album')
+ assert await child.evaluate("c=>{const h=JSON.parse(c.dataset.hits);return !!h.level1&&!!h.locked2&&!h.level2}")
+ await hit('back','collection')
+ await hit('tab1','home')
  await p.set_viewport_size({'width':1060,'height':1500})
  await asyncio.sleep(.8)
  await fitted()
+ await shot(p,'sand-world-tablet-home')
+ await hit('tab2','daily')
+ await shot(p,'sand-world-tablet-daily')
+ await hit('tab1','home')
+ await hit('continue','')
  await shot(p,'sand-world-tablet')
  await quit(p)
  assert not await p.locator('.sand-wrap iframe[data-active]').count()
@@ -1254,6 +1310,7 @@ async def sand_world(p,q):
  await p.reload()
  await p.locator('.spot').wait_for();await p.locator('.dot.ok').first.wait_for()
  await play(2)
+ await hit('continue','')
  # Invite only after the resumed game is visible. The guest has no
  # simulation or frame-local persistence and receives decoded pixels.
  async def live(j,k):await j.locator('[data-live="'+k+'"]:visible').first.tap()
@@ -1314,7 +1371,7 @@ async def sand_world(p,q):
  await q.locator('#live-board').wait_for(state='hidden')
  assert await child.is_visible()
  assert not faults,faults[:2]
- print(json.dumps({'test':'sand-world','stage':2,'sharedWallet':True,'classicRoundtrip':True,'giftChecked':bool(gift),'spectator':True,'resumed':True}),flush=True)
+ print(json.dumps({'test':'sand-world','stage':2,'homeTabs':True,'concede':True,'sharedWallet':True,'classicRoundtrip':True,'giftChecked':bool(gift),'spectator':True,'resumed':True}),flush=True)
 
 
 async def sand_solo(p):
@@ -1411,7 +1468,7 @@ async def sand_solo(p):
  await sand_switch(p,False)
  wallet=await sand_balances(p)
  assert [wallet['coins'],*wallet['items']]==[expected[0],3,3,expected[3]] and wallet['stage']==1
- assert await main.evaluate("c=>c.isConnected&&c.dataset.stage==='1'")
+ assert await main.evaluate("c=>c.isConnected&&c.dataset.stage==='1'&&c.dataset.panel==='home'")
  await quit(p)
  assert not await p.locator('.sand-wrap').count()
  saved=await p.evaluate('JSON.parse(JSON.parse(localStorage.duo_sand_save).ext137)')
