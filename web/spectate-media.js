@@ -1,3 +1,4 @@
+import {codecFromSps,hardware} from './calls/hardware.js';
 import {Uplink,Downlink} from './games/flash/media.js';
 
 // Keep the original aspect ratio. Only extreme ratios or undersized sources
@@ -88,31 +89,178 @@ export class BoardCaster{
  }
 }
 
+// Sand-only F/3 (key) and F/4 (delta) use a tag before Annex B, width and
+// height. This tag cannot be a VP8 key frame (wrong sync code). Keep F/1
+// JPEG on devices without WebCodecs, after decoder failure, or if an older
+// viewer keeps asking for keys. No extra socket or game state on the guest.
+const SAND_AVC=0x53415631,MAX_FRAME=98304;
+function fitsSand(w,h){
+ return Number.isInteger(w)&&Number.isInteger(h)&&w>=160&&w<=720&&h>=120&&h<=1000&&!(w%2||h%2)
+}
+export class NativeSandCaster {
+ constructor(net,sand,live){
+  this.nativeSand=true;
+  this.sand=sand;
+  this.up={net};
+  this.live=live;
+  this.seq=0;this.refreshes=0;
+  this.avc=!!net.vp;
+  sand.shareVideo((data,w,h,ms)=>this.frame(data,w,h,ms));
+  sand.codec(this.avc)
+ }
+ refresh(vp){
+  if(this.closed)return;
+  // A decoder can accept configure() and then never deliver a frame.
+  // A single gap requires an IDR, not permanent fallback.
+  const now=performance.now();
+  if(this.lastAVC&&now-this.lastAVC<2400){
+   this.refreshes=now-this.requested<2300?this.refreshes+1:1;
+   this.requested=now
+  }
+  if(vp===0||this.refreshes>=3)this.avc=false;
+  this.sand.codec(this.avc)
+ }
+ frame(data,w,h,ms){
+  if(this.closed||!this.live()||typeof data!=='string'||!fitsSand(w,h))return false;
+  const key=data.startsWith('K:'),avc=key||data.startsWith('D:');
+  if(avc&&!this.avc)return false;
+  const net=this.up.net,head=avc?16:8,pending=net.pending();
+  // A dropped P packet invalidates every delta after it. Request an IDR
+  // without making the viewer wait for a timeout or decode broken frames.
+  if(avc&&(pending>27000||this.waitKey&&!key)){
+   if(!this.waitKey)this.sand.codec(true);
+   this.waitKey=true;return false
+  }
+  if(pending>27000||data.length>2+Math.ceil((MAX_FRAME-head)/3)*4)return false;
+  let bytes;
+  try{
+   const encoded=avc?data.slice(2):data;
+   if(Uint8Array.fromBase64)bytes=Uint8Array.fromBase64(encoded);
+   else{
+    const raw=atob(encoded);bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+   }
+  }catch{return false}
+  if(bytes.length+head>MAX_FRAME||bytes.length<4)return false;
+  if(avc){
+   if(bytes[0]||bytes[1]||!(bytes[2]===1||!bytes[2]&&bytes[3]===1))return false
+  }else if(bytes[0]!==255||bytes[1]!==216)return false;
+  const out=new Uint8Array(head+bytes.length),v=new DataView(out.buffer);
+  out[0]=70;out[1]=avc?(key?3:4):1;
+  v.setUint16(2,net.round&65535);v.setUint32(4,++this.seq);
+  if(avc){
+   v.setUint32(8,SAND_AVC);v.setUint16(12,w);v.setUint16(14,h);
+   this.lastAVC=performance.now()
+  }
+  out.set(bytes,head);
+  if(!net.write(out)){
+   if(avc){this.waitKey=true;this.sand.codec(true)}
+   return false
+  }
+  if(key)this.waitKey=false;
+  net.perf?.video(w,h,avc?1:3,avc,ms,out.byteLength);
+  return pending<14000&&!net.pressured?.()
+ }
+ close(){
+  if(this.closed)return;
+  this.closed=true;
+  this.sand.shareVideo(null);
+  this.sand=this.live=this.up.net=null
+ }
+}
+
 const STALL=1600;
 
 export class GameViewer extends Downlink{
  constructor(net,canvas,desk){
   const board=net.board??['air','drift','sand'].includes(net.game);
   const link={
-   board,game:net.game,round:net.round,sync:()=>net.sync(this.supported()),
+   board,game:net.game,round:net.round,sync:vp=>net.sync(vp??this.supported()),
    ready:()=>net.ready(),stall:()=>net.stall()
   };
   // SoundDesk creates its bus lazily and may replace it on resume.
   super(link,{mem:{mute:false},get audio(){return desk?.bus}});
+  this.hear=net.hear;
   this.canvas=canvas;
   this.ctx=canvas.getContext('2d',{alpha:false,desynchronized:true})||canvas.getContext('2d');
   this.status='waiting';
   this.opened=performance.now();
   this.timer=setTimeout(()=>this.watch(),STALL)
  }
- supported(){return this.decoder&&!this.closed?1:0}
+ sound(data){
+  if(this.hear){this.hear();this.hear=null}
+  super.sound(data)
+ }
+ supported(){return !this.closed&&(this.decoder||this.avc||this.avcAuto&&!this.avcFailed)?1:0}
+ closeAVC(){
+  const old=this.avc;this.avc=null;
+  try{old?.close()}catch{}
+ }
+ failAVC(){
+  if(this.closed)return;
+  this.closeAVC();
+  this.need=true;
+  if(this.avcHW)this.avcAuto=true;
+  else this.avcFailed=true;
+  this.net.sync(this.avcFailed?0:1)
+ }
+ receiveAVC(v,key,now){
+  const w=v.getUint16(12),h=v.getUint16(14),seq=v.getUint32(4);
+  if(this.avcFailed||!fitsSand(w,h))return;
+  this.net.perf?.incoming(seq,v.byteLength);
+  const bytes=new Uint8Array(v.buffer,16);
+  const busy=this.avc?.decodeQueueSize>2;
+  if(!key&&(!this.avc||this.need||busy||seq!==this.seq+1||w!==this.aw||h!==this.ah)){
+   this.refresh();return
+  }
+  if(key){
+   const spec=codecFromSps(bytes);
+   if(!spec){this.refresh();return}
+   if(!this.avc||this.spec!==spec||this.aw!==w||this.ah!==h||busy){
+    // Release VP8 and stale still-frame jobs before claiming another codec.
+    super.fallback();this.closeAVC();
+    this.latest=this.activeJob=null;
+    this.avcHW=!this.avcAuto;
+    this.aw=w;this.ah=h;this.spec=spec;
+    try{
+     const decoder=this.avc=new VideoDecoder({
+      output:frame=>{
+       if(this.closed||this.avc!==decoder||this.need||frame.timestamp<this.floor||
+          frame.displayWidth!==w||frame.displayHeight!==h){frame.close();return}
+       this.net.perf?.decoded(Math.round(frame.timestamp/33333),w,h,1,this.avcHW);
+       this.put(frame)
+      },
+      error:()=>{if(this.avc===decoder)this.failAVC()}
+     });
+     decoder.configure({codec:spec,codedWidth:w,codedHeight:h,optimizeForLatency:true,
+      ...(this.avcHW?{hardwareAcceleration:hardware}:{})})
+    }catch{this.failAVC();return}
+   }
+   this.need=false;this.still=false;this.floor=seq*33333
+  }
+  this.lastAVC=now;this.seq=seq;
+  try{
+   this.avc.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:seq*33333,data:bytes}))
+  }catch{this.failAVC()}
+ }
  receive(bytes){
   if(this.closed||!(bytes instanceof ArrayBuffer))return;
   if(bytes.byteLength>=9&&bytes.byteLength<=98304){
    const v=new DataView(bytes);
-   if(v.getUint8(0)===70&&v.getUint16(2)===(this.net.round&65535)&&[3,4].includes(v.getUint8(1))){
+   if(v.getUint8(0)!==70||v.getUint16(2)!==(this.net.round&65535))return;
+   const kind=v.getUint8(1);
+   if(kind===3||kind===4){
+    if(this.net.game==='sand'&&v.byteLength>20&&v.getUint32(8)===SAND_AVC){
+     this.receiveAVC(v,kind===3,performance.now());return
+    }
+    if(kind===3&&this.net.game==='sand'&&!this.decoder&&v.byteLength>=18&&
+       this.validSize(v.getUint16(14,true)&16383,v.getUint16(16,true)&16383)){
+     // Switching back to the classic board preserves the spectator room.
+     this.closeAVC();this.activeHW=false;this.need=true;
+     if(globalThis.VideoDecoder&&globalThis.EncodedVideoChunk)this.startDecoder()
+    }
     this.lastVP=performance.now()
-   }
+   }else if(kind===1&&this.avc)this.closeAVC()
   }
   super.receive(bytes)
  }
@@ -151,14 +299,15 @@ export class GameViewer extends Downlink{
    if(this.closed)return;
    // A broken decoder can still appear configured. Only disable VP8 when
    // packets keep arriving but the decoder cannot produce a picture.
-   if(this.decoder&&gap>4400&&now-this.lastVP<STALL)this.fallback();
+   if(this.avc&&gap>2900&&now-this.lastAVC<STALL)this.failAVC();
+   else if(this.decoder&&gap>4400&&now-this.lastVP<STALL)this.fallback();
    else this.requestKey()
   }
   if(!this.closed)this.timer=setTimeout(()=>this.watch(),gap>=STALL?720:Math.max(1,STALL-gap))
  }
  close(){
   if(this.closed)return;
-  clearTimeout(this.timer);
+  clearTimeout(this.timer);this.closeAVC();
   super.close();
   for(const voice of this.voices){
    voice.onended=null;

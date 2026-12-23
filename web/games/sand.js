@@ -1,7 +1,11 @@
 // The local game frame owns simulation on the playing device. There is no second copy
 // advancing on the room service or viewer.
+import {playSand} from './sand-session.js';
 import {create,input,view,step,bot} from './flash/state.js';
 function mount(board,fx,opt){
+ return playSand(board,fx,opt,mountWeb)
+}
+function mountWeb(board,fx,opt){
  const wrap=document.createElement('div');
  wrap.className='sand-wrap';
  const status=document.createElement('div');
@@ -163,7 +167,7 @@ export default {
  rules:[
   '点下方的彩桶送上传送带。经过沙画底部时，桶会自动吸走同色沙粒，数字归零就能腾出位置。',
   '先看沙画最下方露出的颜色，给即将落下的沙子留出空位。装完所有沙子就能过关。',
-  '从每列最前排取桶，后排自动补位。依次过关点亮图鉴，已通关的沙画可重玩。点顶部「经典 100 关」可切换，金币和磁铁共用，其他道具和进度分开。'
+  '从每列最前排取桶，后排自动补位。依次过关点亮图鉴，已通关的沙画可重玩。点顶部「经典 100」可切换，金币和磁铁共用，其他道具和进度分开。'
  ],
  hint:'优先收集底部的颜色',mount,create,input,view,step,bot,
  draw(){},touch(){},dispose(fx){fx.sand?.close();fx.sand=null}

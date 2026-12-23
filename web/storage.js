@@ -20,7 +20,7 @@ const size=n=>{
 }
 const sum=rows=>rows.reduce((n,r)=>n+r.bytes,0)
 function classify(key){
- if(key==='duo_sand_save'||key==='duo_sand_world')return {kind:'flash',game:'sand'}
+ if(['duo_sand_save','duo_sand_world','duo_sand_unity','duo_sand_unity_classic'].includes(key))return {kind:'flash',game:'sand'}
  const m=/^duo_(slot|seat)_([a-z]+)$/.exec(key)
  if(m&&(Object.hasOwn(catalog,m[2])||Object.hasOwn(archived,m[2])))return {kind:m[1],game:m[2]}
  const game=flashSaveGame(key)

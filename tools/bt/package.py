@@ -9,6 +9,7 @@ from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
 import re
+import os
 from struct import pack, unpack_from, pack_into
 from subprocess import check_output
 import sys
@@ -18,10 +19,11 @@ from zipfile import ZipFile, ZIP_STORED, ZIP_DEFLATED
 HASH = '6c72fdf9dd758924e94891d245d9d3c600ae33dc02f5132194a3ee71da1322a4'
 NS = 'http://schemas.android.com/apk/res/android'
 PKG = 'cn.twoplay.arcade'
+APPLICATION_ID = PKG + ('.unity' if os.environ.get('DUO_SAND_NATIVE') == '1' else '.watch')
 TV = 'com.chinasoul.bt'
 # TV resource type IDs. The number of occupied slots is read from its
 # type specs (which also include slots removed by the original shrinker).
-TYPES = dict(color=5, drawable=7, mipmap=12, raw=14, string=15, style=16, xml=18)
+TYPES = dict(color=5, drawable=7, id=9, mipmap=12, raw=14, string=15, style=16, xml=18)
 ACTIVITIES = ('NativeMain', 'VideoDetail', 'PgcDetail', 'NativePlayer', 'LivePlayer',
               'UpSpace', 'DynamicDetail', 'CastRemote', 'MessageCenter')
 
@@ -186,7 +188,7 @@ def prepare(tmp, old):
     # BT's own in-app cache, stored in the app's private movie directory.
     ET.SubElement(app, 'service', {a+'name': TV+'.OfflineDownloadService', a+'exported':'false'})
     provider = ET.SubElement(app, 'provider', {a+'name': 'androidx.startup.InitializationProvider',
-        a+'authorities': PKG+'.watch.androidx-startup', a+'exported': 'false'})
+        a+'authorities': APPLICATION_ID+'.androidx-startup', a+'exported': 'false'})
     ET.SubElement(provider, 'meta-data', {a+'name': 'okhttp3.internal.platform.PlatformInitializer',
         a+'value': 'androidx.startup'})
     tree.write(tmp/'AndroidManifest.xml', encoding='utf-8', xml_declaration=True)
@@ -259,7 +261,7 @@ def verify(tmp, source, tv, additional=0):
                 check(out.read(name) == tv.read(name))
     tree = check_output(['aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', dest]).decode()
     badges = check_output(['aapt2', 'dump', 'badging', dest]).decode()
-    check("package: name='cn.twoplay.arcade.watch'" in badges)
+    check(f"package: name='{APPLICATION_ID}'" in badges)
     check(re.findall(r"launchable-activity: name='([^']+)'", badges) == [PKG+'.MainActivity'])
     check(len(re.findall(r'android:exported\(.*?\)=true', tree)) == 1)
     check('REQUEST_INSTALL_PACKAGES' not in badges and 'EXTERNAL_STORAGE' not in badges)

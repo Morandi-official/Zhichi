@@ -4,7 +4,8 @@
  'use strict';
  try{Object.defineProperty(window,'Duo',{value:undefined})}catch{}
  let saved,storageError=false;
- const world='duo_sand_world',classic='duo_sand_save';
+ const native=location.hash==='#unity';
+ const world=native?'duo_sand_unity':'duo_sand_world',classic=native?'duo_sand_unity_classic':'duo_sand_save';
  const key=location.hash==='#world'?world:classic,save=Object.create(null);
  // Only the magnet has the same effect in both games.
  const count=(v,max,def=0)=>Number.isSafeInteger(v)&&v>=0?Math.min(v,max):def;

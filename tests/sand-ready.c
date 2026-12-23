@@ -1,0 +1,111 @@
+// cc -std=c11 tests/sand-ready.c -o /tmp/sand-ready && /tmp/sand-ready
+// Exercise the real readiness probe against a tiny in-memory UI hierarchy.
+#include <assert.h>
+#include <stdio.h>
+#ifdef NDEBUG
+#error Compile this test with assertions enabled.
+#endif
+#include "../tools/native-sand/offer.c"
+
+static struct {
+    int id, busy, inactive, hidden, prefab, beach, header, title, gold;
+    int session, level, simulation, failed, wrong;
+} ui;
+static char manager, view, root, button, header, title, coin, session, level;
+static unsigned char yes = 1, no;
+static void *truth(int v) { return v ? &yes : &no; }
+void *il2cpp_thread_current(void) { return &ui; }
+void *il2cpp_domain_get(void) { return &ui; }
+void **il2cpp_domain_get_assemblies(void *domain, usize *n) {
+    static void *images[] = {"Assembly-CSharp.dll","mscorlib.dll"};
+    assert(domain == &ui);
+    *n = 2;
+    return images;
+}
+void *il2cpp_assembly_get_image(void *assembly) { return assembly; }
+const char *il2cpp_image_get_name(void *image) { return image; }
+// The class and method tokens below are unique by identity.
+static char mgr, loading, binding, main_ui, game_ui, other_ui, boolean, uid, component;
+void *il2cpp_class_from_name(void *image, const char *ns, const char *name) {
+    if (equal(image,"mscorlib.dll")) return equal(ns,"System") && equal(name,"Boolean") ? &boolean : NULL;
+    if (equal(ns,"Core.Mgr") && equal(name,"UIMgr")) return &mgr;
+    if (equal(ns,"SandArtMatch.Port") && equal(name,"PortLoading")) return &loading;
+    if (equal(ns,"") && equal(name,"UIID")) return &uid;
+    if (!equal(ns,"SandArtMatch.Port.UI")) return NULL;
+    if (equal(name,"PortUIBinding")) return &binding;
+    if (equal(name,"PortMainUI")) return &main_ui;
+    if (equal(name,"PortGameUI")) return &game_ui;
+    if (equal(name,"PortElsshUI")) return &other_ui;
+    return NULL;
+}
+void *il2cpp_object_get_class(void *obj) {
+    if (obj == &manager) return &mgr;
+    if (obj == &view && !ui.wrong) return ui.id == 0 ? &main_ui : ui.id == 2 ? &game_ui : &other_ui;
+    return obj == &yes || obj == &no ? &boolean : &component;
+}
+void *il2cpp_class_get_field_from_name(void *cls, const char *name) {
+    assert(cls == &mgr && equal(name,"Instance"));
+    return &manager;
+}
+unsigned il2cpp_field_get_flags(void *f) { assert(f == &manager); return 22; }
+void *il2cpp_field_get_value_object(void *f, void *obj) { assert(f == &manager && !obj); return &manager; }
+void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
+    if (equal(name,"get_IsTransitioning")) assert(cls == &loading && !argc);
+    else if (equal(name,"GetViewById")) assert(cls == &mgr && argc == 1);
+    else if (equal(name,"Find")) assert(cls == &binding && argc == 2);
+    else assert(!argc);
+    return (void *)name;
+}
+unsigned il2cpp_method_get_flags(void *m, unsigned *impl) {
+    *impl = 0;
+    return equal(m,"Find") || equal(m,"get_IsTransitioning") ? 22 : 6;
+}
+void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
+    assert(error && !*error);
+    if (equal(m,"get_IsTransitioning")) {
+        if (ui.failed) *error = &ui;
+        return truth(ui.busy);
+    }
+    if (equal(m,"GetViewById")) return *(int *)args[0] == ui.id ? &view : NULL;
+    if (equal(m,"get_isActiveAndEnabled")) return truth(!ui.inactive);
+    if (equal(m,"get_transform")) return obj == &view ? &root : obj;
+    if (equal(m,"get_gameObject")) return obj;
+    if (equal(m,"get_activeInHierarchy")) return truth(!ui.hidden);
+    if (equal(m,"get_Session")) return ui.session ? &session : NULL;
+    if (equal(m,"get_Level")) return obj == &session && ui.level ? &level : NULL;
+    if (equal(m,"get_Simulation")) return ui.simulation ? &session : NULL;
+    assert(equal(m,"Find"));
+    if (args[0] == &header) return ui.title && equal(args[1],"PageTitle") ? &title : NULL;
+    assert(args[0] == &root);
+    if (ui.beach && equal(args[1],"BeachStartButton")) return &button;
+    if (ui.prefab && equal(args[1],"startBtn")) return &button;
+    if (ui.header && equal(args[1],"BeachLibraryHeader")) return &header;
+    if (ui.gold && equal(args[1],"goldLabel")) return &coin;
+    return NULL;
+}
+void *il2cpp_object_unbox(void *box) { return box; }
+void *il2cpp_string_new(const char *s) { return (void *)s; }
+void *il2cpp_class_get_type(void *p) { (void)p; assert(0); return NULL; }
+void *il2cpp_type_get_object(void *p) { (void)p; assert(0); return NULL; }
+int il2cpp_string_length(void *p) { (void)p; assert(0); return 0; }
+const unsigned short *il2cpp_string_chars(void *p) { (void)p; assert(0); return NULL; }
+
+int main(void) {
+    assert(!sand_ready());
+    ui.gold = 1; assert(!sand_ready());
+    ui.prefab = 1; assert(sand_ready() == 1);
+    ui.prefab = 0; ui.beach = 1; assert(sand_ready() == 1);
+    ui.hidden = 1; assert(!sand_ready()); ui.hidden = 0;
+    ui.inactive = 1; assert(!sand_ready()); ui.inactive = 0;
+    ui.failed = 1; assert(!sand_ready()); ui.failed = 0;
+    ui.wrong = 1; assert(!sand_ready()); ui.wrong = 0;
+    ui.beach = 0; ui.header = 1; assert(!sand_ready());
+    ui.title = 1; assert(sand_ready() == 1);
+    ui.id = 2; ui.session = 1; assert(!sand_ready());
+    ui.level = 1; ui.busy = 1; assert(!sand_ready());
+    ui.busy = 0; assert(sand_ready() == 2);
+    ui.id = 17; assert(!sand_ready());
+    ui.simulation = 1; assert(sand_ready() == 2);
+    ui.id = 1; assert(!sand_ready());
+    puts("sand readiness: home, tabs, boards, transitions and incomplete views passed");
+}

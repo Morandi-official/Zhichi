@@ -1,0 +1,159 @@
+"""Check an assembled APK against the exact private input. No network or APK writes."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import sys
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools/native-sand'))
+sys.path.insert(0, str(Path(os.environ['DUO_UNITY_LIB']).resolve(strict=True)))
+import UnityPy
+import content
+import player
+import prices
+import scenes
+
+if not __debug__:
+    raise SystemExit('Enable assertions')
+
+
+def check_local_start(bundle, catalog):
+    # Main.Start awaits the configuration tables before it opens UIMgr.
+    # Both a location and a matching address key must survive packaging.
+    scene = scenes.bundle(bundle).files['level0'].objects
+    assert all(obj.read().m_IsActive for obj in scene.values() if obj.type.name == 'GameObject')
+    manager = scene[60].get_raw_data()
+    assert manager[32:68] == b''.join(struct.pack('<iq', 0, ref) for ref in (24,38,25))
+    prefabs = re.findall(rb'Assets/Addressables/[^\0]+?\.prefab', manager)
+    assert len(prefabs) == 21
+    prefix = 'Assets/Addressables/SandArt/'
+    required = {s.decode() for s in prefabs}
+    required.update(prefix+'Prefabs/prefabs/views/'+view+'View.prefab' for view in ('main','collect','shop'))
+    required.add(prefix+'Raw/audios/bgm2.mp3')
+    for group, names in [('Raw',('constant','shop','item','guide','moregame')), ('WeChat',('level','collect'))]:
+        required.update(prefix+group+'/configs/'+name+'SHCfg.json' for name in names)
+    keys = base64.b64decode(catalog['m_KeyDataString'], validate=True)
+    assert required <= set(catalog['m_InternalIds'])
+    for address in required:
+        assert address.encode() in keys, address
+
+
+def check_game_contract(data, bridge):
+    # This build accepts only this game's IL2CPP 31 metadata. Match actual
+    # managed signatures and generated control names against the JNI adapter.
+    assert struct.unpack_from('<II',data) == (0xfab11baf,31)
+    def section(k):
+        start, size = struct.unpack_from('<II',data,8+8*k)
+        return data[start:start+size]
+    names = section(2)
+    def name(i):
+        return names[i:names.index(0,i)].decode()
+    literals = section(1)
+    controls = {literals[i:i+n] for n,i in struct.iter_unpack('<II',section(0)) if n < 32}
+    for key in (b'BeachStartButton', b'BeachLibraryHeader', b'PageTitle', b'startBtn'):
+        assert key in controls and key+b'\0' in bridge, key
+    types = list(struct.iter_unpack('<16i8HII',section(19)))
+    ids = {(name(t[1])+'.'+name(t[0])).lstrip('.'):t for t in types}
+    methods, params = section(5), section(10)
+    # Optional parameter type indices include flags. Its serialized default
+    # carries the plain type (e.g. AddProps' optional Int32 count).
+    defaults = {i:t for i,t,_ in struct.iter_unpack('<3i', section(6))}
+    def param_type(i):
+        declared = struct.unpack_from('<i',params,12*i+8)[0]
+        return defaults.get(i, declared)
+    def check(owner, method, result, *args, static=False):
+        t = ids[owner]
+        matches = []
+        for index in range(t[9],t[9]+t[16]):
+            m = struct.unpack_from('<9i',methods,index*36)
+            if name(m[0]) != method or m[8] >> 16 != len(args):
+                continue
+            inputs = tuple(param_type(m[4]+i) for i in range(len(args)))
+            matches.append((m[7]&23,m[2],inputs))
+        assert matches == [(22 if static else 6,ids[result][2],tuple(ids[a][2] for a in args))], method
+        assert method.encode()+b'\0' in bridge, method
+    for getter in ('get_Gold','get_PassLevelNum'):
+        check('Game.Datas.UserData',getter,'System.Int32')
+    for getter in ('GetSandRecord','GetProps'):
+        check('Game.Datas.UserData',getter,'System.Int32','System.String')
+    check('Game.Datas.UserData','AddProps','System.Void','System.String','System.Int32')
+    check('SandArtMatch.Port.UI.PortUIFlow','get_User','Game.Datas.UserData',static=True)
+    check('Game.Datas.UserData','AddSandRecord','System.Void','System.String')
+    check('Game.Datas.UserData','set_Gold','System.Void','System.Int32')
+    check('Core.Mgr.UIMgr','GetViewById','Core.Base.BaseUI','UIID')
+    check('SandArtMatch.Port.PortLoading','get_IsTransitioning','System.Boolean',static=True)
+    check('SandArtMatch.Port.UI.PortUIBinding','Find','UnityEngine.Transform',
+          'UnityEngine.Transform','System.String',static=True)
+    check('SandArtMatch.Port.UI.PortGameUI','get_Session','Game.Port.Gameplay.SandGameSession')
+    check('SandArtMatch.Port.UI.PortElsshUI','get_Simulation','SandArtMatch.Port.SubGame.ElsshSimulation')
+
+
+def check_prefabs(env):
+    # Confirm the active root that UIMgr returns actually has the controller
+    # class used by the readiness probe, plus touch routing on all three UIs.
+    expected = {'mainUI':'PortMainUI', 'gameUI':'PortGameUI', 'elsshGameUI':'PortElsshUI',
+                'mainView':'PortHomeView','shopView':'PortHomeView','collectView':'PortHomeView'}
+    for address, ptr in env.container.items():
+        key = Path(address).stem
+        if key not in expected or not address.endswith('.prefab'):
+            continue
+        obj = ptr.read()
+        assert obj.m_IsActive and obj.m_Name == key
+        scripts = set()
+        for ref in obj.m_Component:
+            behavior = ref.component.deref().read(check_read=False)
+            script = getattr(behavior,'m_Script',None)
+            if script and behavior.m_Enabled:
+                scripts.add(script.read().m_ClassName)
+        assert expected.pop(key) in scripts
+        if key.endswith('UI'):
+            assert {'GraphicRaycaster','CanvasScaler'} <= scripts
+    assert not expected
+
+
+original = Path(os.environ['DUO_SAND_APK'])
+apk = Path(sys.argv[1])
+data = 'assets/bin/Data/data.unity3d'
+with content.original(original) as (source,_), ZipFile(apk) as z:
+    assert not z.testzip()
+    engine = z.read('classes6.dex')
+    player.verify(engine)
+    runtime = json.loads(z.read('assets/bin/Data/RuntimeInitializeOnLoads.json'))['root']
+    assert [(r['className'], r['methodName']) for r in runtime if r['assemblyName']=='Assembly-CSharp'] == [
+        ('PortPopupAds','ResetSession')]
+    adapter = z.read('lib/arm64-v8a/libduo_sand.so')
+    assert adapter[:6] == b'\x7fELF\x02\x01' and adapter[18:20] == b'\xb7\x00'
+    for key in ('exchange','frameNumber','quality','wallet','inventory'):
+        assert b'Java_com_unity3d_player_LocalGame_'+key.encode()+b'\0' in adapter
+    edits = {k:z.read(k) for k in (data,prices.BUNDLE,prices.CATALOG)}
+    scenes.verify(source.read(data),edits[data])
+    check_local_start(edits[data],json.loads(edits[prices.CATALOG]))
+    check_game_contract(z.read('assets/bin/Data/Managed/Metadata/global-metadata.dat'),adapter)
+    env = UnityPy.load(edits[prices.BUNDLE])
+    check_prefabs(env)
+    records = {k:json.loads(v.read().m_Script) for k,v in prices.text_assets(env).items()}
+    settings = records[prices.CONSTANTS]
+    assert settings['6']['value'] == ['0'] and settings['8']['value'] == ['2']
+    assert [settings[str(i)]['value'] for i in range(20,24)] == [
+        ['1',str(p)] for p in (160,200,380,380)]
+    assert [prices.PRICES[item,1] for item in (4001,4002,4003)] == [160,200,380]
+    assert [prices.PRICES[item,3] for item in (4001,4002,4003)] == [400,500,950]
+    assert [prices.PRICES[3001,seconds] for seconds in (600,1200,1800)] == [160,280,400]
+    assert prices.PRICES[2001,5] == 240
+    shop = records[prices.SHOP]
+    assert len(shop)==20
+    for row in shop.values():
+        assert row['item']!=5001 and row['costType']==2
+        assert row['costSum']==prices.PRICES[row['item'],row['count']]
+    for item in (4001,4002,4003):
+        assert 2*prices.PRICES[item,3]==5*prices.PRICES[item,1]
+    desc = prices.locations(json.loads(edits[prices.CATALOG]))[-1][Path(prices.BUNDLE).name][-1]
+    assert desc['m_Crc']==prices.inspect(env)
+    assert desc['m_Hash']==hashlib.sha256(edits[prices.BUNDLE]).hexdigest()[:32]
+    assert desc['m_BundleSize']==len(edits[prices.BUNDLE])
+content.verify(original,apk,edits)
+print('Private APK: player, coin shop, scene references, CRC and local data verified.')

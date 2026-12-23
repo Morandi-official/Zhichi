@@ -134,7 +134,7 @@ function refreshPause(){
 function signal(life,ping){
  if(life==='offline'){creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end('房间连接已断开，请重新邀请一起看')}
  s.net=life;s.ping=ping;
- if(life!=='online'){session?.fx.sand?.offline();diagnostics.ready=false;diagnostics.check()}
+ if(life!=='online'){session?.fx.sand?.offline?.();diagnostics.ready=false;diagnostics.check()}
  document.querySelectorAll('[data-net]').forEach(n=>{n.innerHTML=ui.linkText(s)});
  if(s.page==='play')refreshPause()
 }
@@ -155,7 +155,9 @@ function activate(room){
  goto('play');
  session=new Session(g,room,{sound:desk,prefs,buzz,turn:()=>turn,ping:()=>s.ping,
    calling:()=>phone.ready,pressured:()=>link.pressured,binary:b=>link.media(b),pending:()=>link.ws?.bufferedAmount??Infinity,
-   sandSwitched:()=>live.cast?.up?.refresh(true),
+   sandSwitched:()=>live.sandSwitched(),
+   sandPaused:on=>live.paused(on||!!session?.overlay),
+   endSandShare:()=>live.end(true),
    sandRedeem:(code,request)=>room.solo&&room.game==='sand'&&session?.room===room&&
      s.net==='online'&&link.hello&&link.send('sandRedeem',{code,request}),
    act:a=>link.send('i',a),frozen:()=>!room.solo&&s.net!=='online',
@@ -214,7 +216,7 @@ function refreshSeats(previous,current){
  return true
 }
 function frame(m){
- if(m.t==='sandReward'){session?.fx.sand?.reward(m);return}
+ if(m.t==='sandReward'){session?.fx.sand?.reward?.(m);return}
  if(m.t==='perfOk'){
    s.perfCount++;
    const meter=id('perfCount');if(meter)meter.textContent=String(s.perfCount);
