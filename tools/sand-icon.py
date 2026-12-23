@@ -1,29 +1,22 @@
-"""Copy the supplied game's highest-density adaptive launcher art into a build."""
-from hashlib import file_digest, sha256
+"""Package the wide sand cover shared by the launcher and the square game card."""
 from pathlib import Path
+from struct import unpack
 import sys
-from zipfile import ZipFile
-
-# In Sand 1.0.2, mipmap/app_icon -> res/Qu.xml. Its xxxhdpi foreground
-# (res/as.png) is fully transparent. The background holds the entire image.
-SOURCE = 'ae00e72067ce217ff0cedf0ed40a3d9d25f7126415dab8f304892eb3e0cae3c0'
-BACKGROUND = 'efc12a7bd7c91790043105de01bf07776eee81c1db895e85a504e2d3813a6bc5'
 
 
-def extract(apk, out):
-    with apk.open('rb') as stream:
-        if file_digest(stream, 'sha256').hexdigest() != SOURCE:
-            raise ValueError('Supply the unmodified Sand 1.0.2 APK.')
-        stream.seek(0)
-        with ZipFile(stream) as source:
-            image = source.read('res/Gx.png')
-    if sha256(image).hexdigest() != BACKGROUND:
-        raise ValueError('Unexpected Sand launcher art.')
-    # The build creates a fresh directory before extraction. Never clobber
-    # a hand-chosen image or follow a pre-existing launcher.png symlink.
+def install(out):
+    art = Path(__file__).resolve().parents[1] / 'web' / 'sand' / 'launcher.png'
+    if art.is_symlink():
+        raise ValueError('Supply a regular sand cover image.')
+    data = art.read_bytes()
+    if not data.startswith(bytes.fromhex('89504e470d0a1a0a0000000d49484452')):
+        raise ValueError('Expected PNG cover.')
+    width, height = unpack('>II', data[16:24])
+    if not (512 <= height <= 2048 and 2 * height <= width <= 3 * height):
+        raise ValueError('Keep the central square and wide-card safe areas.')
     with (out / 'launcher.png').open('xb') as dest:
-        dest.write(image)
+        dest.write(data)
 
 
 if __name__ == '__main__':
-    extract(Path(sys.argv[1]), Path(sys.argv[2]))
+    install(Path(sys.argv[1]))

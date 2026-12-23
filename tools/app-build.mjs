@@ -16,7 +16,7 @@ const dest=path.resolve(lean?'lab/leanweb':laboratory?'lab/fixture':'lab/assets'
 fs.mkdirSync(dest,{recursive:true});
 assert.equal(fs.realpathSync(dest),dest);
 const bundle=await build({entryPoints:['web/app.js'],bundle:true,minify:true,charset:'utf8',format:'iife',
- platform:'browser',legalComments:'none',target:'chrome73',define:{__PLAY_HOST__:JSON.stringify(host),__SAND_LAUNCHER__:'true'},write:false});
+ platform:'browser',legalComments:'none',target:'chrome73',define:{__PLAY_HOST__:JSON.stringify(host)},write:false});
 let code=bundle.outputFiles[0].text;
 assert.ok(code.includes(host));
 assert.ok(!code.includes('arcadeQA'));
@@ -72,7 +72,8 @@ const sandRoot=path.join(dest,'sand');
 const sandZip=process.env.DUO_SAND_ZIP||path.join(process.env.DUO_SWF_ROOT||'.','沙桶消消乐.zip');
 execFileSync('python3',['-I','tools/sand.py',sandZip,sandRoot],{stdio:'inherit'});
 const sandAPK=process.env.DUO_SAND_APK||'shahuaxiaoxiaoxiao.apk';
-for(const tool of ['sand-world','sand-art','sand-icon'])execFileSync('python3',['-I','tools/'+tool+'.py',sandAPK,sandRoot],{stdio:'inherit'});
+for(const tool of ['sand-world','sand-art'])execFileSync('python3',['-I','tools/'+tool+'.py',sandAPK,sandRoot],{stdio:'inherit'});
+execFileSync('python3',['-I','tools/sand-icon.py',sandRoot],{stdio:'inherit'});
 const sand=fs.readdirSync(sandRoot,{recursive:true,withFileTypes:true}).filter(f=>!f.isDirectory()).map(f=>{
  const name=path.relative(dest,path.join(f.parentPath,f.name)).split(path.sep).join('/');
  assert(f.isFile()&&(name==='sand/runtime.html'||/^sand\/.+\.(?:js|json|css|dbbin|txt|png|jpg|mp3|wav)$/.test(name)),name);

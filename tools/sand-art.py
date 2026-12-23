@@ -18,13 +18,29 @@ BUNDLE = 'assets/aa/Android/sandartgameassets_assets_all_aa04ff1d136bee62529895e
 # Some textures (e.g., bg2 and suo) have multiple objects with a common
 # label. Keep only the background, button or bucket graphic of the right size.
 IMAGES = {
+    ('sp_2', 156, 80): 'capacity',
     ('shandian', 134, 138): 'shandian', ('wenhao', 136, 150): 'wenhao',
     ('suo', 77, 96): 'suo', ('bingkuai', 138, 151): 'bingkuai',
     ('xiangzi', 96, 105): 'xiangzi', ('lianjieqi', 180, 91): 'lianjieqi',
     ('jia', 494, 196): 'jia', ('ann2', 246, 84): 'ann2',
     ('jbi', 108, 112): 'coin', ('yaoshi', 152, 221): 'key'
 }
-for theme in range(1, 11):
+# Unity materials 1.mtl ... 10.mtl reference these conveyor texture atlases.
+# Keep their UV layout intact. The renderer samples each scene's own trim.
+BELTS = (
+    'b0270ebe-e3d9-47e7-9209-6b1668564230',
+    '99fe0883-4d88-446b-ac40-7bfba812d8ee',
+    '61c691f2-b028-4b2d-a233-f8104b32b040',
+    'ced3826d-4d34-4a17-a95a-353deacc06c1',
+    'c2b15a2e-7ec1-4c93-a75a-e26ca3816d17',
+    'b8522085-60cf-4416-8715-afd278b22bca',
+    '31ad2f7e-90f2-424e-aeaa-75d667f4d6b7',
+    '1de86573-9520-472d-af74-a6841e1b8ed1',
+    'e3c9f2b3-5291-4576-8c57-13249c4b1d4a',
+    '963a1f40-2173-44ab-b77e-42123e7019f0',
+)
+for theme, atlas in enumerate(BELTS, 1):
+    IMAGES[atlas, 512, 512] = f'belt{theme}'
     for prefix, w, h in [('bg', 750, 1680), ('ding', 718, 368), ('ct', 120, 120),
                          ('sx', 120, 120), ('zt', 120, 120)]:
         name = f'{prefix}{theme}'

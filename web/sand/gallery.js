@@ -97,7 +97,7 @@ export async function boot(){
   if(!h||H===h)return;
   H=canvas.height=Math.max(1334,Math.min(1695,h));canvas.width=750;
   view=paint(canvas,touch);side=Math.min(640,Math.floor((H-200)*.45/8)*8);
-  x=(750-side)/2;y=155;track=y+side+87;rows=track+91;foot=H-151;
+  x=(750-side)/2;y=155;track=y+side+86;rows=track+108;foot=H-151;
   rowHeight=Math.floor((foot-rows-6)/primaryRows);changed=true
  }
  function win(){
@@ -274,7 +274,8 @@ export async function boot(){
    rect(96,mid-432,558,852,58,'#1839658f');
    rect(96,mid-446,558,852,58,'#fffcf5');
    c.save();round(c,215,mid-389,320,320,66);c.clip();
-   c.drawImage(cover,215,mid-389,320,320);c.restore();
+   const size=cover.naturalHeight;
+   c.drawImage(cover,(cover.naturalWidth-size)*.47,0,size,size,215,mid-389,320,320);c.restore();
    txt('沙画消消消',375,mid-1,59,'#24427c',null);
    txt('已点亮 '+collected()+' 幅沙画',375,mid+68,30,'#416490',null);
    button('energy',375,mid+164,416,80,energyLabel()+'  ＋',energyShop,'ice',32);
@@ -283,21 +284,11 @@ export async function boot(){
   }
   txt('第 '+g.level.id+' 关  ·  '+g.level.name,375,113,32,cream,ink,372);
   if(g.level.hard){rect(39,94,106,41,20,'#bc3970');txt('挑战',92,113,24,'white',null)}
+  view.conveyorBed(track,g.phase,702*trackPitch);
   board(g,x,y,side);
   const prog=1-g.remaining/g.total;
-  rect(x-4,y+side+10,side+8,16,8,ink);
-  if(prog>0)rect(x,y+side+13,side*prog,10,5,'#86fca3');
-  rect(9,track-41,732,102,43,'#16345e');
-  rect(16,track-32,718,80,36,'#5e82a8');
-  rect(24,track-26,702,68,32,'#33496d');
-  c.save();round(c,24,track-26,702,68,32);c.clip();
-  const stride=702*trackPitch;
-  for(let xx=24+(g.phase%1-1)*stride;xx<726+stride/2;xx+=stride){
-   rect(xx+stride/2-2,track-26,4,68,2,'#182b4f');
-   c.beginPath();c.moveTo(xx-10,track-10);c.lineTo(xx+10,track+7);c.lineTo(xx-10,track+24);
-   c.lineWidth=12;c.strokeStyle='#53719c';c.stroke()
-  }
-  c.restore();
+  rect(x+32,y+side+24,side-64,13,7,'#5e456787');
+  if(prog>0)rect(x+35,y+side+26,(side-70)*prog,9,5,'#88fbb1');
   c.save();round(c,14,track-56,722,106,22);c.clip();
   for(const b of g.belt){
    const t=g.pos(b);
@@ -307,10 +298,10 @@ export async function boot(){
    pail(b,px,track-6,w,h);touch('belt'+b.id,px,track-6,w,93,()=>pick(b,false))
   }
   c.restore();
-  const long=g.pending.length>4,full=g.space===0;
-  const badge=294+(long?170:0)+(full?96:0);
-  rect(375-badge/2,track+49,badge,47,23,full?'#993f27':ink);
-  txt('传送带  '+g.used+' / '+g.slots+(full?'   ·   已满':'')+(long?'   ·   余 '+g.pending.length+' 桶':''),375,track+73,24,cream,null,badge-30);
+  icon('capacity',103,track+68,138,71);
+  txt(g.used+'/'+g.slots,101,track+68,32,'white','#903e24',96);
+  if(!g.space)txt('已满',211,track+65,24,'#fff8e4','#703928');
+  if(g.pending.length>4)txt('余 '+g.pending.length+' 桶',566,track+65,23,'white','#43304e',160);
   const count=g.q.length,cell=Math.min(660/count,Math.max(114,rowHeight*1.24));
   rect(26,rows+4,698,foot-rows-1,40,'#2546804a');
   c.save();round(c,26,rows+4,698,foot-rows-1,40);c.clip();

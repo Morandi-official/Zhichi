@@ -105,7 +105,7 @@ assert.equal(save().coins,520);
 assert.deepEqual(save().items,[3,3,3]);
 function clearTutorial(){
  for(let i=0;i<4;i++)tap('pot'+i);
- assert(texts.some(s=>s.includes('传送带  4 / 4')&&s.includes('已满')));
+ assert(texts.includes('4/4')&&texts.includes('已满'));
  assert.equal(pails.length,4,'one sprite per visible bucket');
  const xs=pails.map(p=>p.x).sort((a,b)=>a-b);
  for(let i=1;i<xs.length;i++)assert(Math.abs(xs[i]-xs[i-1]-702*1.62/9.52)<.01);
@@ -436,7 +436,7 @@ await play({won:sequence(2002)});
 await navigate('continue');
 assert(hits().pot0&&!hits().pot1&&sprite('pot0').h>1.8*sprite('pot2').h);
 tap('pot0');assert(hits().belt1&&hits().pot0&&hits().pot1);
-assert(texts.some(s=>s.includes('传送带  2 / 6')));
+assert(texts.includes('2/6')&&!texts.includes('已满'));
 await play({won:sequence(2200)});
 await navigate('continue');
 assert(sprite('queued5').opacity<1);

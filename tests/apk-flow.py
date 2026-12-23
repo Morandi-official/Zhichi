@@ -1148,7 +1148,16 @@ async def sand_world(p,q):
    return {frames:n,elapsedMs:Math.round(ms),fps:Math.round(10000*n/ms)/10,width:canvas.width,height:canvas.height}
   }""",classic)
  async def play(stage):
-  await tap(p,'detail/sand');await tap(p,'practice/sand')
+  if stage==1:
+   card=p.locator('.tile .sand-launcher img').first
+   await card.scroll_into_view_if_needed()
+   assert await card.evaluate('async el=>{await el.decode();return el.naturalWidth>=2*el.naturalHeight&&getComputedStyle(el).objectFit==="cover"}')
+   await shot(p,'sand-red-pail-card')
+  await tap(p,'detail/sand')
+  if stage==1:
+   await p.locator('.wall .sand-launcher img').evaluate("el=>el.decode()")
+   await shot(p,'sand-red-pail-details')
+  await tap(p,'practice/sand')
   await board(p,'sand')
   await wait_for({'stage':stage,'status':'play','panel':''})
   assert await child.evaluate("c=>c.height>c.width&&!c.ownerDocument.defaultView.Duo")

@@ -39,6 +39,7 @@ def verify(read):
             check(re.fullmatch('[A-R]*', stage['extra']), f'reserve {n}')
             check(bool(stage['extra']) == (n != 1), f'reserve sentinel {n}')
             check((stage['init'], stage['max']) == ((4, 4) if n == 1 else (6, 8)), f'slots {n}')
+            check(stage['bg'] == (n-1)//5 % 10 + 1, f'conveyor theme {n}')
             check(stage['scale'] == 10 and 1 <= stage['bg'] <= 10, f'parameters {n}')
             width = len(stage['rows'][0])
             columns[(width, stage['hard'])] += 1
@@ -101,6 +102,13 @@ def main(path):
             check(sorted(s for s in archive.namelist() if s.startswith(base) and s.endswith('.json'))
                   == sorted(base+name for name in names), 'incomplete or duplicate packs')
             verify(lambda name: archive.read(base+name))
+            art = 'assets/sand/art/'
+            textures = [archive.read(art+f'belt{i}.png') for i in range(1,11)]
+            check(len(set(textures)) == 10, 'duplicate conveyor theme')
+            for data in textures:
+                check(data[16:24] == bytes.fromhex('0000020000000200'), 'conveyor atlas dimensions')
+            check(archive.read(art+'capacity.png')[16:24] == bytes.fromhex('0000009c00000050'),
+                  'capacity badge dimensions')
 
 
 if __name__ == '__main__':

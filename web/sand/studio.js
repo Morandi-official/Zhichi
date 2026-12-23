@@ -55,14 +55,56 @@ function dust(){
  }
  c.putImageData(pixels,0,0);return a
 }
+// Reuse the UV regions from the ten conveyor materials. Pre-light the fixed
+// frame and one tread when the scene changes, never on an animation tick.
+function conveyor(atlas,bg){
+ const frame=surface(750,196),tile=surface(120,76);
+ const c=frame.getContext('2d'),t=tile.getContext('2d');
+ const fill=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)};
+ const slab=(x,y,w,h,side=false)=>c.drawImage(atlas,side?385:40,side?390:255,48,60,x,y,w,h);
+ // Raised deck, lower skirt and bevels. Leave the moving bed inset.
+ slab(0,1,750,193,true);
+ slab(0,2,750,60);
+ slab(0,68,750,93);
+ fill(0,2,750,60,'#fff4d35a');
+ fill(0,64,750,6,'#fffcedba');
+ fill(0,69,750,2,'#42264b73');
+ fill(0,146,750,10,'#fff4a04d');
+ fill(0,157,750,6,'#57284250');
+ fill(0,183,750,7,'#ffefaf59');
+ fill(0,190,750,5,'#42264880');
+ for(const x of [0,660]){
+  c.save();round(c,x===0?-17:x,0,107,194,17);c.clip();
+  slab(x,0,90,194,true);
+  c.save();c.translate(x+45,61);c.rotate(-Math.PI/2);
+  c.drawImage(atlas,167,249,146,96,-61,-45,122,90);c.restore();
+  fill(x,0,90,4,'#fff6c245');
+  fill(x,121,90,4,'#5a2c412e');fill(x,186,90,8,'#301d477d');
+  c.restore()
+ }
+ // The beach lighting makes the amber caps warmer than the raw material.
+ c.globalCompositeOperation='lighter';
+ fill(0,2,750,155,bg===1?'#00280c':'#101414');
+ fill(0,157,750,31,'#031504');
+ c.globalCompositeOperation='source-over';
+ fill(90,62,5,99,'#311b432a');fill(655,62,5,99,'#311b432a');
+ t.drawImage(atlas,62,8,14,50,0,0,120,76);
+ t.drawImage(atlas,135,16,32,32,34,12,52,52);
+ t.drawImage(atlas,109,20,8,16,0,0,5,76);
+ t.globalCompositeOperation='lighter';t.fillStyle='#081d27';t.fillRect(0,0,120,76);
+ return {frame,tile,atlas}
+}
 const art=new Map(),grain=dust();
+let machine;
 export async function theme(bg){
- const keys=['coin','suo','wenhao','bingkuai','xiangzi','lianjieqi','key',...['bg','ding',...icons].map(s=>s+bg)];
+ const keys=['coin','suo','wenhao','bingkuai','xiangzi','lianjieqi','key','capacity',...['bg','belt','ding',...icons].map(s=>s+bg)];
  await Promise.all(keys.map(async key=>{
   if(art.has(key))return;
   const image=new Image();image.src='art/'+key+(key.startsWith('bg')?'.jpg':'.png');
   await image.decode();art.set(key,image)
  }));
+ const atlas=art.get('belt'+bg);
+ if(machine?.atlas!==atlas)machine=conveyor(atlas,bg);
  // Limit decoded backgrounds to the current theme.
  for(const key of art.keys())if(!keys.includes(key))art.delete(key)
 }
@@ -87,6 +129,16 @@ export function paint(canvas,touch){
   rect(l,r,w,h,h*.4,linear(r,h,a,b));rect(l+13,r+4,w-26,5,3,'#ffffff80');
   txt(label,x,y,size,color==='ice'?ink:'white',color==='ice'?null:d,w-12);
   touch(id,x,y,w+5,h+8,run)
+ }
+ function conveyorBed(track,phase,stride){
+  c.drawImage(machine.frame,0,track-108);
+  c.save();c.beginPath();c.rect(90,track-37,570,76);c.clip();
+  // Every shovel shares its carrier's origin, including after expansion.
+  for(let x=24+(phase%1-1.5)*stride;x<660;x+=stride){
+   const left=Math.round(x);
+   c.drawImage(machine.tile,left,track-37,Math.round(x+stride)-left,76)
+  }
+  c.restore()
  }
  function board(g,x,y,w){
   for(let i=0;i<6400;i++)data[i]=g.grid[i]===blank?0:palette[g.grid[i]];
@@ -118,5 +170,5 @@ export function paint(canvas,touch){
   }
   c.globalAlpha=1
  }
- return {c,txt,rect,icon,button,board,pail,linear}
+ return {c,txt,rect,icon,button,board,pail,linear,conveyorBed}
 }

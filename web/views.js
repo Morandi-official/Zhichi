@@ -17,9 +17,7 @@ const order=Object.keys(games);
 const categories=[['all','全部'],['coop','合作'],['versus','对战'],['classic','经典'],['fav','收藏']];
 export const emotions=['出发吧','等等我','到我这里','需要支援','你来试试','准备合击','漂亮！','再来一局'];
 export function img(game,tag='art'){
- // Unbundled development pages have previews only. The packaged app
- // supplies the adaptive launcher art directly from the private source APK.
- const launcher=game==='sand'&&typeof __SAND_LAUNCHER__!=='undefined'&&__SAND_LAUNCHER__;
+ const launcher=game==='sand';
  const image=launcher?'<img alt="" src="sand/launcher.png">':'<i></i>';
  return '<span aria-hidden="true" class="'+tag+' art-'+game+(launcher?' sand-launcher':'')+'">'+image+'</span>'
 }
@@ -260,7 +258,7 @@ function cloudStats(s){
 const settings=s=>{
  const quality=s.prefs.quality||'auto';
  const toggle=checkSetting(s,'music','背景音乐')+checkSetting(s,'sfx','游戏音效')+checkSetting(s,'haptic','触感反馈')+checkSetting(s,'reduce','减少画面震动')+checkSetting(s,'fps30','节电模式 · 30 帧');
- return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+cloudStats(s)+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.7.0</p>'
+ return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+cloudStats(s)+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.7.1</p>'
 };
 function avatarGrid(s){
  const gifts=trophies();

@@ -858,21 +858,15 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
  .duo-room .rowacts .button{font-size:14px}
 }
 
-.art-sand i{background:url(previews/sand-1.webp) 50% 45% / cover}
-/* Android icons reserve an outer safe area. Fit the full bucket and carry
-   the warm edge colour across wide cards without stretching the artwork. */
-.art-sand.sand-launcher{background:linear-gradient(#fbb12e,#fcaf27 10%,#fdcb36 24%,#fccd34 45%,#fdb027 64%,#feb929 80%,#fdaa23)}
-.sand-launcher img{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);height:146%;width:auto;max-width:none;pointer-events:none;
- -webkit-mask-image:linear-gradient(90deg,transparent,#000 17%,#000 83%,transparent);
- mask-image:linear-gradient(90deg,transparent,#000 17%,#000 83%,transparent)}
-.tile .sand-launcher img{left:calc(50% + 18px)}
-.wall .sand-launcher img{top:47%}
+/* One full-bleed image. Only the extended sky is cropped on narrow cards. */
+.art-sand.sand-launcher{background:#0fdcf8}
+.sand-launcher img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover;object-position:47% 53%;pointer-events:none}
+.wall .sand-launcher+.coverfade{background:linear-gradient(0deg,#151631,#15163152 16%,transparent 31%)}
+.tile .art-sand.sand-launcher:after{background:linear-gradient(#11162722,transparent 38%)}
 @media(max-width:520px){
- .tile .sand-launcher img{left:calc(50% + 14px)}
  .tile .art-sand.sand-launcher+.cardmode{left:7px;font-size:10px;padding:3px 6px}
  .tile .art-sand.sand-launcher+.cardmode svg{display:none}
 }
-@media(max-width:359px){.tile .sand-launcher img{left:calc(50% + 12px);height:135%}}
 .sand-stage .playhead{width:min(100%,max(var(--aw),288px));padding:4px 8px}
 .sand-stage .playhead small{font-size:12px;color:#b2bcd4}
 .sand-stage .playhead .round{width:40px;height:40px}
