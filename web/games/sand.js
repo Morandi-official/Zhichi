@@ -20,6 +20,7 @@ function mountWeb(board,fx,opt){
  function createFrame(isClassic){
   const frame=document.createElement('iframe');
   if(isClassic)frame.setAttribute('data-classic','');
+  else if(opt.sandReason)frame.dataset.sandReason=opt.sandReason;
   frame.title=isClassic?'沙桶消消乐':'沙画消消消';
   frame.allow="camera 'none'; microphone 'none'; geolocation 'none'";
   frame.setAttribute('referrerpolicy','no-referrer');

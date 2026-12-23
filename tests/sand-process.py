@@ -1,0 +1,171 @@
+"""Compile the real service and client. Only stand in for Android, IPC and Unity.
+Run from the project root with a JDK and tools/ecj.jar. No device is required.
+"""
+from pathlib import Path
+from subprocess import run
+import re
+from tempfile import TemporaryDirectory
+Path('lab').mkdir(exist_ok=True)
+tmp=TemporaryDirectory(dir='lab')
+base=Path(tmp.name)
+src=base/'src'
+out=base/'classes'
+def cls(name,body='',extends='',imports='',typ='class'):
+ p,n=name.rsplit('.',1)
+ f=src/Path(name.replace('.','/')+'.java')
+ f.parent.mkdir(parents=True,exist_ok=True)
+ f.write_text('package '+p+';\n'+imports+'\npublic '+typ+' '+n+' '+extends+'{\n'+body+'\n}\n')
+cls('android.os.Build','public static class VERSION {public static int SDK_INT=35;}')
+cls('android.os.Process','public static int myUid(){return 23001;}public static boolean is64Bit(){return true;}')
+cls('android.os.IBinder',typ='interface')
+cls('android.os.SystemClock','public static long uptimeMillis(){return Looper.now;}')
+cls('android.os.RemoteException',extends='extends Exception')
+cls('android.os.Looper','''
+ static final Looper L=new Looper(); public static long now;static int seq;
+ static class Job implements Comparable<Job> {
+  long t;int id;Handler h;Runnable r;
+  Job(Handler h,Runnable r,long n){this.r=r;this.h=h;t=now+n;id=++seq;}
+  public int compareTo(Job x){return t==x.t?id-x.id:Long.compare(t,x.t);}
+ }
+ static PriorityQueue<Job> q=new PriorityQueue<>();
+ public static Looper getMainLooper(){return L;}
+ public static void tick(long delta){
+  long to=now+delta;int i=0;
+  while(!q.isEmpty()&&q.peek().t<=to){if(++i>10000)throw new AssertionError("runaway");Job j=q.remove();now=j.t;j.r.run();}
+  now=to;
+ }
+ public static void reset(){q.clear();now=10000;}
+''',imports='import java.util.*;')
+cls('android.os.Handler','''
+ public interface Callback {boolean handleMessage(Message m);}
+ final Callback cb;
+ public Handler(Looper l,Callback c){cb=c;}
+ public Handler(Looper l){this(l,null);}
+ public boolean post(Runnable r){return postDelayed(r,0);}
+ public boolean postDelayed(Runnable r,long n){return Looper.q.add(new Looper.Job(this,r,n));}
+ public void removeCallbacks(Runnable r){Looper.q.removeIf(j->j.h==this&&j.r==r);}
+ public void removeCallbacksAndMessages(Object x){Looper.q.removeIf(j->j.h==this);}
+''')
+cls('android.os.Bundle','''
+ public void putIntArray(String k,int[] a){put(k,a==null?null:a.clone());}
+ public int[] getIntArray(String k){return (int[])get(k);}
+ public void putString(String k,String v){put(k,v);}
+ public String getString(String k){return (String)get(k);}
+''',extends='extends java.util.HashMap<String,Object>')
+cls('android.os.Message','''
+ public int what,arg1,arg2,sendingUid; public Object obj; public Messenger replyTo;Bundle data;
+ public static Message obtain(Handler h,int op,int a,int b){Message m=new Message();m.what=op;m.arg1=a;m.arg2=b;return m;}
+ public Bundle getData(){if(data==null)data=new Bundle();return data;}
+ public void setData(Bundle b){data=b;}
+ public void recycle(){what=arg1=arg2=sendingUid=-1;obj=replyTo=null;data=null;}
+''')
+cls('android.os.Messenger','''
+ final Handler h;public static boolean broken; public static int sender=Process.myUid();
+ public Messenger(Handler h){this.h=h;}
+ public Messenger(IBinder b){this(((Messenger)b).h);}
+ public IBinder getBinder(){return this;}
+ public void send(Message src)throws RemoteException{
+  if(broken)throw new RemoteException();
+  Message m=Message.obtain(null,src.what,src.arg1,src.arg2);
+  m.sendingUid=sender;m.replyTo=src.replyTo;m.data=src.data;
+  Object o=src.obj;
+  if(o instanceof android.view.Surface)o=new android.view.Surface((android.view.Surface)o);
+  if(o instanceof android.view.MotionEvent)o=new android.view.MotionEvent(((android.view.MotionEvent)o).x);
+  m.obj=o;h.post(()->h.cb.handleMessage(m));
+ }
+''',extends='implements IBinder')
+cls('android.content.ComponentName','public ComponentName(Context c,String s){}')
+cls('android.content.Intent','public Intent setClassName(Context c,String s){return this;}')
+cls('android.content.ServiceConnection','void onServiceConnected(ComponentName c,android.os.IBinder b);void onServiceDisconnected(ComponentName c);void onBindingDied(ComponentName c);void onNullBinding(ComponentName c);',typ='interface')
+cls('android.content.res.Configuration','public Configuration(){}public Configuration(Configuration c){}')
+cls('android.content.pm.ServiceInfo','public boolean enabled=true,exported;public String processName="cn.twoplay.arcade.unity:sand";')
+cls('android.content.pm.PackageManager','public ServiceInfo info=new ServiceInfo();public ServiceInfo getServiceInfo(android.content.ComponentName c,int f){return info;}')
+cls('android.content.Context','''
+ public static final int BIND_AUTO_CREATE=1;public static boolean noWindow;
+ final android.content.pm.PackageManager pm=new android.content.pm.PackageManager();
+ public String getPackageName(){return "cn.twoplay.arcade.unity";}
+ public android.content.pm.PackageManager getPackageManager(){return pm;}
+ public <T> T getSystemService(Class<T> t){return t.cast(new android.hardware.display.DisplayManager());}
+ public Context createDisplayContext(android.view.Display d){return this;}
+ public Context createWindowContext(int i,android.os.Bundle b){if(noWindow)throw new IllegalArgumentException();return this;}
+''')
+cls('android.app.Service','public abstract android.os.IBinder onBind(android.content.Intent intent);public void onDestroy(){}',extends='extends android.content.Context',typ='abstract class')
+cls('android.app.AlertDialog','''
+ public interface Click {void run(AlertDialog d,int w);} public interface End{void run(AlertDialog d);}
+ End end;public void setOnDismissListener(End cb){end=cb;} public void dismiss(){if(end!=null)end.run(this);}
+ public static class Builder{
+  public Builder(android.content.Context o,int t){}
+  public Builder setTitle(String t){return this;} public Builder setMessage(String t){return this;}
+  public Builder setNegativeButton(String s,Click cb){return this;}
+  public Builder setPositiveButton(String s,Click cb){return this;}
+  public Builder setOnCancelListener(End cb){return this;}
+  public AlertDialog show(){return new AlertDialog();}
+ }
+''')
+cls('android.R','public static class style{public static final int Theme_Material_Light_Dialog_Alert=1;}')
+cls('android.hardware.display.DisplayManager','public android.view.Display getDisplay(int id){return new android.view.Display();}')
+cls('android.view.Display','public static final int DEFAULT_DISPLAY=0;')
+cls('android.view.WindowManager','public static class LayoutParams {public static final int TYPE_APPLICATION=2;}')
+cls('android.view.HapticFeedbackConstants','public static final int VIRTUAL_KEY=1;')
+cls('android.view.Window','public View getDecorView(){return new View();}')
+cls('android.view.MotionEvent','public int x; public MotionEvent(int v){x=v;}public void recycle(){x=-1;}')
+cls('android.view.Surface','public boolean valid;public boolean released; public Surface(){}public Surface(Surface orig){valid=orig.valid;}public boolean isValid(){return valid&&!released;}public void release(){released=true;}')
+cls('android.view.SurfaceHolder','''
+ public interface Callback{
+  void surfaceCreated(SurfaceHolder h);void surfaceDestroyed(SurfaceHolder h);void surfaceChanged(SurfaceHolder h,int f,int w,int y);
+ }
+ Callback c;Surface s=new Surface();
+ public Surface getSurface(){return s;}
+ public void addCallback(Callback cb){c=cb;}public void removeCallback(Callback cb){c=null;}
+ public void change(boolean valid,int w,int y){s.valid=valid;c.surfaceChanged(this,0,w,y);}
+ public void destroy(){s.valid=false;c.surfaceDestroyed(this);}
+''')
+cls('android.view.View','''
+ public interface Touch{boolean onTouch(View v,MotionEvent e);}
+ Touch t;public int getWidth(){return 1080;} public int getHeight(){return 1920;}
+ public void setOnTouchListener(Touch cb){t=cb;}public void touch(int x){MotionEvent e=new MotionEvent(x);t.onTouch(this,e);e.recycle();}
+ public void performHapticFeedback(int n){}
+ public void setContentDescription(String s){}
+ public boolean post(Runnable r){return postDelayed(r,0);}
+ public boolean postDelayed(Runnable r,long n){return new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(r,n);}
+''')
+cls('android.view.SurfaceView','SurfaceHolder holder=new SurfaceHolder();public SurfaceView(android.content.Context a){}public SurfaceHolder getHolder(){return holder;}',extends='extends View')
+cls('android.widget.Toast','public static final int LENGTH_SHORT=0;public static Toast makeText(android.content.Context a,String s,int i){return new Toast();}public void show(){}')
+pkg='cn.twoplay.arcade.'
+imp='import android.content.*;import android.os.*;import android.view.*;import java.util.*;import java.util.function.Consumer;import android.content.res.Configuration;'
+shell=Path('android/src/cn/twoplay/arcade')
+iface=re.search(r'interface Engine \{.*?\n    \}',(shell/'SandHost.java').read_text(),re.S)[0]
+cls(pkg+'SandHost',iface+'\n List<Integer> errors=new ArrayList<>(); void engineFailed(Engine source,int reason){errors.add(reason);source.dispose();}',imports=imp)
+cls(pkg+'MainActivity','''
+ SandPlayerService svc; int binds,unbound; boolean ok=true;
+ public boolean bindService(Intent i,ServiceConnection c,int flags){
+  binds++;if(!ok)return false;
+  svc=new SandPlayerService();
+  new Handler(Looper.getMainLooper()).post(()->c.onServiceConnected(new ComponentName(this,""),svc.onBind(i)));
+  return true;
+ }
+ public void unbindService(ServiceConnection c){unbound++;svc.onDestroy();}
+ public boolean isDestroyed(){return false;}public boolean isFinishing(){return false;}
+ public Window getWindow(){return new Window();} public boolean hasWindowFocus(){return true;}
+''',extends='extends Context',imports=imp)
+cls('com.unity3d.player.LocalGame','public interface Host{void haptic();void note(String text);void request(int id,int cost,String title,String text);}')
+cls(pkg+'LocalPlayer','''
+ static final List<String> events=new ArrayList<>();static boolean ready,failInit,failAttach,failInput; static int root;static Surface surface;
+ final LocalPlayer game=this;
+ LocalPlayer(Context ctx,SandPlayerService s){events.add("open");if(failInit)throw new LinkageError("unavailable");}
+ boolean duoQueueReady(){return ready;}
+ boolean displayChanged(int i,Surface s){assert ready&&i==0;surface=s;events.add(s==null?"detach":"attach");return !failAttach;}
+ void surfaceChanged(){events.add("surface");}
+ void pausePlay(){events.add("pause");}
+ void resumePlay(){assert surface.isValid();events.add("resume");}
+ void windowFocusChanged(boolean f){events.add("focus"+f);}
+ void sync(int g,int a,int b,int c,int d,Consumer<int[]> cb){events.add("read"+g);cb.accept(new int[]{g<0?720:g,3,3,3,2,root});}
+ void commit(int a,int b,int c,int d,Consumer<int[]> cb){cb.accept(new int[]{c,3,3,d,2,root});}
+ void injectEvent(MotionEvent e){if(failInput)throw new RuntimeException();assert e.x>=0;events.add("touch"+e.x);}
+ void qualityChanged(int hz,int gain){events.add("quality"+hz+"/"+gain);}
+ void lowMemory(){}void measure(boolean m){} int measured(){return 60;}void answer(int id,int price){}
+ void configurationChanged(Configuration c){}void destroy(){events.add("destroy");}
+''',imports=imp)
+run(['java','-Xmx256m','-Djava.io.tmpdir='+str(base),'-jar','tools/ecj.jar','-source','8','-target','8','-warn:none','-proc:none','-d',out,*src.rglob('*.java'),shell/'SandProcess.java','tools/native-sand/optional/SandPlayerService.java','tests/SandProcessCheck.java'],check=True)
+run(['java','-ea','-cp',out,pkg+'SandProcessCheck'],check=True)
+tmp.cleanup()

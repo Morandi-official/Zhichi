@@ -1,0 +1,198 @@
+package cn.twoplay.arcade;
+
+import android.app.AlertDialog;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
+import android.os.*;
+import android.view.*;
+import android.widget.Toast;
+import java.util.HashMap;
+import java.util.function.Consumer;
+
+/**
+ * Binder carries the buffer queue handle once, never the displayed pixels.
+ * Keep Android controls, the camera session and the owning WebView here.
+ * Only a private same-UID service may handle the local game and its wallet.
+ */
+final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHolder.Callback {
+    static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
+    static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
+        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13;
+    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27;
+    private final MainActivity owner;
+    private final SandHost host;
+    private final SurfaceView target;
+    private final Messenger reply=new Messenger(new Handler(Looper.getMainLooper(),this::reply));
+    private Messenger channel;
+    private boolean bound,closed,fault,ready,draw,run,focus,measure,attached;
+    private int ticket,hz=60,gain=100;
+    private volatile int fps=-1;
+    private volatile long sampled;
+    private AlertDialog dialog;
+    private final HashMap<Integer,Consumer<int[]>> pending=new HashMap<>();
+
+    static boolean installed(Context home){
+        if(!android.os.Process.is64Bit())return false;
+        try{
+            ServiceInfo s=home.getPackageManager().getServiceInfo(new ComponentName(home,SERVICE),0);
+            return s.enabled&&!s.exported&&(home.getPackageName()+":sand").equals(s.processName);
+        }catch(Exception unavailable){return false;}
+    }
+    SandProcess(MainActivity home,SandHost listener) {
+        owner=home;host=listener;
+        target=new SurfaceView(home);
+        target.setContentDescription("沙画消消消");
+        target.getHolder().addCallback(this);
+        target.setOnTouchListener((v,e)->{
+            // Messenger marshals MotionEvent synchronously before returning.
+            // Preserve multi-touch history, pointer IDs and event timestamps.
+            if(run&&attached)send(INPUT,0,0,e);
+            return true;
+        });
+    }
+    private void fail(int code){
+        if(closed||fault)return;
+        fault=true;
+        // Keep the callback out of SurfaceHolder and ServiceConnection dispatch.
+        owner.getWindow().getDecorView().post(()->{
+            if(!closed)host.engineFailed(this,code);
+        });
+    }
+    private void bind(){
+        if(bound||fault||closed)return;
+        try{
+            bound=owner.bindService(new Intent().setClassName(owner,SERVICE),this,Context.BIND_AUTO_CREATE);
+        }catch(RuntimeException error){bound=false;}
+        if(!bound)fail(11);
+    }
+    @Override public void onServiceConnected(ComponentName name,IBinder binder) {
+        if(closed||fault)return;
+        channel=new Messenger(binder);
+        send(OPEN,0,0,null);
+    }
+    @Override public void onServiceDisconnected(ComponentName name){fail(ready?16:12);}
+    @Override public void onBindingDied(ComponentName name){fail(13);}
+    @Override public void onNullBinding(ComponentName name){fail(14);}
+    private void send(int op,int a,int b,Object value){
+        if(closed||fault||channel==null)return;
+        Message m=Message.obtain(null,op,a,b);
+        if(value instanceof Bundle)m.setData((Bundle)value);
+        else m.obj=value;
+        if(op==OPEN)m.replyTo=reply;
+        try{channel.send(m);}catch(RemoteException|RuntimeException error){fail(15);}
+        finally{m.recycle();}
+    }
+    private boolean reply(Message m){
+        if(closed||fault||m.sendingUid!=android.os.Process.myUid())return true;
+        switch(m.what){
+            case READY:
+                if(!ready){ready=true;sync();}
+                break;
+            case FAILED:fail(m.arg1);break;
+            case RESULT:
+                Consumer<int[]> cb=pending.remove(m.arg1);
+                if(cb!=null)cb.accept(m.getData().getIntArray("row"));
+                break;
+            case FPS:fps=m.arg1;sampled=SystemClock.uptimeMillis();break;
+            case BUZZ:if(run&&owner.hasWindowFocus())target.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);break;
+            case NOTE:if(run)Toast.makeText(owner,m.getData().getString("text"),Toast.LENGTH_SHORT).show();break;
+            case OFFER:
+                confirm(m.arg1,m.arg2,m.getData());break;
+        }
+        return true;
+    }
+    private void confirm(int id,int price,Bundle data){
+        if(!run||!attached||dialog!=null||owner.isFinishing()||owner.isDestroyed()){
+            send(ANSWER,id,0,null);return;
+        }
+        boolean enough=price>0;
+        AlertDialog.Builder box=new AlertDialog.Builder(owner,android.R.style.Theme_Material_Light_Dialog_Alert)
+                .setTitle(data.getString("title")).setMessage(data.getString("text"))
+                .setNegativeButton(enough?"取消":"知道了",(d,w)->send(ANSWER,id,0,null))
+                .setOnCancelListener(d->send(ANSWER,id,0,null));
+        if(enough)box.setPositiveButton("确认兑换",(d,w)->send(ANSWER,id,price,null));
+        try{
+            dialog=box.show();
+            dialog.setOnDismissListener(d->{if(dialog==d)dialog=null;});
+        }catch(RuntimeException unavailable){dialog=null;send(ANSWER,id,0,null);}
+    }
+    private void hideDialog(){
+        if(dialog!=null){dialog.dismiss();dialog=null;}
+    }
+    @Override public void surfaceCreated(SurfaceHolder holder){}
+    @Override public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
+        draw=w>1&&h>1&&holder.getSurface().isValid();
+        if(draw){
+            // A resize may reuse a Surface object with another buffer queue.
+            if(attached)send(ATTACH,w,h,holder.getSurface());
+            else sync();
+        }
+    }
+    @Override public void surfaceDestroyed(SurfaceHolder holder){
+        draw=false;
+        if(attached){send(DETACH,0,0,null);attached=false;}
+        hideDialog();
+    }
+    private void sync(){
+        if(!run||!draw||closed||fault)return;
+        if(!bound){bind();return;}
+        if(!ready||attached)return;
+        Surface s=target.getHolder().getSurface();
+        if(!s.isValid())return;
+        attached=true;
+        send(ATTACH,target.getWidth(),target.getHeight(),s);
+        send(PLAY,focus?1:0,0,null);
+        send(QUALITY,hz,gain,null);
+        if(measure)send(MEASURE,1,0,null);
+    }
+    @Override public View view(){return target;}
+    @Override public void focus(boolean on){focus=on;if(run&&attached)send(FOCUS,on?1:0,0,null);}
+    @Override public void changed(Configuration config){if(ready)send(CONFIG,0,0,new Configuration(config));}
+    @Override public void resumePlay(){
+        run=true;
+        if(attached)send(PLAY,focus?1:0,0,null);
+        else sync();
+    }
+    @Override public void pausePlay(){
+        run=false;hideDialog();
+        if(attached)send(PAUSE,0,0,null);
+        pending.clear();
+    }
+    @Override public void dispose(){
+        if(closed)return;
+        if(run)pausePlay();
+        closed=true;hideDialog();pending.clear();
+        target.getHolder().removeCallback(this);
+        if(bound){
+            try{owner.unbindService(this);}catch(IllegalArgumentException gone){}
+            bound=false;
+        }
+        channel=null;
+    }
+    @Override public void measure(boolean on){
+        if(measure==on)return;
+        measure=on;fps=-1;
+        if(ready)send(MEASURE,on?1:0,0,null);
+    }
+    @Override public int measured(){return SystemClock.uptimeMillis()-sampled<2300?fps:-1;}
+    @Override public void quality(int targetHz,int volume){
+        if(targetHz>0)hz=targetHz;
+        gain=volume;
+        if(ready&&run)send(QUALITY,hz,gain,null);
+    }
+    @Override public void lowMemory(){if(ready)send(TRIM,0,0,null);}
+    private void wallet(int op,int[] args,Consumer<int[]> cb){
+        if(!run||!ready||!attached||pending.size()>8){cb.accept(null);return;}
+        int n=++ticket;
+        pending.put(n,cb);
+        Bundle b=new Bundle();b.putIntArray("args",args);
+        send(WALLET,n,op,b);
+        target.postDelayed(()->pending.remove(n),2500);
+    }
+    @Override public void sync(boolean first,Consumer<int[]> cb){wallet(first?1:0,null,cb);}
+    @Override public void commit(int a,int b,int c,int d,Consumer<int[]> cb){wallet(2,new int[]{a,b,c,d},cb);}
+}

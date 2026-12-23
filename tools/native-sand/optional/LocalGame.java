@@ -1,18 +1,23 @@
 package com.unity3d.player;
 
-import android.app.Activity;
-import android.app.AlertDialog;
-import android.widget.Toast;
+import android.os.Handler;
+import android.os.Looper;
 import java.util.function.Consumer;
 
 /** Owns the local scene, its gain and a single pending coin checkout. */
 public final class LocalGame {
     private static volatile LocalGame current;
     private final UnityPlayer player;
-    private final Activity home;
+    public interface Host {
+        void note(String text);
+        void haptic();
+        void request(int id,int price,String title,String text);
+    }
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Host home;
     private volatile int generation;
     private boolean buying;
-    private AlertDialog dialog;
+    private int offerPrice;
     private volatile int volume=100,hz=60;
     private volatile boolean queued;
     private int lastHz;
@@ -74,11 +79,17 @@ public final class LocalGame {
                 }
             }catch(LinkageError unavailable){/* Cannot confirm a transaction. */}
             final int[] reply=result;
-            home.runOnUiThread(()->cb.accept(epoch==walletEpoch&&live()?reply:null));
+            main.post(()->cb.accept(epoch==walletEpoch&&live()?reply:null));
         });
     }
 
-    public LocalGame(UnityPlayer p,Activity a){player=p;home=a;}
+    public LocalGame(UnityPlayer p,Host a){player=p;home=a;}
+    // The player is not in a view hierarchy. The app owns the Android Surface.
+    public void surfaceChanged(){player.sendSurfaceChangedEvent();}
+    public static void vibrate(){
+        LocalGame game=current;
+        if(game!=null)game.main.post(()->{if(game.live())game.home.haptic();});
+    }
     private static volatile boolean loaded;
     private static boolean linked(){
         if(loaded)return true;
@@ -93,9 +104,9 @@ public final class LocalGame {
         current=null;
         walletEpoch++;
         generation++;
-        player.removeCallbacks(update);
+        main.removeCallbacks(update);
         queued=false;
-        if(dialog!=null){dialog.dismiss();dialog=null;}
+        offerPrice=0;
         if(buying){
             final long quote=question;
             player.queueGLThreadEvent(()->checkout(quote,-1));
@@ -109,10 +120,10 @@ public final class LocalGame {
         collecting=enabled;
         sampleEpoch++;
         fps=-1;
-        player.removeCallbacks(sample);
+        main.removeCallbacks(sample);
         if(enabled){
             previous=-1;
-            player.post(sample);
+            main.post(sample);
         }
     }
     public int measured(){
@@ -129,7 +140,7 @@ public final class LocalGame {
                 try{frames=linked()?frameNumber():-1;}
                 catch(LinkageError unsupported){return;}
                 long time=android.os.SystemClock.uptimeMillis();
-                player.post(()->{
+                main.post(()->{
                     if(epoch!=sampleEpoch||!collecting)return;
                     long span=time-measuredAt;
                     if(previous>=0&&frames>=previous&&span>=400&&span<2500){
@@ -138,7 +149,7 @@ public final class LocalGame {
                         sampled=time;
                     }else fps=-1;
                     previous=frames;measuredAt=time;
-                    player.postDelayed(this,550);
+                    main.postDelayed(this,550);
                 });
             });
         }
@@ -146,7 +157,7 @@ public final class LocalGame {
     public void qualityChanged(int target,int gain){
         if(target>0)hz=target;
         volume=gain;
-        player.removeCallbacks(update);
+        main.removeCallbacks(update);
         if(current==this)update.run();
     }
     private final Runnable update=new Runnable(){
@@ -159,15 +170,14 @@ public final class LocalGame {
                     try{
                         if(current!=LocalGame.this||ticket!=generation||!linked())return;
                         int target=hz;
-                        quality(lastHz==target?0:target,volume);
-                        lastHz=target;
+                        if(quality(lastHz==target?0:target,volume)>=0)lastHz=target;
                     }catch(LinkageError unsupported){/* leave game playing */}
                     finally{queued=false;}
                 });
             }
             // New sounds may start on another AudioSource. Full gain needs
             // no recurring work once it has been restored.
-            if(volume<100)player.postDelayed(this,500);
+            if(volume<100)main.postDelayed(this,500);
         }
     };
     private static long checkout(long quote,int cost){
@@ -178,12 +188,12 @@ public final class LocalGame {
     static void offer(){
         LocalGame game=current;
         if(game==null){unavailable();return;}
-        game.home.runOnUiThread(game::ask);
+        game.main.post(game::ask);
     }
     private static void unavailable(){
         UnityPlayer.UnitySendMessage("UIRoot","OnVideoReward","false");
     }
-    private boolean live(){return current==this&&!home.isFinishing()&&!home.isDestroyed();}
+    private boolean live(){return current==this;}
     private void ask(){
         if(!live()){unavailable();return;}
         if(buying)return;
@@ -192,12 +202,12 @@ public final class LocalGame {
         player.queueGLThreadEvent(()->{
             if(ticket!=generation)return;
             long offer=checkout(0,0);
-            home.runOnUiThread(()->{
+            main.post(()->{
                 if(ticket!=generation||!buying)return;
                 if(offer<=0){
                     buying=false;
                     if(offer==-1)unavailable();
-                    if(live())Toast.makeText(home,"暂时无法兑换，未扣金币",Toast.LENGTH_SHORT).show();
+                    if(live())home.note("暂时无法兑换，未扣金币");
                     return;
                 }
                 question=offer;
@@ -227,27 +237,23 @@ public final class LocalGame {
         boolean enough=gold>=price;
         String summary="需要 "+price+" 金币，现有 "+gold+" 金币。\n"+
                 (enough?"兑换后剩余 "+(gold-price)+" 金币。":"还差 "+(price-gold)+" 金币，可通过闯关获得。");
-        AlertDialog.Builder box=new AlertDialog.Builder(home,android.R.style.Theme_Material_Light_Dialog_Alert)
-                .setTitle(title).setMessage(summary)
-                .setNegativeButton(enough?"取消":"知道了",(d,w)->settle(ticket,0))
-                .setOnCancelListener(d->settle(ticket,0));
-        if(enough)box.setPositiveButton("确认兑换",(d,w)->settle(ticket,price));
-        try{dialog=box.show();}
-        catch(android.view.WindowManager.BadTokenException closed){settle(ticket,0);}
+        offerPrice=enough?price:0;
+        home.request(ticket,offerPrice,title,summary);
     }
+    public void answer(int ticket,int cost){settle(ticket,cost==offerPrice?cost:0);}
     private void settle(int ticket,int cost){
         if(!buying||ticket!=generation||question<=0)return;
         final long offer=question;
-        question=0;dialog=null;
+        question=0;offerPrice=0;
         player.queueGLThreadEvent(()->{
             if(generation!=ticket)return;
             long result=checkout(offer,cost>0?cost:-1);
             if(result==-1)unavailable();
-            home.runOnUiThread(()->{
+            main.post(()->{
                 if(ticket!=generation)return;
                 buying=false;
                 if(live()&&cost>0&&result!=offer)
-                    Toast.makeText(home,"本次兑换未完成，请重新确认",Toast.LENGTH_SHORT).show();
+                    home.note("本次兑换未完成，请重新确认");
             });
         });
     }

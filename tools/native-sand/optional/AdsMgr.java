@@ -1,7 +1,5 @@
 package com.unity3d.player;
 
-import android.app.Activity;
-import android.view.HapticFeedbackConstants;
 
 /**
  * Small JNI surface for PlatformAndroid in the offline game.
@@ -33,14 +31,7 @@ public final class AdsMgr {
     // The engine only calls Shake when local haptic feedback is enabled.
     // Respect Android's haptic feedback setting without requesting permissions.
     public static void Shake(String ignored) {
-        final Activity host = UnityPlayer.currentActivity;
-        if (host == null) return;
-        host.runOnUiThread(() -> {
-            if (host == UnityPlayer.currentActivity && !host.isFinishing() && !host.isDestroyed()
-                    && host.hasWindowFocus()) {
-                host.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            }
-        });
+        LocalGame.vibrate();
     }
 
     public static void UploadCloudSave(String archive, String ignored) {

@@ -2,7 +2,7 @@ import {nativeSandReady,mountNativeSand} from './sand-native.js';
 import {SandLedger,walletPort} from './sand-wallet.js';
 import {giftWindow} from '../sand/gifts.js';
 
-const launchFlag='duo_sand_launch';
+const launchFlag='duo_sand_launch',generation='service-1';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // The native board owns the entire simulation. No Canvas game is running
 // underneath Unity. Cocos is instantiated lazily, only for the classic game.
@@ -14,12 +14,14 @@ export function playSand(board,fx,opt,compat){
  try{
   // If Android killed the previous process inside the player during startup,
   // let the next invocation open the local recovery game once.
-  if(localStorage.getItem(launchFlag)){
+  // Older builds put the player inside the UI process and wrote "1".
+  // On upgrade test the isolated player even after an interrupted run.
+  if(localStorage.getItem(launchFlag)===generation){
    localStorage.removeItem(launchFlag);
    notify('上次加载中断，已临时使用兼容模式');
    return compat(board,fx,opt)
   }
-  localStorage.setItem(launchFlag,'1')
+  localStorage.setItem(launchFlag,generation)
  }catch{return compat(board,fx,opt)}
  let closed=false,held=false,mode='boot',pending=null,dialog,active,port,wrap,classic,watch;
  let gain=opt.sound?.gameVolume?.()??.65;
@@ -62,11 +64,12 @@ export function playSand(board,fx,opt,compat){
   delete head.dataset.engine;fx.mem.freeze=null;
   try{localStorage.removeItem(launchFlag)}catch{}
  }
- function fail(){
+ function fail(token,reason=32){
   if(closed)return;
   opt.endSandShare?.();close();
-  notify('Unity 未能载入，已使用兼容模式。两种模式的存档分开保留。');
-  compat(board,fx,opt);if(held)fx.mem.freeze?.(true)
+  const code='S'+(Number.isInteger(reason)&&reason>=10&&reason<=39?reason:30);
+  notify('沙画已切换到兼容模式（'+code+'），两种模式的存档独立保留');
+  compat(board,fx,{...opt,sandReason:code});if(held)fx.mem.freeze?.(true)
  }
  function use(target){
   const before=active;

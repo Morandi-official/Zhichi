@@ -19,6 +19,8 @@ def metadata(path):
     tree=XML.parse(path)
     application=tree.find('application')
     application.set(A+'extractNativeLibs','true')
+    XML.SubElement(application,'service',{A+'name':'cn.twoplay.arcade.SandPlayerService',
+        A+'process':':sand',A+'exported':'false',A+'stopWithTask':'true'})
     host=next(x for x in application.findall('activity') if x.get(A+'name') in
               ('.MainActivity','cn.twoplay.arcade.MainActivity'))
     for key in ('unity.splash-mode','unity.splash-enable','unity.launch-fullscreen',

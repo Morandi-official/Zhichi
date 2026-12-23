@@ -33,7 +33,6 @@ final class SandHost implements SandFrames.Listener {
         void commit(int prevCoins,int prevMagnets,int coins,int magnets,Consumer<int[]> callback);
     }
 
-    private static final String CLASS = "cn.twoplay.arcade.LocalPlayer";
     private final MainActivity home;
     private final RectF call = new RectF();
     private WebView ui;
@@ -47,12 +46,7 @@ final class SandHost implements SandFrames.Listener {
     private int left, top, width, height, volume=100;
 
     SandHost(MainActivity owner) { home = owner; }
-    boolean installed() {
-        try {
-            return android.os.Process.is64Bit() &&
-                Engine.class.isAssignableFrom(Class.forName(CLASS, false, home.getClassLoader()));
-        } catch (ClassNotFoundException | LinkageError absent) { return false; }
-    }
+    boolean installed() { return SandProcess.installed(home); }
     boolean active() { return token != null; }
     boolean owns(String id) { return token != null && token.equals(id); }
     private boolean live() { return active() && home.visibleApp(ui); }
@@ -70,7 +64,7 @@ final class SandHost implements SandFrames.Listener {
             if(!owns(id))return;
             if(!"true".equals(ok)||!live()){stop();return;}
             try {
-                if(engine==null)engine=(Engine)Class.forName(CLASS).getConstructor(MainActivity.class).newInstance(home);
+                if(engine==null)engine=new SandProcess(home,this);
                 View player=engine.view();
                 if(player.getParent()!=null)throw new IllegalStateException("Game already attached");
                 player.setVisibility(View.INVISIBLE);
@@ -79,8 +73,8 @@ final class SandHost implements SandFrames.Listener {
                 if(laidOut)layout();
                 findSurface(id,0);
                 sync();
-            } catch(ReflectiveOperationException | RuntimeException | LinkageError failed) {
-                notifyWeb("error");stop();
+            } catch(RuntimeException | LinkageError failed) {
+                engineFailed(engine,10);
             }
         });
     }
@@ -100,7 +94,7 @@ final class SandHost implements SandFrames.Listener {
         surface=child(engine.view());
         if(surface==null){
             if(attempt<80)ui.postDelayed(()->findSurface(id,attempt+1),100);
-            else{notifyWeb("error");stop();}
+            else engineFailed(engine,17);
             return;
         }
         capture=new SandFrames(surface,this);sync();
@@ -245,8 +239,14 @@ final class SandHost implements SandFrames.Listener {
         Engine e=engine;
         return owns(id)&&sampling&&e!=null?e.measured():-1;
     }
-    void stoppedByEngine() {
-        if(active()){notifyWeb("closed");stop();}
+    void engineFailed(Engine source,int reason) {
+        if(engine!=source)return;
+        if(active()&&home.trusted(ui)){
+            ui.evaluateJavascript("window.duoSandEvent&&window.duoSandEvent('"+token+"','error',"+reason+")",null);
+        }
+        stop();
+        if(source!=null)source.dispose();
+        engine=null;
     }
     void stop() {
         if(!active())return;

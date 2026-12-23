@@ -9,13 +9,14 @@
 
 static struct {
     int id, busy, inactive, hidden, prefab, beach, header, title, gold;
-    int session, level, simulation, failed, wrong;
+    int session, level, simulation, failed, wrong, cold, detached, no_manager;
 } ui;
 static char manager, view, root, button, header, title, coin, session, level;
 static unsigned char yes = 1, no;
 static void *truth(int v) { return v ? &yes : &no; }
-void *il2cpp_thread_current(void) { return &ui; }
-void *il2cpp_domain_get(void) { return &ui; }
+void *il2cpp_get_corlib(void) { return ui.cold ? NULL : &ui; }
+void *il2cpp_thread_current(void) { assert(!ui.cold); return ui.detached ? NULL : &ui; }
+void *il2cpp_domain_get(void) { assert(!ui.detached); return &ui; }
 void **il2cpp_domain_get_assemblies(void *domain, usize *n) {
     static void *images[] = {"Assembly-CSharp.dll","mscorlib.dll"};
     assert(domain == &ui);
@@ -48,7 +49,9 @@ void *il2cpp_class_get_field_from_name(void *cls, const char *name) {
     return &manager;
 }
 unsigned il2cpp_field_get_flags(void *f) { assert(f == &manager); return 22; }
-void *il2cpp_field_get_value_object(void *f, void *obj) { assert(f == &manager && !obj); return &manager; }
+void *il2cpp_field_get_value_object(void *f, void *obj) {
+    assert(f == &manager && !obj); return ui.no_manager ? NULL : &manager;
+}
 void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
     if (equal(name,"get_IsTransitioning")) assert(cls == &loading && !argc);
     else if (equal(name,"GetViewById")) assert(cls == &mgr && argc == 1);
@@ -91,6 +94,9 @@ int il2cpp_string_length(void *p) { (void)p; assert(0); return 0; }
 const unsigned short *il2cpp_string_chars(void *p) { (void)p; assert(0); return NULL; }
 
 int main(void) {
+    ui.cold = 1; assert(!sand_ready() && sand_offer()<0); ui.cold = 0;
+    ui.detached = 1; assert(!sand_ready() && sand_offer()<0); ui.detached = 0;
+    ui.no_manager = 1; assert(!sand_ready()); ui.no_manager = 0;
     assert(!sand_ready());
     ui.gold = 1; assert(!sand_ready());
     ui.prefab = 1; assert(sand_ready() == 1);

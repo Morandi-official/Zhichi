@@ -48,6 +48,8 @@ public final class CinemaApplication extends Application {
 
     @Override public void onCreate() {
         super.onCreate();
+        // The isolated game runtime never needs a TV stack or WebView.
+        if (Build.VERSION.SDK_INT>=28 && (getPackageName()+":sand").equals(Application.getProcessName()))return;
         XtRuntime.install(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             private boolean tv(Activity activity) {

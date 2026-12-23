@@ -78,6 +78,24 @@ def local_bootstrap(key, raw):
     return encoded(int(key != 59), [0 if p == 68 else p for p in refs])
 
 
+def compact(scene):
+    # Removed objects leave behind serialized types and script bindings.
+    # Rebuild both indices together, keeping the player's sorted script
+    # order without changing any object ID, script reference or payload.
+    types = sorted({obj.type_id for obj in scene.objects.values()})
+    scene.types = [scene.types[i] for i in types]
+    for obj in scene.objects.values():
+        obj.type_id = types.index(obj.type_id)
+        require(scene.types[obj.type_id] is obj.serialized_type, 'type remapping failed')
+    scripts = sorted({t.script_type_index for t in scene.types if t.script_type_index >= 0},
+                     key=lambda i: (scene.script_types[i].local_serialized_file_index,
+                                    scene.script_types[i].local_identifier_in_file))
+    scene.script_types = [scene.script_types[i] for i in scripts]
+    for t in scene.types:
+        if t.script_type_index >= 0:
+            t.script_type_index = scripts.index(t.script_type_index)
+
+
 def make_scene(scene, main):
     require(scene.externals == main.externals, 'source scenes use different shared assets')
     scene.objects = {k: obj for k, obj in scene.objects.items() if k in HOST}
@@ -121,6 +139,7 @@ def make_scene(scene, main):
                     p['m_PathID'] = PLAY[p['m_PathID']]
             obj.save_typetree(data)
         scene.objects[new_id] = obj
+    compact(scene)
 
 
 def shared_for_play(shared):
@@ -200,6 +219,14 @@ def verify(original: bytes, result: bytes):
             {'path': 'level0.resS', 'offset': 0, 'size': len(b['level0.resS'].bytes)},
             'cubemap stream mismatch')
     preload = b['sharedassets0.assets'].objects[1].read_typetree()['m_Assets']
+    require({obj.type_id for obj in first.objects.values()} == set(range(len(first.types))),
+            'unused or invalid serialized type')
+    scripts = [(s.local_serialized_file_index, s.local_identifier_in_file) for s in first.script_types]
+    require(scripts == sorted(set(scripts)), 'duplicate or unsorted script binding')
+    require({t.script_type_index for t in first.types if t.script_type_index >= 0}
+            == set(range(len(scripts))), 'unused or invalid script index')
+    require(set(scripts) <= {(p['m_FileID'], p['m_PathID']) for p in preload},
+            'script binding missing from preload table')
     for i, obj in first.objects.items():
         if i in HOST - {21, 27, 38, 44, 59, 66}:
             require(obj.get_raw_data() == a['level0'].objects[i].get_raw_data(), 'host changed')
@@ -216,6 +243,7 @@ def verify(original: bytes, result: bytes):
                         'dangling loading view reference')
             require({'m_FileID': 1, 'm_PathID': mono.m_Script.path_id} in preload,
                     'unlisted script in scene')
+            require(obj.serialized_type.script_type_index >= 0, 'behaviour has no script index')
             link = first.script_types[obj.serialized_type.script_type_index]
             require((link.local_serialized_file_index, link.local_identifier_in_file) ==
                     (mono.m_Script.file_id, mono.m_Script.path_id), 'script index mismatch')

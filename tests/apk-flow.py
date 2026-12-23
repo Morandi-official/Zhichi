@@ -1202,6 +1202,8 @@ async def native_sand(p,q):
   assert not await p.evaluate('sandTest.faults')
  await tap(p,'detail/sand')
  assert not await p.locator('[data-action=sandNative]').count()
+ # Upgrading after a 1.7.7 startup exit must try the isolated player.
+ await p.evaluate("localStorage.setItem('duo_sand_launch','1')")
  await tap(p,'practice/sand')
  await p.locator('.sand-unity-load').wait_for()
  token=await p.evaluate("sandTest.token")
@@ -1318,8 +1320,9 @@ async def native_sand(p,q):
  await p.evaluate("old=>{duoSandEvent(old,'error');sandJpeg(6,false,old)}",token)
  assert await p.locator('.sand-unity-load').is_visible()
  assert await p.evaluate('sandTest.acks')==acks
- await p.evaluate("duoSandEvent(sandTest.token,'error')")
+ await p.evaluate("duoSandEvent(sandTest.token,'error',16)")
  await board(p,'sand')
+ assert await p.locator('.sand-wrap iframe[data-active]').get_attribute('data-sand-reason')=='S16'
  await stopped(2)
  assert not await p.locator('.sand-options').count()
  assert await p.evaluate("sandTest.grants===1&&sandTest.row[0]===520")

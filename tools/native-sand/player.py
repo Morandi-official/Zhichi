@@ -18,6 +18,7 @@ SOURCE = 'ae00e72067ce217ff0cedf0ed40a3d9d25f7126415dab8f304892eb3e0cae3c0'
 ROOT = Path(__file__).resolve().parents[2]
 NS = 'com/unity3d/player/'
 RESOURCE_PACKAGE = 'cn.twoplay.arcade'
+HOST_ACTIVITY = RESOURCE_PACKAGE + '.MainActivity'
 # A literal allowlist for this single player version. R (the original app
 # resource index) is deliberately absent. Unity uses getIdentifier by name.
 ENGINE = set("""
@@ -72,12 +73,18 @@ def verify(data):
     refs, defined = dex_types(data)
     check(defined == ALLOW, 'wrong set of Unity or FMOD definitions')
     check(RESOURCE_PACKAGE.encode() + b'\0' in data, 'Unity resource package missing')
+    check(b'duoQueueReady\0' in data, 'UnityMain readiness API missing')
     external = {s for s in refs - defined if not s.startswith(
         ('android/', 'java/', 'javax/', 'dalvik/', 'org/json/', 'org/xml/', 'org/apache/'))}
     check(external == OPTIONAL, 'unexpected dependencies: ' + str(external ^ OPTIONAL))
+    # A ComponentName string is needed for metadata even without a Window.
+    # It is not a class reference. All other app entrypoints stay forbidden.
+    host = HOST_ACTIVITY.encode() + b'\0'
+    check(data.count(host) == 1, 'expected the host activity metadata name')
+    engine = data.replace(host, b'')
     for banned in (b'AdsMgr', b'ADConfig', b'CloudSaveBridge', b'GiftUtils',
                    b'IApplication', b'MainActivity', b'UnityPlayerActivity', b'com/taptap/'):
-        check(banned not in data, 'unexpected app dependency ' + repr(banned))
+        check(banned not in engine, 'unexpected app dependency ' + repr(banned))
 
 
 def bind_surface_resources(smali):
@@ -101,6 +108,112 @@ def bind_surface_resources(smali):
             check(source.count(lookup + label) == 1, 'unexpected resource lookup ' + cls + '.' + name)
             source = source.replace(lookup + label, 'const-string ' + dest + ', "' + RESOURCE_PACKAGE + '"' + label)
         file.write_text(source)
+
+
+def bind_host_lifecycle(smali):
+    """Use the engine owner's callback for render termination.
+
+    The supplied private finish() only knows Activity.finish(). It would
+    exit the whole app with an Activity and silently do nothing with a
+    Service context. Stop the render loop and notify the owner in both cases.
+    """
+    root = smali / NS
+    thread = root / 'U0.smali'
+    source = thread.read_text()
+    field = '.field a:Landroid/os/Handler;'
+    check(source.count(field) == 1 and
+          'iput-object v0, p0, Lcom/unity3d/player/U0;->a:Landroid/os/Handler;' in source,
+          'unexpected UnityMain handler')
+    # The UI thread observes the initialized Handler from UnityMain.
+    thread.write_text(source.replace(field, '.field volatile a:Landroid/os/Handler;'))
+
+    file = root / 'UnityPlayer.smali'
+    source = file.read_text()
+    finish = r'(?ms)^\.method private finish\(\)V\n.*?^\.end method$'
+    original = re.findall(finish, source)
+    check(len(original) == 1 and original[0].count('Landroid/app/Activity;->finish()V') == 1
+          and '.field private mQuitting:Z' in source
+          and '.field private m_UnityPlayerLifecycleEvents:Lcom/unity3d/player/IUnityPlayerLifecycleEvents;' in source
+          and '.field m_MainThread:Lcom/unity3d/player/U0;' in source,
+          'unexpected player lifecycle')
+    new_finish = """.method private finish()V
+    .registers 2
+
+    iget-boolean v0, p0, Lcom/unity3d/player/UnityPlayer;->mQuitting:Z
+    if-nez v0, :done
+    const/4 v0, 0x1
+    iput-boolean v0, p0, Lcom/unity3d/player/UnityPlayer;->mQuitting:Z
+    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->m_UnityPlayerLifecycleEvents:Lcom/unity3d/player/IUnityPlayerLifecycleEvents;
+    if-eqz v0, :done
+    invoke-interface {v0}, Lcom/unity3d/player/IUnityPlayerLifecycleEvents;->onUnityPlayerQuitted()V
+    :done
+    return-void
+.end method"""
+    # Thread.start() returns before the engine installs its Handler.
+    # The unmodified player drops surface and lifecycle messages until then.
+    ready = """
+.method public duoQueueReady()Z
+    .registers 3
+
+    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->m_MainThread:Lcom/unity3d/player/U0;
+    if-eqz v0, :pending
+    iget-object v1, v0, Lcom/unity3d/player/U0;->a:Landroid/os/Handler;
+    if-eqz v1, :pending
+    invoke-virtual {v0}, Ljava/lang/Thread;->isAlive()Z
+    move-result v1
+    return v1
+    :pending
+    const/4 v1, 0x0
+    return v1
+.end method
+"""
+    source = source.replace(original[0], new_finish) + ready
+    check('Landroid/app/Activity;->finish()V' not in source, 'player can finish the host')
+    file.write_text(source)
+
+
+def bind_service_context(smali):
+    """An external Surface has no Android Activity, splash or dialog window."""
+    file = smali / NS / 'UnityPlayer.smali'
+    source = file.read_text()
+
+    def prepend(signature, original_regs, body):
+        nonlocal source
+        tag = '.method ' + signature + '\n    .registers ' + str(original_regs) + '\n'
+        check(source.count(tag) == 1, 'unexpected method: ' + signature)
+        source = source.replace(tag, '.method ' + signature + '\n' + body + '\n')
+
+    # Keep the original code when constructed with an Activity. For a
+    # Service, the application ID differs from the Java activity namespace.
+    prepend('private getActivityInfo()Landroid/content/pm/ActivityInfo;', 4, """
+    .registers 5
+    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->mActivity:Landroid/app/Activity;
+    if-nez v0, :has_activity
+    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->mContext:Landroid/content/Context;
+    invoke-virtual {v0}, Landroid/content/Context;->getPackageManager()Landroid/content/pm/PackageManager;
+    move-result-object v1
+    invoke-virtual {v0}, Landroid/content/Context;->getPackageName()Ljava/lang/String;
+    move-result-object v0
+    new-instance v2, Landroid/content/ComponentName;
+    const-string v3, "%s"
+    invoke-direct {v2, v0, v3}, Landroid/content/ComponentName;-><init>(Ljava/lang/String;Ljava/lang/String;)V
+    const/16 v3, 0x80
+    invoke-virtual {v1, v2, v3}, Landroid/content/pm/PackageManager;->getActivityInfo(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;
+    move-result-object v0
+    return-object v0
+    :has_activity""" % HOST_ACTIVITY)
+    # UnityMain asks about the splash after a few frames, even though the
+    # constructor only creates that View if there is a real Activity.
+    for signature, registers, flag in (('private getSplashEnabled()Z', 3, '0'),
+                                       ('protected skipPermissionsDialog()Z', 2, '1')):
+        prepend(signature, registers, """
+    .registers %d
+    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->mActivity:Landroid/app/Activity;
+    if-nez v0, :has_activity
+    const/4 v0, 0x%s
+    return v0
+    :has_activity""" % (registers, flag))
+    file.write_text(source)
 
 
 def verify_surface_resources(resources):
@@ -140,6 +253,7 @@ def compile_api(tmp, smali, ecj, platform):
         'boolean onTouchEvent(android.view.MotionEvent e)',
         'boolean onGenericMotionEvent(android.view.MotionEvent e)',
         'boolean displayChanged(int index, android.view.Surface surface)',
+        'boolean duoQueueReady()',
         'void setMainSurfaceViewAspectRatio(float aspect)',
         'static void UnitySendMessage(java.lang.String obj, java.lang.String method, java.lang.String msg)'
     ] + ['void ' + name + '()' for name in
@@ -174,6 +288,8 @@ def compile_api(tmp, smali, ecj, platform):
                    + ('super(c); ' if ctor else '') + 'throw new AssertionError();}')
     check('queueGLThreadEvent(Ljava/lang/Runnable;)V' in methods, 'engine queue missing')
     api.append('void queueGLThreadEvent(java.lang.Runnable action){throw new AssertionError();}')
+    check('sendSurfaceChangedEvent()V' in methods, 'surface notification API missing')
+    api.append('void sendSurfaceChangedEvent(){throw new AssertionError();}')
     api.append('}')
     interface = (smali / NS / 'IUnityPlayerLifecycleEvents.smali').read_text()
     for method in ('onUnityPlayerQuitted', 'onUnityPlayerUnloaded'):
@@ -215,6 +331,8 @@ def build(source, output, jar, ecj, platform):
         run('baksmali', 'd', '-j', '2', '--classes', classes, '-o', smali, tmp / 'source.dex')
         check(len(list(smali.rglob('*.smali'))) == len(ALLOW), 'unexpected smali count')
         bind_surface_resources(smali)
+        bind_host_lifecycle(smali)
+        bind_service_context(smali)
         compile_api(tmp, smali, ecj, platform)
         result = tmp / 'player.dex'
         run('smali', 'a', '-j', '2', '-o', result, smali)

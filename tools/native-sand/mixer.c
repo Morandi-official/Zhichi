@@ -54,13 +54,14 @@ static void *method(void *klass,const char *name,unsigned count,int first,int is
 }
 
 int sand_mix(int volumePercent){
- if(!il2cpp_thread_current())return -1;
+ void *system=il2cpp_get_corlib();
+ if(!system||!il2cpp_thread_current())return -1;
  void *domain=il2cpp_domain_get();
  if(!domain)return -1;
  usize count=0;
  void **images=il2cpp_domain_get_assemblies(domain,&count);
  if(!images||count>4096)return -2;
- void *audio=0,*core=0,*system=il2cpp_get_corlib();
+ void *audio=0,*core=0;
  for(usize i=0;i<count&&(!core||!audio);i++){
   void *image=il2cpp_assembly_get_image(images[i]);
   if(!image)continue;
@@ -68,7 +69,7 @@ int sand_mix(int volumePercent){
   if(equal_name(name,"UnityEngine.AudioModule.dll"))audio=image;
   else if(equal_name(name,"UnityEngine.CoreModule.dll"))core=image;
  }
- if(!audio||!core||!system)return -2;
+ if(!audio||!core)return -2;
  void *source=il2cpp_class_from_name(audio,"UnityEngine","AudioSource");
  void *object=il2cpp_class_from_name(core,"UnityEngine","Object");
  void *array=il2cpp_class_from_name(system,"System","Array");

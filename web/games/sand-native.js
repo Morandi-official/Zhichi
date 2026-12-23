@@ -71,7 +71,7 @@ export function mountNativeSand(board,fx,opt){
   }
   if(!api.ready&&!paused){
    started=performance.now();
-   timer=setTimeout(failure,Math.max(1,remaining))
+   timer=setTimeout(()=>failure(31),Math.max(1,remaining))
   }
   if(!paused)queueLayout()
  }
@@ -94,10 +94,10 @@ export function mountNativeSand(board,fx,opt){
   }
   try{host.sandEnd(token)}catch{}
  }
- function failure(){
+ function failure(reason=30){
   if(stopped)return;
   stop();opt.endSandShare?.();
-  if(opt.sandFallback){status.remove();opt.sandFallback(token);return}
+  if(opt.sandFallback){status.remove();opt.sandFallback(token,reason);return}
   status.className='sand-unity-failed';status.hidden=false;
   status.textContent='游戏暂时无法继续，已保存的进度不受影响。';
   const retry=document.createElement('button');
@@ -105,11 +105,11 @@ export function mountNativeSand(board,fx,opt){
   retry.dataset.action='practice/sand';retry.textContent='返回沙画主页';
   status.append(retry)
  }
- function event(t,op){
+ function event(t,op,reason){
   if(t!==token||stopped)return;
   if(op==='rendered'&&!api.ready){
    api.ready=true;status.hidden=true;signal();if(!stopped)opt.sandRendered?.(token)
-  }else if(op==='error'||op==='closed')failure()
+  }else if(op==='error'||op==='closed')failure(reason)
  }
  function frame(t,id,data,w,h,ms){
   if(t!==token||stopped||!Number.isInteger(id))return;

@@ -3,6 +3,7 @@
 // Only public UI/session getters and public fields. No managed object survives
 // this call. A stale view, an ambiguous popup or a missing method fails closed.
 typedef unsigned long usize;
+extern void *il2cpp_get_corlib(void);
 extern void *il2cpp_thread_current(void);
 extern void *il2cpp_domain_get(void);
 extern void **il2cpp_domain_get_assemblies(void *, usize *);
@@ -134,7 +135,8 @@ static int home_ready(void *assembly, void *view, void *boolean) {
 // Never accept a boot animation or empty SurfaceView as gameplay. Probe
 // only the main menu and two boards; polling the full list is for checkout.
 static int inspect_ui(int readiness) {
-    if (!il2cpp_thread_current()) return -1;
+    // No TLS/domain access until managed startup has published corlib.
+    if (!il2cpp_get_corlib() || !il2cpp_thread_current()) return -1;
     void *domain = il2cpp_domain_get();
     if (!domain) return -1;
     usize n = 0;

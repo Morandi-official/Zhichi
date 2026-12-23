@@ -9,7 +9,8 @@
 #include "../tools/native-sand/edition.c"
 
 enum { USER, FLOW, HANDLER, ACTION, INSTANCE, CALLBACK, CURRENT, READ, WRITE,
-       APPLY, BOOLEAN, STRING, PLAYER, SCREEN, FIRST, SECOND, PASSED, GET, ADD, MARK, SETMARK, COUNT };
+       APPLY, BOOLEAN, STRING, PLAYER, SCREEN, FIRST, SECOND, PASSED, GET, ADD, MARK, SETMARK,
+       APP, TARGET, COUNT };
 static unsigned char keys[COUNT];
 #define ID(name) (&keys[name])
 static struct {
@@ -17,19 +18,23 @@ static struct {
     int offer, gold, writes, items, cancelled;
     int fail_root, fail_write, fail_apply;
     int prop[3], changes, ready, marks, passes, fail_change, fail_mark, unavailable;
+    int reads, mixes, rate, cold;
 } ui;
 
 // Use distinct addresses for types, fields, methods and instances.
-void *il2cpp_thread_current(void) { return &ui; }
+void *il2cpp_get_corlib(void) { return ui.cold ? NULL : &ui; }
+void *il2cpp_thread_current(void) { assert(!ui.cold); return &ui; }
 void *il2cpp_domain_get(void) { return &ui; }
 void **il2cpp_domain_get_assemblies(void *d, usize *n) {
-    static void *images[] = {"Assembly-CSharp.dll"};
-    *n = 1;
+    static void *images[] = {"Assembly-CSharp.dll","UnityEngine.CoreModule.dll"};
+    *n = 2;
     return images;
 }
 void *il2cpp_assembly_get_image(void *a) { return a; }
 const char *il2cpp_image_get_name(void *img) { return img; }
 void *il2cpp_class_from_name(void *img, const char *ns, const char *name) {
+    assert(!same(name,"LocalizationUtils"));
+    if (same(ns,"UnityEngine") && same(name,"Application")) return ID(APP);
     if (same(ns,"Core.Mgr") && same(name,"AdHandler")) return ID(HANDLER);
     if (same(ns,"Game.Datas") && same(name,"UserData")) return ID(USER);
     if (same(ns,"SandArtMatch.Port.UI") && same(name,"PortUIFlow")) return ID(FLOW);
@@ -58,6 +63,7 @@ void il2cpp_field_set_value_object(void *obj, void *field, void *value) {
     ui.request = NULL;
 }
 void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
+    if (cls == ID(APP) && same(name,"set_targetFrameRate") && argc == 1) return ID(TARGET);
     if (cls == ID(FLOW) && same(name,"get_User") && !argc) return ID(CURRENT);
     if (cls == ID(USER) && same(name,"get_Gold") && !argc) return ID(READ);
     if (cls == ID(USER) && same(name,"set_Gold") && argc == 1) return ID(WRITE);
@@ -86,11 +92,12 @@ void *il2cpp_gchandle_get_target(unsigned h) { assert(h == 1); return ui.root; }
 void il2cpp_gchandle_free(unsigned h) { assert(h == 1 && ui.root); ui.root = NULL; }
 int sand_ready(void) { return ui.ready; }
 int sand_offer(void) { return ui.offer; }
-int sand_mix(int gain) { return gain; }
+int sand_mix(int gain) { ++ui.mixes; return gain; }
 
 void *il2cpp_runtime_invoke(void *method, void *obj, void **args, void **error) {
     assert(error && !*error);
-    if (method == ID(CURRENT)) return ui.unavailable ? NULL : ID(PLAYER);
+    if (method == ID(TARGET)) { assert(!obj); ui.rate=*(int *)args[0]; return NULL; }
+    if (method == ID(CURRENT)) { ++ui.reads; return ui.unavailable ? NULL : ID(PLAYER); }
     if (method == ID(PASSED)) { assert(obj == ID(PLAYER));return &ui.passes; }
     if (method == ID(GET) || method == ID(ADD)) {
         assert(obj == ID(PLAYER));
@@ -129,6 +136,7 @@ static jlong exchange(jlong quote, int price) {
 static void start(int coins) {
     assert(!ui.root && !pending);
     memset(&ui, 0, sizeof ui);
+    profile_open=1;  // A checkout always follows the first successful read.
     ui.offer = 301;
     ui.gold = coins;
     ui.request = ID(FIRST);
@@ -158,6 +166,31 @@ static void reset(void) {
     start(0);
     ui.request=NULL;
     for (int i=0;i<3;i++)ui.prop[i]=1;
+}
+static jlong inspect(void) {
+    return Java_com_unity3d_player_LocalGame_wallet(NULL,NULL,0,-1,-1,-1,-1);
+}
+static int quality(void) {
+    return Java_com_unity3d_player_LocalGame_quality(NULL,NULL,90,65);
+}
+static void check_startup(void) {
+    reset(); profile_open=0;
+    // A colored surface without a root must not force a save into existence.
+    assert(inspect()<0 && seed()<0 && inventory()<0 && commit(0,1,80,1)<0);
+    assert(exchange(0,0)<0 && quality()<0 && !ui.mixes && !ui.rate);
+    assert(!ui.reads && !ui.writes && !ui.changes && !profile_open);
+    ui.ready=1; ui.unavailable=1;
+    assert(inspect()<0 && ui.reads==1 && !profile_open && quality()<0);
+    ui.unavailable=0;
+    assert(inspect()==1 && profile_open && !ui.writes);
+    assert(quality()==65 && ui.rate==90 && ui.mixes==1);
+    // Warm resume with a popup may inspect an existing profile but never seed.
+    ui.ready=0;
+    assert(inspect()==1 && inventory()==(((jlong)1<<17)|1));
+    assert(seed()<0 && !ui.writes && !ui.changes);
+    // Late calls after shutdown must not touch thread-local state.
+    ui.cold=1;
+    assert(inspect()<0 && inventory()<0 && quality()<0 && exchange(0,0)<0);
 }
 static void check_wallet(void) {
     reset();
@@ -202,6 +235,7 @@ static void check_wallet(void) {
     reject(quote,-1,200);
 }
 int main(void) {
+    check_startup();
     check_wallet();
     int offers[]={101,201,202,301,302,303,401,501,801,3001,3002};
     int costs[]={120,200,380,160,200,380,240,40,20,50,380};

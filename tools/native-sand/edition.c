@@ -4,6 +4,7 @@
 typedef unsigned long usize;
 typedef long jlong;
 #define JNI __attribute__((visibility("default")))
+extern void *il2cpp_get_corlib(void);
 extern void *il2cpp_thread_current(void);
 extern void *il2cpp_domain_get(void);
 extern void **il2cpp_domain_get_assemblies(void *,usize *);
@@ -33,7 +34,10 @@ static int same(const char *a,const char *b){
  return *a==*b;
 }
 static void *lookup(const char *assembly,const char *space,const char *name){
- if(!il2cpp_thread_current())return 0;
+ // The splash can draw before managed startup. On this player corlib is
+ // a plain pointer read. Thread lookup touches TLS and domain_get can
+ // initialize the domain, so neither belongs before that check.
+ if(!il2cpp_get_corlib()||!il2cpp_thread_current())return 0;
  void *d=il2cpp_domain_get();
  if(!d)return 0;
  usize n=0;
@@ -76,6 +80,9 @@ static void release_pending(void){
 static const char *const inventory_keys[]={"remove","refresh","magnet"};
 static const char initial_key[]="zhichiWalletV1";
 typedef struct { int gold,item[3],passed; } Wallet;
+// Only UnityMain touches this flag. Keep it across pauses of the same
+// player: a popup may mask both roots on resume. No managed object is kept.
+static int profile_open;
 static void *local_user(void **klass){
  void *flow=lookup("Assembly-CSharp.dll","SandArtMatch.Port.UI","PortUIFlow");
  *klass=lookup("Assembly-CSharp.dll","Game.Datas","UserData");
@@ -125,14 +132,19 @@ static jlong pair(const Wallet *w){return ((jlong)w->gold<<32)|w->item[2];}
 // No level setter, fabricated completion or external account is involved.
 JNI jlong Java_com_unity3d_player_LocalGame_wallet(void *env,void *clazz,
                                                  int mode,int a,int b,int c,int d){
+ // PortUIFlow.get_User may create a save. Let Load.Awake and Main.Start
+ // finish independently before the first read or any initial grant.
+ if(mode<0||mode>2||(!profile_open&&mode==2))return -1;
+ if((!profile_open||mode==1)&&!sand_ready())return -1;
  void *klass=0,*user=local_user(&klass);
  Wallet before,after;
  if(!snapshot(klass,user,&before))return -1;
+ profile_open=1;
  if(mode==0)return pair(&before);
  if(pending||!valid(a,9999999)||!valid(b,99999)||!valid(d,99999))return -1;
  int target;
  if(mode==1){
-    if(!valid(c,99999)||!sand_ready())return -1;
+    if(!valid(c,99999))return -1;
     if(before.gold||before.passed||before.item[0]!=1||before.item[1]!=1||before.item[2]!=1)
        return pair(&before);
     int marked=count(klass,user,"GetSandRecord",initial_key);
@@ -166,6 +178,7 @@ failed:
  return -1;
 }
 JNI jlong Java_com_unity3d_player_LocalGame_inventory(void *env,void *clazz){
+ if(!profile_open)return -1;
  void *klass=0,*user=local_user(&klass);
  Wallet w;
  if(!snapshot(klass,user,&w))return -1;
@@ -205,6 +218,7 @@ static void *continuation(void **owner,void **field,void **method){
 }
 
 JNI jlong Java_com_unity3d_player_LocalGame_exchange(void *env,void *clazz,jlong quote,int price){
+ if(!profile_open||!il2cpp_get_corlib()||!il2cpp_thread_current())return -1;
  void *owner=0,*field=0,*method=0;
  void *action=continuation(&owner,&field,&method);
  if(!action){release_pending();return -1;}
@@ -245,18 +259,16 @@ JNI jlong Java_com_unity3d_player_LocalGame_exchange(void *env,void *clazz,jlong
  return bought?now:-2;
 }
 JNI int Java_com_unity3d_player_LocalGame_quality(void *env,void *clazz,int hz,int volume){
+ // Load.Awake already initializes localization. Never re-enter it from
+ // the Android frame callback or scan audio sources on the splash.
+ if(!profile_open||volume<0||volume>100)return -1;
  void *app=lookup("UnityEngine.CoreModule.dll","UnityEngine","Application");
  if(!app)return -1;
- static int initialized;
- if(!initialized){
-   void *locale=lookup("Assembly-CSharp.dll","","LocalizationUtils");
-   initialized=invoke(locale,0,"Init",0,0);
- }
  if(hz==30||hz==60||hz==90||hz==120)invoke(app,0,"set_targetFrameRate",&hz,0);
- if(volume<0||volume>100)return -1;
  return sand_mix(volume);
 }
 JNI int Java_com_unity3d_player_LocalGame_frameNumber(void *env,void *clazz){
+ if(!profile_open)return -1;
  void *clock=lookup("UnityEngine.CoreModule.dll","UnityEngine","Time"),*v=0;
  if(!invoke(clock,0,"get_renderedFrameCount",0,&v)||!v)return -1;
  int *i=il2cpp_object_unbox(v);return i?*i:-1;

@@ -318,7 +318,7 @@ public final class MainActivity extends Activity {
         stage.addView(panel,new FrameLayout.LayoutParams(MATCH,MATCH));
     }
 
-    private boolean trusted(WebView owner) {
+    boolean trusted(WebView owner) {
         return owner!=null&&game==owner&&!isFinishing()&&!isDestroyed()&&LocalSite.isStart(owner.getUrl());
     }
     boolean visibleApp(WebView owner) {
@@ -402,7 +402,6 @@ public final class MainActivity extends Activity {
     }
     private boolean playingFast;
     boolean fastGame(){return playingFast;}
-    void nativeSandClosed(){runOnUiThread(()->sand.stoppedByEngine());}
     @Override public void onLowMemory(){super.onLowMemory();sand.trim();}
     private void gameRefresh() {
         sand.rate(playingFast && foreground);
