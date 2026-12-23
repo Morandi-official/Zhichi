@@ -6,6 +6,12 @@
   status.textContent=text;status.hidden=false;
   clearTimeout(timer);timer=setTimeout(()=>status.hidden=true,2100)
  }
+ if(location.hash==='#world'){
+  import('./gallery.js').then(m=>m.boot()).catch(error=>{
+   console.error(error);window.dispatchEvent(new Event('sand-error'))
+  });
+  return
+ }
  // The archive references a browser portal. No portal code or external
  // accounts run in the game frame. Keep failed-action callbacks responsive.
  window.adsMgr={

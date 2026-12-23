@@ -4,7 +4,7 @@
  'use strict';
  try{Object.defineProperty(window,'Duo',{value:undefined})}catch{}
  let saved,storageError=false;
- const key='duo_sand_save',save=Object.create(null);
+ const key=location.hash==='#world'?'duo_sand_world':'duo_sand_save',save=Object.create(null);
  try{
   saved=window.localStorage;
   const data=JSON.parse(saved.getItem(key)||'{}');

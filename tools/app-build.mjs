@@ -58,7 +58,8 @@ for(const [dir,retired] of [
  }
 }
 for(const f of media){
- const file='web/'+f;
+ const file=process.env.DUO_SAND_PREVIEWS&&/^previews\/sand-[012]\.webp$/.test(f)
+  ?path.join(process.env.DUO_SAND_PREVIEWS,path.basename(f)):'web/'+f;
  assert(fs.lstatSync(file).isFile(),f);
  assert(fs.statSync(file).size>80,f);
  fs.mkdirSync(path.dirname(dest+'/'+f),{recursive:true});
@@ -70,6 +71,8 @@ const flash=packageFlash(dest);
 const sandRoot=path.join(dest,'sand');
 const sandZip=process.env.DUO_SAND_ZIP||path.join(process.env.DUO_SWF_ROOT||'.','沙桶消消乐.zip');
 execFileSync('python3',['-I','tools/sand.py',sandZip,sandRoot],{stdio:'inherit'});
+const sandAPK=process.env.DUO_SAND_APK||'shahuaxiaoxiaoxiao.apk';
+for(const tool of ['sand-world','sand-art'])execFileSync('python3',['-I','tools/'+tool+'.py',sandAPK,sandRoot],{stdio:'inherit'});
 const sand=fs.readdirSync(sandRoot,{recursive:true,withFileTypes:true}).filter(f=>!f.isDirectory()).map(f=>{
  const name=path.relative(dest,path.join(f.parentPath,f.name)).split(path.sep).join('/');
  assert(f.isFile()&&(name==='sand/runtime.html'||/^sand\/.+\.(?:js|json|css|dbbin|txt|png|jpg|mp3|wav)$/.test(name)),name);

@@ -18,14 +18,14 @@ csp=constants['CSP']
 # The test-only CSP substitutes loopback for the release server. No wildcard.
 direct='--direct-wss' in sys.argv
 if direct:
- assert '--cinema' in sys.argv or '--diagnostics' in sys.argv
+ assert any(f in sys.argv for f in ('--cinema','--diagnostics','--world','--sand'))
  relay='wss://127.0.0.1:'+str(int(os.environ['QA_PORT']))
  assert re.fullmatch(r'[A-Za-z0-9+/]{43}=',os.environ['QA_TLS_SPKI'])
 flash_csp=constants['FLASH_CSP']
 sand_csp=constants['SAND_CSP']
 base='https://appassets.androidplatform.net/ui/'
 dest='wss://games.example.invalid/v1/play'
-games=['sand'] if '--sand' in sys.argv else 'blade ice drift air box papa slime sand'.split()
+games=['sand'] if '--sand' in sys.argv or '--world' in sys.argv else 'blade ice drift air box papa slime sand'.split()
 movies=('blade','ice','papa','slime','box')
 land=['drift',*movies]
 release=zipfile.ZipFile(apk)
@@ -54,7 +54,7 @@ def console(m):
 mime={'.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm',
       '.swf':'application/x-shockwave-flash','.xml':'application/xml'}
 async def load(route):
- url=route.request.url
+ url=route.request.url.partition('#')[0]
  name=unquote(url[len(base):].partition('?')[0]) if url.startswith(base) else ''
  runtime={constants['RUNTIME']:flash_csp,constants['SAND_RUNTIME']:sand_csp}.get(url.partition('#')[0])
  if route.request.method!='GET' or name not in asset or (name.endswith('.html') and name!='index.html' and not runtime):
@@ -151,7 +151,7 @@ async def create(b,slot,storage=None):
  await p.route("**/*",load)
  if direct:
   await p.context.grant_permissions(['local-network-access','microphone','camera'],origin='https://appassets.androidplatform.net')
-  await p.add_init_script("""window.counts=[0,0];window.WebSocket=class extends WebSocket{
+  await p.add_init_script("""window.counts=[0,0];window.liveFrames=0;window.WebSocket=class extends WebSocket{
    constructor(url){
     const path=new URL(url).pathname;
     if(path!='/v1/play'&&path!='/v1/browse')throw Error('test origin');
@@ -159,6 +159,7 @@ async def create(b,slot,storage=None):
     this.addEventListener('message',e=>{
      if(e.data instanceof ArrayBuffer){
       const b=new Uint8Array(e.data);
+      if(b[0]===70&&[1,3,4].includes(b[1]))liveFrames++;
       if(b[0]===67){
        const audio=b[1]===2||b[1]===5;
        counts[audio?0:1]++;
@@ -216,7 +217,9 @@ async def board(p,k):
  if k=='sand':
   await p.wait_for_function("""()=>{
    const f=document.querySelector('.sand-wrap iframe')?.contentWindow
-   return f?.sandControl?.ready&&f.sandDirector?.getScene()?.name==='game'&&!!localStorage.duo_sand_save
+   const canvas=f?.document.getElementById('GameCanvas')
+   return f?.sandControl?.ready&&(Number(canvas?.dataset.frames)>0||
+     (f.sandDirector?.getScene?.()?.name==='game'&&!!localStorage.duo_sand_save))
   }""",timeout=45000)
   await p.locator('.sand-load').wait_for(state='hidden')
   await asyncio.sleep(2)
@@ -1074,12 +1077,141 @@ async def cinema(p,q):
  print('Cinema: solo room, private playback, consent, invitation without reopening, draggable dock, touch controls, call, shield, seek/pause and exit OK.')
 
 
+async def sand_world(p,q):
+ # Real touch input in a fresh browser profile. Read layout and frame counters
+ # from the two canvases, never mutate progression or replace spectator hooks.
+ child=p.frame_locator('.sand-wrap iframe').locator('#GameCanvas')
+ async def wait_for(state):
+  await p.wait_for_function("""state=>{
+   const d=document.querySelector('.sand-wrap iframe')?.contentDocument?.getElementById('GameCanvas')?.dataset
+   return d&&Object.entries(state).every(([key,v])=>d[key]===String(v))
+  }""",arg=state,timeout=65000)
+ async def hit(name):
+  await p.wait_for_function("""name=>{
+   const c=document.querySelector('.sand-wrap iframe')?.contentDocument?.getElementById('GameCanvas')
+   return !!JSON.parse(c?.dataset.hits||'{}')[name]
+  }""",arg=name,timeout=12000)
+  x,y,h=await child.evaluate("""(c,name)=>[...JSON.parse(c.dataset.hits)[name],c.height]""",name)
+  assert 0<=x<=750 and 0<=y<=h,(name,x,y,h)
+  rect=await child.bounding_box()
+  await p.touchscreen.tap(rect['x']+x*rect['width']/750,rect['y']+y*rect['height']/h)
+  await asyncio.sleep(.22)
+ async def bench(classic):
+  # Count completed Cocos draws or the new renderer's completed frames,
+  # under the same Chromium flags and viewport, during live sand movement.
+  return await child.evaluate("""async (canvas,classic)=>{
+   const w=canvas.ownerDocument.defaultView
+   const director=w.sandDirector,signal=w.sandAfterDraw
+   let n=0
+   const count=()=>{n++}
+   if(classic)director.on(signal,count)
+   const first=Number(canvas.dataset.frames),start=w.performance.now()
+   await new Promise(resolve=>w.setTimeout(resolve,3400))
+   const ms=w.performance.now()-start
+   if(classic)director.off(signal,count)
+   else n=Number(canvas.dataset.frames)-first
+   return {frames:n,elapsedMs:Math.round(ms),fps:Math.round(10000*n/ms)/10,width:canvas.width,height:canvas.height}
+  }""",classic)
+ async def play(stage):
+  await tap(p,'detail/sand');await tap(p,'practice/sand')
+  await board(p,'sand')
+  await wait_for({'stage':stage,'status':'play','panel':''})
+  assert await child.evaluate("c=>c.height>c.width&&!c.ownerDocument.defaultView.Duo")
+ async def fitted():
+  b=await child.bounding_box()
+  assert b['x']>=-1 and b['y']>=0 and b['height']>b['width']>200,b
+  assert b['x']+b['width']<=p.viewport_size['width']+1 and b['y']+b['height']<=p.viewport_size['height']+1,b
+ ready=asyncio.Event()
+ p.on('console',lambda m:ready.set() if '_refreshGuide' in m.text else None)
+ await tap(p,'detail/sand');await tap(p,'sandClassic')
+ await board(p,'sand')
+ await asyncio.wait_for(ready.wait(),60)
+ rect=await child.bounding_box()
+ await p.touchscreen.tap(rect['x']+.28*rect['width'],rect['y']+.635*rect['height'])
+ classic=await bench(True)
+ await quit(p)
+ previous=await p.evaluate('JSON.parse(localStorage.duo_sand_save).ext137')
+ assert previous
+ await play(1)
+ await fitted()
+ await shot(p,'sand-world-first')
+ await hit('pot0')
+ world=await bench(False)
+ assert classic['frames']>0 and world['frames']>0,(classic,world)
+ print(json.dumps({'test':'sand-render','device':'headless Chromium CPU','classic':classic,'world':world}),flush=True)
+ for i in (1,2,3):await hit('pot'+str(i))
+ await shot(p,'sand-world-action')
+ await wait_for({'stage':1,'status':'win','panel':'win'})
+ await shot(p,'sand-world-win')
+ await hit('next')
+ await wait_for({'stage':2,'status':'play','panel':''})
+ await hit('shop')
+ await wait_for({'panel':'shop'})
+ await shot(p,'sand-world-shop')
+ snapshot=await p.evaluate('localStorage.duo_sand_world')
+ assert snapshot
+ await hit('buy0')
+ await p.wait_for_function('old=>localStorage.duo_sand_world!==old',arg=snapshot,timeout=5000)
+ await hit('back')
+ await wait_for({'panel':''})
+ await hit('album')
+ await wait_for({'panel':'album'})
+ await shot(p,'sand-world-album')
+ await hit('back');await wait_for({'stage':2,'panel':''})
+ await hit('pot0');await hit('retry');await hit('confirm')
+ await wait_for({'stage':2,'status':'play','panel':''})
+ await p.set_viewport_size({'width':1060,'height':1500})
+ await asyncio.sleep(.8)
+ await fitted()
+ await shot(p,'sand-world-tablet')
+ await quit(p)
+ assert not await p.locator('.sand-wrap iframe').count()
+ assert previous==await p.evaluate('JSON.parse(localStorage.duo_sand_save).ext137')
+ await p.reload()
+ await p.locator('.spot').wait_for();await p.locator('.dot.ok').first.wait_for()
+ await play(2)
+ # Invite only after the resumed game is visible. The guest has no
+ # simulation or frame-local persistence and receives decoded pixels.
+ async def live(j,k):await j.locator('[data-live="'+k+'"]:visible').first.tap()
+ await tap(p,'emotes');await live(p,'create')
+ code=await p.locator('[data-live=copy] b').inner_text()
+ await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
+ await live(p,'invite');await live(q,'accept')
+ await q.wait_for_function("""()=>{
+  const c=document.querySelector('#live-board')
+  if(c?.dataset.ready!=='1'||c.height<=c.width||c.width<64)return false
+  const s=document.createElement('canvas');s.width=9;s.height=16
+  const x=s.getContext('2d');x.drawImage(c,0,0,9,16)
+  return new Set(new Uint32Array(x.getImageData(0,0,9,16).data.buffer)).size>4
+ }""",polling=200,timeout=35000)
+ assert not await q.locator('.sand-wrap iframe').count()
+ assert not await q.evaluate("localStorage.getItem('duo_sand_world')")
+ await hit('pot0')
+ if direct:
+  stats=await q.evaluate('''async()=>{
+   const c=document.querySelector('#live-board'),start=performance.now(),n=liveFrames
+   await new Promise(resolve=>setTimeout(resolve,4000))
+   return {width:c.width,height:c.height,receivedFps:Math.round(10000*(liveFrames-n)/(performance.now()-start))/10}
+  }''')
+  print(json.dumps({'test':'sand-guest-receive','transport':'loopback TLS',**stats}),flush=True)
+  assert stats['receivedFps']>0
+ await shot(q,'sand-world-guest')
+ await tap(p,'menu')
+ await q.locator('.live-status').filter(has_text='好友已暂停').wait_for()
+ await tap(p,'close');await q.locator('.live-status').wait_for(state='hidden')
+ await tap(p,'emotes');await live(p,'stop')
+ await q.locator('#live-board').wait_for(state='hidden')
+ assert await child.is_visible()
+ assert not faults,faults[:2]
+ print(json.dumps({'test':'sand-world','stage':2,'classicSaveUnchanged':True,'spectator':True,'resumed':True}),flush=True)
+
+
 async def sand_solo(p):
  ready=asyncio.Event()
  p.on('console',lambda m:ready.set() if '_refreshGuide' in m.text else None)
  await tap(p,'detail/sand')
  await shot(p,'sand-details')
- await tap(p,'practice/sand')
+ await tap(p,'sandClassic')
  await board(p,'sand')
  child=p.frame_locator('.sand-wrap iframe').locator('canvas')
  await child.wait_for()
@@ -1091,9 +1223,9 @@ async def sand_solo(p):
  assert current and await p.evaluate("JSON.parse(localStorage.duo_sand_save).ext137")
  assert not await p.evaluate("localStorage.getItem('ext137')")
  await tap(p,'menu')
- await p.wait_for_function("document.querySelector('.sand-wrap iframe').contentWindow.sandGame.isPaused()")
+ await p.wait_for_function("()=>document.querySelector('.sand-wrap iframe').contentWindow.sandGame.isPaused()")
  await tap(p,'close')
- await p.wait_for_function("!document.querySelector('.sand-wrap iframe').contentWindow.sandGame.isPaused()")
+ await p.wait_for_function("()=>!document.querySelector('.sand-wrap iframe').contentWindow.sandGame.isPaused()")
  await asyncio.sleep(1.5)
  rect=await child.bounding_box()
  for x in (.28,.5,.705):
@@ -1204,6 +1336,7 @@ async def main():
    if '--cinema' in sys.argv:return await cinema(p,q)
    if '--private-live' in sys.argv:return await private_live(p,q)
    if '--spectate' in sys.argv:return await spectate(p,q)
+   if '--world' in sys.argv:return await sand_world(p,q)
    if '--sand' in sys.argv:return await sand_solo(p)
    if '--calls' in sys.argv:return await talk(p,q)
    if '--blade-controls' in sys.argv:return await blade_controls(b,p)

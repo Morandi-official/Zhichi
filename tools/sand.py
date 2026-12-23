@@ -11,7 +11,7 @@ DIGEST = 'b0bece9acfdfb5884f59672435905c60320a85fc444cf29cabca5b8b0a089b9b'
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT/'web'/'sand'
 PREFIX = '沙桶消消乐/game/'
-RUNTIME = ('runtime.html', 'host.js', 'offline.js', 'screen.css')
+RUNTIME = ('runtime.html', 'host.js', 'offline.js', 'screen.css', 'gallery.js', 'grains.js', 'studio.js')
 
 
 def restore_shop(assets):
@@ -48,7 +48,7 @@ def package(archive, output):
     if output.is_symlink() or SOURCE.resolve().is_relative_to(output.resolve()):
         raise ValueError('select a separate output directory')
     if output.exists() and (not output.is_dir() or (
-            any(output.iterdir()) and not all((output/f).is_file() for f in RUNTIME))):
+            any(output.iterdir()) and not all((output/f).is_file() for f in RUNTIME[:4]))):
         raise ValueError('refusing to replace an unrelated output directory')
     output.parent.mkdir(parents=True, exist_ok=True)
     with archive.open('rb') as data, TemporaryDirectory(dir=output.parent) as temp:
