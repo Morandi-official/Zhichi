@@ -23,6 +23,21 @@ public final class SandActivity extends Activity {
         service=SandPlayerService.claim(this,getIntent().getIntExtra("launch",0));
         if(service==null)finish();
     }
+    // Unity has already moved its display to the host Surface. Attach its
+    // now empty player container for View.post, layout and window callbacks.
+    void mount(LocalPlayer player,int w,int h){
+        android.view.ViewGroup.LayoutParams p=new android.view.ViewGroup.LayoutParams(w,h);
+        if(player.getParent()==null){
+            setContentView(player,p);
+            player.requestFocus();
+        }else player.setLayoutParams(p);
+    }
+    void unmount(LocalPlayer player){
+        // displayChanged(0,null) restores Unity's own SurfaceView. Detach
+        // the container first so no second rendering surface can appear.
+        if(player.getParent() instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup)player.getParent()).removeView(player);
+    }
     @Override protected void onResume(){
         super.onResume();
         if(service!=null)service.windowResumed(this,true);

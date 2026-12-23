@@ -104,6 +104,13 @@ cls('android.app.Application','''
 ''')
 cls('android.app.Activity','''
  private android.view.Window window;
+ public final android.view.ViewGroup content=new android.view.ViewGroup();
+ public int installs;
+ public void setContentView(android.view.View view,android.view.ViewGroup.LayoutParams params){
+  assert com.unity3d.player.UnityPlayer.surface!=null:"View attached before display override";
+  assert content.child==null:"duplicate content";
+  installs++;content.addView(view,params);
+ }
  private Intent intent;
  public boolean badPath;
  private boolean finishing,destroyed;
@@ -156,27 +163,59 @@ cls('android.view.Window','''
  public void setWindowAnimations(int n){animations=n;}
 ''')
 cls('android.view.MotionEvent','public int x; public MotionEvent(int v){x=v;}public void recycle(){x=-1;}')
-cls('android.view.Surface','public boolean valid;public boolean released; public Surface(){}public Surface(Surface orig){valid=orig.valid;}public boolean isValid(){return valid&&!released;}public void release(){released=true;}')
+cls('android.graphics.PixelFormat','public static final int RGBA_8888=1;')
+cls('android.view.Surface','''
+ public boolean valid,released;public int releases;
+ public Surface(){}public Surface(Surface orig){valid=orig.valid;}
+ public boolean isValid(){return valid&&!released;}
+ public void release(){released=true;releases++;}
+''')
 cls('android.view.SurfaceHolder','''
  public interface Callback{
   void surfaceCreated(SurfaceHolder h);void surfaceDestroyed(SurfaceHolder h);void surfaceChanged(SurfaceHolder h,int f,int w,int y);
  }
- Callback c;Surface s=new Surface();
+ Callback c;Surface s=new Surface();public int format,width,height;
+ public void setFormat(int value){format=value;}
  public Surface getSurface(){return s;}
  public void addCallback(Callback cb){c=cb;}public void removeCallback(Callback cb){c=null;}
- public void change(boolean valid,int w,int y){s.valid=valid;c.surfaceChanged(this,0,w,y);}
+ public void change(boolean valid,int w,int y){width=w;height=y;s.valid=valid;c.surfaceChanged(this,format,w,y);}
  public void destroy(){s.valid=false;c.surfaceDestroyed(this);}
 ''')
 cls('android.view.View','''
  public interface Touch{boolean onTouch(View v,MotionEvent e);}
- Touch t;public int getWidth(){return 1080;} public int getHeight(){return 1920;}
+ Touch t;ViewGroup parent;
+ public int requests;
+ private ViewGroup.LayoutParams params;
+ public ViewParent getParent(){return parent;}
+ public boolean requestFocus(){assert parent!=null;requests++;return true;}
+ public void setLayoutParams(ViewGroup.LayoutParams p){assert p.width>1&&p.height>1;params=p;}
+ public int getWidth(){return params==null?0:params.width;}
+ public int getHeight(){return params==null?0:params.height;}
  public void setOnTouchListener(Touch cb){t=cb;}public void touch(int x){MotionEvent e=new MotionEvent(x);t.onTouch(this,e);e.recycle();}
  public void performHapticFeedback(int n){}
  public void setContentDescription(String s){}
  public boolean post(Runnable r){return postDelayed(r,0);}
  public boolean postDelayed(Runnable r,long n){return new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(r,n);}
 ''')
-cls('android.view.SurfaceView','SurfaceHolder holder=new SurfaceHolder();public SurfaceView(android.content.Context a){}public SurfaceHolder getHolder(){return holder;}',extends='extends View')
+cls('android.view.ViewParent',typ='interface')
+cls('android.view.ViewGroup','''
+ public View child;
+ public static class LayoutParams {
+  public int width,height;
+  public LayoutParams(int w,int h){width=w;height=h;}
+ }
+ public void addView(View v,LayoutParams p){
+  assert v.getParent()==null && child==null;v.parent=this;child=v;v.setLayoutParams(p);
+ }
+ public void removeView(View v){assert v==child&&v.parent==this;v.parent=null;child=null;}
+''',extends='extends View implements ViewParent')
+cls('android.view.SurfaceView','''
+ SurfaceHolder holder=new SurfaceHolder();
+ public SurfaceView(android.content.Context a){}
+ public SurfaceHolder getHolder(){return holder;}
+ public int getWidth(){return holder.width;}
+ public int getHeight(){return holder.height;}
+''',extends='extends View')
 cls('android.widget.Toast','public static final int LENGTH_SHORT=0;public static Toast makeText(android.content.Context a,String s,int i){return new Toast();}public void show(){}')
 pkg='cn.twoplay.arcade.'
 imp='import android.content.*;import android.os.*;import android.view.*;import java.util.*;import java.util.function.Consumer;import android.content.res.Configuration;'
@@ -228,6 +267,8 @@ cls(unity+'IUnityPlayerLifecycleEvents','void onUnityPlayerUnloaded();void onUni
 cls(unity+'UnityPlayer','''
  public static final List<String> events=new ArrayList<>();
  public static boolean ready,failInit,failAttach,failInput,failDestroy;
+ public static int displayDelay,renderCount;
+ public static boolean rejectDisplayPost;
  public static int root;public static Surface surface;
  public static android.app.Activity currentActivity;
  public static Context currentContext;
@@ -242,10 +283,18 @@ cls(unity+'UnityPlayer','''
   currentActivity=a;currentContext=ctx;
  }
  public boolean duoQueueReady(){return ready;}
- public boolean displayChanged(int i,Surface s){assert ready&&i==0;surface=s;events.add(s==null?"detach":"attach");return !failAttach;}
+ public boolean duoAfterDisplay(Runnable done){
+  return !rejectDisplayPost && new Handler(Looper.getMainLooper()).postDelayed(done,displayDelay);
+ }
+ public int duoRenderCount(){return renderCount;}
+ public boolean displayChanged(int i,Surface s){
+  assert ready&&i==0;
+  if(s==null)assert getParent()==null:"Unity's own SurfaceView would reappear before unmount";
+  surface=s;events.add(s==null?"detach":"attach");return !failAttach;
+ }
  public void onStart(){}public void onStop(){}
  public void onPause(){events.add("pause");}
- public void onResume(){assert surface.isValid();events.add("resume");}
+ public void onResume(){assert surface.isValid()&&getParent()!=null;events.add("resume");}
  public void windowFocusChanged(boolean f){events.add("focus"+f);}
  public void injectEvent(MotionEvent e){if(failInput)throw new RuntimeException();assert e.x>=0;events.add("touch"+e.x);}
  public void lowMemory(){}public void configurationChanged(Configuration c){}
@@ -255,7 +304,7 @@ cls(unity+'UnityPlayer','''
   events.add("destroy");callbacks.onUnityPlayerQuitted();kill();
   if(failDestroy)throw new LinkageError("unload");
  }
-''',imports=imp)
+''',extends='extends ViewGroup',imports=imp)
 cls(unity+'LocalGame','''
  public interface Host{void haptic();void note(String text);void request(int id,int cost,String title,String text);}
  public LocalGame(UnityPlayer p,Host h){}
@@ -317,11 +366,19 @@ cls(pkg+'SandFocusCheck','''
   assert app.launch==null && app.unbound==1 && app.finished==0;
   stages();check();
  }
+ void renderBeforeNotification(){
+  // UnityMain returned while the GL callback was still waiting on Android.
+  start();renderCount=1;Looper.tick(249);stages(35,36);
+  Looper.tick(1);stages(35,36,37,39);
+  proc.dispose();Looper.tick(20000);stages(35,36,37,39);
+  assert app.finished==1 && app.window.isDestroyed();
+ }
  public static void main(String[] args){
   com.unity3d.player.LocalGame.glDelay=250;
   new SandFocusCheck().regain();
   new SandFocusCheck().pauseBeforeFocus();
   new SandFocusCheck().cancelBeforeFocus();
+  new SandFocusCheck().renderBeforeNotification();
   System.out.println("Focus recovery, GL_READY ordering, surface retry and stale callback guards passed.");
  }
 ''',extends='extends SandProcessCheck',imports=imp+'import static com.unity3d.player.UnityPlayer.*;')

@@ -17,12 +17,79 @@ public class SandProcessCheck {
   Messenger.broken=false; Messenger.sender=android.os.Process.myUid();
   System.exits=0;Build.VERSION.SDK_INT=35;Application.name="cn.twoplay.arcade.unity:sand";
   currentContext=null;currentActivity=null;failDestroy=false;
+  displayDelay=renderCount=0;rejectDisplayPost=false;
+  assert holder.format==android.graphics.PixelFormat.RGBA_8888;
  }
  void valid(){holder.change(true,1080,1920);}
  void begin(){proc.resumePlay();proc.focus(true);valid();tick(0);}
  void start(){ready=true;begin();}
  void error(int n){tick(0);assert host.errors.equals(Arrays.asList(n)):host.errors;assert app.unbound==(app.ok?1:0);}
  void check(String...list){assert events.equals(Arrays.asList(list)):"expected "+Arrays.toString(list)+", got "+events;events.clear();}
+ void displayLifecycle(){
+  start();
+  View player=app.window.content.child;
+  assert player instanceof LocalPlayer && player.getParent()==app.window.content;
+  assert player.getWidth()==1080 && player.getHeight()==1920;
+  assert player.requests==1 && app.window.installs==1;
+  Surface first=surface;
+  assert first!=holder.getSurface() && first.isValid();
+  // Model two resizes arriving before UnityMain has finished the first one.
+  displayDelay=60;
+  holder.change(true,910,1740);tick(20);
+  Surface second=surface;
+  assert second!=first && first.isValid();
+  assert player.getWidth()==910 && player.getHeight()==1740;
+  holder.change(true,1250,2160);tick(39);
+  Surface third=surface;
+  assert first.isValid() && second.isValid() && third.isValid();
+  assert player.getWidth()==1250 && player.getHeight()==2160;
+  assert app.window.content.child==player && app.window.installs==1 && player.requests==1;
+  tick(1);assert first.releases==1 && second.isValid();
+  tick(20);assert second.releases==1 && third.isValid();
+  holder.destroy();tick(0);
+  assert third.releases==1 && player.getParent()==null && app.window.content.child==null;
+  holder.change(true,900,1600);tick(0);
+  assert app.window.installs==2 && app.window.content.child==player && player.requests==2;
+  assert player.getWidth()==900 && player.getHeight()==1600;
+  Surface fourth=surface;
+  proc.retrySurface();tick(0);
+  Surface last=surface;
+  assert fourth.isValid() && last.isValid() && fourth!=last;
+  proc.dispose();tick(20000);
+  assert player.getParent()==null && app.window.isDestroyed();
+  assert fourth.releases==1 && last.releases==1 && first.releases==1 && second.releases==1;
+  assert holder.getSurface().releases==0:"released the host Surface";
+  assert host.errors.isEmpty() && app.finished==1 && app.unbound==1 && System.exits==1;
+ }
+ void rejectedDisplayPost(){
+  start();
+  Surface old=surface;
+  rejectDisplayPost=true;
+  valid();error(23);
+  assert app.window.isDestroyed() && app.window.content.child==null;
+  assert old.releases==1 && holder.getSurface().releases==0;
+ }
+ void renderProgress(){
+  start();
+  assert host.stages.equals(Arrays.asList(35,36,37)):host.stages;
+  proc.pausePlay();tick(26000);proc.resumePlay();tick(499);assert !host.stages.contains(39);
+  renderCount=1;
+  tick(1);assert host.stages.equals(Arrays.asList(35,36,37,39)):host.stages;
+  renderCount=16;
+  proc.pausePlay();proc.resumePlay();tick(20000);
+  assert Collections.frequency(host.stages,39)==1;
+  proc.dispose();tick(0);
+  assert host.errors.isEmpty() && app.window.isDestroyed();
+ }
+ void noRender(boolean closeEarly){
+  start();tick(closeEarly?90:17000);
+  assert host.stages.equals(Arrays.asList(35,36,37)):host.stages;
+  if(closeEarly){proc.dispose();tick(0);}
+  renderCount=1;tick(500);
+  assert !host.stages.contains(39):"late render after shutdown or polling limit";
+  proc.dispose();tick(0);
+  assert host.errors.isEmpty() && app.finished==1 && app.window.isDestroyed();
+ }
  void test(){
   assert SandProcess.installed(app);app.getPackageManager().info.exported=true;assert !SandProcess.installed(app);app.getPackageManager().info.exported=false;
   proc.resumePlay();proc.focus(true);holder.change(false,1080,1920);holder.change(true,1,1);tick(250);
@@ -136,6 +203,12 @@ public class SandProcessCheck {
   new SandProcessCheck().delayedWindow();
   new SandProcessCheck().rapidReentry();
   System.out.println("Real LocalPlayer guard, window ownership, stale intents, touch transparency, paired focus, shutdown and re-entry passed.");
+  new SandProcessCheck().displayLifecycle();
+  new SandProcessCheck().renderProgress();
+  new SandProcessCheck().noRender(true);
+  new SandProcessCheck().noRender(false);
+  new SandProcessCheck().rejectedDisplayPost();
+  System.out.println("RGBA target, mount/resize/unmount, deferred Surface release, render progress and polling cleanup passed.");
   new SandProcessCheck().test();
   SandProcessCheck a=new SandProcessCheck();a.app.ok=false;a.begin();a.error(11);
   a=new SandProcessCheck();a.begin();a.proc.onServiceDisconnected(null);a.error(12);

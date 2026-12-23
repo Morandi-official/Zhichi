@@ -2,7 +2,7 @@ import {nativeSandReady,mountNativeSand,sandHidden} from './sand-native.js';
 import {SandLedger,walletPort} from './sand-wallet.js';
 import {giftWindow} from '../sand/gifts.js';
 
-const launchFlag='duo_sand_launch',generation='activity-3';
+const launchFlag='duo_sand_launch',generation='activity-4';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // The native board owns the entire simulation. No Canvas game is running
 // underneath Unity. Cocos is instantiated lazily, only for the classic game.
@@ -67,7 +67,7 @@ export function playSand(board,fx,opt,compat){
  function fail(token,reason=32){
   if(closed)return;
   opt.endSandShare?.();close();
-  const code='S'+(Number.isInteger(reason)&&reason>=10&&reason<=39?reason:30);
+  const code='S'+(Number.isInteger(reason)&&reason>=10&&reason<=46?reason:30);
   notify('沙画已切换到兼容模式（'+code+'），两种模式的存档独立保留');
   compat(board,fx,{...opt,sandReason:code});if(held)fx.mem.freeze?.(true)
  }

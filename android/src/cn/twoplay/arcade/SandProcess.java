@@ -22,7 +22,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
         TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13;
-    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29;
+    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30;
     private static final int GAME_WINDOW=5815;
     private final MainActivity owner;
     private final SandHost host;
@@ -49,6 +49,9 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     SandProcess(MainActivity home,SandHost listener) {
         owner=home;host=listener;
         target=new SurfaceView(home);
+        // Match the alpha-capable buffer requested by Unity's translucent
+        // Activity, while keeping the game underneath the WebView controls.
+        target.getHolder().setFormat(android.graphics.PixelFormat.RGBA_8888);
         target.setContentDescription("沙画消消消");
         target.getHolder().addCallback(this);
         target.setOnTouchListener((v,e)->{
@@ -117,6 +120,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
                 if(!opening&&!ready){launch=m.arg1;openWindow();}
                 break;
             case GL_READY:host.progress(this,37);break;
+            case RENDERED_ONCE:host.progress(this,39);break;
             case READY:
                 if(!ready){ready=true;sync();}
                 break;

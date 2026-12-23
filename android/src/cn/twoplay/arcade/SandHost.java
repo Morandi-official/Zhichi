@@ -70,7 +70,7 @@ final class SandHost implements SandFrames.Listener {
         engineFailed(engine,launch.phase());return true;
     }
     boolean ownsWindow(){return foreground&&windowActive();}
-    @Override public void blackBuffer(){if(launch.phase()>=36)launch.mark(38);}
+    @Override public void probe(int stage){if(active())launch.probe(stage);}
     boolean installed() { return SandProcess.installed(home); }
     boolean windowActive(){return active()&&engine!=null&&engine.windowActive();}
     boolean active() { return token != null; }
@@ -156,9 +156,9 @@ final class SandHost implements SandFrames.Listener {
     }
     void state(String id,boolean pause,boolean cast,boolean diagnostics) {
         if(!owns(id))return;
-        held=pause;sharing=cast;sampling=cast&&diagnostics;sync();
+        held=pause;launch.foreground(foreground&&!held);sharing=cast;sampling=cast&&diagnostics;sync();
     }
-    void activity(boolean value){foreground=value;launch.foreground(value);sync();}
+    void activity(boolean value){foreground=value;launch.foreground(value&&!held);sync();}
     void call(boolean value){calling=value;sync();}
     void focus(boolean value){if(resumed&&engine!=null)engine.focus(value);}
     void changed(Configuration c){if(engine!=null)engine.changed(c);}

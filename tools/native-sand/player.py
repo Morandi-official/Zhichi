@@ -88,6 +88,11 @@ def dex_types(data):
 
 def native_methods(data, selected):
     """Declared native methods only. A DEX reference alone cannot satisfy JNI."""
+    return declared_methods(data, selected, native=True)
+
+
+def declared_methods(data, selected, *, native):
+    """Inspect JNI declarations or public instance methods with actual code."""
     names = dex_names(data)
     strings, _, _, _, protos, _, _, _, methods, count, classes = struct.unpack_from('<11I', data, 60)
 
@@ -122,10 +127,14 @@ def native_methods(data, selected):
             for _ in range(group):
                 index += uleb()
                 flags, code = uleb(), uleb()
-                if not flags & 0x100:
+                if native:
+                    if not flags & 0x100:
+                        continue
+                    check(not code, 'bad JNI declaration')
+                elif not code or not flags & 1 or flags & (0x8 | 0x100):
                     continue
                 cls, proto, name = struct.unpack_from('<HHI', data, methods+8*index)
-                check(names[cls] == 'L'+owner+';' and not code, 'bad JNI declaration')
+                check(names[cls] == 'L'+owner+';', 'bad method owner')
                 ret, offset = struct.unpack_from('<II', data, protos+12*proto+4)
                 args = struct.unpack_from('<%dH' % u32(offset), data, offset+4) if offset else ()
                 start = u32(strings+4*name)
@@ -153,7 +162,10 @@ def verify(data):
     ]:
         check((owner, signature, static) in native, 'missing JNI startup method '+owner+'.'+signature)
     check(RESOURCE_PACKAGE.encode() + b'\0' in data, 'Unity resource package missing')
-    check(b'duoQueueReady\0' in data, 'UnityMain readiness API missing')
+    entry = NS + 'UnityPlayer'
+    api = declared_methods(data, {entry}, native=False)
+    for signature in ('duoQueueReady()Z', 'duoAfterDisplay(Ljava/lang/Runnable;)Z', 'duoRenderCount()I'):
+        check((entry, signature, False) in api, 'UnityMain API missing: ' + signature)
     external = {s for s in refs - defined if not s.startswith(
         ('android/', 'java/', 'javax/', 'dalvik/', 'org/json/', 'org/xml/', 'org/apache/'))}
     check(external == OPTIONAL, 'unexpected dependencies: ' + str(external ^ OPTIONAL))
@@ -205,6 +217,50 @@ def bind_host_lifecycle(smali):
 
     file = root / 'UnityPlayer.smali'
     source = file.read_text()
+    display = re.search(r'(?ms)^\.method private updateDisplayInternal\(ILandroid/view/Surface;\)Z\n'
+                        r'.*?^\.end method$', source)
+    check(display and 'new-instance v2, Lcom/unity3d/player/L0;' in display[0]
+          and 'iget-object v4, v3, Lcom/unity3d/player/U0;->a:Landroid/os/Handler;' in display[0]
+          and 'invoke-static {v4, v2}, Landroid/os/Message;->obtain(Landroid/os/Handler;Ljava/lang/Runnable;)' in display[0]
+          and '->-$$Nest$mnativeRecreateGfxState(' in (root / 'L0.smali').read_text(),
+          'display updates no longer use the UnityMain handler')
+    # This player posts display work and nativeRender to the same UnityMain
+    # Looper. An event in executeGLThreadJobs runs BEFORE that frame's render.
+    # Count true native returns on the single writer only. No callbacks, extra
+    # JNI transitions, or per-frame allocations. Rendering does not prove that
+    # the compositor received a buffer.
+    render_bridge = '-$$Nest$mnativeRender(Lcom/unity3d/player/UnityPlayer;)Z'
+    original_render = """.method static bridge synthetic """ + render_bridge + """
+    .registers 1
+
+    invoke-direct {p0}, Lcom/unity3d/player/UnityPlayer;->nativeRender()Z
+
+    move-result p0
+
+    return p0
+.end method"""
+    bridge_call = 'invoke-static {p1}, Lcom/unity3d/player/UnityPlayer;->' + render_bridge
+    check((root / 'T0.smali').read_text().count(bridge_call) == 1
+          and source.count(original_render) == 1
+          and source.count('->nativeRender()Z') == 1
+          and source.count('.field private mQuitting:Z') == 1
+          and 'duoRendered' not in source, 'unexpected UnityMain render bridge')
+    render = """.method static bridge synthetic """ + render_bridge + """
+    .registers 4
+
+    invoke-direct {p0}, Lcom/unity3d/player/UnityPlayer;->nativeRender()Z
+    move-result v0
+    if-eqz v0, :done
+    iget v1, p0, Lcom/unity3d/player/UnityPlayer;->duoRendered:I
+    const/16 v2, 0x10
+    if-ge v1, v2, :done
+    add-int/lit8 v1, v1, 0x1
+    iput v1, p0, Lcom/unity3d/player/UnityPlayer;->duoRendered:I
+    :done
+    return v0
+.end method"""
+    source = source.replace(original_render, render).replace(
+        '.field private mQuitting:Z', '.field private volatile duoRendered:I\n.field private mQuitting:Z')
     finish = r'(?ms)^\.method private finish\(\)V\n.*?^\.end method$'
     original = re.findall(finish, source)
     check(len(original) == 1 and original[0].count('Landroid/app/Activity;->finish()V') == 1
@@ -241,6 +297,29 @@ def bind_host_lifecycle(smali):
     :pending
     const/4 v1, 0x0
     return v1
+.end method
+
+.method public duoAfterDisplay(Ljava/lang/Runnable;)Z
+    .registers 3
+
+    if-eqz p1, :unavailable
+    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->m_MainThread:Lcom/unity3d/player/U0;
+    if-eqz v0, :unavailable
+    iget-object v0, v0, Lcom/unity3d/player/U0;->a:Landroid/os/Handler;
+    if-eqz v0, :unavailable
+    invoke-virtual {v0, p1}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
+    move-result v0
+    return v0
+    :unavailable
+    const/4 v0, 0x0
+    return v0
+.end method
+
+.method public duoRenderCount()I
+    .registers 2
+
+    iget v0, p0, Lcom/unity3d/player/UnityPlayer;->duoRendered:I
+    return v0
 .end method
 """
     source = source.replace(original[0], new_finish) + ready
@@ -285,7 +364,8 @@ def compile_api(tmp, smali, ecj, platform):
         'boolean onTouchEvent(android.view.MotionEvent e)',
         'boolean onGenericMotionEvent(android.view.MotionEvent e)',
         'boolean displayChanged(int index, android.view.Surface surface)',
-        'boolean duoQueueReady()',
+        'boolean duoQueueReady()', 'boolean duoAfterDisplay(java.lang.Runnable done)',
+        'int duoRenderCount()',
         'void setMainSurfaceViewAspectRatio(float aspect)',
         'static void UnitySendMessage(java.lang.String obj, java.lang.String method, java.lang.String msg)'
     ] + ['void ' + name + '()' for name in

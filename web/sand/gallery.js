@@ -483,7 +483,7 @@ export async function boot(){
   if(panel==='settings'){
    card(824,'设置');
    const reason=window.frameElement?.dataset?.sandReason;
-   txt('兼容模式'+(/^S[1-3]\d$/.test(reason)?' · '+reason:''),375,mid+382,22,'#697085',null);
+   txt('兼容模式'+(/^S[1-4]\d$/.test(reason)?' · '+reason:''),375,mid+382,22,'#697085',null);
    for(const [i,[key,art,title]] of [['music','music','音乐'],['sound','sfx','音效'],['vibrate','vibrate','振动']].entries()){
     const x=184+i*191,on=state[key];
     view.press(key,x,mid-138,()=>{

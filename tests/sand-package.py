@@ -21,10 +21,33 @@ if not __debug__:
     raise SystemExit('Enable assertions')
 
 
-def check_local_start(bundle, catalog):
+def check_renderers(original, files):
+    # Decode the two APK records independently of the build-time rewriting.
+    def settings(members):
+        record, = (o for o in members['globalgamemanagers'].objects.values()
+                   if o.type.name == 'BuildSettings')
+        raw = record.get_raw_data()
+        assert len(raw) == 224
+        return raw
+
+    before, after = settings(scenes.bundle(original).files), settings(files)
+    assert struct.unpack_from('<III', before, 212) == (2, 21, 11)
+    assert struct.unpack_from('<III', after, 212) == (2, 11, 21)
+    assert before[:216].replace(b'Assets/Scenes/Load.unity', b'Assets/Scenes/Play.unity', 1) == after[:216]
+    # ShaderCompilerPlatform IDs differ from GraphicsDeviceType. Both the
+    # GLES3 and Vulkan variants must remain present for the startup scene.
+    shaders = [obj for member in files.values() if hasattr(member, 'objects')
+               for obj in member.objects.values() if obj.type.name == 'Shader']
+    assert len(shaders) == 84
+    assert all(obj.read_typetree()['platforms'] == [9, 18] for obj in shaders)
+
+
+def check_local_start(original, bundle, catalog):
     # Main.Start awaits the configuration tables before it opens UIMgr.
     # Both a location and a matching address key must survive packaging.
-    scene = scenes.bundle(bundle).files['level0'].objects
+    files = scenes.bundle(bundle).files
+    check_renderers(original, files)
+    scene = files['level0'].objects
     assert all(obj.read().m_IsActive for obj in scene.values() if obj.type.name == 'GameObject')
     # Awake initializes the local managers before Main.Start queries the
     # profile. The enabled beach loader must never point at a launcher.
@@ -143,8 +166,9 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     for key in ('exchange','frameNumber','quality','wallet','inventory'):
         assert b'Java_com_unity3d_player_LocalGame_'+key.encode()+b'\0' in adapter
     edits = {k:z.read(k) for k in (data,prices.BUNDLE,prices.CATALOG)}
-    scenes.verify(source.read(data),edits[data])
-    check_local_start(edits[data],json.loads(edits[prices.CATALOG]))
+    original_data = source.read(data)
+    scenes.verify(original_data,edits[data])
+    check_local_start(original_data,edits[data],json.loads(edits[prices.CATALOG]))
     check_game_contract(z.read('assets/bin/Data/Managed/Metadata/global-metadata.dat'),adapter)
     env = UnityPy.load(edits[prices.BUNDLE])
     check_prefabs(env)

@@ -1208,8 +1208,8 @@ async def native_sand(p,q):
  assert not await p.evaluate('sandTest.previews')
  await tap(p,'sandReport')
  assert await p.evaluate('sandTest.previews===1&&!sandTest.starts')
- # Upgrading after a 1.8.0 startup exit must try the isolated player.
- await p.evaluate("localStorage.setItem('duo_sand_launch','activity-2')")
+ # Upgrading after a 1.8.1 startup exit must try the isolated player.
+ await p.evaluate("localStorage.setItem('duo_sand_launch','activity-3')")
  await tap(p,'practice/sand')
  await p.locator('.sand-unity-load').wait_for()
  token=await p.evaluate("sandTest.token")
@@ -1326,10 +1326,10 @@ async def native_sand(p,q):
  await p.evaluate("old=>{duoSandEvent(old,'error');sandJpeg(6,false,old)}",token)
  assert await p.locator('.sand-unity-load').is_visible()
  assert await p.evaluate('sandTest.acks')==acks
- await p.evaluate("window.Duo.sandCancel=t=>{if(t===sandTest.token)duoSandEvent(t,'error',38)}")
+ await p.evaluate("window.Duo.sandCancel=t=>{if(t===sandTest.token)duoSandEvent(t,'error',42)}")
  await p.locator('.sand-unity-load button').click(timeout=4000)
  await board(p,'sand')
- assert await p.locator('.sand-wrap iframe[data-active]').get_attribute('data-sand-reason')=='S38'
+ assert await p.locator('.sand-wrap iframe[data-active]').get_attribute('data-sand-reason')=='S42'
  await stopped(2)
  assert not await p.locator('.sand-options').count()
  assert await p.evaluate("sandTest.grants===1&&sandTest.row[0]===520")

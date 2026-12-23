@@ -37,15 +37,26 @@ def bundle(blob):
     return root
 
 
-def scene_names(settings, name):
-    # Same-size scene names avoid changing any trailing player settings.
-    # UnityPy's default BuildSettings type tree differs on this engine build.
+def play_settings(obj):
+    # UnityPy's BuildSettings type tree differs on this engine build. Only
+    # accept the exact source record before touching the scene name or APIs.
+    settings = obj.get_raw_data()
+    require(obj.type.name == 'BuildSettings' and len(settings) == 224 and
+            sha256(settings).hexdigest() == 'fba76069bc156e8c734a3c96400daac54125423103d1fa6f3f4e1c0dcb63d0ea',
+            'unexpected BuildSettings record')
     def field(label):
         path = b'Assets/Scenes/' + label + b'.unity'
         return struct.pack('<I', len(path)) + path
     prefix = struct.pack('<I', 2) + field(b'Load') + field(b'Main')
     require(settings.startswith(prefix), 'unexpected scene index')
-    return struct.pack('<I', 2) + field(name) + field(b'Main') + settings[len(prefix):]
+    # GraphicsDeviceType: prefer OpenGLES3 on the external Android Surface,
+    # keeping Vulkan available. Do not change the API count or shader data.
+    vulkan, gles3 = 21, 11
+    require(struct.unpack_from('<III', settings, -12) == (2, vulkan, gles3),
+            'unexpected Android graphics API list')
+    play = struct.pack('<I', 2) + field(b'Play') + field(b'Main')
+    require(len(play) == len(prefix), 'scene index size changed')
+    return play + settings[len(prefix):-8] + struct.pack('<II', gles3, vulkan)
 
 
 def pointers(value):
@@ -172,7 +183,7 @@ def build(blob: bytes) -> bytes:
     root = bundle(blob)
     files = root.files
     settings = files['globalgamemanagers'].objects[11]
-    settings.set_raw_data(scene_names(settings.get_raw_data(), b'Play'))
+    settings.set_raw_data(play_settings(settings))
     make_scene(files['level0'], files['level1'])
     files['sharedassets0.assets'] = shared_for_play(files['sharedassets0.assets'])
     # Match Main's ambient probe and baked skybox. Cubemap metadata in each
@@ -208,7 +219,7 @@ def verify(original: bytes, result: bytes):
     for i, obj in a['globalgamemanagers'].objects.items():
         raw = obj.get_raw_data()
         if i == 11:
-            raw = scene_names(raw, b'Play')
+            raw = play_settings(obj)
         require(b['globalgamemanagers'].objects[i].get_raw_data() == raw, 'settings changed')
     first = b['level0']
     require(first.externals == a['level0'].externals, 'shared references changed')

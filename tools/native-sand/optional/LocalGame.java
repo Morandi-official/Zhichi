@@ -84,7 +84,7 @@ public final class LocalGame {
     }
 
     public LocalGame(UnityPlayer p,Host a){player=p;home=a;}
-    // The player is not in a view hierarchy. The app owns the Android Surface.
+    // The host app owns the only rendering surface.
     public void queueReady(Runnable reached){
         player.queueGLThreadEvent(()->main.post(reached));
     }

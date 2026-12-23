@@ -24,7 +24,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private int launch;
     private SandActivity window;
     private LocalPlayer player;
-    private Surface surface;
+    private Surface surface,pendingRelease;
     private boolean ready,playing,dead,monitor,settled;
     private boolean appFocus,windowFocus,waitingGL;
     private int hz=60,gain=100;
@@ -91,8 +91,8 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         }else if(SystemClock.uptimeMillis()>deadline)fail(22);
         else main.postDelayed(this::waitForPlayer,12);
     }
-    private void attach(Surface next){
-        if(next==null||!next.isValid()){
+    private void attach(Surface next,int width,int height){
+        if(next==null||!next.isValid()||width<2||height<2){
             if(next!=null)next.release();
             fail(23);return;
         }
@@ -100,13 +100,23 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         surface=next;
         try{
             if(!player.displayChanged(0,next)){fail(23);return;}
+            window.mount(player,width,height);
             player.game.surfaceChanged();
-        }finally{if(prev!=null)prev.release();}
+        }finally{
+            // displayChanged queues nativeRecreateGfxState asynchronously.
+            // Its Runnable owns the old handle until UnityMain passes this fence.
+            if(prev!=null&&!player.duoAfterDisplay(prev::release)){
+                // UnityMain stopped accepting messages. Keep the reference
+                // until teardown has finished, even if release() throws.
+                pendingRelease=prev;
+                fail(23);
+            }
+        }
     }
     private void detach(){
         pause();
         if(surface==null)return;
-        try{player.displayChanged(0,null);}
+        try{window.unmount(player);player.displayChanged(0,null);}
         finally{surface.release();surface=null;}
     }
     private void play(boolean focused){
@@ -118,14 +128,33 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         }
         appFocus=focused;
         player.windowFocusChanged(appFocus||windowFocus);
+        if(queueRan)observeFirstRender();
         if(!waitingGL){
             waitingGL=true;
-            player.game.queueReady(()->{if(!dead)post(GL_READY,0,0,null);});
+            player.game.queueReady(()->{
+                if(dead)return;
+                queueRan=true;post(GL_READY,0,0,null);
+                observeFirstRender();
+            });
         }
+    }
+    // Queue callbacks run before nativeRender. Distinguish the first
+    // successful return from both that callback and a visible frame.
+    private int renderPolls;
+    private boolean queueRan,renderReported;
+    private final Runnable checkRender=this::observeFirstRender;
+    private void observeFirstRender(){
+        if(dead||player==null||renderReported||!playing||renderPolls>160)return;
+        main.removeCallbacks(checkRender);
+        if(player.duoRenderCount()>0){
+            renderReported=true;
+            post(RENDERED_ONCE,0,0,null);
+        }else if(renderPolls++<160)main.postDelayed(checkRender,100);
     }
     private void pause(){
         if(!playing)return;
         playing=false;
+        main.removeCallbacks(checkRender);
         main.removeCallbacks(report);
         player.windowFocusChanged(false);
         player.pausePlay();
@@ -165,7 +194,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             if(m.what==OPEN){open(m.replyTo);return true;}
             if(!ready)return true;
             switch(m.what){
-                case ATTACH:attach((Surface)m.obj);break;
+                case ATTACH:attach((Surface)m.obj,m.arg1,m.arg2);break;
                 case DETACH:detach();break;
                 case PLAY:play(m.arg1==1);break;
                 case PAUSE:pause();break;
@@ -203,7 +232,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         try{
             if(loaded)player.release(window);
         }catch(RuntimeException|LinkageError ignored){}
-        finally{player=null;window=null;client=null;super.onDestroy();}
+        finally{
+            if(pendingRelease!=null){pendingRelease.release();pendingRelease=null;}
+            player=null;window=null;client=null;super.onDestroy();
+        }
         // Let ActivityThread acknowledge service destruction before exit.
         if(loaded)main.post(()->{
             if(waiting==null&&launch==sequence)LocalPlayer.endSession();

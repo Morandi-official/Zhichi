@@ -16,6 +16,11 @@ for(const patch of [{page:8},{code:39},{code:999},{model:'s\nr'},{model:'x'.repe
  {model:'/proc/cpuinfo'},{exit:'R5S6-M0000000000000'},{build:40},{exit:'SIGABRT: blah'}])
   assert.equal(parseReport(JSON.stringify({...summary,...patch})),undefined,JSON.stringify(patch));
 for(let code=32;code<=38;code++)assert(parseReport(JSON.stringify({...summary,build:43,code,exit:''})));
+for(let code=39;code<=46;code++){
+ assert(parseReport(JSON.stringify({...summary,build:44,code,exit:''})));
+ assert(!parseReport(JSON.stringify({...summary,build:43,code,exit:''})));
+}
+assert(!parseReport(JSON.stringify({...summary,build:44,code:47,exit:''})));
 for(let g=1;g<=19;g++)assert(parseReport(JSON.stringify({...summary,build:42,code:26,exit:'R5S6-U7123F8-U712114-U6EBF78-G'+g})));
 for(const exit of ['','R3S9','R5S6-G2','R5S6-G3','R5S6-U4AD-IAB-B1','R5S0'])
   assert(parseReport(JSON.stringify({...summary,exit})));

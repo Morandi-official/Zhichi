@@ -133,7 +133,7 @@ public final class SandLaunchCheck {
         launch.begin();
         stage(33);
         for (int s = 34; s <= phase; s++) launch.mark(s);
-        for (int s : new int[]{33, phase, 32, 39, -1}) launch.mark(s);
+        for (int s : new int[]{33, phase, 32, 40, -1}) launch.mark(s);
         stage(phase);
         tick(5599); assert retries == 0;
         tick(1); assert retries == (phase >= 36 ? 1 : 0);
@@ -142,6 +142,16 @@ public final class SandLaunchCheck {
         launch.picture(); launch.mark(38); launch.foreground(true);
         tick(30000); checkTimeout(phase);
         assert retries == (phase >= 36 ? 1 : 0);
+    }
+    void probeResult(int code) {
+        launch.begin();launch.probe(42);stage(33);
+        launch.mark(36);launch.probe(41);launch.mark(37);stage(37);
+        launch.probe(code);stage(37);launch.mark(39);stage(code);
+        launch.probe(47);launch.mark(36);stage(code);
+        tick(16000);checkTimeout(code);
+        launch.probe(38);assert launch.latest()==code;
+        failure=0;launch.begin();launch.mark(39);stage(39);launch.picture();
+        launch.probe(40);launch.mark(39);stage(32);launch.finish(0);idle();
     }
     void delayedAttach() {
         launch.begin(); launch.mark(35); tick(8000); assert retries == 0;
@@ -202,14 +212,16 @@ public final class SandLaunchCheck {
         fresh.launch.finish(0); idle();
     }
     public static void main(String[] args) {
-        for (int s = 33; s <= 38; s++) new SandLaunchCheck().startup(s);
+        for (int s = 33; s <= 39; s++) new SandLaunchCheck().startup(s);
+        for(int code : new int[]{38,40,41,42,43,44,45,46})
+            new SandLaunchCheck().probeResult(code);
         new SandLaunchCheck().delayedAttach();
         new SandLaunchCheck().background();
         new SandLaunchCheck().pictureDeadline();
         new SandLaunchCheck().pausedPicture();
         new SandLaunchCheck().reset();
-        for (int s = 32; s <= 38; s++) new SandLaunchCheck().restored(s);
-        java.lang.System.out.println("SandLaunch stages 32–38, retry, foreground timers, reset, restart and expiry passed.");
+        for (int s = 32; s <= 39; s++) new SandLaunchCheck().restored(s);
+        java.lang.System.out.println("SandLaunch stages 32–46, retry, foreground timers, reset, restart and expiry passed.");
     }
 }
 '''

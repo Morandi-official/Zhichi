@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class SandFrames implements SurfaceHolder.Callback {
     interface Listener {
         void rendered();
-        void blackBuffer();
+        void probe(int stage);
         void frame(int id, String packet, int width, int height, int elapsedMs);
     }
 
@@ -45,6 +45,10 @@ final class SandFrames implements SurfaceHolder.Callback {
     private final SurfaceView source;
     private final Listener listener;
     private final Runnable take = this::capture;
+    private final Runnable probeDeadline = this::probeTimedOut;
+    private Surface observed;
+    private int lastProbe;
+    private boolean probing, recovered;
     private Worker worker;
     private Hardware hardware;
     private boolean requested, noHardware;
@@ -102,7 +106,32 @@ final class SandFrames implements SurfaceHolder.Callback {
         return visible && sharing && SystemClock.uptimeMillis() - lastSent < 1200 ? fps : 0;
     }
 
-    void retry(){if(!ready&&!closed&&visible)reset();}
+    int probeStage() { return lastProbe; }
+
+    private void report(int stage) {
+        // Do not replace the last completed copy result with "pending"
+        // during every subsequent sample, especially near the deadline.
+        if (lastProbe == stage || (stage == 41 && lastProbe != 0 && lastProbe != 40)) return;
+        lastProbe = stage;
+        listener.probe(stage);
+    }
+
+    void retry() {
+        if (ready || closed || !visible || probing) return;
+        main.removeCallbacks(take);
+        main.post(take);
+    }
+
+    private void probeTimedOut() {
+        if (!probing || ready || closed || !visible) return;
+        report(44);
+        if (!recovered) {
+            // Replace a blocked worker once per launch. Its late reply is
+            // rejected by identity, and its destination is never reused.
+            recovered = true;
+            reset();
+        }
+    }
 
     void close() {
         if (closed) return;
@@ -111,13 +140,30 @@ final class SandFrames implements SurfaceHolder.Callback {
         stop();
     }
 
-    @Override public void surfaceCreated(SurfaceHolder holder) { reset(); }
-    @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) { reset(); }
-    @Override public void surfaceDestroyed(SurfaceHolder holder) { stop(); }
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        observed = holder.getSurface();
+        reset();
+    }
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
+        Surface current = holder.getSurface();
+        // The probe always scales the entire buffer to 36 x 48. Insets and
+        // repeated layout callbacks must not revoke a copy of the same surface.
+        // Spectator encoders still have to follow actual surface dimensions.
+        if (!ready && observed == current && current != null && current.isValid()) return;
+        observed = current;
+        reset();
+    }
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        observed = null;
+        stop();
+        if (visible && !ready && !closed) report(40);
+    }
 
     private void stop() {
         main.removeCallbacks(take);
         main.removeCallbacks(expired);
+        main.removeCallbacks(probeDeadline);
+        probing = false;
         pending = count = fps = colorful = 0;
         if (hardware != null) {
             hardware.close();
@@ -143,12 +189,13 @@ final class SandFrames implements SurfaceHolder.Callback {
     }
 
     private void capture() {
-        if (closed || !visible || pending != 0 || (ready && !sharing)) return;
+        if (closed || !visible || probing || pending != 0 || (ready && !sharing)) return;
         SurfaceHolder holder = source.getHolder();
         Surface surface = holder.getSurface();
         Rect rect = holder.getSurfaceFrame();
         long now = SystemClock.uptimeMillis();
         if (!source.isShown() || surface == null || !surface.isValid() || rect.width() < 2 || rect.height() < 2) {
+            if (!ready) report(40);
             schedule(now + 160);
             return;
         }
@@ -168,16 +215,29 @@ final class SandFrames implements SurfaceHolder.Callback {
             float scale = Math.min(1f, Math.min(ceiling / (float) rect.height(), 720f / rect.width()));
             w = Math.max(160, Math.round(rect.width() * scale) & ~1);
             h = Math.max(120, Math.round(rect.height() * scale) & ~1);
+        } else {
+            probing = true;
+            report(41);
+            main.postDelayed(probeDeadline, 1500);
         }
         worker.start(surface, w, h, ready ? rate.quality : 0, now);
     }
 
     private void finished(Worker delivered, int w, int h, long started,
-                          boolean success, String jpeg, int bytes) {
+                          boolean success, String jpeg, int bytes, int result, int confidence) {
         if (delivered != worker || closed || !visible) return;
         long now = SystemClock.uptimeMillis();
         if (!ready) {
-            colorful = success ? colorful + 1 : 0;
+            main.removeCallbacks(probeDeadline);
+            if (result == PixelCopy.ERROR_TIMEOUT) probeTimedOut();
+            if (delivered != worker) return;
+            probing = false;
+            if (result == PixelCopy.ERROR_SOURCE_NO_DATA) report(42);
+            else if (result == PixelCopy.ERROR_SOURCE_INVALID) report(43);
+            else if (result == PixelCopy.ERROR_TIMEOUT) report(44);
+            else if (result != PixelCopy.SUCCESS) report(45);
+            else report(confidence > 0 ? 46 : 38);
+            colorful = success ? colorful + confidence : 0;
             if (colorful < 2) {
                 schedule(now + 220);
                 return;
@@ -557,8 +617,12 @@ final class SandFrames implements SurfaceHolder.Callback {
             boolean ok = code == PixelCopy.SUCCESS;
             String payload = null;
             int length = 0;
+            int picture = 0;
             try {
-                if (ok && q == 0) ok = looksRendered(pixels);
+                if (ok && q == 0) {
+                    picture = pictureConfidence(pixels);
+                    ok = picture > 0;
+                }
                 else if (ok) {
                     if (bytes == null) bytes = new Jpeg();
                     bytes.reset();
@@ -568,20 +632,24 @@ final class SandFrames implements SurfaceHolder.Callback {
                 }
             } catch (RuntimeException | OutOfMemoryError e) {
                 ok = false;
+                code = PixelCopy.ERROR_UNKNOWN;
             }
             final String data = payload;
             final boolean success = ok;
             final int size = length;
-            if (!stopped) main.post(() -> {
-                if(q==0&&!success&&code==PixelCopy.SUCCESS&&worker==this&&!closed&&!ready)
-                    listener.blackBuffer();
-                finished(this, w, h, started, success, data, size);
-            });
+            final int result = code, confidence = picture;
+            if (!stopped) main.post(() ->
+                    finished(this, w, h, started, success, data, size, result, confidence));
         }
 
         void release() {
             stopped = true;
-            handler.post(() -> { if (!copying) dispose(); });
+            handler.post(() -> {
+                if (!copying) dispose();
+                // A driver may drop the completion callback. Don't leak its
+                // looper or recycle pixels while the GPU can still own them.
+                else handler.postDelayed(() -> thread.quitSafely(), 1800);
+            });
         }
 
         private void dispose() {
@@ -594,7 +662,7 @@ final class SandFrames implements SurfaceHolder.Callback {
 
     // Reject blank buffers, solid fill and the monochrome engine splash.
     // A rendered surface alone does not establish that a stage is playable.
-    private static boolean looksRendered(Bitmap bitmap) {
+    private static int pictureConfidence(Bitmap bitmap) {
         int[] rgb = new int[36 * 48];
         bitmap.getPixels(rgb, 0, 36, 0, 0, 36, 48);
         int low = 255, high = 0, colored = 0;
@@ -607,6 +675,10 @@ final class SandFrames implements SurfaceHolder.Callback {
             if (Math.max(Math.max(r,g),b) - Math.min(Math.min(r,g),b) > 28) colored++;
             bins |= 1L << ((r >> 6) * 16 + (g >> 6) * 4 + (b >> 6));
         }
-        return colored > rgb.length / 30 && high - low > 30 && Long.bitCount(bins) >= 6;
+        int variety = Long.bitCount(bins);
+        // A richly colored scene can advance immediately to the independent
+        // home/board + wallet check. Marginal samples still need confirmation.
+        if (colored > rgb.length / 4 && high - low > 80 && variety >= 16) return 2;
+        return colored > rgb.length / 30 && high - low > 30 && variety >= 6 ? 1 : 0;
     }
 }
