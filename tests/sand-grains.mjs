@@ -19,11 +19,18 @@ function balance(g){
  const physical=new Int32Array(colors.length),needed=new Int32Array(colors.length);
  for(const c of g.grid)if(c!==blank)physical[c]++;
  assert(g.cursor>=0&&g.cursor<=g.reserve.length);
- for(let i=g.cursor;i<g.reserve.length;i++)physical[g.reserve[i]]++;
+ let consumed=0;
+ for(let i=0;i<g.reserve.length;i++){
+  const c=g.reserve[i];
+  if(c===blank)consumed++;
+  else{assert(c<colors.length&&i>=g.heads[i%80]);physical[c]++}
+ }
+ assert.equal(consumed,g.cursor);
  for(const b of [...pots,...g.belt]){
   assert(b.qty>0&&Number.isInteger(b.qty));
   needed[b.color]+=b.qty
  }
+ for(let i=0;i<needed.length;i++)needed[i]+=g.residue[i];
  assert.deepEqual(physical,needed,'pigment mismatch at '+g.level.id+' tick '+g.tick);
  assert.equal(total(physical),g.remaining);
  const slots=new Set();
@@ -47,6 +54,80 @@ function won(g){
  const time=g.tick;g.step();assert.equal(g.tick,time)
 }
 
+// Round-robin refill order is independent of the order in which the
+// columns empty. The last row of this reserve has only 40 entries.
+const stripe={id:1,init:4,max:4,scale:10,map:'A'.repeat(6400),extra:'ABCD',
+ rows:[[[0,645,0,0],[1,5,0,0],[2,5,0,0],[3,5,0,0]]]};
+{
+ const g=new Sand(stripe);
+ assert.deepEqual([g.next(50),g.next(50),g.next(50)],[1,2,blank]);
+ assert.deepEqual([g.next(0),g.next(0),g.next(0),g.next(0)],[0,1,3,blank]);
+ assert.deepEqual([g.next(79),g.next(79),g.next(79)],[1,3,blank]);
+ assert.equal(g.cursor,7)
+}
+{
+ // Removing all B grains from the reserve creates holes in two rows.
+ // Force-clear the field next. Newly exposed C and D should refill exactly
+ // their own lanes and complete normally, with no phantom or missing sand.
+ const g=new Sand(stripe);
+ assert(g.force(g.q[1][0],true));balance(g);
+ assert(g.force(g.q[0][0],true));balance(g);
+ assert.equal(g.cursor,100);
+ g.step();balance(g);
+ for(let x=0;x<80;x++)assert.equal(g.grid[x],x>=20&&x<70?2:3);
+ assert.equal(g.cursor,180);
+ assert(g.place(g.q[2][0]));assert(g.place(g.q[3][0]));
+ for(let i=0;i<900&&g.status==='play';i++)g.step();
+ won(g);balance(g)
+}
+{
+ const g=new Sand(stage(1)),a=g.grid;
+ a.fill(blank);
+ // Bottom blockers force mirror-image diagonal motion. A free grain at
+ // the top can descend exactly one cell. Edge columns cannot wrap around.
+ a[79*80+10]=a[79*80+69]=3;a[78*80+10]=1;a[78*80+69]=2;a[20]=4;
+ a[79*80]=a[79*80+1]=a[79*80+78]=a[79*80+79]=5;
+ a[78*80]=a[78*80+79]=6;
+ assert(g.drop());
+ assert.equal(a[79*80+11],1);assert.equal(a[79*80+68],2);
+ assert.equal(a[80+20],4);assert.equal(a[160+20],blank);
+ assert.equal(a[78*80],6);assert.equal(a[78*80+79],6);
+ assert.equal(a[0],blank)
+}
+{
+ const g=new Sand(stripe);
+ assert(g.place(g.q[0][0]));
+ const b=g.belt[0];b.slot=3;b.age=7;
+ g.step();
+ const x=Math.floor(g.pos(b)*80);
+ assert.equal(g.total-g.remaining,7);
+ for(let i=0;i<6;i++)assert.equal(g.grid[79*80+x-i],blank);
+ assert.equal(g.grid[79*80+x-6],0);assert.equal(g.grid[79*80+x+1],0);
+ assert.equal(g.grid[78*80+x],blank);
+ balance(g)
+}
+{
+ const g=new Sand(stripe);
+ assert(g.place(g.q[0][0]));
+ const b=g.belt[0];b.slot=3;b.age=7;
+ g.grid.fill(1);g.grid[74*80+35]=0;g.grid[73*80+35]=0;
+ g.step();
+ assert.equal(g.total-g.remaining,1);
+ assert.equal(g.grid[74*80+35],blank);assert.equal(g.grid[73*80+35],0)
+}
+// Outside the banana tutorial the temporary reach covers the bottom
+// 20 rows and reaches 20 columns to the left until the first second ends.
+for(const [age,count] of [[58,1],[59,0]]){
+ const g=new Sand({...stripe,id:2});
+ assert(g.place(g.q[0][0]));
+ const b=g.belt[0];b.slot=3;b.age=age;
+ g.grid.fill(1);
+ g.grid[60*80+15]=0;g.grid[60*80+14]=0;g.grid[59*80+15]=0;
+ g.step();assert.equal(g.total-g.remaining,count);
+ assert.equal(g.grid[60*80+14],0);assert.equal(g.grid[59*80+15],0)
+}
+console.log('Sand reference: per-column refill, prop holes, gravity and absorption OK');
+
 // Structural playthrough. Pick a legal front, then use the conveyor prop to
 // immediately settle its grains. This checks every queue but does not claim
 // every stage can be played optimally or without props.
@@ -60,7 +141,8 @@ for(let i=0;i<100;i++){
   balance(g);
   assert.equal(g.remaining,6400+level.extra.length*50);
   assert.equal(g.grid.length,6400);
-  const initial=g.pending.length;
+  const initial=g.pending.length,initialResidue=total(g.residue);
+  assert.equal(initialResidue,level.id===196?5:0);
   let placed=0;
   while(g.pending.length){
    const b=g.pending.find(b=>!g.reason(b));
@@ -76,7 +158,7 @@ for(let i=0;i<100;i++){
    assert.equal(total(g.belt.map(x=>x.qty)),weight);
    assert(g.used>0&&g.space>=0);
    while(g.belt.length)assert(g.force(g.belt[0],false));
-   assert.equal(before-g.remaining,weight);
+   assert.equal(before-g.remaining,weight+(g.status==='win'?initialResidue:0));
    placed+=n;placements++
   }
   assert.equal(placed,initial);
@@ -89,14 +171,18 @@ console.log('Sand queues:',levels,'stages,',placements,'placements,',links,'link
 
 // Prioritise colours visible at the sand line. This exercises the tutorial,
 // refill, lock/key and connector stages with no inventory or forced removal.
-for(const n of [1,2,6,26]){
+for(const [n,interval] of [[1,12],[2,16],[6,12],[26,30]]){
  let sand=0,wins=0;
  const g=new Sand(stage(n),(event,b,amount)=>{
   if(event==='sand')sand+=amount;
   if(event==='win')wins++
  });
  for(let t=0;t<12000&&g.status==='play';t++){
-  if(t%12===0){
+  if(t%interval===0&&n===6){
+   // Deliberately open the right lane before releasing the key on the left.
+   const b=g.pending.find(b=>b.col===3&&!g.reason(b))||g.pending.find(b=>!g.reason(b));
+   if(b)assert(g.place(b))
+  }else if(t%interval===0){
    const s=new Uint16Array(18);
    for(let k=76*80;k<6400;k++)if(g.grid[k]!==blank)s[g.grid[k]]++;
    const b=g.pending.filter(b=>!g.reason(b)).sort((a,b)=>s[b.color]-s[a.color])[0];

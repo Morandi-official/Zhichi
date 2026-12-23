@@ -3,6 +3,7 @@ import {randomBytes,randomInt} from 'node:crypto';
 import {offerBrowse,checkBrowse,closeBrowse} from './browse.mjs';
 import {Diagnostics} from './diagnostics.mjs';
 import {Vault} from './vault.mjs';
+import {SandGifts} from './sand-gifts.mjs';
 import {media as validSample,xtId} from '../web/cinema-sync.js';
 const fast=new Set(['drift','air']);
 const single=new Set(['papa','slime','sand']);
@@ -312,6 +313,7 @@ export class Hub {
  constructor(games,options={}) {
    this.games=games;
    this.vault=new Vault(options.dir);
+   this.gifts=new SandGifts(options.dir);
    this.diag=options.dir?new Diagnostics(options.dir):null;
    this.rooms=new Map();
    this.clients=new Set();
@@ -320,7 +322,7 @@ export class Hub {
    this.countdown=options.countdown??2250;
    this.stats={started:0,ended:0,saves:0,errors:0,snapshots:0,reconnects:0,input:0};
  }
- connect(ws) {
+ connect(ws,ip='') {
    const peer=newPeer(ws);
    this.clients.add(peer);
    ws.on('message',(b,isBinary)=>{
@@ -355,6 +357,14 @@ export class Hub {
      if(peer.budget<0)return;
      if(m.t==='perf'){
        if(this.diag&&b.length<=1250)try{this.diag.accept(peer,m,now)}catch{}
+       return
+     }
+     // Solo checkout also works in the lobby. A receipt is only for the
+     // originating socket, never its room or a subsequently reconnected peer.
+     if(m.t==='sandRedeem'){
+       if(peer.hello)this.gifts.redeem(peer,ip,m,now).then(reply=>{
+         if(peer.ws===ws)emit(peer,reply)
+       }).catch(()=>{});
        return
      }
      if(m.t==='spectate'){spectate(this,peer,m,now);return}
@@ -632,6 +642,7 @@ export class Hub {
    }
  }
  reap(now=Date.now()){
+   this.gifts.reap(now);
    if(this.diag&&now>=this.diag.next)this.diag.cleanup(now);
    for(const r of this.rooms.values()){
      if(r.call&&!r.call.active&&now>=r.call.expires)closeCall(r,'timeout');

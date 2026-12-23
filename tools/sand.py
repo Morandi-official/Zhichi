@@ -11,7 +11,7 @@ DIGEST = 'b0bece9acfdfb5884f59672435905c60320a85fc444cf29cabca5b8b0a089b9b'
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT/'web'/'sand'
 PREFIX = '沙桶消消乐/game/'
-RUNTIME = ('runtime.html', 'host.js', 'offline.js', 'screen.css', 'gallery.js', 'grains.js', 'studio.js')
+RUNTIME = ('runtime.html', 'host.js', 'offline.js', 'screen.css', 'gallery.js', 'grains.js', 'studio.js', 'gifts.js', 'prices.js', 'classic.js')
 
 
 def restore_shop(assets):
@@ -42,6 +42,64 @@ def restore_shop(assets):
         supply(bundle, asset, 'native', '.png')
     for bundle, asset in clips:
         supply(bundle, asset, 'import', '.dbbin')
+
+
+def offline_classic(script):
+    """Adapt the verified Cocos build, retaining the original item and level logic."""
+    def replace(old, new):
+        nonlocal script
+        if script.count(old) != 1:
+            raise ValueError('unexpected classic game code: ' + old[:65])
+        script = script.replace(old, new)
+
+    def section(start, end, new):
+        i = script.index(start)
+        replace(script[i:script.index(end, i)], new)
+
+    # Six permanent offers. Keep the original prefabs, icons and number labels.
+    section("P['instance']['showOpenStore'](), this['_setRefreshLabel']()", "}, ai['onEnable']",
+            "window.sandClassic.shop(this);this._renderList();")
+    section("}, ai['update'] = function() {\n                        var aj = new Date()",
+            "}, ai['_renderList']", "")
+    replace("ak < G['instance']['shopItem']['length']", "ak < 6")
+    replace("['init'](G['instance']['shopItem'][ak], ak)", "['init']({discount:1,isSold:false}, ak)")
+    section("}, ai['_setRefreshLabel'] = function()", "}, ai['_closeBtnClick']",
+            "}, ai['_refreshClick'] = function(){")
+    replace("var aB = L['instance']['getDailyItemById'](this['_data']['itemId']);",
+            "var aB = window.sandClassic.stock(aA);")
+    section("}, ay['_onClickVideo'] = function()", "}, ay['_renderSold']",
+            "}, ay._onClickVideo=function(){}, ay._onClickBuy=function(){"
+            "window.sandClassic.buy(this,this._storageIndex);")
+
+    # Preview mode stays free. Each actual use consumes one saved item or
+    # opens a coin confirmation, never an ad SDK or external reward callback.
+    for i, (field, kind, apply) in enumerate((
+            ('WaitingBucket', 'waitingBucket', 'bv'), ('AddSlot', 'addSlot', 'bu'),
+            ('Bucket', 'bucket', 'bv'))):
+        section(f"ap['instance']['Prop{field}'] > 0x0 ?", ", bv && this['prop" + field + "']",
+                f"window.sandClassic.badge(this,'{field}',ap.instance.Prop{field})")
+        section(f"if (ap['instance']['Prop{field}'] > 0x0) return",
+                "} else as['instance']['show_tip']('暂无法使用');",
+                f"return window.sandClassic.use(this,{i},{apply},null,"
+                f"()=>this._conveyorController.gameState===ar.playing && "
+                f"this._conveyorController.canUseProp(ao.{kind}));")
+    replace("},()=>{})", "},()=>{a2._btnLock=false})")
+    replace("ad['instance']['failGuided'] = !0x0, void aM()",
+            "ad.instance.failGuided=true, ad.instance.syncData(), void aM()")
+    replace("ad['instance']['failGuided'] ? (this['iconVideo']['active'] = !0x0) : ", "")
+    for start in ("Y['playSound'](Z['lose']),", "this['getPowerBtn']['node']['on'](G['EventType']['TOUCH_END'],",
+                  "this['unlockBtn']['node']['on'](G['EventType']['TOUCH_END'],"):
+        replace(start, "window.sandClassic.hideVideo(this.node);" + start)
+    # Keep the power manager's live value in ext137, including zero.
+    replace("'power':this['_power'],", "")
+    # The bundled PowerManager already awards five points, capped at five.
+    actions = iter(("revive", "power", "revive", "slot"))
+    script, count = re.subn(r'window\["adsMgr"\] && *window\["adsMgr"\]\.showVideoAd\(',
+        lambda _: "window.sandClassic.use(this," + {
+            "revive": "'revive'", "power": "'power'", "slot": "1"}[next(actions)] + ",", script)
+    if count != 4 or '.showVideoAd(' in script:
+        raise ValueError('unexpected classic game actions')
+    return script
 
 
 def package(archive, output):
@@ -82,15 +140,8 @@ def package(archive, output):
         if text.count('1650') != 4 or text.count('825') != 6 or '"loadingbg"' not in text:
             raise ValueError('unexpected loading sprite metadata')
         meta.write_text(text.replace('1650','1646').replace('825','823'), encoding='utf-8')
-        # The optional extra-slot dialog has an empty ad-failure handler
-        # that locks even the Close button. Release only that lock. No
-        # reward is granted and no portal account is needed.
         main = target/'assets/main/index.js'
-        script = main.read_text(encoding='utf-8')
-        fail = '},()=>{})'
-        if script.count(fail) != 1:
-            raise ValueError('unexpected slot dialog')
-        main.write_text(script.replace(fail, "},()=>{a2['_btnLock']=false})"), encoding='utf-8')
+        main.write_text(offline_classic(main.read_text(encoding='utf-8')), encoding='utf-8')
         for name in RUNTIME:
             shutil.copyfile(SOURCE/name, target/name)
         if output.exists():

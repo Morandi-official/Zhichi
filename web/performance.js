@@ -1,7 +1,7 @@
 // A diagnostic window belongs to a single live activity. No offline queue,
 // persistent client identifier, screen pixels, audio or input values.
 import {metric} from './performance-fields.js';
-export const build=30;
+export const build=31;
 function scope(r,session,live,cinema,phone){
  if(!r||r.solo||r.paused||r.players?.length!==2||!r.players[0]?.online||!r.players[1]?.online)return;
  const call=phone.ready&&phone.s?.connected?phone.s.id:null;

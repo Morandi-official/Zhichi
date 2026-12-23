@@ -37,7 +37,7 @@ export function listen(games,opts={}) {
      if(previews.clients.size>=40)return deny(sock,429);
      previews.handleUpgrade(req,sock,head,ws=>browseClient(hub,ws));return
    }
-   wss.handleUpgrade(req,sock,head,ws=>hub.connect(ws));
+   wss.handleUpgrade(req,sock,head,ws=>hub.connect(ws,ip));
  });
  srv.on('clientError',(_e,socket)=>socket.destroy());
  let then=performance.now(),debt=0,timer,stopped=false;

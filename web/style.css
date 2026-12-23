@@ -859,6 +859,20 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
 }
 
 .art-sand i{background:url(previews/sand-1.webp) 50% 45% / cover}
+/* Android icons reserve an outer safe area. Fit the full bucket and carry
+   the warm edge colour across wide cards without stretching the artwork. */
+.art-sand.sand-launcher{background:linear-gradient(#fbb12e,#fcaf27 10%,#fdcb36 24%,#fccd34 45%,#fdb027 64%,#feb929 80%,#fdaa23)}
+.sand-launcher img{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);height:146%;width:auto;max-width:none;pointer-events:none;
+ -webkit-mask-image:linear-gradient(90deg,transparent,#000 17%,#000 83%,transparent);
+ mask-image:linear-gradient(90deg,transparent,#000 17%,#000 83%,transparent)}
+.tile .sand-launcher img{left:calc(50% + 18px)}
+.wall .sand-launcher img{top:47%}
+@media(max-width:520px){
+ .tile .sand-launcher img{left:calc(50% + 14px)}
+ .tile .art-sand.sand-launcher+.cardmode{left:7px;font-size:10px;padding:3px 6px}
+ .tile .art-sand.sand-launcher+.cardmode svg{display:none}
+}
+@media(max-width:359px){.tile .sand-launcher img{left:calc(50% + 12px);height:135%}}
 .sand-stage .playhead{width:min(100%,max(var(--aw),288px));padding:4px 8px}
 .sand-stage .playhead small{font-size:12px;color:#b2bcd4}
 .sand-stage .playhead .round{width:40px;height:40px}
@@ -867,15 +881,15 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
 .sand-wrap,.sand-wrap iframe,.sand-load{position:absolute;inset:0;width:100%;height:100%;border:0}
 .sand-wrap iframe{display:block;touch-action:none}
 .sand-load{display:grid;place-items:center;text-align:center;color:#25458b;background:linear-gradient(180deg,#8ce6ff,#fff4ba 80%);padding:20px;font-weight:700}
-
-/* The game's own Android SurfaceView sits behind the transparent WebView.
-   Leave an aperture only in the arena. The toolbar, calls and sheets stay HTML. */
-html.sand-unity,html.sand-unity body,html.sand-unity #pages.playing,html.sand-unity #stage,html.sand-unity #arena{background:transparent}
-html.sand-unity #stage:before{content:none}
-html.sand-unity #arena{box-shadow:0 0 0 100vmax #0c0e20}
-html.sand-unity .playhead{position:relative;z-index:1}
-.sand-unity-load{position:absolute;bottom:7%;left:50%;transform:translateX(-50%);border-radius:22px;padding:9px 18px;background:#121433dc;white-space:nowrap;pointer-events:none}
-.sand-unity-failed{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:#141531;padding:30px;text-align:center}
-.sand-versions{display:flex;gap:9px;margin-top:12px}
-.sand-versions button{padding:0 8px;flex:1;font-size:14px}
-.sand-versions button:first-child{flex:1.7}
+.sand-wrap iframe:not([data-active]){visibility:hidden;pointer-events:none}
+.sand-load{z-index:1}
+.sand-wrap{--return-space:50px;background:#192b52}
+.sand-wrap iframe[data-classic],.sand-wrap[data-classic] .sand-load{height:calc(100% - var(--return-space))}
+.sand-wrap [data-sand-return]{
+ position:absolute;z-index:2;bottom:4px;left:0;right:0;margin:auto;height:42px;width:max-content;
+ display:flex;align-items:center;gap:8px;border-radius:22px;padding:0 21px;
+ background:#ffffff16;border:1px solid #ffffff29;font-size:14px;font-weight:680;color:#f2f7ff
+}
+.sand-wrap [data-sand-return]::before{
+ content:"";width:7px;height:7px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(45deg)
+}

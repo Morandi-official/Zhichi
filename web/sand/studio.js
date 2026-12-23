@@ -2,7 +2,7 @@
 // grain texture instead of building gradients or drawing 6400 paths per frame.
 import {colors,blank} from './grains.js';
 export const ink='#19355d',cream='#fff7dc';
-export const tools=['消除','打乱','磁铁'],icons=['zt','sx','ct'],prices=[80,100,190];
+export const tools=['消除','打乱','磁铁'],icons=['zt','sx','ct'];
 export function surface(w,h=w){
  const c=document.createElement('canvas');c.width=w;c.height=h;return c
 }
@@ -114,7 +114,7 @@ export function paint(canvas,touch){
    if(tag===1)icon('suo',x,y-h*.24,h*.41,h*.48);
    if(tag===501)c.drawImage(art.get('key'),48,2,58,104,x-h*.16,y-h*.69,h*.33,h*.59);
    if(tag===5||b.power)txt(b.power?'★':'羽',x,y-h*.28,h*.29,'#fff9a5');
-   if(b.wide===2)txt('大',x,y-h*.28,h*.24,'#fff9a5')
+   if(b.wide===2)txt('大',x,y-h*.28,h*.18,'#fff9a5')
   }
   c.globalAlpha=1
  }

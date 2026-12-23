@@ -62,7 +62,6 @@ public final class MainActivity extends Activity {
     private SessionVitals vitals;
     private String lastInsets;
     private final BtSession cinema = new BtSession(this);
-    private final SandHost sand=new SandHost(this);
     private final CallMedia calls = new CallMedia(this);
     private Runnable removeBackHandler;
     private long lastBuzz, lastCopy;
@@ -176,12 +175,12 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onConfigurationChanged(Configuration config) {
-        super.onConfigurationChanged(config);sand.changed(config);
+        super.onConfigurationChanged(config);
         lastInsets=null;
         immersive();
     }
     @Override public void onWindowFocusChanged(boolean focused) {
-        super.onWindowFocusChanged(focused);sand.focus(focused);
+        super.onWindowFocusChanged(focused);
         if (!focused) storageOwner=null;
         if (focused) { immersive(); calls.resume(); resumeCallAudio(); }
     }
@@ -285,7 +284,7 @@ public final class MainActivity extends Activity {
     }
 
     private void failed(final WebView broken) {
-        if (game==broken){sand.stop();cinema.close();}
+        if (game==broken)cinema.close();
         if (game!=broken)return;
         storageOwner=null;
         endCall();
@@ -326,7 +325,7 @@ public final class MainActivity extends Activity {
         lastInsets=null;stage.requestApplyInsets();
     }
     private void cinemaCommand(WebView owner,String sid,String action,String arg){
-        if(!trusted(owner)||sand.active())return;
+        if(!trusted(owner))return;
         if("begin".equals(action)){
             storageOwner=null;
             if(foreground && hasWindowFocus())cinema.begin(owner,sid,arg);
@@ -348,12 +347,12 @@ public final class MainActivity extends Activity {
         else if(action==MotionEvent.ACTION_UP)storageInteraction();
         if ((action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP)
                 && (event.getFlags() & MotionEvent.FLAG_WINDOW_IS_OBSCURED)==0)calls.interaction();
-        return sand.dispatch(event)||super.dispatchTouchEvent(event);
+        return super.dispatchTouchEvent(event);
     }
     // Only the local WebView owns the two faders. Never use the system
     // mixer to implement them, as speaker routes may combine both streams.
     private void endCall(){
-        inCall=false;sand.call(false);
+        inCall=false;
         BtEncoder.setCallActive(false);
         cinema.updateAudioMode();
         calls.end();
@@ -389,11 +388,7 @@ public final class MainActivity extends Activity {
         calls.result(code,names,results);
     }
     private boolean playingFast;
-    boolean fastGame(){return playingFast;}
-    void nativeSandClosed(){runOnUiThread(()->sand.stoppedByEngine());}
-    @Override public void onLowMemory(){super.onLowMemory();sand.trim();}
     private void gameRefresh() {
-        sand.rate(playingFast && foreground);
         // Ask Android for a supported, same-resolution mode. A multiple
         // of 30 avoids fractional cadence for the two original movies.
         // The OS retains final control over thermal and power limits.
@@ -425,7 +420,7 @@ public final class MainActivity extends Activity {
                       :"if(typeof window.duoVisibility==='function')window.duoVisibility(false)",null);
     }
     @Override protected void onResume() {
-        super.onResume();foreground=true;paused=false;sand.activity(true);gameRefresh();cinema.resumePanel();
+        super.onResume();foreground=true;paused=false;gameRefresh();cinema.resumePanel();
         if(game!=null){game.onResume();visibility(false);}
         calls.resume();
         resumeCallAudio();
@@ -439,7 +434,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         storageOwner=null;
-        sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
+        cinema.pausePanel();foreground=false;gameRefresh();
         // A runtime permission sheet can pause the host activity. Keep the
         // existing room and tracks until the user responds or truly leaves.
         // BtSession tracks the visible activity stack across Android
@@ -452,7 +447,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
-        sand.destroy();vitals.close();
+        vitals.close();
         cinema.dispose();
         endCall();
         if(removeBackHandler!=null){removeBackHandler.run();removeBackHandler=null;}
@@ -496,30 +491,6 @@ public final class MainActivity extends Activity {
         private long reportedAt;
         NativeActions(WebView view){owner=view;}
         private boolean enabled(){return foreground&&trusted(owner);}
-        @JavascriptInterface public boolean sandNativeReady(){return sand.installed();}
-        @JavascriptInterface public void sandStart(final String id){
-            runOnUiThread(()->{
-                if(!enabled()||cinema.active()||!hasWindowFocus()||game.getParent()!=stage)return;
-                storageOwner=null;
-                sand.prepare(owner,stage,id,inCall);
-            });
-        }
-        @JavascriptInterface public void sandVolume(final String id,final int percent){
-            runOnUiThread(()->{if(trusted(owner))sand.volume(id,percent);});
-        }
-        @JavascriptInterface public void sandRect(final String id,final String bounds){
-            runOnUiThread(()->{if(trusted(owner))sand.bounds(id,bounds);});
-        }
-        @JavascriptInterface public int sandDrawRate(final String id){return sand.measured(id);}
-        @JavascriptInterface public void sandState(final String id,final boolean hold,final boolean sharing,final boolean stats){
-            runOnUiThread(()->{if(trusted(owner))sand.state(id,hold,sharing,stats);});
-        }
-        @JavascriptInterface public void sandAck(final String id,final int frame,final boolean congested){
-            runOnUiThread(()->{if(trusted(owner))sand.ack(id,frame,congested);});
-        }
-        @JavascriptInterface public void sandEnd(final String id){
-            runOnUiThread(()->{if(trusted(owner)&&sand.owns(id))sand.stop();});
-        }
         @JavascriptInterface public String storageStats(){
             if(storageOwner!=owner)return "{}";
             reportedAt=SystemClock.uptimeMillis();
@@ -599,7 +570,7 @@ public final class MainActivity extends Activity {
                     // WebView from one BT activity to another. Remember the
                     // request, but wait for a visible surface to route audio.
                     if(!visibleApp(owner)&&!cinema.active())return;
-                    inCall=true;sand.call(true);
+                    inCall=true;
                     cinema.updateAudioMode();
                     resumeCallAudio();
                 }

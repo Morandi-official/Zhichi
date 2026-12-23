@@ -14,3 +14,14 @@ body{display:flex;align-items:center;justify-content:center}
  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);white-space:nowrap;
  padding:10px 16px;background:#112148ed;border-radius:14px;font-size:15px;pointer-events:none
 }
+.sand-gifts{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:#101d42a8;touch-action:manipulation;overflow:auto;padding:14px}
+.sand-gifts form{width:min(365px,100%);box-sizing:border-box;padding:25px 21px;background:#fffcf4;color:#19355d;border:4px solid #203962;border-radius:28px;box-shadow:0 6px 0 #142c52}
+.sand-gifts h2{font-size:25px;text-align:center;margin:0 0 20px}
+.sand-gifts label,.sand-gifts p{font-size:14px;color:#47638c;line-height:1.6}
+.sand-gifts p{min-height:24px;margin:10px 0 20px}
+.sand-gifts input{width:100%;background:#edf4ff;box-sizing:border-box;border-radius:13px;border:2px solid #abc4e6;padding:15px 8px;text-align:center;color:#173669;font:700 17px monospace;text-transform:uppercase;touch-action:auto;user-select:text;-webkit-user-select:text;outline:none}
+.sand-gifts input:focus{border-color:#278bfc}
+.sand-gifts form div{display:flex;gap:12px}
+.sand-gifts button{flex:1;border:0;border-radius:24px;background:#d8ebff;color:#19355d;padding:12px;font-size:17px;font-weight:700}
+.sand-gifts button[type=submit]{background:#206fd5;color:#fff}
+.sand-gifts button:disabled{opacity:.6}

@@ -4,14 +4,68 @@
  'use strict';
  try{Object.defineProperty(window,'Duo',{value:undefined})}catch{}
  let saved,storageError=false;
- const key=location.hash==='#world'?'duo_sand_world':'duo_sand_save',save=Object.create(null);
+ const world='duo_sand_world',classic='duo_sand_save';
+ const key=location.hash==='#world'?world:classic,save=Object.create(null);
+ // Only the magnet has the same effect in both games.
+ const count=(v,max,def=0)=>Number.isSafeInteger(v)&&v>=0?Math.min(v,max):def;
+ const read=k=>JSON.parse(saved.getItem(k)||'{}');
+ let classicStore,applyWorld;
+ // The main album is the single source of truth. Import an older pair of
+ // wallets only once, atomically with the merged balances. Classic progress
+ // stays in ext137. Never re-import its mirror on a later launch.
+ function balance(){
+  const data=read(world),a=JSON.parse(data.album||'{}');
+  if(a.shared!==1){
+   let old;
+   try{old=JSON.parse(read(classic)?.ext137||'{}')}catch{}
+   a.coins=Math.min(9999999,count(a.coins,9999999,old && Number.isSafeInteger(old.coin)?0:520)+count(old?.coin,9999999));
+   a.items=[0,1,2].map(i=>count(a.items?.[i],99999,3));
+   a.items[2]=Math.min(99999,a.items[2]+count(old?.PropBucket,99999));
+   a.shared=1;data.album=JSON.stringify(a);
+   saved.setItem(world,JSON.stringify(data))
+  }
+  if(key===world)save.album=data.album;
+  return {coins:count(a.coins,9999999),items:[0,1,2].map(i=>count(a.items?.[i],99999))}
+ }
+ function reloadWallet(){
+  try{
+   const b=balance();
+   if(key===world){applyWorld?.(b);return}
+   const c=JSON.parse(save.ext137||'{}');
+   c.coin=b.coins;
+   c.PropBucket=b.items[2];
+   // Classic originally grants one of each prop on first launch. Its two
+   // unique props keep this grant. The magnet was already granted in story.
+   if(!c.HasGetNewUserGift){
+    c.PropWaitingBucket=count(count(c.PropWaitingBucket,99999)+1,99999);
+    c.PropAddSlot=count(count(c.PropAddSlot,99999)+1,99999);
+    c.HasGetNewUserGift=true
+   }
+   save.ext137=JSON.stringify(c);
+   if(classicStore){
+    classicStore.Coin=c.coin;
+    classicStore.PropBucket=c.PropBucket
+   }
+   saved.setItem(classic,JSON.stringify(save))
+  }catch{storageError=true}
+ }
+ function writeClassicBalance(){
+  const c=JSON.parse(save.ext137),data=read(world),a=JSON.parse(data.album);
+  if(a.shared!==1||!Number.isSafeInteger(c.coin)||!Number.isSafeInteger(c.PropBucket))return;
+  const magnet=count(c.PropBucket,99999),coins=count(c.coin,9999999);
+  if(coins===a.coins&&magnet===a.items[2])return;
+  a.items[2]=magnet;a.coins=coins;
+  data.album=JSON.stringify(a);saved.setItem(world,JSON.stringify(data))
+ }
  try{
   saved=window.localStorage;
-  const data=JSON.parse(saved.getItem(key)||'{}');
-  for(const k of Object.keys(data))if(typeof data[k]==='string')save[k]=data[k]
+  const data=read(key);
+  for(const k of Object.keys(data))if(typeof data[k]==='string')save[k]=data[k];
+  reloadWallet()
  }catch{storageError=true}
  function commit(){
   try{
+   if(key===classic&&save.ext137&&!closed&&!held)writeClassicBalance();
    if(Object.keys(save).length)saved.setItem(key,JSON.stringify(save));
    else saved.removeItem(key)
   }catch{storageError=true}
@@ -28,6 +82,34 @@
  // All game voices in this frame end at the local output. Route the
  // listener volume AFTER the optional mono game-only spectator tap.
  let level=.65,held=false,closed=false,source=null,after=null;
+ // Plain messages only. No parent references, credentials, or network
+ // permissions are handed to the game. The classic save has no such API.
+ let pending=null;
+ function finish(reply={status:'offline'}){
+  if(!pending)return;
+  const {timer,resolve}=pending;
+  pending=null;clearTimeout(timer);
+  window.removeEventListener('message',reward);
+  resolve(reply)
+ }
+ function reward(e){
+  if(!pending||e.source!==window.parent||e.origin!==location.origin||
+    e.data?.t!=='sandReward'||e.data.request!==pending.request)return;
+  const {status,request,id,coins}=e.data;
+  if(status==='ok')finish({status,request,id,coins});
+  else finish({status})
+ }
+ if(key==='duo_sand_world')window.sandRedeem=async(code,request)=>{
+  if(typeof code!=='string'||!/^[A-Z0-9]{16}$/.test(code)||
+    typeof request!=='string'||!/^[a-f0-9]{32}$/.test(request))return {status:'invalid'};
+  if(closed||!window.parent||window.parent===window)return {status:'offline'};
+  if(pending)return {status:'limited'};
+  return new Promise(resolve=>{
+   pending={request,resolve,timer:setTimeout(()=>finish(),6000)};
+   window.addEventListener('message',reward);
+   try{window.parent.postMessage({t:'sandRedeem',code,request},location.origin)}catch{finish()}
+  })
+ };
  const buses=new Map();
  function tap(b){
   if(b.processor){
@@ -78,6 +160,13 @@
  }
  const api=window.sandControl={
   ready:false,error:false,
+  bindWorld(fn){applyWorld=fn},
+  bindClassic(sto){classicStore=sto},
+  reloadWallet,
+  flushWallet(){
+   if(!closed&&classicStore&&!held)classicStore.syncData();
+   return !storageError
+  },
   get saveError(){return storageError},
   volume(value){level=Math.max(0,Math.min(1,value));for(const b of buses.values())volume(b)},
   hold(on){if(held===on)return;held=on;for(const b of buses.values())volume(b);pause()},
@@ -85,7 +174,7 @@
   draw(fn){after=fn},
   close(){
    if(closed)return;
-   closed=held=true;after=source=null;
+   closed=held=true;after=source=null;finish();
    if(api.ready)window.sandDirector.off(window.sandAfterDraw,display);
    pause();
    for(const b of buses.values()){

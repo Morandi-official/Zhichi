@@ -21,7 +21,7 @@ PKG = 'cn.twoplay.arcade'
 TV = 'com.chinasoul.bt'
 # TV resource type IDs. The number of occupied slots is read from its
 # type specs (which also include slots removed by the original shrinker).
-TYPES = dict(color=5, drawable=7, id=9, mipmap=12, raw=14, string=15, style=16, xml=18)
+TYPES = dict(color=5, drawable=7, mipmap=12, raw=14, string=15, style=16, xml=18)
 ACTIVITIES = ('NativeMain', 'VideoDetail', 'PgcDetail', 'NativePlayer', 'LivePlayer',
               'UpSpace', 'DynamicDetail', 'CastRemote', 'MessageCenter')
 

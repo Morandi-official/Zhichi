@@ -2,6 +2,7 @@
 // with no display objects allocated per sand particle.
 export const colors=['#ffffff','#30d183','#46d9ff','#2982f4','#65392d','#b672fd','#ffcaa9','#ffdf48','#ff525b','#92ef4d','#ff7e27','#2d2d2d','#0c7e1c','#9c225e','#696caf','#c8c5ff','#ffc5e0','#c5ffe4'];
 export const blank=255;
+export const primaryRows=5;
 const letters=s=>Uint8Array.from(s,x=>x.charCodeAt(0)-65);
 const linked=t=>t>=101&&t<=106;
 const large=t=>t===601||t===602;
@@ -17,23 +18,26 @@ export function orient(level){
 export class Sand {
  constructor(level,event=()=>{}){
   this.level=level;this.event=event;
+  // Level 101 has [0]. The other 2,499 levels all specify [1,20,20]
+  // for a temporary one-second boost when a pot joins the belt.
+  this.boostedStart=level.id>1;
   this.slots=level.init;this.belt=[];this.phase=0;this.combo=0;this.best=0;
   this.tick=0;this.last=-200;this.idle=0;this.moves=0;this.status='play';
   this.seed=level.id;this.grid=letters(level.map);this.fall=0;
-  this.reserve=letters(level.extra);this.cursor=0;
-  // One source entry represents a block of fifty grains. Mix the blocks
-  // deterministically so retries produce the same stream of colours.
-  for(let i=this.reserve.length-1;i>0;i--){
-   const j=this.random(i+1),t=this.reserve[i];this.reserve[i]=this.reserve[j];this.reserve[j]=t
-  }
+  // The source distributes each 50-grain block round-robin across 80
+  // independent columns. Read each lane at stride 80, in original order.
+  const blocks=letters(level.extra);
+  this.reserve=new Uint8Array(blocks.length*50);
+  this.heads=Uint32Array.from({length:80},(_,x)=>x);
+  this.cursor=0;
   const counts=new Int32Array(colors.length);
   for(const c of this.grid)counts[c]++;
-  for(const c of this.reserve)counts[c]+=50;
-  this.total=this.remaining=board+this.reserve.length*50;
+  for(let i=0;i<blocks.length;i++){
+   this.reserve.fill(blocks[i],i*50,i*50+50);
+   counts[blocks[i]]+=50
+  }
+  this.total=this.remaining=board+this.reserve.length;
   this.q=Array.from(level.rows[0],()=>[]);
-  const blocks=this.reserve;
-  this.reserve=new Uint8Array(blocks.length*50);
-  for(let i=0;i<blocks.length;i++)this.reserve.fill(blocks[i],i*50,i*50+50);
   const tails=[],huge=new Map();
   let index=0;
   for(const row of level.rows)row.forEach(([color,num,tag,need],col)=>{
@@ -46,11 +50,12 @@ export class Sand {
    b.qty+=qty;counts[color]-=qty;tails[color]=b;
    if(!this.q[col].includes(b))this.q[col].push(b)
   });
-  // Capacities are rounded in the source. Assign the exact remainder to
-  // the last matching bucket. Stage 196 has five brown grains but no pot.
+  // Keep the supplied number and order of pots. A few residual grains
+  // in 196 have no matching pot. They clear when the last pot finishes.
+  this.residue=new Int32Array(colors.length);
   for(let c=0;c<counts.length;c++)if(counts[c]){
    if(tails[c])tails[c].qty+=counts[c];
-   else this.q[0].push({id:++index,color:c,tag:0,need:0,col:0,wide:1,qty:counts[c]})
+   else this.residue[c]=counts[c]
   }
   this.reveal()
  }
@@ -58,13 +63,23 @@ export class Sand {
  all(){return [...new Set(this.q.flat())]}
  reveal(){
   for(const col of this.q)if(col[0]?.tag===2)col[0].tag=0;
-  this.pending=this.all()
+  this.pending=this.all();
+  // A 2x2 pot is shared by two lanes. Align both above the higher stack.
+  const depth=new Int32Array(this.q.length);
+  for(const b of [...this.pending].sort((a,b)=>a.id-b.id)){
+   const i=b.col,d=b.wide===2?Math.max(depth[i],depth[i+1]):depth[i];
+   if(b.row!=null&&b.row>d){b.since=this.tick;b.shift=Math.min(b.row-d,2)}
+   b.row=d;
+   depth[i]=d+b.wide;
+   if(b.wide===2)depth[i+1]=depth[i]
+  }
  }
  get used(){let n=0;for(const b of this.belt)n+=b.wide;return n}
  get space(){return this.slots-this.used}
  group(b){return linked(b.tag)?this.pending.filter(x=>x.tag===b.tag):[b]}
  reason(b){
   if(!b||!this.pending.includes(b))return '请选择待出发的桶';
+  if(b.row+b.wide>primaryRows)return '前排移出后自动补位';
   if(b.tag===1)return '先送出带钥匙的桶';
   if(b.need)return (b.tag===3?'冰块':'木箱')+'还需移出 '+b.need+' 桶';
   if(b.tag!==5&&this.q[b.col][0]!==b)return '先送出这一列最前面的桶';
@@ -72,7 +87,7 @@ export class Sand {
   const size=linked(b.tag)?this.group(b).length:b.wide;
   return this.space<size?(size>1?'连在一起，需要 '+size+' 个空位':'传送带已满'):''
  }
- canMove(){return this.q.some(col=>!this.reason(col[0]))||this.space>0&&this.pending.some(x=>x.tag===5)}
+ canMove(){return this.q.some(col=>!this.reason(col[0]))||this.space>0&&this.pending.some(x=>x.tag===5&&!this.reason(x))}
  detach(items){
   const count=items.length;
   this.q=this.q.map(col=>col.filter(x=>!items.includes(x)));
@@ -116,8 +131,16 @@ export class Sand {
   }
   return true
  }
- // Reserve can run out mid-row. Every consumed byte has a single owner.
- next(){return this.cursor<this.reserve.length?this.reserve[this.cursor++]:blank}
+ // A prop can remove grains anywhere. Skip those holes without shifting
+ // later colours into a different column.
+ next(x){
+  const a=this.reserve;
+  let i=this.heads[x];
+  while(i<a.length&&a[i]===blank)i+=80;
+  this.heads[x]=i;
+  if(i>=a.length)return blank;
+  const c=a[i];a[i]=blank;this.heads[x]+=80;this.cursor++;return c
+ }
  force(b,lower){
   if(!b||this.status!=='play')return false;
   if(lower){
@@ -126,15 +149,10 @@ export class Sand {
   }else if(!this.belt.includes(b))return false;
   let n=b.qty,c=b.color;
   for(let i=board-1;n&&i>=0;i--)if(this.grid[i]===c){this.grid[i]=blank;n--}
-  if(n){
-   let end=this.cursor;
-   for(let i=this.cursor;i<this.reserve.length;i++){
-    const v=this.reserve[i];
-    if(n&&v===c)n--;else this.reserve[end++]=v
-   }
-   this.reserve=this.reserve.subarray(0,end)
+  for(let i=0;n&&i<this.reserve.length;i++)if(this.reserve[i]===c){
+   this.reserve[i]=blank;n--;this.cursor++
   }
-  this.remaining-=b.qty-n;this.fall=85;this.idle=0;
+  this.remaining-=b.qty-n;this.fall=1;this.idle=0;
   b.qty=0;this.complete(b);
   return true
  }
@@ -154,27 +172,32 @@ export class Sand {
   this.combo=this.tick-this.last<=120?this.combo+1:1;
   this.best=Math.max(this.combo,this.best);this.last=this.tick;
   this.event('done',b);
-  if(this.remaining===0){this.status='win';this.event('win')}
+  if(!this.pending.length&&!this.belt.length&&this.remaining){
+   this.grid.fill(blank);this.reserve.fill(blank);this.cursor=this.reserve.length;this.remaining=0;this.residue.fill(0)
+  }
+  if(this.remaining===0&&this.status==='play'){this.status='win';this.event('win')}
  }
  drop(){
   const g=this.grid;let moved=false;
-  const left=!!(this.tick&1);
-  for(let y=79;y>0;y--){
-   const row=y*80;
-   for(let i=0;i<80;i++){
-    const x=left?i:79-i,j=row+x;
-    if(g[j]!==blank)continue;
-    let k=j-80;
-    if(g[k]===blank){
-     if(x>0&&g[k-1]!==blank&&(x===79||g[k+1]===blank||this.random(2)))k--;
-     else if(x<79&&g[k+1]!==blank)k++;
-     else continue
+  // Work bottom up so a grain never moves twice in one tick. Each half
+  // scans from its outer edge inward, favouring the centre on diagonals.
+  for(let row=78*80;row>=0;row-=80){
+   for(let side=1;side>=-1;side-=2){
+    let j=side===1?row:row+79;
+    for(let i=0;i<40;i++,j+=side){
+     if(g[j]===blank)continue;
+     let to=j+80;
+     if(g[to]!==blank){
+      if(g[to+side]===blank)to+=side;
+      else if(i&&g[to-side]===blank)to-=side;
+      else continue
+     }
+     g[to]=g[j];g[j]=blank;moved=true
     }
-    g[j]=g[k];g[k]=blank;moved=true
    }
   }
-  for(let x=0;x<80;x++)if(g[x]===blank){
-   const c=this.next();g[x]=c;if(c!==blank)moved=true
+  if(this.cursor<this.reserve.length)for(let x=0;x<80;x++)if(g[x]===blank){
+   const c=this.next(x);g[x]=c;if(c!==blank)moved=true
   }
   return moved
  }
@@ -182,6 +205,7 @@ export class Sand {
  step(){
   if(this.status!=='play')return;
   this.tick++;
+  if(this.fall&&!this.drop())this.fall=0;
   const speed=this.pending.length?(this.space?1.7:Math.min(5.2,2.7+Math.max(0,this.idle-3)*.5)):3.2;
   const dp=speed/60;
   this.phase=(this.phase+dp)%8;
@@ -191,26 +215,23 @@ export class Sand {
    const b=this.belt[k],x=Math.floor(this.pos(b)*80);
    b.age++;
    if(b.age<8)continue;
-   const range=b.wide===2?11:b.power?7:5;
-   let n=0,limit=Math.min(b.qty,b.power?22:b.wide===2?24:this.level.id===1?30:14);
-   for(let row=79;row>=(b.power?76:77)&&n<limit;row--){
-    for(let i=0;i<=range*2&&n<limit;i++){
-     const col=x+(i%2?(i+1)/2:-i/2),j=row*80+col;
-     if(col<0||col>79||g[j]!==b.color)continue;
+   // Sweep from the projected leading edge back across the bucket.
+   // At 60 Hz each tick spans the original 15 ms detection interval.
+   const boosted=this.boostedStart&&!b.power&&b.age<60;
+   const top=boosted?60:74,left=Math.max(0,x-(boosted?20:5));
+   const limit=Math.min(b.qty,7);
+   let n=0;
+   for(let row=79;row>=top&&n<limit;row--){
+    for(let j=row*80+x;j>=row*80+left&&n<limit;j--){
+     if(g[j]!==b.color)continue;
      g[j]=blank;n++
     }
    }
    if(n){
-    this.fall=82;this.idle=0;this.remaining-=n;b.qty-=n;
+    this.fall=1;this.idle=0;this.remaining-=n;b.qty-=n;
     this.event('sand',b,n);
     if(!b.qty)this.complete(b)
    }
-  }
-  if(this.fall){
-   this.fall--;
-   const moved=this.drop();
-   if(moved){this.drop();this.fall=Math.max(this.fall,2)}
-   else this.fall=0
   }
   if(this.status==='play'&&!this.fall&&this.idle>1.15&&!this.canMove()){
    this.status='stuck';this.event('stuck')

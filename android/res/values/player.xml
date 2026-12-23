@@ -1,5 +1,0 @@
-<resources>
-<string name="game_view_content_description">沙画消消消</string>
-<item type="id" name="unitySurfaceView"/>
-<color name="staticSplashScreenBackgroundColor">#ff231f20</color>
-</resources>
