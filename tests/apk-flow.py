@@ -1151,7 +1151,7 @@ async def sand_world(p,q):
   if stage==1:
    card=p.locator('.tile .sand-launcher img').first
    await card.scroll_into_view_if_needed()
-   assert await card.evaluate('async el=>{await el.decode();return el.naturalWidth>=2*el.naturalHeight&&getComputedStyle(el).objectFit==="cover"}')
+   assert await card.evaluate('async el=>{await el.decode();return el.naturalWidth===1024&&el.naturalHeight===1024&&getComputedStyle(el).objectFit==="contain"&&(getComputedStyle(el).maskImage||getComputedStyle(el).webkitMaskImage)==="none"&&getComputedStyle(el.parentElement).backgroundImage.includes("sand-sky.svg")}')
    await shot(p,'sand-red-pail-card')
   await tap(p,'detail/sand')
   if stage==1:

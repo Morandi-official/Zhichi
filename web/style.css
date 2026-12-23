@@ -858,11 +858,12 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
  .duo-room .rowacts .button{font-size:14px}
 }
 
-/* One full-bleed image. Only the extended sky is cropped on narrow cards. */
-.art-sand.sand-launcher{background:#0fdcf8}
-.sand-launcher img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover;object-position:47% 53%;pointer-events:none}
-.wall .sand-launcher+.coverfade{background:linear-gradient(0deg,#151631,#15163152 16%,transparent 31%)}
-.tile .art-sand.sand-launcher:after{background:linear-gradient(#11162722,transparent 38%)}
+/* The game mark is a complete square. Only the surrounding card draws sky.
+   Its middle third spans exactly one image height, even on wide tablets. */
+.art-sand.sand-launcher{background:#20bcff url(art/sand-sky.svg) center / auto 100% no-repeat}
+.sand-launcher img{width:auto;max-width:none;height:100%;position:absolute;top:0;left:50%;transform:translateX(-50%);object-fit:contain;pointer-events:none}
+.wall .sand-launcher+.coverfade{background:linear-gradient(0deg,#151631,#15163152 11%,transparent 21%)}
+.tile .art-sand.sand-launcher:after{display:none}
 @media(max-width:520px){
  .tile .art-sand.sand-launcher+.cardmode{left:7px;font-size:10px;padding:3px 6px}
  .tile .art-sand.sand-launcher+.cardmode svg{display:none}

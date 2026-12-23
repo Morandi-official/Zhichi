@@ -274,8 +274,7 @@ export async function boot(){
    rect(96,mid-432,558,852,58,'#1839658f');
    rect(96,mid-446,558,852,58,'#fffcf5');
    c.save();round(c,215,mid-389,320,320,66);c.clip();
-   const size=cover.naturalHeight;
-   c.drawImage(cover,(cover.naturalWidth-size)*.47,0,size,size,215,mid-389,320,320);c.restore();
+   c.drawImage(cover,215,mid-389,320,320);c.restore();
    txt('沙画消消消',375,mid-1,59,'#24427c',null);
    txt('已点亮 '+collected()+' 幅沙画',375,mid+68,30,'#416490',null);
    button('energy',375,mid+164,416,80,energyLabel()+'  ＋',energyShop,'ice',32);
