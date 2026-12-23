@@ -22,13 +22,15 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
         TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13;
-    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27;
+    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28;
     private final MainActivity owner;
     private final SandHost host;
     private final SurfaceView target;
     private final Messenger reply=new Messenger(new Handler(Looper.getMainLooper(),this::reply));
     private Messenger channel;
     private boolean bound,closed,fault,ready,draw,run,focus,measure,attached;
+    private int launch;
+    private boolean opening;
     private int ticket,hz=60,gain=100;
     private volatile int fps=-1;
     private volatile long sampled;
@@ -86,9 +88,22 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         try{channel.send(m);}catch(RemoteException|RuntimeException error){fail(15);}
         finally{m.recycle();}
     }
+    @Override public boolean windowActive(){return opening&&!closed&&!fault;}
+    private void openWindow(){
+        if(launch==0||opening||closed||fault||!run||!draw||!owner.atHome())return;
+        opening=true;
+        try{
+            owner.startActivity(new Intent().setClassName(owner,"cn.twoplay.arcade.SandActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra("launch",launch));
+            target.postDelayed(()->{if(!ready&&!closed)fail(26);},15000);
+        }catch(RuntimeException denied){fail(26);}
+    }
     private boolean reply(Message m){
         if(closed||fault||m.sendingUid!=android.os.Process.myUid())return true;
         switch(m.what){
+            case WINDOW:
+                if(!opening&&!ready){launch=m.arg1;openWindow();}
+                break;
             case READY:
                 if(!ready){ready=true;sync();}
                 break;
@@ -140,7 +155,8 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     private void sync(){
         if(!run||!draw||closed||fault)return;
         if(!bound){bind();return;}
-        if(!ready||attached)return;
+        if(!ready){openWindow();return;}
+        if(attached)return;
         Surface s=target.getHolder().getSurface();
         if(!s.isValid())return;
         attached=true;

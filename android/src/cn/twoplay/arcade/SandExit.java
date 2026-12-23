@@ -120,17 +120,19 @@ final class SandExit {
             }
         }
         private static final String[] PATTERNS={
-            "com/google/androidgamesdk/ChoreographerCallback","SwappyDisplayManager",
-            "JNI DETECTED ERROR","FatalError"
+            "com/google/androidgamesdk/choreographercallback","swappydisplaymanager",
+            "jni detected error","fatalerror","jni error (app bug)"
         };
-        // Cases G1 and G2 identify missing Game SDK callbacks. Prefer them
-        // over a generic JNI failure, regardless of their order in the message.
+        // G1 and G2 retain priority, even if the callback follows a JNI error.
         void classify(int end) throws IOException {
             int[] matched=new int[PATTERNS.length];
+            JniDetail detail=null;
             while(pos<end&&hint!=1){
                 if((pos&4095)==0&&SystemClock.elapsedRealtime()>deadline)throw new IOException();
                 int b=one(end);
                 if(b=='.')b='/';
+                if(b>='A'&&b<='Z')b+='a'-'A';
+                if(detail!=null)detail.accept(b);
                 for(int i=0;i<matched.length;i++){
                     String word=PATTERNS[i];
                     int j=matched[i];
@@ -138,11 +140,78 @@ final class SandExit {
                     if(matched[i]==word.length()){
                         int code=Math.min(i+1,3);
                         if(hint==0||code<hint)hint=code;
+                        if(hint==3&&detail==null)detail=new JniDetail();
                         matched[i]=0;
                     }
                 }
             }
+            if(hint==3&&detail!=null)hint=detail.code();
             advance(end);
+        }
+
+        // ART includes exception text, class names and arguments in aborts.
+        // Retain only fixed pattern counters and a bitset. Never copy abort bytes.
+        // Restrict detail matching to the error line and, for the JNI entry point,
+        // its immediate continuation. Ignore later stack frames and thread dumps.
+        private static final class JniDetail {
+            private static final String[][] KEYS={
+                {"android/app/activity","android/content/context","android/view/contextthemewrapper"}, // 4
+                {"getpackagecodepath"}, // 5
+                {"on null object","on a null object","null receiver","object == null","obj == null",
+                 "jobject was null","received null jobject","jobject is null"}, // 6
+                {"jclass was null","class == null","clazz == null","received null jclass","jclass is null"}, // 7
+                {"jmethodid was null","mid == null","methodid == null","received null jmethodid"}, // 8
+                {"jfieldid was null","fid == null","fieldid == null","received null jfieldid"}, // 9
+                {"on instance of","not instance of","not an instance of","not assignable","expected receiver of type",
+                 "has wrong type","with class ","invalid jmethodid","invalid jfieldid","not valid for an object of class"}, // 10
+                {"invalid jobject","invalid reference","deleted reference","deleted local reference",
+                 "deleted global reference","stale local","stale global","accessed stale"}, // 11
+                {"using jnienv","unattached thread","thread not attached","thread that is not attached"}, // 12
+                {"nosuchmethoderror","nosuchmethodexception"}, // 13
+                {"classnotfoundexception","noclassdeffounderror"}, // 14
+                {"nullpointerexception"}, // 15
+                {"classcastexception"}, // 16
+                {"securityexception"}, // 17
+                {"pending exception"}, // 18
+                {"callnonvirtual"} // 19
+            };
+            final int[][] partial=new int[KEYS.length][];
+            int mask,bytes,lines;
+            JniDetail(){
+                for(int i=0;i<KEYS.length;i++)partial[i]=new int[KEYS[i].length];
+            }
+            boolean has(int code){return (mask&(1<<code))!=0;}
+            void accept(int b){
+                if(++bytes>2048||lines>1)return;
+                if(b=='\n')lines++;
+                for(int i=lines==0?0:KEYS.length-1;i<KEYS.length;i++){
+                    if(has(i+4))continue;
+                    for(int k=0;k<KEYS[i].length;k++){
+                        String word=KEYS[i][k];
+                        int j=partial[i][k];
+                        j=word.charAt(j)==b?j+1:word.charAt(0)==b?1:0;
+                        if(j==word.length()){
+                            mask|=1<<(i+4);
+                            break;
+                        }
+                        partial[i][k]=j;
+                    }
+                }
+            }
+            int code(){
+                if(has(18)){
+                    for(int i=13;i<=17;i++)if(has(i))return i;
+                    return 18;
+                }
+                for(int i=6;i<=9;i++)if(has(i))return i;
+                if(has(11))return 11;
+                if(has(12))return 12;
+                if(has(10)&&has(4))return 4;
+                if(has(5))return 5;
+                if(has(10))return 10;
+                if(has(19))return 19;
+                return 3;
+            }
         }
         void thread(int end) throws IOException {
             while(pos<end&&count<3){

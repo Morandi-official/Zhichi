@@ -57,6 +57,7 @@ d8 -JXmx384M "${d8opt[@]}" --release --min-api 26 --lib "$platform" --output "$s
 python3 -I tools/xt/package.py assemble "$scratch" "$tv" "$xt" "$jadx"
 if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   python3 -I tools/native-sand/pack.py append "$scratch"
+  python3 -I tests/sand-activity.py "$scratch/combined.apk"
 fi
 zipalign -f -P 16 4 "$scratch/combined.apk" "$scratch/aligned.apk"
 zipalign -c -P 16 4 "$scratch/aligned.apk"

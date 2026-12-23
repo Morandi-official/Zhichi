@@ -2,7 +2,7 @@ import {nativeSandReady,mountNativeSand} from './sand-native.js';
 import {SandLedger,walletPort} from './sand-wallet.js';
 import {giftWindow} from '../sand/gifts.js';
 
-const launchFlag='duo_sand_launch',generation='service-1';
+const launchFlag='duo_sand_launch',generation='activity-2';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // The native board owns the entire simulation. No Canvas game is running
 // underneath Unity. Cocos is instantiated lazily, only for the classic game.

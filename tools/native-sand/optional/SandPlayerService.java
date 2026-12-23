@@ -1,15 +1,11 @@
 package cn.twoplay.arcade;
 
 import android.app.Service;
-import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.hardware.display.DisplayManager;
 import android.os.*;
-import android.view.Display;
 import android.view.MotionEvent;
 import android.view.Surface;
-import android.view.WindowManager;
 import com.unity3d.player.LocalGame;
 import java.util.function.Consumer;
 
@@ -21,9 +17,16 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private final Handler main=new Handler(Looper.getMainLooper(),this::command);
     private final Messenger endpoint=new Messenger(main);
     private Messenger client;
+    // Both components live on the main thread of :sand only. A restored
+    // activity without a matching service request must never start a game.
+    private static SandPlayerService waiting;
+    private static int sequence;
+    private int launch;
+    private SandActivity window;
     private LocalPlayer player;
     private Surface surface;
     private boolean ready,playing,dead,monitor,settled;
+    private boolean appFocus,windowFocus;
     private int hz=60,gain=100;
     private long deadline;
 
@@ -53,16 +56,33 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private void open(Messenger observer){
         if(client!=null||observer==null)return;
         client=observer;
-        Display display=getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
-        Context context=createDisplayContext(display);
-        if(Build.VERSION.SDK_INT>=30){
-            // Give Unity window metrics without a new visible window or permissions.
-            try{context=context.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION,null);}
-            catch(RuntimeException noWindow){/* DisplayContext provides the same display metrics. */}
-        }
-        player=new LocalPlayer(context,this);
-        deadline=SystemClock.uptimeMillis()+5000;
-        main.post(this::waitForPlayer);
+        launch=++sequence;
+        waiting=this;
+        post(WINDOW,launch,0,null);
+    }
+    static SandPlayerService claim(SandActivity activity,int number){
+        SandPlayerService service=waiting;
+        if(service==null||service.dead||number==0||service.launch!=number)return null;
+        waiting=null;
+        service.window=activity;
+        service.main.post(service::initialize);
+        return service;
+    }
+    private void initialize(){
+        if(dead||window==null)return;
+        try{
+            player=new LocalPlayer(window,this);
+            deadline=SystemClock.uptimeMillis()+5000;
+            main.post(this::waitForPlayer);
+        }catch(RuntimeException|LinkageError error){fail(21);}
+    }
+    void windowResumed(SandActivity activity,boolean resumed){
+        if(activity!=window||dead)return;
+        windowFocus=resumed;
+        if(playing)player.windowFocusChanged(appFocus||windowFocus);
+    }
+    void windowClosed(SandActivity activity){
+        if(activity==window&&!dead)fail(26);
     }
     private void waitForPlayer(){
         if(dead)return;
@@ -96,7 +116,8 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             if(settled)player.game.qualityChanged(hz,gain);
             if(monitor)measure(true);
         }
-        player.windowFocusChanged(focused);
+        appFocus=focused;
+        player.windowFocusChanged(appFocus||windowFocus);
     }
     private void pause(){
         if(!playing)return;
@@ -144,7 +165,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                 case DETACH:detach();break;
                 case PLAY:play(m.arg1==1);break;
                 case PAUSE:pause();break;
-                case FOCUS:if(playing)player.windowFocusChanged(m.arg1==1);break;
+                case FOCUS:
+                    appFocus=m.arg1==1;
+                    if(playing)player.windowFocusChanged(appFocus||windowFocus);
+                    break;
                 case QUALITY:
                     hz=m.arg1;gain=m.arg2;
                     if(playing&&settled)player.game.qualityChanged(hz,gain);
@@ -166,9 +190,19 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     @Override public void onDestroy(){
         dead=true;
         main.removeCallbacksAndMessages(null);
+        if(waiting==this)waiting=null;
+        if(window!=null&&!window.isFinishing()&&!window.isDestroyed())window.finish();
         try{
-            if(ready){detach();player.destroy();}
+            if(ready)detach();
         }catch(RuntimeException|LinkageError ignored){}
-        finally{super.onDestroy();}
+        boolean loaded=player!=null;
+        try{
+            if(loaded)player.release(window);
+        }catch(RuntimeException|LinkageError ignored){}
+        finally{player=null;window=null;client=null;super.onDestroy();}
+        // Let ActivityThread acknowledge service destruction before exit.
+        if(loaded)main.post(()->{
+            if(waiting==null&&launch==sequence)LocalPlayer.endSession();
+        });
     }
 }

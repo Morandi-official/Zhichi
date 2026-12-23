@@ -49,6 +49,38 @@ public class SandExitCheck {
    e.trace=cat(f(10,f(1,6)),f(14,"SwappyDisplayManager FatalError".getBytes()));test("R5S6-G2");
    e.trace=cat(base,f(18,"JNI DETECTED ERROR IN APPLICATION".getBytes()),f(14,"private".getBytes()));test("R5S11-M848-D12345");
    e.trace=cat(base,f(14,cat(new byte[8190],"JNI DETECTED ERROR.IN APPLICATION".getBytes())));test("R5S11-M848-D12345-G3");
+   byte[] unity=cat(f(10,f(1,6)),f(6,43),thread(43,frame(0x7123F8,"libunity.so"),
+       frame(0x712114,"libunity.so"),frame(0x6EBF78,"libunity.so")));
+   String pcs="R5S6-U7123F8-U712114-U6EBF78";
+   String jni="JNI DETECTED ERROR IN APPLICATION: ";
+   String pending="JNI CallNonvirtualObjectMethodV called with pending exception java.lang.";
+   String[] cause={
+       "can't call android.app.Activity.getPackageCodePath() on instance of android.content.ContextWrapper",
+       "unsupported call to getPackageCodePath", "can't call getPackageCodePath on null object",
+       "java_class == null", "jmethodID was NULL", "jfieldID was NULL",
+       "can't call java.lang.String.length on instance of java.lang.Integer",
+       "use of invalid jobject 0x1234567", "thread private using JNIEnv* from thread private",
+       pending+"NoSuchMethodError: getPackageCodePath", pending+"NoClassDefFoundError: private",
+       pending+"NullPointerException: attempt on a null object reference",
+       pending+"ClassCastException: attempted android/app/Activity cast",pending+"SecurityException: private",
+       pending+"IllegalArgumentException: private", "unknown\n    in call to CallNonvirtualObjectMethodV"};
+   for(int i=0;i<cause.length;i++){
+       e.trace=cat(unity,f(14,(jni+cause[i]+"\nPRIVATE").getBytes()));
+       test(pcs+"-G"+(i+4));
+   }
+   e.trace=cat(unity,f(14,(jni+"java_object == null\n    in call to CallNonvirtualObjectMethodV").getBytes()));
+   test(pcs+"-G6");
+   e.trace=cat(unity,f(14,("JNI ERROR (app bug): accessed stale local reference 0x12345678").getBytes()));
+   test(pcs+"-G11");
+   e.trace=cat(unity,f(14,cat(new byte[8190],(jni+pending+"ClassNotFoundException").getBytes())));
+   test(pcs+"-G14");
+   e.trace=cat(unity,f(14,(jni+pending+"ClassNotFoundException: SwappyDisplayManager").getBytes()));
+   test(pcs+"-G2");
+   e.trace=cat(unity,f(14,(jni+"unknown\n    in call to test\n"+pending+"ClassCastException").getBytes()));
+   test(pcs+"-G3");
+   e.trace=cat(unity,f(14,cat(jni.getBytes(),new byte[3000],"java_class == null".getBytes())));
+   test(pcs+"-G3");
+   e.trace=cat(unity,f(14,(pending+"NoClassDefFoundError").getBytes()));test(pcs);
    e.trace=base;
    Build.VERSION.SDK_INT=30;int before=e.opened;test("R5S11");assert before==e.opened;
    Build.VERSION.SDK_INT=29;before=ctx.am.calls;test("");assert before==ctx.am.calls;
@@ -64,6 +96,6 @@ public class SandExitCheck {
       assert SandExit.previous(ctx).matches("R5S[0-9]{1,2}");
    }
    ctx.am.fail=true;test("");
-   System.out.println("Exit Summary API guards, age, process, exact UID, abnormal exit, status, missing trace, signal, relative offsets, known abort classification and precedence, library filter, thread map, privacy, 1000 malformed traces passed.");
+   System.out.println("Exit Summary API guards, age, process, exact UID, abnormal exit, status, missing trace, signal, relative offsets, JNI G1-G19 classification and precedence, library filter, thread map, privacy, 1000 malformed traces passed.");
  }
 }

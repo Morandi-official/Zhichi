@@ -1,8 +1,9 @@
-"""Compile the real service and client. Only stand in for Android, IPC and Unity.
+"""Compile the real service, activity, LocalPlayer and client.
+Android, IPC and the Unity runtime are fixtures. This does not launch Unity.
 Run from the project root with a JDK and tools/ecj.jar. No device is required.
 """
 from pathlib import Path
-from subprocess import run
+from subprocess import run, PIPE
 import re
 from tempfile import TemporaryDirectory
 Path('lab').mkdir(exist_ok=True)
@@ -74,21 +75,58 @@ cls('android.os.Messenger','''
   m.obj=o;h.post(()->h.cb.handleMessage(m));
  }
 ''',extends='implements IBinder')
-cls('android.content.ComponentName','public ComponentName(Context c,String s){}')
-cls('android.content.Intent','public Intent setClassName(Context c,String s){return this;}')
+cls('android.content.ComponentName','public final String name; public ComponentName(Context c,String s){name=s;}')
+cls('android.content.Intent','''
+ public static final int FLAG_ACTIVITY_NO_ANIMATION=0x10000;
+ private ComponentName target;
+ private final java.util.HashMap<String,Integer> extras=new java.util.HashMap<>();
+ public int flags;
+ public Intent setClassName(Context c,String s){target=new ComponentName(c,s);return this;}
+ public ComponentName getComponent(){return target;}
+ public Intent putExtra(String key,int n){extras.put(key,n);return this;}
+ public int getIntExtra(String key,int fallback){return extras.getOrDefault(key,fallback);}
+ public Intent addFlags(int n){flags|=n;return this;}
+''')
 cls('android.content.ServiceConnection','void onServiceConnected(ComponentName c,android.os.IBinder b);void onServiceDisconnected(ComponentName c);void onBindingDied(ComponentName c);void onNullBinding(ComponentName c);',typ='interface')
 cls('android.content.res.Configuration','public Configuration(){}public Configuration(Configuration c){}')
 cls('android.content.pm.ServiceInfo','public boolean enabled=true,exported;public String processName="cn.twoplay.arcade.unity:sand";')
 cls('android.content.pm.PackageManager','public ServiceInfo info=new ServiceInfo();public ServiceInfo getServiceInfo(android.content.ComponentName c,int f){return info;}')
 cls('android.content.Context','''
- public static final int BIND_AUTO_CREATE=1;public static boolean noWindow;
+ public static final int BIND_AUTO_CREATE=1;
  final android.content.pm.PackageManager pm=new android.content.pm.PackageManager();
  public String getPackageName(){return "cn.twoplay.arcade.unity";}
  public android.content.pm.PackageManager getPackageManager(){return pm;}
- public <T> T getSystemService(Class<T> t){return t.cast(new android.hardware.display.DisplayManager());}
- public Context createDisplayContext(android.view.Display d){return this;}
- public Context createWindowContext(int i,android.os.Bundle b){if(noWindow)throw new IllegalArgumentException();return this;}
+ public String getPackageCodePath(){return "/fixture/base.apk";}
 ''')
+cls('android.app.Application','''
+ public static String name="cn.twoplay.arcade.unity:sand";
+ public static String getProcessName(){return name;}
+''')
+cls('android.app.Activity','''
+ private android.view.Window window;
+ private Intent intent;
+ public boolean badPath;
+ private boolean finishing,destroyed;
+ public void attach(Intent i){intent=i;window=new android.view.Window();onCreate(null);}
+ public void resume(){onResume();}
+ public void pause(){onPause();}
+ public void destroyWindow(){if(!destroyed)onDestroy();}
+ public boolean isDestroyed(){return destroyed;}
+ public boolean isFinishing(){return finishing;}
+ public void finish(){
+  finishing=true;
+  new Handler(Looper.getMainLooper()).post(this::destroyWindow);
+ }
+ public Intent getIntent(){return intent;}
+ public ComponentName getComponentName(){return intent==null?null:intent.getComponent();}
+ public android.view.Window getWindow(){return window;}
+ public String getPackageCodePath(){return badPath?null:super.getPackageCodePath();}
+ public void setRequestedOrientation(int direction){throw new AssertionError("transparent activity changed orientation");}
+ protected void onCreate(Bundle b){}
+ protected void onDestroy(){destroyed=true;}
+ protected void onResume(){}
+ protected void onPause(){}
+''',extends='extends android.content.Context',imports='import android.content.*;import android.os.*;')
 cls('android.app.Service','public abstract android.os.IBinder onBind(android.content.Intent intent);public void onDestroy(){}',extends='extends android.content.Context',typ='abstract class')
 cls('android.app.AlertDialog','''
  public interface Click {void run(AlertDialog d,int w);} public interface End{void run(AlertDialog d);}
@@ -102,12 +140,21 @@ cls('android.app.AlertDialog','''
   public AlertDialog show(){return new AlertDialog();}
  }
 ''')
-cls('android.R','public static class style{public static final int Theme_Material_Light_Dialog_Alert=1;}')
-cls('android.hardware.display.DisplayManager','public android.view.Display getDisplay(int id){return new android.view.Display();}')
-cls('android.view.Display','public static final int DEFAULT_DISPLAY=0;')
-cls('android.view.WindowManager','public static class LayoutParams {public static final int TYPE_APPLICATION=2;}')
+cls('android.R','public static class style{public static final int Theme_Material_Light_Dialog_Alert=1;}public static class color{public static final int transparent=7;}')
+cls('android.view.WindowManager','''
+ public static class LayoutParams {
+  public static final int FLAG_NOT_FOCUSABLE=8,FLAG_NOT_TOUCHABLE=16,FLAG_DIM_BEHIND=2;
+ }
+''')
 cls('android.view.HapticFeedbackConstants','public static final int VIRTUAL_KEY=1;')
-cls('android.view.Window','public View getDecorView(){return new View();}')
+cls('android.view.Window','''
+ public int flags=WindowManager.LayoutParams.FLAG_DIM_BEHIND,background=-1,animations=-1;
+ public View getDecorView(){return new View();}
+ public void addFlags(int f){flags|=f;}
+ public void clearFlags(int f){flags&=~f;}
+ public void setBackgroundDrawableResource(int color){background=color;}
+ public void setWindowAnimations(int n){animations=n;}
+''')
 cls('android.view.MotionEvent','public int x; public MotionEvent(int v){x=v;}public void recycle(){x=-1;}')
 cls('android.view.Surface','public boolean valid;public boolean released; public Surface(){}public Surface(Surface orig){valid=orig.valid;}public boolean isValid(){return valid&&!released;}public void release(){released=true;}')
 cls('android.view.SurfaceHolder','''
@@ -136,36 +183,90 @@ imp='import android.content.*;import android.os.*;import android.view.*;import j
 shell=Path('android/src/cn/twoplay/arcade')
 iface=re.search(r'interface Engine \{.*?\n    \}',(shell/'SandHost.java').read_text(),re.S)[0]
 cls(pkg+'SandHost',iface+'\n List<Integer> errors=new ArrayList<>(); void engineFailed(Engine source,int reason){errors.add(reason);source.dispose();}',imports=imp)
+# Trap only the private player's call to System.exit in this JVM fixture.
+cls(pkg+'System','''
+ public static final java.io.PrintStream out=java.lang.System.out;
+ public static int exits;
+ public static void exit(int code){
+  assert code==0;
+  assert com.unity3d.player.UnityPlayer.currentActivity==null;
+  assert com.unity3d.player.UnityPlayer.currentContext==null;
+  exits++;
+ }
+''')
 cls(pkg+'MainActivity','''
- SandPlayerService svc; int binds,unbound; boolean ok=true;
+ SandPlayerService svc;int binds,unbound;boolean ok=true,home=true;
+ boolean denied,delayed,badPath,autoResume;
+ SandActivity window;Intent launch;
+ boolean atHome(){return home;}
+ public void startActivity(Intent i){
+  assert launch==null;
+  assert i.getComponent().name.equals("cn.twoplay.arcade.SandActivity");
+  assert i.getIntExtra("launch",0)!=0;
+  if(denied)throw new SecurityException();
+  launch=i;
+  if(!delayed)new Handler(Looper.getMainLooper()).post(this::createWindow);
+ }
+ void createWindow(){
+  window=new SandActivity();window.badPath=badPath;window.attach(launch);
+  if(autoResume&&!window.isFinishing())window.resume();
+ }
  public boolean bindService(Intent i,ServiceConnection c,int flags){
   binds++;if(!ok)return false;
   svc=new SandPlayerService();
   new Handler(Looper.getMainLooper()).post(()->c.onServiceConnected(new ComponentName(this,""),svc.onBind(i)));
   return true;
  }
- public void unbindService(ServiceConnection c){unbound++;svc.onDestroy();}
+ public void unbindService(ServiceConnection c){unbound++;new Handler(Looper.getMainLooper()).post(svc::onDestroy);}
  public boolean isDestroyed(){return false;}public boolean isFinishing(){return false;}
  public Window getWindow(){return new Window();} public boolean hasWindowFocus(){return true;}
 ''',extends='extends Context',imports=imp)
-cls('com.unity3d.player.LocalGame','public interface Host{void haptic();void note(String text);void request(int id,int cost,String title,String text);}')
-cls(pkg+'LocalPlayer','''
- static final List<String> events=new ArrayList<>();static boolean ready,failInit,failAttach,failInput; static int root;static Surface surface;
- final LocalPlayer game=this;
- LocalPlayer(Context ctx,SandPlayerService s){events.add("open");if(failInit)throw new LinkageError("unavailable");}
- boolean duoQueueReady(){return ready;}
- boolean displayChanged(int i,Surface s){assert ready&&i==0;surface=s;events.add(s==null?"detach":"attach");return !failAttach;}
- void surfaceChanged(){events.add("surface");}
- void pausePlay(){events.add("pause");}
- void resumePlay(){assert surface.isValid();events.add("resume");}
- void windowFocusChanged(boolean f){events.add("focus"+f);}
- void sync(int g,int a,int b,int c,int d,Consumer<int[]> cb){events.add("read"+g);cb.accept(new int[]{g<0?720:g,3,3,3,2,root});}
- void commit(int a,int b,int c,int d,Consumer<int[]> cb){cb.accept(new int[]{c,3,3,d,2,root});}
- void injectEvent(MotionEvent e){if(failInput)throw new RuntimeException();assert e.x>=0;events.add("touch"+e.x);}
- void qualityChanged(int hz,int gain){events.add("quality"+hz+"/"+gain);}
- void lowMemory(){}void measure(boolean m){} int measured(){return 60;}void answer(int id,int price){}
- void configurationChanged(Configuration c){}void destroy(){events.add("destroy");}
+unity='com.unity3d.player.'
+cls(unity+'IUnityPlayerLifecycleEvents','void onUnityPlayerUnloaded();void onUnityPlayerQuitted();',typ='interface')
+cls(unity+'UnityPlayer','''
+ public static final List<String> events=new ArrayList<>();
+ public static boolean ready,failInit,failAttach,failInput,failDestroy;
+ public static int root;public static Surface surface;
+ public static android.app.Activity currentActivity;
+ public static Context currentContext;
+ private final IUnityPlayerLifecycleEvents callbacks;
+ public UnityPlayer(Context ctx,IUnityPlayerLifecycleEvents cb){
+  callbacks=cb;
+  assert ctx instanceof android.app.Activity:"native Activity receiver is null";
+  android.app.Activity a=(android.app.Activity)ctx;
+  assert !a.isDestroyed()&&!a.isFinishing()&&a.getComponentName()!=null&&a.getWindow()!=null&&a.getPackageCodePath()!=null;
+  events.add("open");
+  if(failInit)throw new LinkageError("unavailable");
+  currentActivity=a;currentContext=ctx;
+ }
+ public boolean duoQueueReady(){return ready;}
+ public boolean displayChanged(int i,Surface s){assert ready&&i==0;surface=s;events.add(s==null?"detach":"attach");return !failAttach;}
+ public void onStart(){}public void onStop(){}
+ public void onPause(){events.add("pause");}
+ public void onResume(){assert surface.isValid();events.add("resume");}
+ public void windowFocusChanged(boolean f){events.add("focus"+f);}
+ public void injectEvent(MotionEvent e){if(failInput)throw new RuntimeException();assert e.x>=0;events.add("touch"+e.x);}
+ public void lowMemory(){}public void configurationChanged(Configuration c){}
+ protected boolean isUaaLUseCase(){return false;}
+ protected void kill(){throw new AssertionError("Unexpected Unity process kill");}
+ public void destroy(){
+  events.add("destroy");callbacks.onUnityPlayerQuitted();kill();
+  if(failDestroy)throw new LinkageError("unload");
+ }
 ''',imports=imp)
-run(['java','-Xmx256m','-Djava.io.tmpdir='+str(base),'-jar','tools/ecj.jar','-source','8','-target','8','-warn:none','-proc:none','-d',out,*src.rglob('*.java'),shell/'SandProcess.java','tools/native-sand/optional/SandPlayerService.java','tests/SandProcessCheck.java'],check=True)
-run(['java','-ea','-cp',out,pkg+'SandProcessCheck'],check=True)
+cls(unity+'LocalGame','''
+ public interface Host{void haptic();void note(String text);void request(int id,int cost,String title,String text);}
+ public LocalGame(UnityPlayer p,Host h){}
+ public void active(boolean v){}
+ public void surfaceChanged(){events.add("surface");}
+ public void sync(int g,int a,int b,int c,int d,Consumer<int[]> cb){events.add("read"+g);cb.accept(new int[]{g<0?720:g,3,3,3,2,root});}
+ public void commit(int a,int b,int c,int d,Consumer<int[]> cb){cb.accept(new int[]{c,3,3,d,2,root});}
+ public void qualityChanged(int hz,int gain){events.add("quality"+hz+"/"+gain);}
+ public void measure(boolean m){} public int measured(){return 60;}public void answer(int id,int price){}
+''',imports=imp+'import static com.unity3d.player.UnityPlayer.*;')
+run(['java','-Xmx256m','-Djava.io.tmpdir='+str(base),'-jar','tools/ecj.jar','-source','8','-target','8','-warn:none','-proc:none','-d',out,*src.rglob('*.java'),shell/'SandProcess.java','tools/native-sand/LocalPlayer.java','tools/native-sand/optional/SandActivity.java','tools/native-sand/optional/SandPlayerService.java','tests/SandProcessCheck.java'],check=True)
+result=run(['java','-ea','-cp',out,pkg+'SandProcessCheck'],check=True,text=True,stdout=PIPE)
+print(result.stdout,end='')
+if not result.stdout.rstrip().endswith('exact API/process exit guards passed.'):
+ raise AssertionError('Fixture ended before final shutdown checks')
 tmp.cleanup()

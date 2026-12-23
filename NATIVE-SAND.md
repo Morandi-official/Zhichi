@@ -1,6 +1,14 @@
 # 沙画消消消 · Unity 并行验证包
 
-版本 1.7.4（36）至 1.7.9（41）面向 ARM64 安卓设备。应用名仍为「智齿组合」，包名为 `cn.twoplay.arcade.unity`，可以与 1.7.3 同时安装。两者的沙画进度、偏好和本地币包互不覆盖。请保留有旧进度的应用。尚未完成真机验证，正式版继续保留。
+版本 1.7.4（36）至 1.8.0（42）面向 ARM64 安卓设备。应用名仍为「智齿组合」，包名为 `cn.twoplay.arcade.unity`，可以与 1.7.3 同时安装。两者的沙画进度、偏好和本地币包互不覆盖。请保留有旧进度的应用。尚未完成真机验证，正式版继续保留。
+
+## 1.8.0 修复 S16
+
+旧版游戏进程建立连接之后，Unity 在读取安装包路径时出现 JNI 错误。原生库只保留属于 Activity 的上下文作为调用对象。后台服务创建的窗口上下文无法通过检查，随后调用 getPackageCodePath 就会发生异常。
+
+游戏服务现在只接受当前启动请求对应的 SandActivity。系统完成窗口创建后，构造函数检查 Activity、窗口和安装路径，并将同一对象传入 Unity。该窗口不接收点击和焦点，主界面保留原有画面、触控、通话与观战。游戏进入后台时暂停，退出游戏时销毁播放器和窗口。Android 9 起，只有确认处于专有游戏进程且未出现新启动请求时，才在销毁后结束该进程，避免复用已退出的 Unity 运行时。S26 表示创建游戏窗口失败、超时或窗口意外销毁。
+
+构建会检查合并后的清单、主程序和播放器 DEX 中传给原生入口的参数。1.7.9 无法通过这项检查。Android 生命周期模拟和 ARM64 调用路径检查都不能替代实际运行。真机验收需进入第一关、触摸抛桶、切换到桌面再返回、退出后重新进入并确认进度，双人另需核对观战和通话。
 
 ## 1.7.9 启动修复与验收范围
 
@@ -47,6 +55,8 @@ Unity 的安装包名与合并后的 Android 资源表使用不同命名空间�
 
 ```sh
 python3 -I tests/sand-process.py
+python3 -I tests/sand-lifecycle.py
+python3 -I tests/sand-activity.py "$SIGNED_APK"
 python3 -I tests/sand-package.py "$SIGNED_APK"
 python3 -I tests/sand-world.py "$SIGNED_APK"
 node tests/sand-report.mjs

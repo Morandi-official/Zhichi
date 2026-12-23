@@ -18,7 +18,6 @@ SOURCE = 'ae00e72067ce217ff0cedf0ed40a3d9d25f7126415dab8f304892eb3e0cae3c0'
 ROOT = Path(__file__).resolve().parents[2]
 NS = 'com/unity3d/player/'
 RESOURCE_PACKAGE = 'cn.twoplay.arcade'
-HOST_ACTIVITY = RESOURCE_PACKAGE + '.MainActivity'
 # A literal allowlist for this single player version. R (the original app
 # resource index) is deliberately absent. Unity uses getIdentifier by name.
 ENGINE = set("""
@@ -158,11 +157,7 @@ def verify(data):
     external = {s for s in refs - defined if not s.startswith(
         ('android/', 'java/', 'javax/', 'dalvik/', 'org/json/', 'org/xml/', 'org/apache/'))}
     check(external == OPTIONAL, 'unexpected dependencies: ' + str(external ^ OPTIONAL))
-    # A ComponentName string is needed for metadata even without a Window.
-    # It is not a class reference. All other app entrypoints stay forbidden.
-    host = HOST_ACTIVITY.encode() + b'\0'
-    check(data.count(host) == 1, 'expected the host activity metadata name')
-    engine = data.replace(host, b'')
+    engine = data
     for banned in (b'AdsMgr', b'ADConfig', b'CloudSaveBridge', b'GiftUtils',
                    b'IApplication', b'MainActivity', b'UnityPlayerActivity', b'com/taptap/'):
         check(banned not in engine, 'unexpected app dependency ' + repr(banned))
@@ -250,50 +245,6 @@ def bind_host_lifecycle(smali):
 """
     source = source.replace(original[0], new_finish) + ready
     check('Landroid/app/Activity;->finish()V' not in source, 'player can finish the host')
-    file.write_text(source)
-
-
-def bind_service_context(smali):
-    """An external Surface has no Android Activity, splash or dialog window."""
-    file = smali / NS / 'UnityPlayer.smali'
-    source = file.read_text()
-
-    def prepend(signature, original_regs, body):
-        nonlocal source
-        tag = '.method ' + signature + '\n    .registers ' + str(original_regs) + '\n'
-        check(source.count(tag) == 1, 'unexpected method: ' + signature)
-        source = source.replace(tag, '.method ' + signature + '\n' + body + '\n')
-
-    # Keep the original code when constructed with an Activity. For a
-    # Service, the application ID differs from the Java activity namespace.
-    prepend('private getActivityInfo()Landroid/content/pm/ActivityInfo;', 4, """
-    .registers 5
-    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->mActivity:Landroid/app/Activity;
-    if-nez v0, :has_activity
-    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->mContext:Landroid/content/Context;
-    invoke-virtual {v0}, Landroid/content/Context;->getPackageManager()Landroid/content/pm/PackageManager;
-    move-result-object v1
-    invoke-virtual {v0}, Landroid/content/Context;->getPackageName()Ljava/lang/String;
-    move-result-object v0
-    new-instance v2, Landroid/content/ComponentName;
-    const-string v3, "%s"
-    invoke-direct {v2, v0, v3}, Landroid/content/ComponentName;-><init>(Ljava/lang/String;Ljava/lang/String;)V
-    const/16 v3, 0x80
-    invoke-virtual {v1, v2, v3}, Landroid/content/pm/PackageManager;->getActivityInfo(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;
-    move-result-object v0
-    return-object v0
-    :has_activity""" % HOST_ACTIVITY)
-    # UnityMain asks about the splash after a few frames, even though the
-    # constructor only creates that View if there is a real Activity.
-    for signature, registers, flag in (('private getSplashEnabled()Z', 3, '0'),
-                                       ('protected skipPermissionsDialog()Z', 2, '1')):
-        prepend(signature, registers, """
-    .registers %d
-    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->mActivity:Landroid/app/Activity;
-    if-nez v0, :has_activity
-    const/4 v0, 0x%s
-    return v0
-    :has_activity""" % (registers, flag))
     file.write_text(source)
 
 
@@ -416,7 +367,6 @@ def build(source, output, jar, ecj, platform):
         check(len(list(smali.rglob('*.smali'))) == len(ALLOW), 'unexpected smali count')
         bind_surface_resources(smali)
         bind_host_lifecycle(smali)
-        bind_service_context(smali)
         compile_api(tmp, smali, ecj, platform)
         result = tmp / 'player.dex'
         run('smali', 'a', '-j', '2', '-o', result, smali)

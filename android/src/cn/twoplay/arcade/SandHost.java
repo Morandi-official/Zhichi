@@ -20,6 +20,7 @@ import java.util.function.Consumer;
 final class SandHost implements SandFrames.Listener {
     interface Engine {
         View view();
+        boolean windowActive();
         void focus(boolean value);
         void changed(Configuration config);
         void resumePlay();
@@ -47,6 +48,7 @@ final class SandHost implements SandFrames.Listener {
 
     SandHost(MainActivity owner) { home = owner; }
     boolean installed() { return SandProcess.installed(home); }
+    boolean windowActive(){return active()&&engine!=null&&engine.windowActive();}
     boolean active() { return token != null; }
     boolean owns(String id) { return token != null && token.equals(id); }
     private boolean live() { return active() && home.visibleApp(ui); }
@@ -248,8 +250,7 @@ final class SandHost implements SandFrames.Listener {
             ui.evaluateJavascript("window.duoSandEvent&&window.duoSandEvent('"+token+"','error',"+reason+")",null);
         }
         stop();
-        if(source!=null)source.dispose();
-        engine=null;
+        if(engine!=null){engine.dispose();engine=null;}
     }
     void stop() {
         if(!active())return;
@@ -257,6 +258,7 @@ final class SandHost implements SandFrames.Listener {
         capture=null;surface=null;held=true;sharing=sampling=false;sync();
         if(engine!=null&&engine.view().getParent()==parent)parent.removeView(engine.view());
         ui.removeCallbacks(recheck);ui.setBackgroundColor(0xff101127);
+        if(engine!=null){engine.dispose();engine=null;}
         token=null;ui=null;parent=null;volume=100;rendered=laidOut=held=touching=false;call.setEmpty();
     }
     void destroy(){stop();if(engine!=null){engine.dispose();engine=null;}}

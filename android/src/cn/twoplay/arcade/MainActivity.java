@@ -436,8 +436,17 @@ public final class MainActivity extends Activity {
                 hidden?"if(typeof window.duoVisibility==='function')window.duoVisibility(true)"
                       :"if(typeof window.duoVisibility==='function')window.duoVisibility(false)",null);
     }
+    @Override protected void onStart() {
+        super.onStart();
+        // A translucent game activity can leave this visible activity in
+        // STARTED after returning from Recents, without a subsequent resume.
+        if(!foreground&&sand.windowActive())resumeVisible();
+    }
     @Override protected void onResume() {
-        super.onResume();foreground=true;paused=false;sand.activity(true);gameRefresh();cinema.resumePanel();
+        super.onResume();resumeVisible();
+    }
+    private void resumeVisible(){
+        foreground=true;paused=false;sand.activity(true);gameRefresh();cinema.resumePanel();
         if(game!=null){game.onResume();visibility(false);}
         calls.resume();
         resumeCallAudio();
@@ -449,9 +458,15 @@ public final class MainActivity extends Activity {
         endCall();
         if(game!=null){visibility(true);game.onPause();}
     }
+    private void hideVisible(){
+        sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
+    }
     @Override protected void onPause() {
         storageOwner=null;
-        sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
+        // The non-interactive :sand window does not cover this view. Keep
+        // the surface, touch bridge and live call until actual backgrounding.
+        if(sand.windowActive()){super.onPause();return;}
+        hideVisible();
         // A runtime permission sheet can pause the host activity. Keep the
         // existing room and tracks until the user responds or truly leaves.
         // BtSession tracks the visible activity stack across Android
@@ -460,6 +475,7 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onStop() {
+        if(foreground)hideVisible();
         if(!cinema.active())pauseGame();
         super.onStop();
     }

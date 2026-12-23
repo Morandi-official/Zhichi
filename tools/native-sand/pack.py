@@ -23,11 +23,19 @@ def metadata(path):
         A+'process':':sand',A+'exported':'false',A+'stopWithTask':'true'})
     host=next(x for x in application.findall('activity') if x.get(A+'name') in
               ('.MainActivity','cn.twoplay.arcade.MainActivity'))
+    # Android 8 rejects a fixed orientation for translucent activities.
+    # The visible app owns rotation and all user input.
+    window=XML.SubElement(application,'activity',{
+        A+'name':'cn.twoplay.arcade.SandActivity', A+'process':':sand',
+        A+'exported':'false', A+'enableOnBackInvokedCallback':'false',
+        A+'configChanges':host.get(A+'configChanges'),
+        A+'theme':'@android:style/Theme.Translucent.NoTitleBar.Fullscreen'})
     for key in ('unity.splash-mode','unity.splash-enable','unity.launch-fullscreen',
                 'unity.render-outside-safearea','unity.auto-report-fully-drawn','unityplayer.SkipPermissionsDialog'):
-        XML.SubElement(application,'meta-data',{A+'name':key,A+'value':'0' if key=='unity.splash-mode' else 'true'})
+        value='0' if key=='unity.splash-mode' else 'true' if key in ('unityplayer.SkipPermissionsDialog','unity.render-outside-safearea') else 'false'
+        XML.SubElement(application,'meta-data',{A+'name':key,A+'value':value})
     for key in ('unityplayer.UnityActivity','notch_support'):
-        XML.SubElement(host,'meta-data',{A+'name':key,A+'value':'true'})
+        XML.SubElement(window,'meta-data',{A+'name':key,A+'value':'true'})
     tree.write(path,encoding='utf-8',xml_declaration=True)
 
 def local_game(source):
