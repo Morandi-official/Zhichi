@@ -1,9 +1,11 @@
 import {layout,paint,press,reset,overprint} from './pad.js';
 import {Uplink,Downlink} from './media.js';
 import {cabinet} from './cabinet.js';
+import {river} from './river.js';
 import {bindKeyboard,mergeKeys} from './keyboard.js';
 import {assist,flavourTap,cancelFlavour} from './menus.js';
 
+const shellFor=id=>id==='rabbit'?river:cabinet[id];
 const merged=fx=>mergeKeys(fx.net?.game,fx.mem.pad?.mask||0,fx.mem.keyboard?.mask||0);
 const congested=fx=>!!fx.net?.pressured?.()||performance.now()<fx.mem.downlink?.slowUntil;
 const packet=fx=>congested(fx)?{k:mask(fx),slow:1}:{k:mask(fx)};
@@ -49,7 +51,9 @@ function mount(id,m,fx){
     }
    });
    if(m.done||m.frame!==frame)return;
-   m.loaded=true;
+   // A slow WASM compile can outlast the optional retry prompt. The
+   // current iframe still owns a successful load, so clear that prompt.
+   m.loaded=true;m.error=false;
    movie.wake()
   }catch{if(m.frame===frame)m.error=true}
  };
@@ -58,7 +62,7 @@ function mount(id,m,fx){
 }
 function begin(id,s,fx,now){
  const m=fx.mem;m.host=fx.solo||s.host===fx.seat;m.start=now;
- m.keyboard=bindKeyboard(id,{
+ if(id!=='rabbit')m.keyboard=bindKeyboard(id,{
   host:m.host,enabled:()=>!m.done&&!m.frozen&&(!m.host||m.loaded)&&fx.net.canInput(),
   send:(_,cancel)=>{
    if(m.done)return;
@@ -67,7 +71,7 @@ function begin(id,s,fx,now){
    if(msg)fx.net.act(msg)
   }
  });
- const shell=cabinet[id];
+ const shell=shellFor(id);
  m.width=shell?.width||550;m.height=shell?.height||(id==='ice'?550:400);
  m.mute=fx.net.prefs.music===false;m.frozen=false;
  m.freeze=stop=>{
@@ -121,7 +125,7 @@ function banner(c,l,y,message,ice){
 export function draw(id,c,s,fx){
  const m=fx.mem,now=performance.now(),ice=id==='ice';
  const W=fx.width||1280,H=fx.height||720,safe=fx.safe,keys=fx.net.prefs[id+'Keys'];
- const panel=cabinet[id];
+ const panel=shellFor(id);
  const prev=m.geom;
  if(!prev||W!==prev.W||H!==prev.H||keys!==prev.keys||safe?.left!==prev.left||
     safe?.right!==prev.right||safe?.top!==prev.top||safe?.bottom!==prev.bottom){
@@ -188,7 +192,7 @@ function paintFrame(id,c,fx,img,info,now){
  // A relocated stick or a touch still gets immediate visual feedback.
  if(img&&!m.error){
   const p=m.pad,stamp=d?img:now-m.presented<100?m.presented:Math.floor(now/(1000/60));
-  const hud=[m.popup,m.statue,p?.mask,p?.floating?.x,p?.floating?.y,
+  const hud=[m.popup,m.statue,p?.mask,p?.aim,p?.floating?.x,p?.floating?.y,
    Math.round((p?.dx||0)*150),Math.round((p?.dy||0)*150),m.mute,info.latency,
    c.canvas.width,c.canvas.height,now<m.noteUntil,d&&now-d.lastAt>1450].join('/');
   if(stamp===m.drawn&&m.drawLayout===l&&m.hud===hud&&now-m.drawAt<95)return;
@@ -198,9 +202,10 @@ function paintFrame(id,c,fx,img,info,now){
  }
  paint(c,id,fx,l,info);
  if(m.error||!img){
-  if(!d&&now-m.start>22000)m.error=true;
+  const slow=!d&&now-m.start>22000;
   overprint(c,l,fx);
-  banner(c,l,l.y+l.h/2,m.error?'载入失败，点此重试 · 请更新系统 WebView':d?'正在连接房主画面…':'正在载入游戏…',ice);
+  banner(c,l,l.y+l.h/2,m.error?'载入失败，点此重试':d?'正在连接房主画面…':
+    slow?'载入较慢，请稍候或点此重试':'正在载入游戏…',ice);
   return
  }
  c.imageSmoothingEnabled=!ice;
@@ -213,7 +218,8 @@ export function touch(id,s,e,fx){
  const m=fx.mem,l=m.layout;
  if(!l||!m.start||m.frozen)return;
  if(e.type==='down')m.movie?.wake();
- const bits=l.panel?l.panel.touch(fx,l,e):press(id,fx,l,e);
+ const slow=m.host&&!m.loaded&&performance.now()-m.start>22000;
+ const bits=(m.error||slow)&&id==='rabbit'?undefined:l.panel?l.panel.touch(fx,l,e):press(id,fx,l,e);
  if(bits==='sound'){m.mute=!m.mute;m.movie?.mute(m.mute);return}
  if(bits==='defer')return;
  if(bits!==undefined&&bits!=='tap'){
@@ -222,7 +228,7 @@ export function touch(id,s,e,fx){
  if((e.type!=='down'&&bits!=='tap')||e.x<l.x||e.x>l.x+l.w||e.y<l.y||e.y>l.y+l.h)return;
  const x=(e.x-l.x)/l.w*m.width,y=(e.y-l.y)/l.h*m.height;
  if(m.host){
-  if(m.error){
+  if(m.error||slow){
    m.movie?.end();m.frame.remove();m.start=performance.now();m.loaded=false;m.error=false;
    mount(id,m,fx);return
   }

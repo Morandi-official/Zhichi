@@ -28,7 +28,7 @@ function frame(seq,type,w,h){
 }
 function picture(timestamp){return {timestamp,close(){this.closed=true}}}
 let recovered=0;
-for(const [game,w,h] of [['blade',550,400],['ice',550,550],['box',640,480],['papa',700,416],['slime',640,480]]){
+for(const [game,w,h] of [['blade',550,400],['ice',550,550],['box',640,480],['papa',700,416],['slime',640,480],['rabbit',720,450]]){
  const packets=[],actions=[];
  let q=0,requests=0,slow=true;
  const net={round:4,game,prefs:{},pending:()=>q,pressured:()=>slow,

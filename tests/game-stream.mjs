@@ -40,7 +40,7 @@ globalThis.VideoDecoder=class{
 for(const [game,w,h,ceiling,bitrate] of [
  ['ice',550,550,30,2100000],['blade',550,400,30,1650000],
  ['box',640,480,50,2900000],['slime',640,480,30,2350000],
- ['papa',700,416,30,2350000],['air',720,1000,60,4650000],
+ ['rabbit',720,450,30,2350000],['papa',700,416,30,2350000],['air',720,1000,60,4650000],
  ['drift',1280,720,60,4650000]
 ]){
  let delivered=0,slow=false;
@@ -82,4 +82,4 @@ for(const [game,w,h,ceiling,bitrate] of [
  up.close();d.close();
  console.log(game,ceiling,'fps,',bitrate,'bit/s, pressure and hardware fallback OK')
 }
-assert.equal(requests,7);
+assert.equal(requests,8);

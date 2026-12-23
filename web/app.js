@@ -409,6 +409,7 @@ function handle(a,arg){
  case 'picture':if(s.page==='detail'){modal('picture',arg);if(native&&games[s.detail].landscape)native.landscape(true)}break;
  case 'keyboard':{
    const m=session?.fx.mem;
+   if(session?.g.id==='rabbit')return;
    if(!session?.g.flash||!m?.host||!m.loaded||!m.movie)return notice('请等待游戏载入');
    clearDialog();
    const game=session.g.id,typing=()=>!!m.movie?.typing?.();
@@ -425,7 +426,7 @@ function handle(a,arg){
  }
  case 'arrange':{
    const game=session?.g.id||s.detail;
-   if(!games[game]?.flash)return;
+   if(game==='rabbit'||!games[game]?.flash)return;
    modal('arrange',game);
    const field=game+'Keys';
    const save=value=>{
@@ -474,7 +475,7 @@ function handle(a,arg){
    }
    if(arg==='fps30')native?.gameRefresh?.(s.page==='play'&&!prefs.fps30);setMusic();document.querySelector('[data-action="toggle/'+arg+'"]')?.classList.toggle('on',prefs[arg]);if(arg==='haptic')buzz(15);if(arg==='sfx')desk.play('bell');break;
  case 'join':case 'settings':case 'how':case 'badge':case 'practice':case 'menu':case 'emotes':
-   if(a==='practice'&&arg==='sand')return startPractice(arg,0,false);
+   if(a==='practice'&&(arg==='sand'||arg==='rabbit'))return startPractice(arg,0,false);
    if(a==='emotes'&&r?.solo)return live.panel();
    if(a==='menu'&&session?.finished)return;
    modal(a,arg);break;

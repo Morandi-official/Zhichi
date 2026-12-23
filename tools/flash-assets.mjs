@@ -33,6 +33,19 @@ export function packageFlash(dest){
  const ice=bytes('坏蛋冰淇淋_44369.swf','8e728a011aef59775f4136e64905a48b40619f79871468b516a43d74104da2cf');
  const dir=fs.mkdtempSync(path.join(path.dirname(dest),'zh-'));
  try{
+  // Author-supplied offline ZIP. Read only the exact SWF entry; never run
+  // the bundled desktop launcher or extract paths from the archive.
+  const rabbitZip=process.env.DUO_RABBIT_ZIP||path.join(root,'兔子过河.zip');
+  const rabbit=execFileSync('python3',['-I','-c',[
+   'import hashlib,sys,zipfile',
+   'with open(sys.argv[1],"rb") as f:',
+   ' if hashlib.file_digest(f,"sha256").hexdigest()!="49244575ac1d7916af803029c0f1f6a6aa238787cccffcd0ce196cb2bb0b9226": raise SystemExit("Wrong RabbitCrossing archive")',
+   ' with zipfile.ZipFile(f) as z: sys.stdout.buffer.write(z.read("RabbitCrossing_7968/game.swf"))'
+  ].join('\n'),rabbitZip],{maxBuffer:1100000});
+  assert.equal(createHash('sha256').update(rabbit).digest('hex'),'b888758d0828528051425d6eda6eb7e8c74f86475bd7fdced31add8c28f745a6');
+  fs.writeFileSync(dir+'/rabbit.swf',rabbit);
+  execFileSync('python3',['-B','tools/zh/rabbit/translate.py',dir+'/rabbit.swf',dir+'/rabbit-zh.swf'],{stdio:'inherit'});
+  add(dir+'/rabbit-zh.swf','rabbit.swf');
   fs.writeFileSync(dir+'/blade.swf',blade);
   fs.writeFileSync(dir+'/ice.swf',ice);
   const translate=(tool,input,output)=>execFileSync('python3',['-B','tools/zh/'+tool+'/build.py',dir+'/'+input,dir+'/'+output],{stdio:'inherit'});

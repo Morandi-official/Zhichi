@@ -19,15 +19,15 @@ csp=constants['CSP']
 direct='--direct-wss' in sys.argv
 if '--native-sand' in sys.argv:assert direct,'--native-sand requires --direct-wss'
 if direct:
- assert any(f in sys.argv for f in ('--cinema','--diagnostics','--world','--sand','--native-sand'))
+ assert any(f in sys.argv for f in ('--cinema','--diagnostics','--world','--sand','--native-sand','--spectate'))
  relay='wss://127.0.0.1:'+str(int(os.environ['QA_PORT']))
  assert re.fullmatch(r'[A-Za-z0-9+/]{43}=',os.environ['QA_TLS_SPKI'])
 flash_csp=constants['FLASH_CSP']
 sand_csp=constants['SAND_CSP']
 base='https://appassets.androidplatform.net/ui/'
 dest='wss://games.example.invalid/v1/play'
-games=['sand'] if any(f in sys.argv for f in ('--sand','--world','--native-sand')) else 'blade ice drift air box papa slime sand'.split()
-movies=('blade','ice','papa','slime','box')
+games=['rabbit'] if '--rabbit' in sys.argv else ['sand'] if any(f in sys.argv for f in ('--sand','--world','--native-sand')) else 'blade ice drift air box papa slime sand rabbit'.split()
+movies=('blade','ice','papa','slime','box','rabbit')
 land=['drift',*movies]
 release=zipfile.ZipFile(apk)
 asset={f[7:]:f for f in release.namelist() if f.startswith('assets/')}
@@ -153,6 +153,10 @@ async def create(b,slot,storage=None):
  if direct:
   await p.context.grant_permissions(['local-network-access','microphone','camera'],origin='https://appassets.androidplatform.net')
   await p.add_init_script("""window.counts=[0,0];window.liveFrames=0;window.WebSocket=class extends WebSocket{
+   send(data){
+    if(typeof data==='string'&&data.startsWith('{')&&JSON.parse(data).t==='i')window.testMoves=(window.testMoves||0)+1;
+    super.send(data)
+   }
    constructor(url){
     const path=new URL(url).pathname;
     if(path!='/v1/play'&&path!='/v1/browse')throw Error('test origin');
@@ -285,7 +289,7 @@ async def movie_ready(p):
  await p.wait_for_function("""() => {
   const frame=document.querySelector('iframe[src="flash/runtime.html"]')
   const canvas=frame?.contentWindow?.duoMovie?.surface()
-  return ['550x400','550x550','640x480','700x416'].includes(canvas?.width+'x'+canvas?.height)
+  return ['550x400','550x550','640x480','700x416','720x450'].includes(canvas?.width+'x'+canvas?.height)
  }""",timeout=35000)
  await asyncio.sleep(.5)
 async def quit(p):
@@ -339,7 +343,7 @@ async def smoke(p,q,k):
 async def practice(p,k,i):
  await tap(p,'detail/'+k)
  await tap(p,'practice/'+k)
- if k!='sand':await tap(p,'solo'+str(0 if k in movies or k=='air' else i%2)+'/'+k)
+ if k not in ('sand','rabbit'):await tap(p,'solo'+str(0 if k in movies or k=='air' else i%2)+'/'+k)
  await board(p,k)
  if k=='sand':await sand_hit(p,'continue')
  if k in movies:await movie_ready(p)
@@ -652,7 +656,7 @@ async def private_live(p,q):
  print('Live: create mid-round, same canvas, pause and resume, switch sides, end on hide OK',flush=True)
 
 async def spectate(p,q):
- # Run all eight solo games in a single two-person lobby. By default retain an
+ # Run all nine solo games in a single two-person lobby. By default retain an
  # audio call; --calls requests video as well and --silent skips the call.
  mode=None if '--silent' in sys.argv else 'video' if '--calls' in sys.argv else 'voice'
  async def live(j,k):
@@ -668,7 +672,12 @@ async def spectate(p,q):
   for j in (p,q):
    assert await j.locator('#duocall.cw-live').is_visible(), 'call ended during solo play'
   for _ in range(80):
-   if all(call_audio.get(j,0)>0 and (mode!='video' or call_video.get(j,0)>0) for j in (p,q)):return
+   if direct:
+    samples=await asyncio.gather(p.evaluate('counts'),q.evaluate('counts'))
+    if all(a>0 and (mode!='video' or v>0) for a,v in samples):
+     print('Received call audio and video packets during spectating',samples,flush=True)
+     return
+   elif all(call_audio.get(j,0)>0 and (mode!='video' or call_video.get(j,0)>0) for j in (p,q)):return
    await asyncio.sleep(.1)
   raise AssertionError('missing call media while watching')
  await tap(p,'detail/'+games[0]);await tap(p,'create/'+games[0])
@@ -684,12 +693,17 @@ async def spectate(p,q):
   if i:
    await tap(p,'chooseNew');await tap(p,'detail/'+k);await tap(p,'choose/'+k)
   await tap(p,'practice/'+k)
-  if k!='sand':await tap(p,'solo0/'+k)
+  if k not in ('sand','rabbit'):await tap(p,'solo0/'+k)
   await board(p,k)
   if k=='sand':await sand_hit(p,'continue')
   if k in movies:await movie_ready(p)
   source=await p.locator('.sand-wrap iframe[data-active]' if k=='sand' else '#board').element_handle()
   await same_room(q)
+  if k=='rabbit':
+   await p.wait_for_function("()=>document.querySelector('iframe[src=\"flash/runtime.html\"]').contentWindow.duoMovie.riverScene()===16",timeout=70000)
+   await asyncio.sleep(2.5)
+   await shot(p,'rabbit-menu')
+   assert not await p.locator('[data-action=arrange]:visible,[data-action=keyboard]:visible').count()
   assert not await q.locator('#board:visible,#live-board:visible').count()
   await tap(p,'emotes');await live(p,'invite')
   await q.locator('[data-live=accept]:visible').first.wait_for()
@@ -708,12 +722,39 @@ async def spectate(p,q):
   # Only the source owns the game. A tap on the viewer must not dispatch
   # gameplay input or cause the viewer to enter a second game session.
   commands.clear();call_audio.clear();call_video.clear()
+  if direct:
+   for j in (p,q):await j.evaluate('()=>{counts.fill(0);window.testMoves=0}')
   rect=await q.locator('#live-board').bounding_box()
   await q.touchscreen.tap(rect['x']+rect['width']*.5,rect['y']+rect['height']*.56)
   await shot(q,k+'-spectator')
+  if k=='rabbit':
+   # Drive the two original movie buttons through the Android canvas.
+   # The stage coordinates include the mobile control strip.
+   async def river_frame():
+    return await p.evaluate("document.querySelector('iframe[src=\"flash/runtime.html\"]').contentWindow.duoMovie.riverScene()")
+   for current,target,row in ((16,23,372),(23,29,383)):
+    for attempt in range(4):
+     if await river_frame()!=current:break
+     rect_h=await p.locator('#board').bounding_box()
+     w,h=rect_h['width'],rect_h['height'];unit=min(h/720,w/1280)
+     scale=min((w-202*unit)/720,(h-120*unit)/450)
+     await p.touchscreen.tap(rect_h['x']+w*.5,rect_h['y']+(h-102*unit)/2+(row-225)*scale)
+     for _ in range(18):
+      await asyncio.sleep(.2)
+      if await river_frame()!=current:break
+     if await river_frame()!=current:break
+    assert await river_frame()==target,('rabbit scene',current,await river_frame())
+    await asyncio.sleep(1.25);await shot(p,'rabbit-'+str(target))
+   await point(p,512,656)
+   assert not await p.locator('#scrim:visible').count()
+   await asyncio.sleep(.6)
+   await shot(q,'rabbit-received')
+   assert await q.evaluate("document.querySelector('#live-board').width===720&&document.querySelector('#live-board').height===450")
+   assert not await p.locator('[data-action=keyboard]:visible,[data-action=arrange]:visible').count()
   if k in ('air','sand'):assert await q.evaluate('document.querySelector("#live-board").height>document.querySelector("#live-board").width')
   await check_call()
   assert not commands.get(q),commands.get(q)
+  if direct:assert (await q.evaluate('window.testMoves'))==0
   assert await q.locator('#live-board').is_visible()
   if not await q.locator('[data-live=stop]').is_visible():
    await q.touchscreen.tap(rect['x']+rect['width']*.5,rect['y']+rect['height']*.56)
@@ -1748,7 +1789,7 @@ async def main():
    if '--blade-controls' in sys.argv:return await blade_controls(b,p)
    await shot(p,'home')
    for k in sys.argv[1:] or games:
-    if k not in ('papa','slime','sand'):await smoke(p,q,k)
+    if k not in ('papa','slime','sand','rabbit'):await smoke(p,q,k)
    if not sys.argv[1:]:
     for idx,k in enumerate(games):await practice(p,k,idx)
   except:

@@ -362,6 +362,7 @@ export class Downlink{
    const vertical=this.net.game==='air'||this.net.game==='sand';
    return w>=160&&w<=(vertical?720:1280)&&h>=120&&h<=(vertical?1000:720)&&(w>=h||vertical)&&!(w%2||h%2)
   }
+  if(this.net.game==='rabbit')return w===720&&h===450;
   return this.net.game==='papa'?w===700&&h===416:['box','slime'].includes(this.net.game)?w===640&&h===480:
    w===550&&(h===550||h===400)
  }

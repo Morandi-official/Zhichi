@@ -1286,7 +1286,7 @@ export class SoundDesk{
       else this._clearTimer();
     };
   }
-  _externalGame(){return this._id==='air'||this._id==='beat'||this._id==='rift'||this._id==='blade'||this._id==='ice'||this._id==='box'||this._id==='papa'||this._id==='slime'||this._id==='sand';}
+  _externalGame(){return this._id==='air'||this._id==='beat'||this._id==='rift'||this._id==='blade'||this._id==='ice'||this._id==='box'||this._id==='papa'||this._id==='slime'||this._id==='sand'||this._id==='rabbit';}
   unlock(){
     if(this._asleep)return;
     if(!this._ctx||this._ctx.state==='closed'){
@@ -1436,7 +1436,7 @@ export class SoundDesk{
   }
   scene(id){
     if(typeof id!=='string')return;
-    if(!Object.hasOwn(themes,id)&&!Object.hasOwn(journeys,id)&&id!=='beat'&&id!=='rift'&&id!=='blade'&&id!=='ice'&&id!=='air'&&id!=='box'&&id!=='papa'&&id!=='slime'&&id!=='sand')id='silent';
+    if(!Object.hasOwn(themes,id)&&!Object.hasOwn(journeys,id)&&id!=='beat'&&id!=='rift'&&id!=='blade'&&id!=='ice'&&id!=='air'&&id!=='box'&&id!=='papa'&&id!=='slime'&&id!=='sand'&&id!=='rabbit')id='silent';
     if(id===this._id)return;
     const retiringOutput=this._externalGame();
     this._id=id;this._drive=null;this._mode='ocean';

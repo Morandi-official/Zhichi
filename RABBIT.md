@@ -1,0 +1,30 @@
+# 兔子过河
+
+在「智齿组合」中选择「兔子过河」，点「单人游玩」。横屏进入中文原作后点「开始游戏」，再点「立即开玩」。无需连接服务器即可单人游玩。
+
+- 在画面里或下方滑条左右滑动，抬起后木板停在当前位置。
+- 按住右下角「定板」，另一根手指继续滑动。第二块木板会停留在按下的位置。松手或定板时间耗尽后恢复跟随。
+- 开局有五次落水机会。接住奖励可加宽木板、恢复生命或获得三倍得分。结算页点「再玩一次」。
+- 选择「创建观战房」即可与搭档一边通话一边玩。双方均更新到 1.7.5 后，由玩家发出邀请，搭档同意后看到原作画面。客机不会启动另一个游戏实例。玩家可以暂停共享，双方都能结束观战。
+
+## 实现
+
+使用用户提供的离线包。只读取校验过的 `RabbitCrossing_7968/game.swf`。应用共享其他 Flash 游戏的 Ruffle 和音视频通道，安装包不包含 Windows 启动器。保留 720×450 舞台、25 帧时间轴、判定、角色、音乐和计分。中文文字按原符号位置生成矢量轮廓。场景切换时原作通过四条本地通知区分菜单、教学、游戏和结算。游戏中滑动发送移动事件，按住「定板」单独发送按下事件。暂停、触摸取消、结算和离开时释放按键。
+
+## 私有构建输入与回归
+
+从仓库 main 分支准备原始 `兔子过河.zip`，用环境变量 `DUO_RABBIT_ZIP` 指定路径，或放在 `DUO_SWF_ROOT`。构建脚本先校验压缩包和 SWF 的 SHA-256，再从本地翻译。需 Python 3.11 及以上、fontTools、Noto CJK 字体。生成本地画面预览时还需 Chromium 和 Playwright。生成的影片与画面仅供本地构建。
+
+```sh
+mkdir -p lab/rabbit
+unzip -p "$DUO_RABBIT_ZIP" RabbitCrossing_7968/game.swf >lab/rabbit/source.swf
+python3 tools/zh/rabbit/translate.py lab/rabbit/source.swf lab/rabbit/game.swf
+python3 tests/rabbit-movie.py lab/rabbit/source.swf lab/rabbit/game.swf
+python3 tools/rabbit-gallery.py lab/rabbit/game.swf
+node tests/rabbit-controls.mjs
+node tests/spectate.mjs
+node tests/game-stream.mjs
+node tests/rooms.mjs
+```
+
+本地 TLS 测试房间启动后，将 `APK` 设为签名包路径，`QA_PORT` 设为本地端口，`QA_TLS_SPKI` 设为本地测试证书公钥 SPKI 的 SHA-256 摘要（Base64 编码）。运行 `python3 tests/apk-flow.py --rabbit --spectate --calls --direct-wss`。双端回归使用模拟摄像头和麦克风，测试结果不代表真机或公网性能。

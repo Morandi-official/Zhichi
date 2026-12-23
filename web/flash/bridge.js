@@ -246,6 +246,15 @@
  }
  function observe(line){
   if(!ready||typeof line!=='string')return;
+  if(game==='rabbit'){
+   const scene=/^rabbit:(16|23|29|30)$/.exec(line);
+   if(!scene)return;
+   riverScene=Number(scene[1]);riverX=360;
+   // AVM1 runs traces inside a movie tick. Release a held mouse button
+   // after leaving it, before permitting a click in the next scene.
+   if(riverHeld)Promise.resolve().then(releaseRiver);
+   return
+  }
   if(game==='box'){boxControl(line);return}
   if(game==='ice'){
    const event=/^popupType (paused|help|hint[1-4]|failed|complete|1p_win|2p_win|draw|close)$/.exec(line);
@@ -320,6 +329,7 @@
    code,key:key??code,keyCode,which:keyCode,shiftKey:rawDown.has('ShiftLeft'),ctrlKey:rawDown.has('ControlLeft')}))
  }
  function clear(){
+  if(game==='rabbit'){click++;releaseRiver()}
   stopRescue(0);stopRescue(1);
   for(const code of rawDown.keys())rawKey(code,false,true);
   for(const stick of steer){clearTimeout(stick.timer);stick.timer=0;stick.key=-1}
@@ -331,23 +341,43 @@
   const screen=surface();if(!screen||!ready)return;
   const rect=screen.getBoundingClientRect(),down=type==='pointerdown';
   const opts={bubbles:true,composed:true,cancelable:true,view:window,pointerType:'mouse',pointerId:1,isPrimary:true,
-   button:0,buttons:down?1:0,clientX:rect.left+x*rect.width/width,clientY:rect.top+y*rect.height/height};
+   button:type==='pointermove'&&game==='rabbit'?-1:0,buttons:down||type==='pointermove'&&riverHeld?1:0,clientX:rect.left+x*rect.width/width,clientY:rect.top+y*rect.height/height};
   screen.dispatchEvent(new PointerEvent(type,opts))
+ }
+ // This movie tracks _xmouse even with no button held. Only the
+ // independent hold control should consume its second-log timer.
+ let riverScene=0,riverX=360,riverHeld=false;
+ function releaseRiver(){
+  if(!riverHeld)return;
+  riverHeld=false;cursor('pointerup',riverX,266)
+ }
+ function riverMove(x){
+  if(!ready||halt||riverScene!==29||!Number.isFinite(x))return;
+  riverX=Math.max(0,Math.min(width-1,x));
+  cursor('pointermove',riverX,266)
+ }
+ function riverHold(on){
+  if(!on){releaseRiver();return}
+  if(!ready||halt||riverScene!==29||riverHeld)return;
+  riverHeld=true;cursor('pointerdown',riverX,266)
  }
  let click=0;
  function tapAt(x,y){
   if(!ready||halt)return;
+  if(game==='rabbit'&&![16,23,30].includes(riverScene))return;
+  const scene=riverScene;
   wake();const n=++click;cursor('pointermove',x,y);
-  setTimeout(()=>{if(click!==n||halt)return;cursor('pointerdown',x,y);
+  setTimeout(()=>{if(click!==n||halt||riverScene!==scene)return;cursor('pointerdown',x,y);
    setTimeout(()=>{cursor('pointerup',x,y)},90)
   },64)
  }
  async function load(id,sink,onFrame){
-  if(player||!['blade','ice','papa','slime','box'].includes(id))throw Error('Unexpected movie');
+  if(player||!['blade','ice','papa','slime','box','rabbit'].includes(id))throw Error('Unexpected movie');
   game=id;sample=sink;present=onFrame;
-  [width,height]=id==='papa'?[700,416]:id==='blade'?[550,400]:id==='ice'?[550,550]:[640,480];
+  [width,height]=id==='rabbit'?[720,450]:id==='papa'?[700,416]:id==='blade'?[550,400]:id==='ice'?[550,550]:[640,480];
   const pause=['KeyP',80],space=['Space',32];
-  if(id==='box'){
+  if(id==='rabbit')table.push([]);
+  else if(id==='box'){
    table.push([...arrows,['Slash',191],['Period',190],['Comma',188],pause]);
    table.push([...wasd,space,['KeyE',69],['KeyQ',81]])
   }else if(id==='papa'||id==='slime')table.push([...arrows,space,null,null,pause]);
@@ -357,9 +387,9 @@
   }
   player=window.RufflePlayer.newest().createPlayer();
   document.body.appendChild(player);api=player.ruffle();
-  await api.load({url:id+'.swf',...config,preferredRenderer:id==='blade'?'canvas':'wgpu-webgl'});
+  await api.load({url:id+'.swf',...config,...(id==='rabbit'?{forceScale:true}:{}),preferredRenderer:id==='blade'?'canvas':'wgpu-webgl'});
   ready=true;
-  if(game==='blade'||game==='ice'||game==='box')api.traceObserver=observe;
+  if(game==='blade'||game==='ice'||game==='box'||game==='rabbit')api.traceObserver=observe;
   if(halt)api.suspend();
   return !!surface()
  }
@@ -381,5 +411,5 @@
   canvas=api=player=null
  }
  const typing=()=>!!player?.shadowRoot?.activeElement?.matches?.('input,textarea,[contenteditable="true"]');
- window.duoMovie={load,share,pad,rawKey,hostKey,typing,popup:()=>popup,statue:side=>statues[side],clearStatues,tap:tapAt,surface,wake,freeze,mute,volume,clear,end};
+ window.duoMovie={load,share,riverMove,riverHold,riverScene:()=>riverScene,pad,rawKey,hostKey,typing,popup:()=>popup,statue:side=>statues[side],clearStatues,tap:tapAt,surface,wake,freeze,mute,volume,clear,end};
 })();

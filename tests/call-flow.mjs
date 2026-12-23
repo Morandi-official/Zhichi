@@ -26,7 +26,7 @@ const id='13579bdf02468ace';
  const s={id,code:'test',phase:'talk',quality:3,tier:0,peer:{video:true},camera:{getSettings:()=>({width:1280,height:720})},sender};
  let draws=0;
  const phone=Object.assign(Object.create(Phone.prototype),{s,link,view:{draw(){draws++},update(){}}});
- for(const game of ['blade','ice','box','papa','slime','air','drift']){
+ for(const game of ['blade','ice','box','papa','slime','rabbit','air','drift']){
   s.playing=false;s.quality=3;
   phone.sync({code:s.code,seat:0,players:[{},{online:true}],phase:'play',game});
   assert.equal(s.quality,1,game);

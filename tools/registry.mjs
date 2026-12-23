@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-const games='blade ice drift air box papa slime sand'.split(' ');
+const games='blade ice drift air box papa slime sand rabbit'.split(' ');
 let selected=[];
 for(const id of games) {
  const path='web/games/'+id+'.js';

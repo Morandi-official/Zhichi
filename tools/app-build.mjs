@@ -11,7 +11,7 @@ const prod='wss://games.example.invalid/v1/play';
 const laboratory=process.argv.includes('--lab');
 if(!laboratory && prod.includes('.invalid/'))throw Error('Select a game service with python3 tools/service.py first');
 const host=laboratory?'ws://127.0.0.1:4316/v1/play':prod;
-assert.deepEqual(Object.keys(catalog),['blade','ice','drift','air','box','papa','slime','sand']);
+assert.deepEqual(Object.keys(catalog),['blade','ice','drift','air','box','papa','slime','sand','rabbit']);
 const dest=path.resolve(lean?'lab/leanweb':laboratory?'lab/fixture':'lab/assets');
 fs.mkdirSync(dest,{recursive:true});
 assert.equal(fs.realpathSync(dest),dest);

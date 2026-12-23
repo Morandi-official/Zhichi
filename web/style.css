@@ -45,6 +45,8 @@ header>svg{width:35px}
 /* The same packaged scenes are used for the three sizes of cover. */
 .art-box i{background:url(previews/box-1.webp) 50% 52% / cover}
 .art-papa i{background:url(previews/papa-1.webp) 42% 50% / cover}
+.art-rabbit i{background:url(previews/rabbit-0.webp) 50% 50% / cover}
+.snaprow.rabbit .framethumb{aspect-ratio:8/5}
 .art-slime i{background:url(previews/slime-1.webp) 52% 50% / cover}
 .art-air i{background:url(previews/air-0.webp) 50% 38% / cover}
 .art-blade i{background:url(previews/blade-2.webp) 7% 94% / 172% auto}

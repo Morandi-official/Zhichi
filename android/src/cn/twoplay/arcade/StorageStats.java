@@ -17,7 +17,7 @@ import java.util.zip.ZipFile;
 
 /** One signed APK. Read its central directory, never decompress game data. */
 final class StorageStats {
-    private static final String[] KEYS = {"apk","blade","ice","slime","drift","music","shared","other","air","box","papa","sand"};
+    private static final String[] KEYS = {"apk","blade","ice","slime","drift","music","shared","other","air","box","papa","sand","rabbit"};
     private static final Pattern IMAGE = Pattern.compile("[0-9a-f]{64}\\.0");
     private static volatile long[] installed;
     private Snapshot shown;

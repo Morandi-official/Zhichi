@@ -3,7 +3,7 @@ import {promises as fs} from 'node:fs';
 import path from 'node:path';
 
 import {metric} from '../web/performance-fields.js';
-const games=new Set(['air','blade','box','ice','drift','sand','papa','slime']);
+const games=new Set(['air','blade','box','ice','drift','sand','papa','slime','rabbit']);
 const online=p=>p?.hello&&!p.hidden&&p.ws?.readyState===1;
 export function validate(p,m,now){
  const r=p.room;

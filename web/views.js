@@ -149,7 +149,7 @@ const myths=[
  ["美杜莎与铜盾", "谁与蛇发女妖美杜莎对视，谁就会变成石头。英雄珀耳修斯背过身去，把擦亮的铜盾当作镜子，盯着她的倒影一步步靠近。"],
  ["独眼巨人与“无人”", "《奥德赛》里，奥德修斯骗独眼巨人说自己名叫“无人”。巨人受伤后高喊“无人害我”，赶来帮忙的同伴一听，又都走了。"]
 ];
-const bladeTools=(g,keyboard=false)=>!g.flash?'':'<div class="blade-links">'+
+const bladeTools=(g,keyboard=false)=>!g.flash||g.id==='rabbit'?'':'<div class="blade-links">'+
  button('arrange',I('game',19)+'按键布局','button')+
  (keyboard?button('keyboard',I('pad',18)+'辅助键盘','button'):'')+
  (g.id==='blade'?button('myths/0',I('swords',18)+'神话小记','button'):'')+'</div>';
@@ -160,14 +160,14 @@ function mythPage(arg){
  '<div class="myth-nav">'+(n?button('myths/'+(n-1),I('back',17)+'上一篇','link'):button('close','返回','link'))+
  button(last?'close':'myths/'+(n+1),last?'读完了':myths[n+1][0]+I('arrow',17),'button mini')+'</div>'
 }
-const how=g=>'<ol class="how">'+[...g.rules,...keyboardHelp(g.id),...(g.flash?['在「按键布局」中拖动或缩放触控键。摇杆默认档位为 50%，可先试手感再保存。']:[])].map(v=>'<li>'+E(v)+'</li>').join('')+'</ol>';
+const how=g=>'<ol class="how">'+[...g.rules,...(g.id==='rabbit'?[]:keyboardHelp(g.id)),...(g.flash&&g.id!=='rabbit'?['在「按键布局」中拖动或缩放触控键。摇杆默认档位为 50%，可先试手感再保存。']:[])].map(v=>'<li>'+E(v)+'</li>').join('')+'</ol>';
 const stills=(g,n)=>'<img width="'+(g.stage?.[0]||(g.flash?550:g.landscape?1280:720))+'" height="'+(g.stage?.[1]||(g.flash?(g.id==='blade'?400:550):g.landscape?720:1000))+'" src="previews/'+g.id+'-'+n+'.webp" alt="'+g.name+' · 游戏画面 '+(n+1)+'" decoding="sync" draggable="false">'
 const screenshots=g=>'<div class="rowtitle"><h3>游戏画面</h3><small>点按放大</small></div><div class="snaprow '+(g.flash?g.id:g.landscape?'along':'')+'">'+[0,1,2].map(n=>button('picture/'+n,stills(g,n),'framethumb')).join('')+'</div>'
 export function detail(s){
  const g=games[s.detail],saved=practiceSlot(g),rs=life().games[g.id];
  return '<main class="scroll detail"><div class="detail-cover"><div class="wall">'+img(g.id)+'<div class="coverfade"></div>'+actionIcon('home','back','返回',24,'backfloat')+fav(s,g.id)+'</div><section class="intro"><h1>'+g.name+'</h1><p>'+g.tagline+'</p>'+info(g)+'</section>'+bladeTools(g)+'</div>'+
  '<div class="detail-manual">'+screenshots(g)+'<div class="rowtitle"><h3>怎么玩</h3>'+(rs?'<span class="muted">已玩 '+rs.count+' 局</span>':'')+'</div>'+how(g)+(g.save?'<div class="note">'+I('save',19)+'<span>联机进度跟随房主。练习进度另存于本机。</span></div>':'')+'</div></main><div class="actions">'+
- (s.room?button('choose/'+g.id,I('check')+'换成这款游戏','button primary'):button('practice/'+g.id,I('game',20)+(g.id==='sand'?'单人游玩':saved?'继续练习':'单人练习'),'button')+button('create/'+g.id,I('people',20)+(g.single?'创建观战房':'创建双人房'),'button primary'))+
+ (s.room?button('choose/'+g.id,I('check')+'换成这款游戏','button primary'):button('practice/'+g.id,I('game',20)+(g.single?'单人游玩':saved?'继续练习':'单人练习'),'button')+button('create/'+g.id,I('people',20)+(g.single?'创建观战房':'创建双人房'),'button primary'))+
  '</div>'
 }
 export const tabsHtml=(s)=>nav(s);
@@ -225,7 +225,7 @@ export function my(s){
 }
 export function play(s){
  const g=games[s.room.game],wide=g.landscape;
- const net=s.room.solo?(g.id==='sand'?'单人':'练习'):'<span data-net>'+linkText(s)+'</span>';
+ const net=s.room.solo?(g.single?'单人':'练习'):'<span data-net>'+linkText(s)+'</span>';
  const head=wide?'':'<div class="playhead">'+actionIcon('menu','dots','菜单')+'<b>'+g.name+'</b><small>'+net+'</small>'+(s.room.solo?actionIcon('emotes','cast','邀请好友观战'):actionIcon('emotes','chat','快捷语'))+'</div>';
  return '<div id="stage" class="'+(wide?'land':g.id==='sand'?'port sand-stage':'port')+'" style="--accent:'+g.accent+'">'+head+
  '<div id="arena"><canvas id="board"></canvas>'+(wide?actionIcon('menu','dots','菜单',23,'menu')+(s.room.solo?actionIcon('emotes','cast','邀请好友观战',22,'emote'):actionIcon('emotes','chat','快捷语',21,'emote')):'')+
@@ -258,7 +258,7 @@ function cloudStats(s){
 const settings=s=>{
  const quality=s.prefs.quality||'auto';
  const toggle=checkSetting(s,'music','背景音乐')+checkSetting(s,'sfx','游戏音效')+checkSetting(s,'haptic','触感反馈')+checkSetting(s,'reduce','减少画面震动')+checkSetting(s,'fps30','节电模式 · 30 帧');
- return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+cloudStats(s)+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.7.4</p>'
+ return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+cloudStats(s)+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.7.5</p>'
 };
 function avatarGrid(s){
  const gifts=trophies();
