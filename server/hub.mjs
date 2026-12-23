@@ -1,6 +1,7 @@
 import {SnapWriter,standardFrame} from '../web/wire.js';
 import {randomBytes,randomInt} from 'node:crypto';
 import {offerBrowse,checkBrowse,closeBrowse} from './browse.mjs';
+import {Diagnostics} from './diagnostics.mjs';
 import {Vault} from './vault.mjs';
 import {media as validSample,xtId} from '../web/cinema-sync.js';
 const fast=new Set(['drift','air']);
@@ -311,6 +312,7 @@ export class Hub {
  constructor(games,options={}) {
    this.games=games;
    this.vault=new Vault(options.dir);
+   this.diag=options.dir?new Diagnostics(options.dir):null;
    this.rooms=new Map();
    this.clients=new Set();
    this.limit=options.limit??16;
@@ -351,6 +353,10 @@ export class Hub {
      peer.budget=Math.min(80,peer.budget+dt*rate)-1;
      if(peer.budget < -35){ws.close(1008);return}
      if(peer.budget<0)return;
+     if(m.t==='perf'){
+       if(this.diag&&b.length<=1250)try{this.diag.accept(peer,m,now)}catch{}
+       return
+     }
      if(m.t==='spectate'){spectate(this,peer,m,now);return}
      if(m.t!=='i'&&m.t!=='ping'){
        peer.menu=Math.min(16,peer.menu+(now-(peer.opTime||now))*.004)-1;peer.opTime=now;
@@ -427,7 +433,7 @@ export class Hub {
  }
  attach(r,peer,i) {
    peer.room=r;peer.seat=i;peer.ack=0;peer.prev='';peer.goneAt=0;peer.hidden=false;
-   r.p[i]=peer;
+   r.p[i]=peer;r.diagPair=null;
  }
  connection(r) {
    if(!r.p.every(markOnline)){closeSpectate(r);closeCall(r,'offline')}
@@ -488,7 +494,7 @@ export class Hub {
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.xt=p.cinema&&m.xt===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;
      p.stream=m.delta===1?new SnapWriter():null;
-     p.hello=true;emit(p,{t:'hello',v:2,delta:p.stream?1:0});return;
+     p.hello=true;emit(p,{t:'hello',v:2,delta:p.stream?1:0,...(this.diag?{perf:1}:{})});return;
    }
    if(!p.hello)return;
    if(m.t==='ping'){if(Number.isFinite(m.time))emit(p,{t:'pong',time:m.time,server:Date.now()});return}
@@ -626,6 +632,7 @@ export class Hub {
    }
  }
  reap(now=Date.now()){
+   if(this.diag&&now>=this.diag.next)this.diag.cleanup(now);
    for(const r of this.rooms.values()){
      if(r.call&&!r.call.active&&now>=r.call.expires)closeCall(r,'timeout');
      if(r.cinema)checkBrowse(r,now);

@@ -40,6 +40,7 @@ export class BoardCaster{
  afterDraw(time){
   if(this.closed)return;
   const up=this.up,src=this.session.canvas;
+  up.net.perf?.paint(time);
   if(!src?.width||!src.height||time<up.due-(up.vp?12:2)||up.vp?.encodeQueueSize||(!up.vp&&up.capturing))return;
   if(!up.width){
    [up.width,up.height]=sizeOf(src,this.vp,false,this.portrait);
@@ -128,6 +129,7 @@ export class GameViewer extends Downlink{
    this.ctx.drawImage(frame,0,0,w,h)
   }finally{frame.close()}
   this.lastAt=performance.now();
+  this.net.perf?.paint(this.lastAt);
   if(this.status!=='ready'){
    this.status='ready';
    this.net.ready()

@@ -515,6 +515,7 @@ public final class MainActivity extends Activity {
                 }catch(RuntimeException unavailable){ /* System settings may be restricted. */ }
             });
         }
+        @JavascriptInterface public void pairedStats(int mode){vitals.paired(mode);}
         @JavascriptInterface public String sessionVitals(){return vitals.report();}
         @JavascriptInterface public String browseCodec(){return BtEncoder.activeCodec();}
         @JavascriptInterface public void cameraActive(final boolean on){

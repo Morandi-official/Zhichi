@@ -240,17 +240,23 @@ function performanceSummary(){
  const val=(v,unit,div=1)=>v<0?'暂无':(v/div).toFixed(div===1?0:div===10?1:2)+unit;
  const status=i=>['正常','轻微','中等','较高','很高','过热','关机保护'][i]||'暂无';
  const row=(label,value)=>'<div><span>'+label+'</span><b>'+value+'</b></div>';
- return '<details class="device-vitals"><summary>本机运行情况</summary>'+
+ return '<details class="device-vitals" id="localVitals"><summary>本机运行情况</summary>'+
   row('主进程内存 · 当前 / 峰值',val(rss,' MiB')+' / '+val(maxRss,' MiB'))+
   row('电池温度 · 当前 / 峰值',val(temp,'°C',10)+' / '+val(peakTemp,'°C',10))+
   row('系统热状态 · 当前 / 峰值',status(heat)+' / '+status(maxHeat))+
   row('整机放电功率 · 样本均值',val(mw,' W',1000))+
-  '<small>打开设置时的快照，前台每 10 秒采样，最近 '+samples+' 次，仅保留在本机内存。功率为整机估算，充电时不采集。主进程不含独立的网页渲染进程。</small></details>'
+  '<small>打开设置时的快照，仅在双人同步时每 10 秒采样，最近 '+samples+' 次，仅保留在本机内存。功率为整机估算，充电时不采集。主进程不含独立的网页渲染进程。</small></details>'
+}
+function cloudStats(s){
+ return '<section class="sync-stats">'+button('toggle/perf','<span>记录性能日志并自动录入云端</span><i></i>',
+  'toggle '+(s.prefs.perf?'on':''),'role="switch" aria-checked="'+!!s.prefs.perf+'" aria-describedby="perfPrivacy"')+
+  '<small id="perfPrivacy">仅双人同步时上传帧率、清晰度、延迟和编解码统计。服务器保留 7 天，不含音视频、按键或账号信息。</small>'+
+  '<small>本次启动已上传 <b id="perfCount">'+(s.perfCount||0)+'</b> 份</small></section>'
 }
 const settings=s=>{
  const quality=s.prefs.quality||'auto';
  const toggle=checkSetting(s,'music','背景音乐')+checkSetting(s,'sfx','游戏音效')+checkSetting(s,'haptic','触感反馈')+checkSetting(s,'reduce','减少画面震动')+checkSetting(s,'fps30','节电模式 · 30 帧');
- return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.6.4</p>'
+ return volumeSliders()+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+cloudStats(s)+performanceSummary()+'<p class="build-label">智齿组合 · 版本 1.6.6</p>'
 };
 function avatarGrid(s){
  const gifts=trophies();

@@ -179,6 +179,11 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
 .big i{width:84px;height:84px;border-radius:30px}
 .record-hint,.build-label{color:#aeafd1;font-size:12px;line-height:1.65}
 .build-label{text-align:center;margin-top:18px}
+.sync-stats{margin-top:16px}
+.sync-stats .toggle{height:auto!important;min-height:48px;gap:10px;line-height:1.45;padding-block:9px}
+.sync-stats .toggle i{flex:none}
+.sync-stats small{display:block;font-size:12px;color:#c5c7e5;line-height:1.6}
+.sync-stats small+small{margin-top:5px;color:#a8dfd0;font-variant-numeric:tabular-nums}
 .device-vitals{margin-top:14px;border-top:1px solid #ffffff14;font-size:14px}
 .device-vitals summary{padding:14px 0 9px;font-weight:600;cursor:pointer}
 .device-vitals div{display:flex;justify-content:space-between;gap:8px;padding:6px 0;flex-wrap:wrap;font-size:12px;color:#c9cae7}

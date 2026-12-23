@@ -1,3 +1,4 @@
+import {PairedPerformance} from './performance.js';
 import {storage,mountStorage} from './storage.js';
 import {Spectate} from './spectate.js';
 import {Cinema} from './cinema.js';
@@ -23,7 +24,8 @@ const createSelf=()=>{
  store('self',user);return user
 };
 const self=createSelf(),prefs=read('prefs',{music:true,sfx:true,haptic:true,reduce:matchMedia('(prefers-reduced-motion:reduce)').matches,fps30:false,quality:'auto'});
-let s={self,prefs,net:'idle',ping:null,room:null,page:'home',focus:ui.featureChoices()[0],cat:'all',fav:read('favorites',[]).filter(k=>Object.hasOwn(games,k)),detail:null,code:read('room')};
+prefs.perf=prefs.perf!==false;
+let s={self,prefs,perfCount:0,net:'idle',ping:null,room:null,page:'home',focus:ui.featureChoices()[0],cat:'all',fav:read('favorites',[]).filter(k=>Object.hasOwn(games,k)),detail:null,code:read('room')};
 let lobby=null,creating=false;
 let session=null,dialog=null,scroll=0,hidden=false,turn=false,offlineLeave=false,attempting=false;
 const desk=new SoundDesk();
@@ -132,6 +134,7 @@ function refreshPause(){
 function signal(life,ping){
  if(life==='offline'){creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end('房间连接已断开，请重新邀请一起看')}
  s.net=life;s.ping=ping;
+ if(life!=='online'){diagnostics.ready=false;diagnostics.check()}
  document.querySelectorAll('[data-net]').forEach(n=>{n.innerHTML=ui.linkText(s)});
  if(s.page==='play')refreshPause()
 }
@@ -208,6 +211,17 @@ function refreshSeats(previous,current){
  return true
 }
 function frame(m){
+ if(m.t==='perfOk'){
+   s.perfCount++;
+   const meter=id('perfCount');if(meter)meter.textContent=String(s.perfCount);
+   return
+ }
+ if(m.t==='hello')diagnostics.ready=m.perf===1;
+ if(m.t==='snap'||m.t==='pad')return dispatchFrame(m);
+ try{return dispatchFrame(m)}
+ finally{if(['room','left','replace','spectate','call','cinema'].includes(m.t)&&m.op!=='data')diagnostics.check()}
+}
+function dispatchFrame(m){
  if(m.t==='spectate'){live.event(m);return}
  if(m.t==='room'&&m.phase!=='lobby'&&(live.sid||live.offered||!live.el.hidden))live.end(true);
  if(s.room?.solo&&['replace','left'].includes(m.t)&&!offlineLeave){
@@ -324,6 +338,12 @@ const live=new Spectate(link,desk,phone,{
   if(!on&&s.room&&!s.room.solo&&s.room.phase==='lobby')goto('lobby')
  }
 });
+const diagnostics=new PairedPerformance({
+ link,phone,live,cinema,room:sharedRoom,session:()=>session,
+ permitted:()=>prefs.perf,vitals:active=>native?.pairedStats?.(!prefs.perf?0:active?2:1),
+ enabled:()=>prefs.perf&&!hidden&&s.net==='online',quality:()=>prefs.quality,eco:()=>prefs.fps30
+});
+setInterval(()=>diagnostics.check(),1000);
 setInterval(()=>together(live.active&&!hidden?live.game:activity(lobby?{...s,room:lobby}:s,hidden,cinema,phone.ready)),1000);
 const adjustMedia=listenLevels((k,value)=>{
  if(k==='call')phone.playback();
@@ -355,7 +375,7 @@ function startPractice(k,h=0,restore=false){
  else if(restore)h=read('seat_'+k,0);
  else store('seat_'+k,h);
  activate(practiceRoom(g,self,restore,h));
- if(lobby)phone.sync()
+ if(lobby)phone.sync();diagnostics.check()
 }
 function handle(a,arg){
  const r=s.room;
@@ -439,7 +459,14 @@ function handle(a,arg){
    overlays.innerHTML=ui.dialog(s,'settings');
    overlays.querySelector('.sheet').scrollTop=top;desk.play('tap');buzz(9);break
  }
- case 'toggle':prefs[arg]=!prefs[arg];if(arg==='fps30')native?.gameRefresh?.(s.page==='play'&&!prefs.fps30);setMusic();document.querySelector('[data-action="toggle/'+arg+'"]')?.classList.toggle('on',prefs[arg]);if(arg==='haptic')buzz(15);if(arg==='sfx')desk.play('bell');break;
+ case 'toggle':prefs[arg]=!prefs[arg];
+   if(arg==='perf'){
+      diagnostics.check();
+      if(!prefs.perf)id('localVitals')?.remove();
+      document.querySelector('[data-action="toggle/perf"]')?.setAttribute('aria-checked',String(prefs.perf));
+      notice(prefs.perf?'双人同步时自动上传性能统计':'已停止上传本机性能统计')
+   }
+   if(arg==='fps30')native?.gameRefresh?.(s.page==='play'&&!prefs.fps30);setMusic();document.querySelector('[data-action="toggle/'+arg+'"]')?.classList.toggle('on',prefs[arg]);if(arg==='haptic')buzz(15);if(arg==='sfx')desk.play('bell');break;
  case 'join':case 'settings':case 'how':case 'badge':case 'practice':case 'menu':case 'emotes':
    if(a==='practice'&&arg==='sand')return startPractice(arg,0,false);
    if(a==='emotes'&&r?.solo)return live.panel();
@@ -523,7 +550,7 @@ function visibility(on){
  if(hidden){closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();
- link.visibility(hidden,!!sharedRoom());
+ link.visibility(hidden,!!sharedRoom());diagnostics.check();
  if(!on){
   resize();
   if(native&&!cinema.active){

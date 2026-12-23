@@ -1,6 +1,82 @@
 // The host plays one local movie. Binary packets travel only to the other
 // seat, on the authenticated room's existing connection. Never queue a frame
 // behind another on the encoder. VP8 is optional, still frames are baseline.
+// A window exists only during a connected two-person session. Never
+// retain inputs or frames. Exact sequence matches avoid timing the wrong
+// command after snapshot coalescing, a skipped decode or a reconnect.
+const bounded=(n,max=60000)=>Math.round(Math.min(max,Math.max(0,n))*10)/10;
+export class GameStats{
+ constructor(){
+  this.drawAt=this.start=performance.now();
+  this.ids=new Float64Array(128);
+  this.times=new Float64Array(128);
+  this.packets=new Float64Array(32);
+  this.received=new Float64Array(32);
+  this.clear()
+ }
+ clear(){
+  this.draws=this.snaps=this.acks=this.ackTime=this.ackMax=this.gap=0;
+  this.frames=this.bytes=this.timed=this.codecTime=0
+ }
+ paint(t){
+  this.draws++;
+  this.gap=Math.max(this.gap,t-this.drawAt);
+  this.drawAt=t
+ }
+ input(q){
+  const i=q&127;
+  this.ids[i]=q;this.times[i]=performance.now()
+ }
+ snapshot(q,t){
+  this.snaps++;
+  const i=q&127;
+  if(!(q>0)||this.ids[i]!==q)return;
+  this.ids[i]=0;
+  const ms=Math.max(0,t-this.times[i]);
+  this.acks++;this.ackTime+=ms;this.ackMax=Math.max(this.ackMax,ms)
+ }
+ incoming(seq,size){
+  const i=seq&31;
+  this.packets[i]=seq;this.received[i]=performance.now();
+  this.bytes+=size
+ }
+ decoded(seq,w,h,codec,hw){
+  const i=seq&31;
+  if(!seq||this.packets[i]!==seq)return;
+  this.packets[i]=0;
+  this.video(w,h,codec,hw,performance.now()-this.received[i])
+ }
+ video(w,h,codec,hw,elapsed,bytes=0){
+  this.frames++;this.bytes+=bytes;
+  this.w=w;this.h=h;this.codec=codec;this.hw=hw?1:0;
+  if(Number.isFinite(elapsed)&&elapsed>=0){
+   this.timed++;this.codecTime+=elapsed
+  }
+ }
+ sample({canvas,tx,rx,play}){
+  const t=performance.now(),ms=t-this.start;
+  if(ms<=0)return {};
+  const rate=n=>bounded(1000*n/ms,360);
+  const out={gDrawFps:rate(this.draws),gGapMs:bounded(Math.max(this.gap,t-this.drawAt))};
+  if(play){
+   out.gSnapFps=rate(this.snaps);
+   if(this.acks){
+    out.gAckMs=bounded(this.ackTime/this.acks);out.gAckMax=bounded(this.ackMax)
+   }
+  }
+  const w=tx||rx?this.w:canvas?.width,h=tx||rx?this.h:canvas?.height;
+  if(w>0&&h>0){out.gW=Math.min(w,8192);out.gH=Math.min(h,8192)}
+  if(tx||rx){
+   out[tx?'gTxFps':'gRxFps']=rate(this.frames);
+   out.gKbps=bounded(this.bytes*8/ms,100000);
+   // WebCodecs exposes the applied preference, not a hardware guarantee.
+   if(this.frames){out.gCodec=this.codec;out.gHw=this.hw}
+   if(this.timed)out[tx?'gEncodeMs':'gDecodeMs']=bounded(this.codecTime/this.timed)
+  }
+  this.start=t;this.clear();
+  return out
+ }
+}
 const LIMIT=98304;
 const codec='vp8';
 // WebCodecs hardware is optional even on a fast SoC. Some Android
@@ -86,7 +162,10 @@ export class Uplink{
      const out=packet(this.net.round,key?3:4,++this.seq,chunk.byteLength);
      chunk.copyTo(out.subarray(8));
      if(!this.net.write(out))this.waitKey=this.wantKey=true;
-     else if(key)this.waitKey=false
+     else{
+      if(key)this.waitKey=false;
+      this.net.perf?.video(this.width,this.height,2,this.activeHW,elapsed,out.byteLength)
+     }
     },
     error:()=>{if(this.vp===vp)this.encoderError()}
    });
@@ -192,7 +271,8 @@ export class Uplink{
     const bytes=await blob.arrayBuffer();
     if(this.closed||this.vp)return;
     const out=packet(this.net.round,1,++this.seq,bytes.byteLength);
-    out.set(new Uint8Array(bytes),8);this.net.write(out)
+    out.set(new Uint8Array(bytes),8);
+    if(this.net.write(out))this.net.perf?.video(this.width,this.height,3,false,performance.now()-now,out.byteLength)
    }catch{}finally{this.capturing=false}
   },'image/jpeg',this.jpegQuality)
  }
@@ -227,7 +307,10 @@ export class Downlink{
     const decoder=new VideoDecoder({
      output:frame=>{
       if(this.decoder!==decoder||this.need||this.still||frame.timestamp<this.floor)frame.close();
-      else this.put(frame)
+      else{
+       this.net.perf?.decoded(Math.round(frame.timestamp/33333),frame.displayWidth,frame.displayHeight,2,this.activeHW);
+       this.put(frame)
+      }
      },
      error:()=>{if(this.decoder===decoder&&!this.closed)this.decoderError()}
     });
@@ -282,9 +365,9 @@ export class Downlink{
   return this.net.game==='papa'?w===700&&h===416:['box','slime'].includes(this.net.game)?w===640&&h===480:
    w===550&&(h===550||h===400)
  }
- stillFrame(data){
+ stillFrame(data,seq){
   this.still=true;this.need=true;
-  const job={data};this.latest=job;
+  const job={data,seq};this.latest=job;
   if(this.decoding)return;
   this.decodeStill()
  }
@@ -295,7 +378,10 @@ export class Downlink{
     const job=this.latest;this.latest=null;this.activeJob=job;
     try{
      const pic=await createImageBitmap(new Blob([job.data],{type:'image/jpeg'}));
-     if(this.activeJob===job&&this.still&&this.validSize(pic.width,pic.height))this.put(pic);
+     if(this.activeJob===job&&this.still&&this.validSize(pic.width,pic.height)){
+      this.net.perf?.decoded(job.seq,pic.width,pic.height,3,false);
+      this.put(pic)
+     }
      else pic.close()
     }catch{}
     this.activeJob=null
@@ -309,7 +395,8 @@ export class Downlink{
   if(kind===2){this.sound(v);return}
   if(!this.firstVideo)this.firstVideo=performance.now();
   const seq=v.getUint32(4),data=new Uint8Array(bytes,8);
-  if(kind===1){this.stillFrame(data);return}
+  if(kind===1||kind===3||kind===4)this.net.perf?.incoming(seq,bytes.byteLength);
+  if(kind===1){this.stillFrame(data,seq);return}
   if(!this.decoder||kind!==3&&kind!==4)return;
   const key=kind===3;
   const overloaded=this.decoder.decodeQueueSize>2;

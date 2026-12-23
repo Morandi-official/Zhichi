@@ -439,6 +439,7 @@ export class CallRelay{
       chunk.copyTo(data.subarray(HEADER));
       if(avc&&!annexB(data.subarray(HEADER),key))return this.videoError(full);
       if(!this.o.send(data))return this.lost();
+      this.perf?.sent(w,h,avc?1:2,config.hardwareAcceleration,chunk.byteLength,chunk.timestamp/1000);
       this.tx.add(w,h,(avc?'H.264':'VP8')+(config.hardwareAcceleration?' 优先硬编':' 自动'));
       if(key){this.largeAt=null;this.blockDeltas=false}
      },error:()=>{if(!this.done&&this.ve===ve)this.videoError(full)}});
@@ -484,7 +485,10 @@ export class CallRelay{
     if(this.o.queued()>limit)return this.pressure(performance.now());
     const buffer=await blob.arrayBuffer();
     if(stale()||this.o.queued()>limit)return;
-    const data=this.out(1,buffer.byteLength,w,h);data.set(new Uint8Array(buffer),HEADER);if(this.o.send(data))this.tx.add(w,h,"JPEG")
+    const data=this.out(1,buffer.byteLength,w,h);data.set(new Uint8Array(buffer),HEADER);if(this.o.send(data)){
+     this.perf?.sent(w,h,3,false,buffer.byteLength,now);
+     this.tx.add(w,h,'JPEG')
+    }
    }catch{}finally{if(this.wait===job)this.wait=null}
   },'image/jpeg',this.jpeg??.68)
  }
@@ -551,12 +555,13 @@ export class CallRelay{
    return feed.ready
   }catch{this.closeInset(true);return false}
  }
- show(frame){
+ show(frame,seq){
   try{
    if(this.done)return;
    const w=frame.displayWidth||frame.width,h=frame.displayHeight||frame.height;
    if(!fits(w,h,this.o.cap.fhd===true))return;
    const c=this.o.remote;
+   this.perf?.decoded(seq,w,h,this.vd?(this.decodeAvc?1:2):3,this.vd&&this.hwDecode);
    this.rx.add(w,h,this.vd?(this.decodeAvc?'H.264':'VP8')+(this.hwDecode?' 优先硬解':' 自动'):'JPEG');
    if(this.inset(frame)){this.o.painted();return}
    const [dw,dh]=cameraSize(w,h,this.o.small?.());
@@ -636,8 +641,9 @@ export class CallRelay{
    if(this.decoding||data[0]!==255||data[1]!==216)return;
    if(this.vd)this.resetPicture();
    const job=this.decoding={};
+   this.perf?.queued(seq,data.length);
    createImageBitmap(new Blob([data],{type:'image/jpeg'}),{resizeWidth:w,resizeHeight:h})
-    .then(pic=>this.decoding===job?this.show(pic):pic.close()).catch(()=>{})
+    .then(pic=>this.decoding===job?this.show(pic,seq):pic.close()).catch(()=>{})
     .finally(()=>{if(this.decoding===job)this.decoding=null});
    return
   }
@@ -689,12 +695,13 @@ export class CallRelay{
      if(this.done||this.vd!==vd){frame.close();return}
      this.decodeAt=0;
      if(this.need||frame.timestamp<this.minPTS)frame.close();
-     else this.show(frame)
+     else this.show(frame,frame.timestamp/40000)
     },error:()=>{if(!this.done&&this.vd===vd)fail()}});
     vd.configure({codec,codedWidth:w,codedHeight:h,optimizeForLatency:true,
      ...(this.hwDecode?{hardwareAcceleration:hardware}:{})})
    }
    if(!this.decodeAt)this.decodeAt=performance.now();
+   this.perf?.queued(seq,data.length);
    this.vd.decode(new EncodedVideoChunk({type:kind===3||kind===6?'key':'delta',timestamp:seq*40000,data}))
   }catch{fail()}
  }

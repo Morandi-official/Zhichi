@@ -18,11 +18,16 @@ export class SmoothMeter{
   this.next=(this.next+1)%CAPACITY;
   if(this.size<CAPACITY)this.size++
  }
- stats(t=performance.now()){
-  if(!Number.isFinite(t)||this.size<2)return null;
-  const a=this.times,cutoff=t-WINDOW;
+ stats(t=performance.now(),since){
+  if(!Number.isFinite(t)||!this.size)return null;
+  const a=this.times,cutoff=Math.max(t-WINDOW,since??0);
   let i=(this.next+CAPACITY-1)%CAPACITY,first=a[i];
-  if(t<first||first<=cutoff)return null;
+  if(t<first)return null;
+  // No presentation callbacks during an entire diagnostic window is
+  // meaningful. Report a zero rate and the observed lower bound on the
+  // stall, without inventing gaps for the percentile or settings panel.
+  if(first<=cutoff)return since!=null&&t>cutoff?{count:0,fps:0,max:t-cutoff}:null;
+  if(this.size<2)return null;
   const idle=t-first,gaps=new Float64Array(this.size-1);
   let count=0,max=idle;
   for(let n=1;n<this.size;n++){

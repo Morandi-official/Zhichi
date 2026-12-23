@@ -45,6 +45,71 @@ export class Cinema {
  data(kind,d={}){return this.send('data',{...d,kind})}
  modal(content){this.el.className='bt-sheet';this.el.innerHTML=content;this.el.hidden=false}
  get product(){return this.xt?'XT':'BT'}
+ // The paired session controller owns this switch. Neither public media
+ // IDs nor native labels enter a counter or a telemetry result.
+ set perfActive(on){
+  if(!on||!this.perfOn)this.perfWindow=null;
+  this.perfOn=!!on
+ }
+ get perfActive(){
+  return !!(this.perfOn&&this.active&&this.agreed&&!this.local&&!this.hide&&!this.protected)
+ }
+ browseStats(t){
+  if(!this.perfActive||this.mode!=='browse')return null;
+  const epoch=this.video?.epoch||0;
+  if(this.perfWindow?.epoch!==epoch){
+   this.perfWindow={epoch,since:t,frames:0,bytes:0,ack:0,acks:0,delay:0,timed:0};
+  }
+  return this.perfWindow
+ }
+ perfReceipt(ms){
+  const s=this.perfActive&&this.perfWindow;
+  if(s&&s.epoch===(this.video?.epoch||0)&&Number.isFinite(ms)&&ms>=0){
+   s.ack+=ms;s.acks++
+  }
+ }
+ perfArrival(seq,bytes){
+  if(!this.perfActive)return;
+  const t=now(),s=this.browseStats(t);
+  if(!s)return;
+  // Fixed storage across decoder startup, lost deltas and coalesced draws.
+  // Sequence tags prevent old samples being reused after a wrap.
+  const slots=s.arrivals||(s.arrivals=new Float64Array(64)),i=(seq&31)*2;
+  slots[i]=seq;slots[i+1]=t;s.bytes+=bytes
+ }
+ perfSample(){
+  const t=now(),ms=v=>Math.min(60000,Math.round(Math.abs(v)));
+  const s=this.browseStats(t);
+  if(!s){
+   this.perfWindow=null;
+   if(!this.perfActive||this.mode!=='player'||this.skipped)return {};
+   const r=this.follow.ref,p=this.host?this.sent:this.recent;
+   if(!p||!(t-p.at<2300)||!this.host&&(!r||p.id!==r.id||!(t-r.received<2300)))return {bMode:3,bStall:1};
+   const out={bMode:3,bStall:+(!p.ready||!this.host&&!r.ready)};
+   if(!this.host&&!out.bStall&&Number.isFinite(this.follow.drift))out.bDrift=ms(this.follow.drift);
+   return out
+  }
+  const avc=!!s.epoch,dt=t-s.since;
+  const out={bMode:avc?2:1,bCodec:avc?1:3,bHw:0,bStall:+!!(this.stalled||this.waitSince)};
+  if(s.w&&s.h){out.bW=s.w;out.bH=s.h}
+  if(avc){
+   if(this.host){
+    // BtEncoder.activeCodec() is populated only after the first output
+    // from an isHardwareAccelerated() encoder. Never forward the name.
+    if(native?.browseCodec?.())out.bHw=2;
+    if(this.video.actual>0)out.bTarget=this.video.actual
+   }else if(this.video.decoder&&this.video.hardware)out.bHw=1
+  }
+  // Avoid a nonsensical instantaneous rate just after changing streams.
+  if(dt>=250){
+   out.bFps=Math.min(240,Math.round(s.frames*10000/dt)/10);
+   out.bKbps=Math.min(200000,Math.round(s.bytes*8/dt))
+  }
+  if(s.timed)out[this.host?'bAge':'bDraw']=ms(s.delay/s.timed);
+  if(s.acks)out.bAck=ms(s.ack/s.acks);
+  s.since=t;s.frames=s.bytes=s.ack=s.acks=s.delay=s.timed=0;
+  return out
+ }
  get terms(){
   return '<small class="bt-terms">'+(this.xt?'XT 仅供个人学习与设备测试。请使用自己的账号，遵守平台条款。':'BT 仅供学习研究，原作者要求安装后 24 小时内卸载本版。')+'</small>'
  }
@@ -118,7 +183,7 @@ export class Cinema {
    case 'fold':this.dock?.fold();this.expand(false);return;
    case 'shrink':this.expand(false);return;
    case 'hide':
-    this.hide=!this.hide;this.stalled=false;this.ack=this.uploaded='';this.call('shield',this.hide?'1':'0');
+    this.perfWindow=null;this.hide=!this.hide;this.stalled=false;this.ack=this.uploaded='';this.call('shield',this.hide?'1':'0');
     if(this.hide)this.video?.pause();else this.video?.resume();
     this.refreshHost();this.toggle();return;
    case 'retry':
@@ -330,10 +395,19 @@ export class Cinema {
  }
  // Only count complete socket writes and frames actually submitted
  // to the guest canvas. Count over the last two seconds, including idle.
- countScreen(w,h){
+ countScreen(w,h,bytes=0,delay,seq){
   if(!this.meter)this.meter={times:[]};
-  const m=this.meter;
-  m.w=w;m.h=h;m.times.push(now());
+  const m=this.meter,t=now();
+  m.w=w;m.h=h;m.times.push(t);
+  const s=this.browseStats(t);
+  if(s){
+   s.w=w;s.h=h;s.frames++;s.bytes+=bytes;
+   if(seq&&s.arrivals){
+    const i=(seq&31)*2;
+    if(s.arrivals[i]===seq)delay=t-s.arrivals[i+1]
+   }
+   if(Number.isFinite(delay)&&delay>=0){s.delay+=delay;s.timed++}
+  }
   if(w&&h)this.viewport?.source(w,h);
   if(m.times.length>260)m.times.splice(0,16)
  }
@@ -435,11 +509,11 @@ export class Cinema {
    this.stalled=v;this.ack=this.uploaded='';this.refreshHost();break;
   case 'shield':
    if(!this.host)return;
-   this.protected=v;if(v)this.stalled=false;this.ack=this.uploaded='';
+   this.perfWindow=null;this.protected=v;if(v)this.stalled=false;this.ack=this.uploaded='';
    if(v)this.video?.pause();else this.video?.resume();
    this.refreshHost();this.toggle();break;
   case 'mode':
-   this.mode=v;this.meter=null;
+   this.mode=v;this.meter=this.perfWindow=null;
    if(this.host){
     this.sent=null;this.protected=this.stalled=false;this.ack=this.uploaded='';
     this.video?.pause();this.video?.resume();this.toggle();this.refreshHost()
@@ -528,6 +602,7 @@ export class Cinema {
    }
    else if(d.kind==='report'&&this.flying.has(d.picture)){
     const elapsed=now()-this.flying.get(d.picture);
+    this.perfReceipt(elapsed);
     // End-to-end display receipts include both mobile links and decode.
     // Adapt to queue *growth*, not absolute distance from the relay.
     this.best=Math.min((this.best??Infinity)+.6,elapsed);
@@ -641,14 +716,14 @@ export class Cinema {
   if(this.uploaded===mark&&this.ack===mark)return;
   this.uploaded=mark;this.ack='';
   if(this.flying.size>=12)this.flying.delete(this.flying.keys().next().value);
-  this.flying.set(mark,now());ws.send(out);this.countScreen()
+  this.flying.set(mark,now());ws.send(out);this.countScreen(0,0,data.length)
  }
  clearCanvas(){
   if(this.canvas&&!this.canvas.hidden){
    this.canvas.hidden=true;this.canvas.width=this.canvas.height=1
   }
  }
- clearImage(){this.meter=null;this.viewport?.reset();this.clearCanvas();this.clearJpeg()}
+ clearImage(){this.meter=this.perfWindow=null;this.viewport?.reset();this.clearCanvas();this.clearJpeg()}
  clearJpeg(){
   if(this.url){URL.revokeObjectURL(this.url);this.url=null}
   this.waitNote();this.decoding=false;this.nextFrame=null;
@@ -662,6 +737,7 @@ export class Cinema {
   // Do not abort a slow decoder by continuously replacing its current
   // source. Retain only the newest waiting picture and never a backlog.
   if(this.decoding){this.nextFrame={buf,detail};return}
+  const started=this.perfActive?now():null;
   this.decoding=true;
   const url=URL.createObjectURL(new Blob([bytes.subarray(17)],{type:'image/jpeg'}));
   const old=this.url;this.url=url;
@@ -670,7 +746,8 @@ export class Cinema {
    this.decoding=false;
    const next=this.nextFrame;this.nextFrame=null;
    if(ok){
-    this.clearCanvas();this.countScreen(this.image.naturalWidth,this.image.naturalHeight);this.waitSince=0;this.waitNote();this.lastImage=now();this.shown=pictureId(bytes);
+    this.clearCanvas();this.countScreen(this.image.naturalWidth,this.image.naturalHeight,bytes.length-17,started==null?null:now()-started);
+    this.waitSince=0;this.waitNote();this.lastImage=now();this.shown=pictureId(bytes);
     this.data('report',{picture:this.shown})
    }else if(!next){this.clearImage();this.requestPicture()}
    if(next)this.frame(next.buf,next.detail)

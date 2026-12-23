@@ -1,4 +1,4 @@
-import {Uplink} from './games/flash/media.js';
+import {Uplink,GameStats} from './games/flash/media.js';
 import {BoardCaster,GameViewer} from './spectate-media.js';
 import {catalog} from './catalog.js';
 import {native,icon,esc} from './platform.js';
@@ -46,6 +46,17 @@ export class Spectate{
   },240000)
  }
  get active(){return !!(this.cast||this.viewer)}
+ get perfActive(){return !!this.perf}
+ set perfActive(value){
+  const enabled=!!value&&this.active;
+  if(enabled===this.perfActive)return;
+  this.perf=enabled?new GameStats():null;
+  const stream=this.cast?.up||this.viewer;
+  if(stream?.net)stream.net.perf=this.perf
+ }
+ perfSample(){
+  return this.perf?.sample({tx:this.cast,rx:this.viewer})||{}
+ }
  send(op,data={}){
   if(this.link.hello&&this.link.send('spectate',{op,sid:this.sid,...data}))return true;
   this.ui.notice('房间连接已断开');return false
@@ -225,6 +236,7 @@ export class Spectate{
  }
  end(notify=false,message=''){
   if(notify&&this.sid)this.send('end');
+  this.perfActive=false;
   const wasViewer=!!this.board;
   this.viewer?.close();this.disconnect?.();this.cast?.close();
   this.viewer=this.cast=this.board=this.disconnect=null;

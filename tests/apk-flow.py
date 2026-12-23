@@ -18,7 +18,7 @@ csp=constants['CSP']
 # The test-only CSP substitutes loopback for the release server. No wildcard.
 direct='--direct-wss' in sys.argv
 if direct:
- assert '--cinema' in sys.argv
+ assert '--cinema' in sys.argv or '--diagnostics' in sys.argv
  relay='wss://127.0.0.1:'+str(int(os.environ['QA_PORT']))
  assert re.fullmatch(r'[A-Za-z0-9+/]{43}=',os.environ['QA_TLS_SPKI'])
 flash_csp=constants['FLASH_CSP']
@@ -1153,11 +1153,51 @@ async def sand_solo(p):
  assert not faults,faults[:2]
 
 
+async def diagnostics(p,q):
+ for j in (p,q):
+  await j.evaluate("""() => {
+    window.perfSizes=[];
+    const send=WebSocket.prototype.send;
+    WebSocket.prototype.send=function(data){
+      if(typeof data==='string'&&data.startsWith('{')&&JSON.parse(data).t==='perf')
+        perfSizes.push(data.length);
+      return send.call(this,data)
+    }
+  }""")
+ await tap(p,'me');await tap(p,'settings')
+ button=p.locator('[data-action="toggle/perf"]')
+ assert await button.get_attribute('aria-checked')=='true'
+ await button.scroll_into_view_if_needed()
+ await shot(p,'diagnostics')
+ await button.tap()
+ assert await button.get_attribute('aria-checked')=='false'
+ assert await p.evaluate("JSON.parse(localStorage.duo_prefs).perf===false")
+ assert await p.evaluate('perfSizes.length===0')
+ await p.reload()
+ await p.locator('.dot.ok').first.wait_for()
+ await tap(p,'me');await tap(p,'settings')
+ assert await button.get_attribute('aria-checked')=='false'
+ await tap(p,'close');await tap(p,'home')
+ await lobby(p,q,'drift')
+ await q.wait_for_function('()=>perfSizes.length>=1',timeout=12000)
+ await tap(p,'menu');await tap(p,'settings')
+ assert await p.locator('#perfCount').inner_text()=='0'
+ await button.tap()
+ await p.wait_for_function("()=>document.getElementById('perfCount').textContent==='1'",timeout=10000)
+ await button.tap()
+ assert await button.get_attribute('aria-checked')=='false'
+ await asyncio.sleep(6.1)
+ assert await p.locator('#perfCount').inner_text()=='1'
+ print('Default on, changed preference persisted over reload, host immediate stop, guest still sending',await q.evaluate('perfSizes'))
+ assert await q.evaluate('perfSizes.length>=2')
+ assert not faults,faults[:1]
+
 async def main():
  async with async_playwright() as play:
   b=await browser(play)
   try:
    p,q=await asyncio.gather(create(b,0),create(b,1))
+   if '--diagnostics' in sys.argv:return await diagnostics(p,q)
    if '--special-controls' in sys.argv:return await special_controls(p,q)
    if '--flash-controls' in sys.argv:return await flash_controls(p)
    if '--storage' in sys.argv:return await storage(p)

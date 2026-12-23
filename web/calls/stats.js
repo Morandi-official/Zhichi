@@ -1,0 +1,120 @@
+// Numeric summaries only. No media, ICE addresses, device labels, codec
+// implementation strings, stream identifiers or RTC reports survive a poll.
+const good=x=>Number.isFinite(x)&&x>=0;
+function set(o,k,x,scale=1){
+ if(good(x)&&Number.isFinite(x*scale))o[k]=Math.round(x*scale)/scale
+}
+// An efficiency rating, a MediaCodec wrapper and codec support aren't
+// evidence of a hardware session. Only use explicit implementation names.
+function acceleration(name){
+ if(typeof name!=='string')return 0;
+ if(/^(?:libvpx|libaom|OpenH264|libdav1d|dav1d|FFmpeg|libgav1|Software(?:Video)?(?:Encoder|Decoder)?)(?:\b|$)/i.test(name))return 3;
+ if(/^(?:OMX\.google\.|c2\.android\.)/i.test(name))return 3;
+ return /^Hardware(?:Video)?(?:Encoder|Decoder)?(?:\b|$)/i.test(name)?2:0
+}
+const codecs={h264:1,vp8:2,jpeg:3,vp9:4,av1:5,h265:6,hevc:6};
+function rtcStream(report,stat,out,prev,now){
+ const p=out?'cTx':'cRx',v={};
+ const frames=out?stat.framesEncoded:stat.framesDecoded;
+ const bytes=out?stat.bytesSent:stat.bytesReceived;
+ const duration=out?stat.totalEncodeTime:stat.totalDecodeTime;
+ const lost=stat.packetsLost,received=stat.packetsReceived;
+ const time=good(stat.timestamp)?stat.timestamp:now;
+ const mime=report.get?.(stat.codecId)?.mimeType;
+ const codec=typeof mime==='string'?codecs[mime.toLowerCase().split('/')[1]]:0;
+ set(v,p+'Codec',Number.isInteger(codec)?codec:0);
+ set(v,p+'Hw',acceleration(out?stat.encoderImplementation:stat.decoderImplementation));
+ set(v,p+'W',stat.frameWidth);set(v,p+'H',stat.frameHeight);
+ set(v,p+'Fps',stat.framesPerSecond,10);
+ if(!out&&good(stat.jitter))set(v,'cJitter',stat.jitter*1000);
+ if(prev&&time>prev.time&&time-prev.time<=5000){
+  const dt=time-prev.time,n=frames-prev.frames;
+  if(good(frames)&&good(prev.frames)&&!(p+'Fps' in v))set(v,p+'Fps',1000*n/dt,10);
+  if(good(bytes)&&good(prev.bytes))set(v,p+'Kbps',(bytes-prev.bytes)*8/dt);
+  if(n>0&&good(prev.frames)&&good(prev.duration)&&good(duration))set(v,p+'Ms',(duration-prev.duration)*1000/n);
+  const gap=lost-prev.lost,ok=received-prev.received;
+  if(!out&&gap>=0&&ok>=0&&gap+ok>0)set(v,'cLost',1000*gap/(gap+ok))
+ }
+ return {v,frames,bytes,duration,lost,received,time}
+}
+function stream(){return {frames:0,bytes:0,total:0,timed:0}}
+function add(s,w,h,codec,preferred,bytes,ms){
+ s.frames++;s.bytes+=bytes;s.w=w;s.h=h;s.codec=codec;s.hw=preferred?1:0;
+ if(good(ms)){s.total+=ms;s.timed++}
+}
+function read(s,p,elapsed,v){
+ if(elapsed>=500){
+  set(v,p+'Fps',s.frames*1000/elapsed,10);
+  set(v,p+'Kbps',s.bytes*8/elapsed)
+ }
+ if(s.frames){
+  set(v,p+'W',s.w);set(v,p+'H',s.h);
+  set(v,p+'Codec',s.codec);set(v,p+'Hw',s.hw);
+  if(s.timed)set(v,p+'Ms',s.total/s.timed)
+ }
+}
+
+export class CallStats{
+ constructor(now=performance.now()){
+  this.started=this.since=now;
+  this.tx=stream();this.rx=stream();
+  // Relay has at most a few frames in flight. Match decoder output to
+  // input by local slot, never by subtracting unrelated device clocks.
+  this.pending=new Float64Array(8*3)
+ }
+ sent(w,h,codec,preferred,bytes,at){
+  if(at>=this.started)add(this.tx,w,h,codec,preferred,bytes,performance.now()-at)
+ }
+ queued(seq,bytes){
+  const i=(seq&7)*3;
+  this.pending[i]=seq;this.pending[i+1]=bytes;this.pending[i+2]=performance.now()
+ }
+ decoded(seq,w,h,codec,preferred){
+  const i=(seq&7)*3;
+  if(this.pending[i]!==seq||!this.pending[i+1])return;
+  add(this.rx,w,h,codec,preferred,this.pending[i+1],performance.now()-this.pending[i+2]);
+  this.pending[i+1]=0
+ }
+ rtc(report,now,s){
+  const cur={at:now};
+  report.forEach(stat=>{
+   if(stat.type==='transport'){
+    const rtt=report.get?.(stat.selectedCandidatePairId)?.currentRoundTripTime;
+    if(good(rtt))set(cur,'rtt',rtt*1000)
+   }
+   const out=stat.type==='outbound-rtp';
+   if((stat.kind||stat.mediaType)!=='video'||stat.active===false)return;
+   if(stat.type==='remote-inbound-rtp'&&!('rtt' in cur)&&good(stat.roundTripTime))set(cur,'rtt',stat.roundTripTime*1000);
+   if(out?s.camera:stat.type==='inbound-rtp'&&s.peer.video){
+    const key=out?'tx':'rx';
+    cur[key]=rtcStream(report,stat,out,this.last?.[key],now)
+   }
+  });
+  this.last=cur
+ }
+ sample(s,now,load){
+  const out={cPath:s.relay?2:1,cHot:+!!s.hot,cLoad:+!!load};
+  if(s.camera){
+   set(out,'cTier',s.tier);
+   const dims=s.camera.getSettings?.();
+   set(out,'cCamW',dims?.width);set(out,'cCamH',dims?.height);set(out,'cCamFps',dims?.frameRate,10)
+  }
+  if(s.relay){
+   if(s.camera)read(this.tx,'cTx',now-this.since,out);
+   if(s.peer.video)read(this.rx,'cRx',now-this.since,out);
+   this.tx=stream();this.rx=stream()
+  }else if(this.last&&now-this.last.at<=5000){
+   if(s.camera)Object.assign(out,this.last.tx?.v);
+   if(s.peer.video)Object.assign(out,this.last.rx?.v);
+   set(out,'cRtt',this.last.rtt)
+  }
+  if(s.mini&&s.peer.video){
+   const view=s.insetMeter?.stats(now,this.since);
+   if(view){
+    set(out,'cViewFps',view.fps,10);set(out,'cViewP95',view.p95);set(out,'cViewMax',view.max)
+   }
+  }
+  this.since=now;
+  return out
+ }
+}

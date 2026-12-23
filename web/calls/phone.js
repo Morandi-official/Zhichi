@@ -1,6 +1,7 @@
 import {key,native,read,store} from '../platform.js';
 import {volume} from './volume.js';
 import {CallView} from './view.js';
+import {CallStats} from './stats.js';
 import {SmoothMeter} from './smooth.js';
 import {CallRelay,profiles,capabilities} from './relay.js';
 
@@ -106,6 +107,26 @@ export class Phone{
   this.draw()
  }
  get ready(){return this.s?.phase==='talk'}
+ // The room-level owner enables counters only while a pair is syncing.
+ // Clear both directions immediately at an opt-out or a path transition.
+ get perfActive(){return !!this._perfActive}
+ set perfActive(value){
+  this._perfActive=value===true;
+  if(this.s)this.syncPerf(this.s)
+ }
+ syncPerf(s){
+  const room=this.perfActive&&this.ready&&s.connected&&this.room();
+  const on=room&&!room.solo&&room.code===s.code&&room.players[1-room.seat]?.online&&(s.camera||s.peer.video);
+  if(!on)s.perf=null;
+  else if(!s.perf||s.relay&&s.relay.perf!==s.perf)s.perf=new CallStats();
+  if(s.relay)s.relay.perf=s.perf
+ }
+ perfSample(){
+  const s=this.s;
+  if(!s||!this.perfActive)return {};
+  this.syncPerf(s);
+  return s.perf?.sample(s,performance.now(),this.congested)||{}
+ }
  get rtcSummary(){
   const s=this.s,r=s?.rtcSample;
   if(!s?.connected||!s.pc||!r||performance.now()-r.at>5000)return '';
@@ -222,6 +243,7 @@ export class Phone{
   s.changing=true;
   const old=s.camera;hangup(old);s.camera=null;
   s.relay?.resetVideo();
+  s.perf=null;this.syncPerf(s);
   this.preview(s);this.send(s,'mode',info(s));this.draw();
   if(flip)s.front=!s.front;
   try{
@@ -299,7 +321,9 @@ export class Phone{
    // Transport feedback must not replace the on-screen controls mid-touch.
    if(typeof data.video!=='boolean')return;
    if(s.peer.video===data.video&&!!s.peer.mute===!!data.mute)return;
+   const change=s.peer.video!==data.video;
    s.peer.video=data.video;s.peer.mute=!!data.mute;
+   if(change){s.perf=null;this.syncPerf(s)}
    if(!s.peer.video){s.picture=false;s.relay?.resetPicture()}
    else if(s.pc&&this.view.remote.readyState>=2)s.picture=true;
    this.draw();return
@@ -364,7 +388,7 @@ export class Phone{
    if(life==='failed'||life==='closed'){this.fallback(s);return}
    const ok=['connected','completed'].includes(life);
    if(ok&&!s.connected){s.connected=true;clearTimeout(s.deadline);this.tune(s,true)}
-   if(life==='disconnected'&&s.connected){s.connected=false;s.deadline=setTimeout(()=>this.fallback(s),1800)}
+   if(life==='disconnected'&&s.connected){s.connected=false;this.syncPerf(s);s.deadline=setTimeout(()=>this.fallback(s),1800)}
   };
   pc.onconnectionstatechange=pc.oniceconnectionstatechange=changed;
   pc.onicecandidate=e=>{if(e.candidate&&pc===s.pc)this.send(s,'ice',e.candidate.toJSON())};
@@ -438,7 +462,7 @@ export class Phone{
   s.inspecting=true;s.nextStats=now+1200;
   // Let WebRTC manage its own bitrate. Sustained CPU or upload pressure
   // is an early signal to back off the independent browsing channel.
-  const camera=s.camera;
+  const camera=s.camera,perf=s.perf;
   try{
    // One local snapshot for both directions, including receive-only calls.
    const report=await (pc.getStats?pc.getStats():sender?.getStats?.());
@@ -455,11 +479,13 @@ export class Phone{
    });
    s.rtcSample=sample;
    if(limited&&s.rtcLimited)s.rtcBusyUntil=performance.now()+3000;
-   s.rtcLimited=limited
+   s.rtcLimited=limited;
+   if(perf&&s.perf===perf)perf.rtc(report,now,s)
   }catch{}finally{s.inspecting=false}
  }
  tune(s,force=false){
   if(s!==this.s)return;
+  this.syncPerf(s);
   const now=performance.now(),queue=this.link.ws?.bufferedAmount||0;
   if(s.modeRetries&&!s.changing&&now>=s.repeatMode&&queue<8192){
    if(this.send(s,'mode',info(s)))s.modeRetries--;
@@ -568,7 +594,7 @@ export class Phone{
  finish(text,notify=false){
   const s=this.s;if(!s)return;
   if(notify&&s.phase!=='start')this.send(s,s.phase==='incoming'?'decline':'end');
-  this.s=null;
+  this.s=null;this.syncPerf(s);
   this.stopInset(s);s.insetMeter=null;s.insetSnapshot='';
   clearTimeout(s.deadline);clearTimeout(s.timer);clearInterval(s.tick);
   const pc=s.pc;s.pc=null;pc?.close();s.relay?.close();

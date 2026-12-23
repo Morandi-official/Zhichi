@@ -20,7 +20,12 @@ final class SessionVitals implements Application.ActivityLifecycleCallbacks {
     private final HandlerThread thread = new HandlerThread("Session-vitals",
         android.os.Process.THREAD_PRIORITY_BACKGROUND);
     private Handler worker;
-    private final Window samples = new Window();
+    private Window samples = new Window();
+    private volatile boolean paired;
+    synchronized void paired(int mode) {
+        paired = mode == 2;
+        if (mode == 0) { samples = new Window(); report = ""; }
+    }
     private int active;
     private volatile boolean running, closed, hot;
     private volatile String report = "";
@@ -85,6 +90,12 @@ final class SessionVitals implements Application.ActivityLifecycleCallbacks {
                 saver=pm.isPowerSaveMode();
                 if(Build.VERSION.SDK_INT>=29)thermal=pm.getCurrentThermalStatus();
             } catch(RuntimeException ignored) {}
+            hot=saver||thermal>=3;
+            // Thermal protection stays live, without retaining any history.
+            if (!paired) {
+                if(running&&!closed)worker.postDelayed(this,10000);
+                return;
+            }
             try {
                 Intent b=app.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
                 if(b!=null) {
@@ -95,8 +106,10 @@ final class SessionVitals implements Application.ActivityLifecycleCallbacks {
                     power=Window.milliWatts(ua,mv,b.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1)==0);
                 }
             } catch(RuntimeException ignored) {}
-            hot=saver||thermal>=3;
-            report=samples.add(rss(),temp,power,thermal);
+            int resident=rss();
+            synchronized (SessionVitals.this) {
+                if(paired)report=samples.add(resident,temp,power,thermal);
+            }
             if(running&&!closed)worker.postDelayed(this,10000);
         }
     };

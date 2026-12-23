@@ -1,4 +1,5 @@
 import {esc,now,native,read,store,id,key} from './platform.js';
+import {GameStats} from './games/flash/media.js';
 const story=g=>typeof g.save==='function';
 const clone=value=>JSON.parse(JSON.stringify(value));
 export const slotKey=id=>'slot_'+id;
@@ -30,6 +31,17 @@ export class Session{
      sound:name=>this.sound.play(name),buzz:ms=>opt.buzz(ms),audio:null,solo:this.solo,ack:0,quality:opt.prefs.quality||'auto'};
    if(game.flash)this.fx.net={game:game.id,canInput:()=>!!this.canInput(),calling:opt.calling,pressured:opt.pressured,gameVolume:()=>this.sound.gameVolume?.()??1,round:room.round,pending:opt.pending,write:opt.binary,sync:()=>this.action({sync:1}),act:a=>this.action(a),prefs:opt.prefs};
    this.onPointer=e=>this.pointer(e);
+ }
+ get perfActive(){return !!this.perf}
+ set perfActive(value){
+   const enabled=!!value&&!this.solo&&this.active;
+   if(enabled===this.perfActive)return;
+   this.perf=enabled?new GameStats():null;
+   if(this.fx.net)this.fx.net.perf=this.perf
+ }
+ perfSample(){
+   const {up,downlink}=this.fx.mem;
+   return this.perf?.sample({canvas:this.canvas,tx:up,rx:downlink,play:true})||{}
  }
  start(canvas){
    this.canvas=canvas;canvas.width=this.W;canvas.height=this.H;
@@ -80,7 +92,7 @@ export class Session{
      // Re-cloning the world per input also destroys interpolation anchors.
      if(movement)this.fx.ack=this.seq;
      else this.snap({s:this.g.view(this.state,this.h),n:this.ticks,q:this.seq});
-   }else this.opt.act({a,q:this.seq,round:this.room.round});
+   }else if(this.opt.act({a,q:this.seq,round:this.room.round})!==false&&!a.sync)this.perf?.input(this.seq);
    this.lastInputAt=when;
  }
  // Sample every touch for local prediction. Both games have a single
@@ -150,6 +162,7 @@ export class Session{
    this.fx.prev=this.prev;
    this.fx.ack=m.q;this.seq=Math.max(m.q,this.seq);
    const time=now();
+   this.perf?.snapshot(m.q,time);
    if(m.n>this.lastTick)this.span=Math.max(1,Math.min(this.hz/10,m.n-this.lastTick))/this.hz;
    this.lastTick=m.n;this.snapAt=time;
    if(this.view?.result){
@@ -272,6 +285,7 @@ export class Session{
    ctx.save();
    try{this.g.draw(ctx,this.view,fx)}finally{ctx.restore()}
    this.lastPaint=this.view;
+   if(!this.g.flash)this.perf?.paint(time);
    if(this.caster){
      // Encoding is optional. A failing graphics driver must not end the game.
      try{this.caster.afterDraw(time)}catch{this.opt.castError?.()}
@@ -279,7 +293,7 @@ export class Session{
    if(fx.mem.environment)this.sound.environment(fx.mem.environment);
  }
  close(){
-   this.save();this.release();this.active=false;
+   this.perfActive=false;this.save();this.release();this.active=false;
    cancelAnimationFrame(this.next);
    for(const e of this.touchEvents||[])this.canvas.removeEventListener(e,this.onPointer);
    try{this.g.dispose?.(this.fx)}catch{}

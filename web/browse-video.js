@@ -167,6 +167,7 @@ export class BrowseVideo {
   if(sent==null)return;
   const t=clock();this.lastAck=t;
   this.sent.delete(d.n);
+  this.c.perfReceipt?.(t-sent);
   this.pace.observe(t,t-sent,d.slow===1,this.busy()||d.call===1,
    d.camera===1||!!this.c.phone?.congested,Number.isFinite(d.fps)?d.fps:0);this.setRate()
  }
@@ -216,7 +217,7 @@ export class BrowseVideo {
   out[25]=key?1:0;v.setUint16(26,w);v.setUint16(28,h);out[30]=Math.min(120,hz);
   this.cancelRepair();this.waitKey=false;
   if(this.sent.size>=180)this.sent.delete(this.sent.keys().next().value);
-  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);c.countScreen?.(w,h)
+  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);c.countScreen?.(w,h,out.length-HEADER,local)
  }
  generation(epoch){
   if(this.c.host||!this.active||epoch===this.epoch)return;
@@ -282,6 +283,7 @@ export class BrowseVideo {
   for(let i=0;i<16;i++)if(b[i+1]!==this.c.bytes[i])return;
   const n=v.getUint32(21),key=b[25]===1,w=v.getUint16(26),h=v.getUint16(28);
   if(n<=this.seq||w<64||h<64||Math.max(w,h)>1920||Math.min(w,h)>1280||b[30]>120)return;
+  this.c.perfArrival?.(n,buf.byteLength-HEADER);
   if(!key&&(n!==this.seq+1||this.waitKey||!this.decoder))return this.requestKey();
   // At 120 Hz the usual three-frame queue covers just 25 ms. Give
   // MediaCodec time to start without repeatedly tearing it down. Keep
@@ -358,7 +360,7 @@ export class BrowseVideo {
    // Don't rewrite the hidden DOM attribute every time the canvas
    // advances while video and call overlays share the compositor.
    if(c.waitSince||!c.hint?.hidden){c.waitSince=0;c.waitNote()}
-   this.drawn++;c.countScreen?.(w,h);
+   this.drawn++;c.countScreen?.(w,h,0,null,Math.round(f.timestamp/10000));
    if(t-this.lastReport>=180){
     const slow=this.skipped>=2&&this.skipped>this.drawn*.30;
     const fps=Math.round(1000*this.drawn/(t-this.lastReport));

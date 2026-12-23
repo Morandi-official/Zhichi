@@ -192,6 +192,8 @@ function paintFrame(id,c,fx,img,info,now){
    Math.round((p?.dx||0)*150),Math.round((p?.dy||0)*150),m.mute,info.latency,
    c.canvas.width,c.canvas.height,now<m.noteUntil,d&&now-d.lastAt>1450].join('/');
   if(stamp===m.drawn&&m.drawLayout===l&&m.hud===hud&&now-m.drawAt<95)return;
+  // Exclude stick/HUD redraws reusing the same game picture.
+  if(stamp!==m.drawn)(m.up||m.liveUp||d)?.net?.perf?.paint(now);
   m.drawn=stamp;m.drawLayout=l;m.hud=hud;m.drawAt=now
  }
  paint(c,id,fx,l,info);
