@@ -3,6 +3,11 @@ run-name: sand-${{ inputs.request_id }}
 on:
   workflow_dispatch:
     inputs:
+      verify_only:
+        description: Check source, hosted runner and encrypted download only
+        required: false
+        type: boolean
+        default: false
       source_sha:
         description: Source commit from the local controller
         required: true
@@ -48,6 +53,12 @@ jobs:
           sparse-checkout: ci
       - name: Verify owner-controlled source and recipient
         run: python3 -IB ci/verify.py
+      - name: Check hosted toolchain
+        run: |
+          /usr/bin/python3 -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          "$JAVA_HOME_21_X64/bin/java" -version
+          node --version
+          bash ci/sdk.sh
       - name: Fetch encrypted inputs
         run: |
           cd "$RUNNER_TEMP"
@@ -55,6 +66,7 @@ jobs:
             -o inputs.gcm https://github.com/Morandi-official/Zhichi/releases/download/ci-inputs-184/zhichi-ci-inputs-184.gcm
           echo '7045c12dc3b315a965b34873d65c8f1555b1ec051a8f794b00b86d025d201fa8  inputs.gcm' | sha256sum --check
       - name: Authenticate inputs
+        if: ${{ !inputs.verify_only }}
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
         run: |
@@ -62,18 +74,21 @@ jobs:
           cd "$RUNNER_TEMP"
           echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check
       - name: Compile and test on Linux without signing credentials
+        if: ${{ !inputs.verify_only }}
         working-directory: source
         run: |
           set -eu
-          env -i PATH="$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+          env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
             JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" \
             "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out" "$((46 + GITHUB_RUN_NUMBER))" \
             > "$RUNNER_TEMP/build.log" 2>&1 || { echo '::error::Compilation or regression tests failed. Private logs were withheld.'; exit 1; }
       - name: Seal the unsigned package
+        if: ${{ !inputs.verify_only }}
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
         run: node ci/envelope.mjs seal "$BINDING" "$RUNNER_TEMP/out/unsigned.apk" "$RUNNER_TEMP/unsigned.gcm"
       - id: transfer
+        if: ${{ !inputs.verify_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: unsigned-${{ github.run_attempt }}
@@ -85,7 +100,7 @@ jobs:
   sign:
     needs: compile
     if: >-
-      needs.compile.result == 'success' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && !inputs.verify_only && needs.compile.result == 'success' && github.ref == 'refs/heads/main' &&
       github.actor_id == '204281968' && github.triggering_actor == 'Morandi-official'
     permissions:
       contents: read
@@ -107,8 +122,7 @@ jobs:
         run: |
           node ci/envelope.mjs open "$BINDING" "$RUNNER_TEMP/transfer/unsigned.gcm" "$RUNNER_TEMP/unsigned.apk"
           unset ZHICHI_INPUT_KEY
-          sdk="$ANDROID_HOME/build-tools/35.0.0"
-          if [ ! -x "$sdk/apksigner" ]; then sdk="$ANDROID_HOME/build-tools/36.0.0"; fi
+          sdk="$(bash ci/sdk.sh)"
           echo "SIGN_SDK=$sdk" >> "$GITHUB_ENV"
           python3 -IB ci/publish.py check "$RUNNER_TEMP/unsigned.apk" "$sdk" "$((46 + GITHUB_RUN_NUMBER))"
       - name: Sign in an isolated job
@@ -138,7 +152,7 @@ jobs:
           retention-days: 1
   cleanup:
     needs: [compile, sign]
-    if: always() && needs.compile.result == 'success' && github.actor_id == '204281968' && github.triggering_actor == 'Morandi-official'
+    if: always() && !inputs.verify_only && needs.compile.result == 'success' && github.actor_id == '204281968' && github.triggering_actor == 'Morandi-official'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     continue-on-error: true
