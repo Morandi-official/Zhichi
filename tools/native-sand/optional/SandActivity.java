@@ -23,8 +23,8 @@ public final class SandActivity extends Activity {
         service=SandPlayerService.claim(this,getIntent().getIntExtra("launch",0));
         if(service==null)finish();
     }
-    // Unity has already moved its display to the host Surface. Attach its
-    // now empty player container for View.post, layout and window callbacks.
+    // The initial private Unity view and the later external display use
+    // the same player container for layout, View.post and window callbacks.
     void mount(LocalPlayer player,int w,int h){
         if(player.getParent()==null){
             setContentView(player,new android.widget.FrameLayout.LayoutParams(w,h));

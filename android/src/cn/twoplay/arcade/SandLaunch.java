@@ -7,7 +7,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import java.util.function.IntConsumer;
 
-/** One local recovery marker. No history, game data, samples or network operations.
+/** One local recovery marker plus fixed milestones. No game data or network operations.
  * The clock belongs to the Android host, not Unity or the WebView timer queue. */
 final class SandLaunch {
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -29,6 +29,29 @@ final class SandLaunch {
         return age>=0&&age<7*86400000L?at:0;
     }
     int latest(){return recent(home)==0?0:prefs().getInt("code",0);}
+    // Only the local preview uses these enums. Discard the previous run at
+    // the next launch. A user-requested direct test lasts for one open only.
+    private static boolean directOnce;
+    static void requestDirect(){directOnce=true;}
+    static boolean consumeDirect(){boolean v=directOnce;directOnce=false;return v;}
+    void detail(int bits,int state){
+        if(stage==0||bits<0||bits>2047||state<0||state>70||(state&7)>6)return;
+        prefs().edit().putInt("local",(bits<<8)|state).apply();
+    }
+    static int local(Context ctx){
+        if(recent(ctx)==0)return 0;
+        SharedPreferences p=ctx.getSharedPreferences("sand_boot",Context.MODE_PRIVATE);
+        return p.getInt("code",0)==0?0:p.getInt("local",0);
+    }
+    static String describe(int detail){
+        if(detail<=0||detail>0x7ff46)return "";
+        int flags=detail>>>8,step=detail&7,thread=(detail&255)>>>3;
+        String[] render={"尚未调用","已进入，未返回","返回失败","已返回成功","运行条件未就绪","窗口未就绪","引擎结束中"};
+        String[] where={"无采样","原生渲染","重建画面","恢复引擎","更新焦点","更新尺寸","等待消息","权限回调","其他"};
+        if(step>=render.length||thread>=where.length)return "";
+        String path=(flags&256)==0?"直接输出":(flags&1024)!=0?"原窗已移交":(flags&512)!=0?"原窗已就绪":"等待原窗";
+        return "本机明细  W"+flags+" R"+step+" T"+thread+"\n"+path+" · 渲染"+render[step]+"\n最近线程采样  "+where[thread];
+    }
     private void save(int code){prefs().edit().putInt("code",code).apply();}
     private final Runnable expire=()->{
         if(running&&stage!=0){
@@ -46,7 +69,7 @@ final class SandLaunch {
     void begin(){
         finish(0);
         probe=0;stage=33;
-        prefs().edit().putLong("at",System.currentTimeMillis()).putInt("code",stage).apply();
+        prefs().edit().putLong("at",System.currentTimeMillis()).putInt("code",stage).putInt("local",0).apply();
         left=16000;untilRetry=0;
         foreground(true);
     }

@@ -68,7 +68,7 @@ assert(Math.max(...sizes)<=1250);
  poll(0,0);poll(2000,5600);poll(3000,7000);
  assert.equal(watchReads+callReads,0,'a queued picture does not reset either counter');
  poll(4000,4096);
- assert.equal(seen.length,1);assert.equal(seen[0].build,45);
+ assert.equal(seen.length,1);assert.equal(seen[0].build,46);
  assert.deepEqual([seen[0].data.span,seen[0].data.gTxFps,seen[0].data.cTxFps],[4000,25,30]);
  poll(8999,0);assert.equal(seen.length,1);
  for(let t=9000;t<17000;t+=1000)poll(t,4097);

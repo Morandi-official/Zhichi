@@ -34,13 +34,15 @@ aapt2 compile --dir android/res -o "$scratch/res.zip"
 aapt2 link -I "$platform" --manifest android/AndroidManifest.xml --emit-ids "$scratch/original.ids" \
     -o "$scratch/original.apk" "$scratch/res.zip"
 python3 -I tools/xt/package.py prepare "$scratch" "$tv" "$xt" "$jadx"
+namespace=()
 appid=cn.twoplay.arcade.watch
 if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   appid=cn.twoplay.arcade.unity
+  namespace=(--rename-resources-package "$appid")
   python3 -I tools/native-sand/pack.py metadata "$scratch"
   python3 -I tools/native-sand/player.py "$DUO_SAND_APK" "$scratch/player" "$jadx"
 fi
-aapt2 link -I "$platform" -I "$tv" --rename-manifest-package "$appid" --manifest "$scratch/AndroidManifest.xml" --stable-ids "$scratch/stable.ids" \
+aapt2 link -I "$platform" -I "$tv" --rename-manifest-package "$appid" "${namespace[@]}" --manifest "$scratch/AndroidManifest.xml" --stable-ids "$scratch/stable.ids" \
     -0 ogg -0 webp -0 wasm -0 swf -0 webm -A "$assets" --java "$scratch/gen" -o "$scratch/app.apk" "$scratch/res.zip"
 mapfile -d '' sources < <(find android/src/cn/twoplay/arcade "$scratch/gen" -type f -name '*.java' -print0)
 opt=()

@@ -195,6 +195,11 @@ def prepare(tmp, old):
     with (tmp/'stable.ids').open('w') as out:
         for line in (tmp/'original.ids').read_text().splitlines():
             key, value = line.split(' = ')
+            # aapt2 matches --stable-ids by the renamed resource package.
+            # Keep every shell identifier beyond BT's reserved ranges.
+            if os.environ.get('DUO_SAND_NATIVE') == '1':
+                check(key.startswith(PKG+':'))
+                key = APPLICATION_ID+key[len(PKG):]
             tid = TYPES[key.split(':')[1].split('/')[0]]
             eid = u32(old.specs[tid], 12) + (int(value, 16) & 0xffff)
             print(f'{key} = 0x7f{tid:02x}{eid:04x}', file=out)

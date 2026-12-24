@@ -62,6 +62,10 @@ final class SandHost implements SandFrames.Listener {
             if(capture!=null)capture.retry();
         }
     }
+    boolean takeDirect(){return SandLaunch.consumeDirect();}
+    void detail(Engine source,int bits,int status){
+        if(active()&&engine==source)launch.detail(bits,status);
+    }
     void progress(Engine source,int code){
         if(active()&&engine==source)launch.mark(code);
     }

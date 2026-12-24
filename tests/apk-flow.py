@@ -1208,8 +1208,8 @@ async def native_sand(p,q):
  assert not await p.evaluate('sandTest.previews')
  await tap(p,'sandReport')
  assert await p.evaluate('sandTest.previews===1&&!sandTest.starts')
- # Upgrading after a 1.8.2 startup exit must try the isolated player.
- await p.evaluate("localStorage.setItem('duo_sand_launch','activity-4')")
+ # Upgrading after a 1.8.3 startup exit must try the isolated player.
+ await p.evaluate("localStorage.setItem('duo_sand_launch','activity-5')")
  await tap(p,'practice/sand')
  await p.locator('.sand-unity-load').wait_for()
  token=await p.evaluate("sandTest.token")

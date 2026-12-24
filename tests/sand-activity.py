@@ -124,7 +124,19 @@ class Dex:
         methods=[m for _,m,_ in mount]
         assert 'getLayoutParams' in methods and 'setLayoutParams' in methods, 'missing parent params on remount'
         assert methods.index('getLayoutParams')<methods.index('setLayoutParams')
-        assert (activity,'mount','('+local+'II)V') in self.invokes(service,'attach')
+        first=base+'SandFirstWindow;'
+        assert first in self.parent, 'Unity window bootstrap missing from host DEX'
+        assert any(c[:2]==(first,'tryMount') for c in self.invokes(service,'attach'))
+        assert (activity,'mount','('+local+'II)V') in self.invokes(service,'showExternal')
+        observe=[m for _,m,_ in self.invokes(service,'observeFirstRender')]
+        assert 'duoRenderCount' in observe and 'showExternal' in observe
+        assert any(m=='observeFirstRender' for _,m,_ in self.invokes(service,'play'))
+        callbacks=player.invokes('Lcom/unity3d/player/T0;','handleMessage')
+        assert callbacks.count((unity,'duoWaiting','(I)V'))==3
+        calls=player.invokes(unity,'-$$Nest$mnativeRender')
+        assert calls.count((unity,'nativeRender','()Z'))==1
+        for name,ret in [('duoRenderState','I'),('duoMainThread','Ljava/lang/Thread;')]:
+            assert (unity,name,'()'+ret) in player.code
         assert (local,'requireActivity','('+activity+')Landroid/app/Activity;') in make[:p]
         assert any(c[1]=='getPackageCodePath' for c in self.invokes(local,'requireActivity'))
         assert (local,'<init>','('+activity+service+')V') in self.invokes(service,'initialize')
@@ -132,6 +144,8 @@ class Dex:
 
 def manifest(apk):
     doc=check_output(['aapt2','dump','xmltree','--file','AndroidManifest.xml',apk],text=True)
+    table=check_output(['aapt2','dump','resources',apk],text=True)
+    assert 'Package name=cn.twoplay.arcade.unity ' in table and 'id/unitySurfaceView' in table
     entries=re.split(r'(?m)^\s*E: (?:activity|service) \(',doc)
     for cls in ('SandActivity','SandPlayerService'):
         entry,=[e for e in entries if '"cn.twoplay.arcade.'+cls+'"' in e]

@@ -17,7 +17,7 @@ from zipfile import ZipFile
 SOURCE = 'ae00e72067ce217ff0cedf0ed40a3d9d25f7126415dab8f304892eb3e0cae3c0'
 ROOT = Path(__file__).resolve().parents[2]
 NS = 'com/unity3d/player/'
-RESOURCE_PACKAGE = 'cn.twoplay.arcade'
+RESOURCE_PACKAGE = 'cn.twoplay.arcade.unity'
 # A literal allowlist for this single player version. R (the original app
 # resource index) is deliberately absent. Unity uses getIdentifier by name.
 ENGINE = set("""
@@ -164,7 +164,8 @@ def verify(data):
     check(RESOURCE_PACKAGE.encode() + b'\0' in data, 'Unity resource package missing')
     entry = NS + 'UnityPlayer'
     api = declared_methods(data, {entry}, native=False)
-    for signature in ('duoQueueReady()Z', 'duoAfterDisplay(Ljava/lang/Runnable;)Z', 'duoRenderCount()I'):
+    for signature in ('duoQueueReady()Z', 'duoAfterDisplay(Ljava/lang/Runnable;)Z', 'duoRenderCount()I',
+                      'duoRenderState()I', 'duoMainThread()Ljava/lang/Thread;'):
         check((entry, signature, False) in api, 'UnityMain API missing: ' + signature)
     external = {s for s in refs - defined if not s.startswith(
         ('android/', 'java/', 'javax/', 'dalvik/', 'org/json/', 'org/xml/', 'org/apache/'))}
@@ -178,10 +179,9 @@ def verify(data):
 def bind_surface_resources(smali):
     """Only retarget Resources.getIdentifier, never Android app identity.
 
-    AAPT2 --rename-manifest-package changes the installation ID but leaves
-    resources.arsc in the original namespace. The supplied player resolves
-    both the surface ID and its content description by name. Passing the
-    install ID to getIdentifier yields 0 and getString(0) fails in <init>.
+    The resource table must also match the installed package. Unity's
+    native window listener resolves unitySurfaceView with the Activity's
+    package, independently of these Java-side lookups.
     """
     for cls, entries in {
             'UnityPlayer': [('p1', 'p1', 'game_view_content_description')],
@@ -248,10 +248,21 @@ def bind_host_lifecycle(smali):
     render = """.method static bridge synthetic """ + render_bridge + """
     .registers 4
 
+    iget v1, p0, Lcom/unity3d/player/UnityPlayer;->duoRendered:I
+    if-nez v1, :enter
+    const/4 v2, 0x1
+    iput v2, p0, Lcom/unity3d/player/UnityPlayer;->duoState:I
+    :enter
     invoke-direct {p0}, Lcom/unity3d/player/UnityPlayer;->nativeRender()Z
     move-result v0
+    if-nez v1, :count
+    const/4 v2, 0x2
+    if-eqz v0, :result
+    const/4 v2, 0x3
+    :result
+    iput v2, p0, Lcom/unity3d/player/UnityPlayer;->duoState:I
+    :count
     if-eqz v0, :done
-    iget v1, p0, Lcom/unity3d/player/UnityPlayer;->duoRendered:I
     const/16 v2, 0x10
     if-ge v1, v2, :done
     add-int/lit8 v1, v1, 0x1
@@ -260,7 +271,32 @@ def bind_host_lifecycle(smali):
     return v0
 .end method"""
     source = source.replace(original_render, render).replace(
-        '.field private mQuitting:Z', '.field private volatile duoRendered:I\n.field private mQuitting:Z')
+        '.field private mQuitting:Z', '.field private volatile duoState:I\n.field private volatile duoRendered:I\n.field private mQuitting:Z')
+    # Keep the player's original branch conditions and return values. Only
+    # the UnityMain thread writes the first-frame state. Never emit frame logs.
+    callback = root / 'T0.smali'
+    loop = callback.read_text()
+    for state, guard, branch in (
+        (4, 'U0;->b:Z', 'if-nez v1, :cond_24'),
+        (5, 'U0;->c:Z', 'if-nez p1, :cond_33'),
+        (6, 'UnityPlayer;->isFinishing()Z', 'if-nez p1, :cond_10a'),
+    ):
+        # v0 remains the render message type. Use v1 and p1, both dead on
+        # the early-out edge and reloaded by the original loop tail.
+        check(loop.count(branch) == (2 if state == 6 else 1) and guard in loop.split(branch)[0][-115:],
+              'unexpected UnityMain early return ' + str(state))
+        marker = """
+    iget-object p1, p0, Lcom/unity3d/player/T0;->a:Lcom/unity3d/player/U0;
+    iget-object p1, p1, Lcom/unity3d/player/U0;->i:Lcom/unity3d/player/UnityPlayer;
+    const/4 v1, 0x""" + str(state) + """
+    invoke-virtual {p1, v1}, Lcom/unity3d/player/UnityPlayer;->duoWaiting(I)V
+"""
+        if state == 6:
+            loop = loop.replace(branch, 'if-eqz p1, :duo_can_render' + marker +
+                                '    goto/16 :goto_10a\n    :duo_can_render', 1)
+        else:
+            loop = loop.replace(branch, branch + marker)
+    callback.write_text(loop)
     finish = r'(?ms)^\.method private finish\(\)V\n.*?^\.end method$'
     original = re.findall(finish, source)
     check(len(original) == 1 and original[0].count('Landroid/app/Activity;->finish()V') == 1
@@ -315,6 +351,31 @@ def bind_host_lifecycle(smali):
     return v0
 .end method
 
+.method public duoMainThread()Ljava/lang/Thread;
+    .registers 2
+    iget-object v0, p0, Lcom/unity3d/player/UnityPlayer;->m_MainThread:Lcom/unity3d/player/U0;
+    return-object v0
+.end method
+
+.method public duoRenderState()I
+    .registers 2
+    iget v0, p0, Lcom/unity3d/player/UnityPlayer;->duoState:I
+    return v0
+.end method
+
+.method final duoWaiting(I)V
+    .registers 4
+    iget v0, p0, Lcom/unity3d/player/UnityPlayer;->duoRendered:I
+    if-nez v0, :done
+    iget v0, p0, Lcom/unity3d/player/UnityPlayer;->duoState:I
+    if-eq v0, p1, :done
+    const/4 v1, 0x2
+    if-eq v0, v1, :done
+    iput p1, p0, Lcom/unity3d/player/UnityPlayer;->duoState:I
+    :done
+    return-void
+.end method
+
 .method public duoRenderCount()I
     .registers 2
 
@@ -365,7 +426,7 @@ def compile_api(tmp, smali, ecj, platform):
         'boolean onGenericMotionEvent(android.view.MotionEvent e)',
         'boolean displayChanged(int index, android.view.Surface surface)',
         'boolean duoQueueReady()', 'boolean duoAfterDisplay(java.lang.Runnable done)',
-        'int duoRenderCount()',
+        'int duoRenderCount()', 'int duoRenderState()', 'java.lang.Thread duoMainThread()',
         'void setMainSurfaceViewAspectRatio(float aspect)',
         'static void UnitySendMessage(java.lang.String obj, java.lang.String method, java.lang.String msg)'
     ] + ['void ' + name + '()' for name in

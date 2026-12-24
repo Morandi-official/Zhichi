@@ -4,6 +4,7 @@ import android.app.Application;
 import android.content.*;
 import android.view.*;
 import android.widget.FrameLayout;
+import com.unity3d.player.LocalGame;
 import java.util.*;
 import static android.os.Looper.tick;
 import static com.unity3d.player.UnityPlayer.*;
@@ -18,7 +19,10 @@ public class SandProcessCheck {
   Messenger.broken=false; Messenger.sender=android.os.Process.myUid();
   System.exits=0;Build.VERSION.SDK_INT=35;Application.name="cn.twoplay.arcade.unity:sand";
   currentContext=null;currentActivity=null;failDestroy=false;
-  displayDelay=renderCount=0;rejectDisplayPost=false;
+  displayDelay=renderCount=renderState=renderReads=LocalGame.glDelay=0;
+  rejectDisplayPost=invalidateBeforePlay=internalDisplay=SandFirstWindow.enabled=false;
+  SandFirstWindow.current=null;
+  Surface.copies.clear();
   assert holder.format==android.graphics.PixelFormat.RGBA_8888;
  }
  void valid(){holder.change(true,1080,1920);}
@@ -26,6 +30,18 @@ public class SandProcessCheck {
  void start(){ready=true;begin();}
  void error(int n){tick(0);assert host.errors.equals(Arrays.asList(n)):host.errors;assert app.unbound==(app.ok?1:0);}
  void check(String...list){assert events.equals(Arrays.asList(list)):"expected "+Arrays.toString(list)+", got "+events;events.clear();}
+ void released(){
+  for(Surface copy:Surface.copies)assert copy.releases==1:"IPC Surface release count: "+copy.releases;
+  assert holder.getSurface().releases==0:"released the host Surface";
+ }
+ static final int MOUNTED=1,DISPLAY_ACK=2,INVALID_PLAY=4,RESUMED=8,FOCUSED=16,GL_ACK=32,RENDER_ACK=64,RETRIED=128;
+ static final int WINDOW_START=256,WINDOW_READY=512,WINDOW_HANDOFF=1024;
+ int markers(){int mask=0;for(int[] row:host.details)mask|=row[0];return mask;}
+ boolean flagged(int mask){return (markers()&mask)==mask;}
+ boolean observed(int state){
+  for(int[] row:host.details)if((row[1]&7)==state)return true;
+  return false;
+ }
  void contentTraversal(){
   // The first insertion of generic LayoutParams is legal in a PhoneWindow.
   FrameLayout test=new FrameLayout();
@@ -97,6 +113,166 @@ public class SandProcessCheck {
   valid();error(23);
   assert app.window.isDestroyed() && app.window.content.child==null;
   assert old.releases==1 && holder.getSurface().releases==0;
+ }
+ void playRecovery(){
+  invalidateBeforePlay=true;start();
+  Surface first=surface;
+  assert !first.isValid() && holder.getSurface().isValid();
+  check("open","attach","surface");
+  assert host.phase==36 && host.errors.isEmpty();
+  int before=markers();
+  proc.retrySurface();tick(300);
+  assert surface!=first && surface.isValid() && first.releases==1;
+  assert Collections.frequency(events,"resume")==1:"PLAY not recovered: "+events;
+  assert (before&(MOUNTED|INVALID_PLAY))==(MOUNTED|INVALID_PLAY);
+  assert (before&(RESUMED|FOCUSED|GL_ACK|RENDER_ACK))==0;
+  assert events.contains("focustrue") && host.phase==37;
+  assert flagged(RESUMED|FOCUSED|GL_ACK|DISPLAY_ACK|RETRIED);
+  proc.retrySurface();tick(300);
+  assert Collections.frequency(events,"resume")==1:"duplicate resume: "+events;
+  Surface playing=surface;
+  proc.pausePlay();proc.retrySurface();tick(2000);
+  assert surface==playing && Collections.frequency(events,"resume")==1;
+  proc.resumePlay();tick(300);
+  assert Collections.frequency(events,"resume")==2;
+  proc.dispose();tick(20000);assert host.errors.isEmpty() && System.exits==1;
+ }
+ void renderBeforeNotification(){
+  // nativeRender returns before the GL callback has reached Android's handler.
+  LocalGame.glDelay=250;start();renderCount=1;
+  tick(99);assert host.phase==36;
+  tick(1);assert host.phase==39:"render blocked by GL_READY: "+host.stages;
+  assert !host.stages.contains(37) && !flagged(GL_ACK) && flagged(RENDER_ACK) && observed(3);
+  tick(150);assert host.phase==39 && Collections.frequency(host.stages,39)==1;
+  proc.dispose();tick(20000);assert host.phase==39 && host.errors.isEmpty();
+ }
+ void renderInFlight(){
+  start();renderState=1;tick(5600);
+  assert observed(1) && flagged(MOUNTED|DISPLAY_ACK|RESUMED|FOCUSED|GL_ACK);
+  assert !flagged(RENDER_ACK) && host.phase==37;
+  int count=host.details.size();tick(500);
+  assert host.details.size()==count:"identical state reported on every poll";
+  Surface first=surface;
+  proc.retrySurface();tick(300);
+  assert first==surface && first.isValid():"reattached during nativeRender";
+  assert Collections.frequency(events,"attach")==1 && Collections.frequency(events,"resume")==1;
+  assert host.phase==37 && !flagged(RENDER_ACK);
+  renderCount=1;tick(100);
+  assert host.phase==39 && observed(3) && flagged(RENDER_ACK);
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
+ void renderSkipped(int reason){
+  // Native false, not running, no window and quitting are diagnostic only.
+  renderState=reason;start();tick(500);
+  assert observed(reason):"render state missing: "+reason;
+  assert host.phase==37 && !flagged(RENDER_ACK);
+  proc.pausePlay();tick(0);
+  int reads=renderReads,reports=host.details.size();
+  renderCount=1;tick(23000);
+  assert renderReads==reads && host.details.size()==reports && !host.stages.contains(39);
+  proc.dispose();tick(20000);assert host.errors.isEmpty();
+ }
+ void noGl(){
+  LocalGame.glDelay=30000;start();tick(200);
+  assert host.phase==36 && !flagged(GL_ACK) && renderReads>0;
+  renderCount=1;tick(100);
+  assert host.phase==39 && flagged(RENDER_ACK) && !flagged(GL_ACK);
+  proc.dispose();tick(0);int reports=host.details.size();tick(31000);
+  assert host.details.size()==reports && !host.stages.contains(37) && host.errors.isEmpty();
+ }
+ void staleDisplay(boolean detach){
+  displayDelay=LocalGame.glDelay=250;start();tick(40);
+  assert !flagged(DISPLAY_ACK) && flagged(MOUNTED|RESUMED);
+  Surface old=surface;
+  if(detach)holder.destroy();else holder.change(true,1060,1820);
+  tick(210);
+  assert old.releases==(detach?1:0);
+  assert (markers()&(DISPLAY_ACK|GL_ACK))==0:"old display/GL confirmed a newer or detached Surface";
+  tick(300);
+  assert old.releases==1 && flagged(DISPLAY_ACK)!=detach && flagged(GL_ACK)!=detach;
+  assert Collections.frequency(events,"resume")==1;
+  proc.dispose();tick(20000);released();assert old.releases==1 && host.errors.isEmpty();
+ }
+ void staleGl(boolean detach){
+  LocalGame.glDelay=250;start();tick(40);
+  Surface first=surface;
+  if(detach)holder.destroy();else proc.pausePlay();
+  tick(40);
+  int reads=renderReads;
+  proc.retrySurface();tick(40);
+  assert renderReads==reads && host.phase==36;
+  if(detach){assert first.releases==1;valid();}else proc.resumePlay();
+  tick(130);
+  assert host.phase==36 && !flagged(GL_ACK):"old GL_READY crossed "+(detach?"detach":"pause")+": "+host.stages;
+  tick(120);
+  assert host.phase==37 && flagged(GL_ACK) && Collections.frequency(host.stages,37)==1:host.stages;
+  proc.dispose();tick(20000);assert host.errors.isEmpty();
+ }
+ void windowBoot(boolean pause){
+  SandFirstWindow.enabled=true;start();
+  SandFirstWindow initial=SandFirstWindow.current;
+  assert initial!=null && initial.closes==0 && app.window.content.child instanceof LocalPlayer;
+  assert flagged(WINDOW_START) && (markers()&(DISPLAY_ACK|WINDOW_READY|WINDOW_HANDOFF))==0;
+  proc.retrySurface();tick(20);
+  assert SandFirstWindow.current==initial && initial.closes==0;
+  assert !events.contains("resume") && !events.contains("attach");
+  if(pause){proc.pausePlay();tick(0);}
+  initial.signal();tick(100);
+  if(pause){
+   assert !events.contains("resume") && !events.contains("attach"):"played in background";
+   proc.resumePlay();tick(100);
+  }
+  assert Collections.frequency(events,"resume")==1 && !events.contains("attach"):events;
+  assert flagged(WINDOW_READY|DISPLAY_ACK) && !flagged(WINDOW_HANDOFF);
+  assert host.phase!=39 && internalDisplay;
+  renderCount=1;tick(200);
+  assert host.phase==39 && initial.closes==1 && !internalDisplay;
+  assert flagged(RENDER_ACK|WINDOW_HANDOFF);
+  assert surface!=holder.getSurface() && surface.isValid();
+  assert Collections.frequency(events,"resume")==1 && Collections.frequency(events,"attach")==1:events;
+  Surface active=surface;
+  proc.dispose();tick(20000);
+  released();assert initial.closes==1 && active.releases==1;
+  assert host.errors.isEmpty() && System.exits==1;
+ }
+ void stopWindowBoot(){
+  SandFirstWindow.enabled=true;start();
+  SandFirstWindow stale=SandFirstWindow.current;
+  proc.dispose();tick(0);assert stale.closes==1;
+  // A notification already posted to the host must not restart a dead game.
+  stale.signal();tick(20000);
+  released();
+  assert !events.contains("resume") && !events.contains("attach") && host.phase==36;
+  assert app.window.isDestroyed() && host.errors.isEmpty() && System.exits==1;
+ }
+ void forceDirect(){
+  SandFirstWindow.enabled=true;
+  host.direct=true;
+  invalidateBeforePlay=true;
+  start();
+  assert !host.direct && !host.takeDirect() && SandFirstWindow.current==null;
+  assert flagged(MOUNTED|INVALID_PLAY) && !flagged(WINDOW_START) && !events.contains("resume");
+  proc.retrySurface();tick(100);
+  assert flagged(RETRIED|FOCUSED|RESUMED|GL_ACK) && Collections.frequency(events,"resume")==1;
+  assert SandFirstWindow.current==null && surface.isValid();
+  renderCount=1;tick(100);
+  assert host.phase==39 && !flagged(WINDOW_HANDOFF);
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
+ void invalidAtHandoff(){
+  SandFirstWindow.enabled=true;start();
+  SandFirstWindow initial=SandFirstWindow.current;
+  initial.signal();tick(5600);
+  proc.retrySurface();tick(0);
+  // The last watchdog retry was spent while Unity was using its own window.
+  // A fresh Surface must still restart handoff if the previous one disappeared.
+  Surface target=Surface.copies.get(0);
+  target.valid=false;renderCount=1;tick(100);
+  assert flagged(INVALID_PLAY) && host.phase!=39 && !events.contains("attach");
+  holder.change(true,1040,1850);tick(200);
+  assert target.releases==1 && host.phase==39 && flagged(WINDOW_HANDOFF):"handoff stuck after new Surface";
+  assert Collections.frequency(events,"resume")==1 && Collections.frequency(events,"attach")==1;
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
  }
  void renderProgress(){
   start();
@@ -235,6 +411,22 @@ public class SandProcessCheck {
   new SandProcessCheck().rapidReentry();
   System.out.println("Real LocalPlayer guard, window ownership, stale intents, touch transparency, paired focus, shutdown and re-entry passed.");
   new SandProcessCheck().displayLifecycle();
+  new SandProcessCheck().playRecovery();
+  new SandProcessCheck().renderBeforeNotification();
+  new SandProcessCheck().renderInFlight();
+  for(int reason:new int[]{2,4,5,6})new SandProcessCheck().renderSkipped(reason);
+  new SandProcessCheck().noGl();
+  new SandProcessCheck().staleGl(false);
+  new SandProcessCheck().staleGl(true);
+  new SandProcessCheck().staleDisplay(false);
+  new SandProcessCheck().staleDisplay(true);
+  System.out.println("PLAY recovery, independent render progress, diagnostic flags and stale display/GL guards passed.");
+  new SandProcessCheck().windowBoot(false);
+  new SandProcessCheck().windowBoot(true);
+  new SandProcessCheck().stopWindowBoot();
+  new SandProcessCheck().invalidAtHandoff();
+  new SandProcessCheck().forceDirect();
+  System.out.println("Window readiness, PLAY deferral, pause, handoff and cancelled bootstrap passed.");
   new SandProcessCheck().renderProgress();
   new SandProcessCheck().noRender(true);
   new SandProcessCheck().noRender(false);

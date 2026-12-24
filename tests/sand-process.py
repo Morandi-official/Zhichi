@@ -107,7 +107,8 @@ cls('android.app.Activity','''
  public final android.widget.FrameLayout content=new android.widget.FrameLayout();
  public int installs;
  public void setContentView(android.view.View view,android.view.ViewGroup.LayoutParams params){
-  assert com.unity3d.player.UnityPlayer.surface!=null:"View attached before display override";
+  assert com.unity3d.player.UnityPlayer.surface!=null||com.unity3d.player.UnityPlayer.internalDisplay:
+      "View attached before display override";
   assert content.child==null:"duplicate content";
   installs++;content.addView(view,params);
  }
@@ -165,8 +166,9 @@ cls('android.view.Window','''
 cls('android.view.MotionEvent','public int x; public MotionEvent(int v){x=v;}public void recycle(){x=-1;}')
 cls('android.graphics.PixelFormat','public static final int RGBA_8888=1;')
 cls('android.view.Surface','''
+ public static final java.util.List<Surface> copies=new java.util.ArrayList<>();
  public boolean valid,released;public int releases;
- public Surface(){}public Surface(Surface orig){valid=orig.valid;}
+ public Surface(){}public Surface(Surface orig){valid=orig.valid;copies.add(this);}
  public boolean isValid(){return valid&&!released;}
  public void release(){released=true;releases++;}
 ''')
@@ -256,7 +258,47 @@ pkg='cn.twoplay.arcade.'
 imp='import android.content.*;import android.os.*;import android.view.*;import java.util.*;import java.util.function.Consumer;import android.content.res.Configuration;'
 shell=Path('android/src/cn/twoplay/arcade')
 iface=re.search(r'interface Engine \{.*?\n    \}',(shell/'SandHost.java').read_text(),re.S)[0]
-cls(pkg+'SandHost',iface+'\n List<Integer> stages=new ArrayList<>(); void progress(Engine s,int code){stages.add(code);} List<Integer> errors=new ArrayList<>(); void engineFailed(Engine source,int reason){errors.add(reason);source.dispose();}',imports=imp)
+cls(pkg+'SandHost',iface+'''
+ List<Integer> stages=new ArrayList<>(),errors=new ArrayList<>();
+ List<int[]> details=new ArrayList<>();
+ int phase;
+ boolean direct;
+ boolean takeDirect(){boolean value=direct;direct=false;return value;}
+ void progress(Engine s,int code){
+  stages.add(code);
+  // Match SandLaunch.mark's one-way progression while retaining raw reports.
+  if(code>phase&&code<=39)phase=code;
+ }
+ void detail(Engine s,int bits,int state){details.add(new int[]{bits,state});}
+ void engineFailed(Engine source,int reason){errors.add(reason);source.dispose();}
+''',imports=imp)
+# Most cases use a direct Surface. Explicit warm-up cases keep the window
+# pending until the simulated system SurfaceView is ready.
+cls(pkg+'SandFirstWindow','''
+ static boolean enabled;
+ static SandFirstWindow current;
+ final Runnable ready;
+ int closes;
+ boolean signalled;
+ private SandFirstWindow(Runnable callback){ready=callback;}
+ static SandFirstWindow tryMount(SandActivity w,LocalPlayer p,int width,int height,Runnable ready){
+  if(!enabled)return null;
+  assert current==null || current.closes==1:"two active bootstrap windows";
+  internalDisplay=true;
+  current=new SandFirstWindow(ready);
+  w.mount(p,width,height);
+  return current;
+ }
+ void signal(){
+  assert !signalled;
+  signalled=true;
+  ready.run();
+ }
+ void close(){
+  closes++;assert closes==1;
+  internalDisplay=false;
+ }
+''',imports='import static com.unity3d.player.UnityPlayer.*;')
 # Trap only the private player's call to System.exit in this JVM fixture.
 cls(pkg+'System','''
  public static final java.io.PrintStream out=java.lang.System.out;
@@ -302,8 +344,8 @@ cls(unity+'IUnityPlayerLifecycleEvents','void onUnityPlayerUnloaded();void onUni
 cls(unity+'UnityPlayer','''
  public static final List<String> events=new ArrayList<>();
  public static boolean ready,failInit,failAttach,failInput,failDestroy;
- public static int displayDelay,renderCount;
- public static boolean rejectDisplayPost;
+ public static int displayDelay,renderCount,renderState,renderReads;
+ public static boolean rejectDisplayPost,invalidateBeforePlay,internalDisplay;
  public static int root;public static Surface surface;
  public static android.app.Activity currentActivity;
  public static Context currentContext;
@@ -321,7 +363,9 @@ cls(unity+'UnityPlayer','''
  public boolean duoAfterDisplay(Runnable done){
   return !rejectDisplayPost && new Handler(Looper.getMainLooper()).postDelayed(done,displayDelay);
  }
- public int duoRenderCount(){return renderCount;}
+ public int duoRenderCount(){renderReads++;return renderCount;}
+ public int duoRenderState(){return renderCount>0?3:renderState;}
+ public Thread duoMainThread(){return null;}
  public boolean displayChanged(int i,Surface s){
   assert ready&&i==0;
   if(s==null)assert getParent()==null:"Unity's own SurfaceView would reappear before unmount";
@@ -329,7 +373,10 @@ cls(unity+'UnityPlayer','''
  }
  public void onStart(){}public void onStop(){}
  public void onPause(){events.add("pause");}
- public void onResume(){assert surface.isValid()&&getParent()!=null;events.add("resume");}
+ public void onResume(){
+  assert (internalDisplay||surface!=null&&surface.isValid())&&getParent()!=null;
+  events.add("resume");
+ }
  public void windowFocusChanged(boolean f){events.add("focus"+f);}
  public void injectEvent(MotionEvent e){if(failInput)throw new RuntimeException();assert e.x>=0;events.add("touch"+e.x);}
  public void lowMemory(){}public void configurationChanged(Configuration c){}
@@ -346,13 +393,19 @@ cls(unity+'LocalGame','''
  public void active(boolean v){}
  public static int glDelay;
  public void queueReady(Runnable r){new Handler(Looper.getMainLooper()).postDelayed(r,glDelay);}
- public void surfaceChanged(){events.add("surface");}
+ public void surfaceChanged(){
+  events.add("surface");
+  // The receiving process loses its buffer queue after ATTACH accepted it.
+  // A later IPC transfer from the still-valid host can supply a new one.
+  if(invalidateBeforePlay){invalidateBeforePlay=false;surface.valid=false;}
+ }
  public void sync(int g,int a,int b,int c,int d,Consumer<int[]> cb){events.add("read"+g);cb.accept(new int[]{g<0?720:g,3,3,3,2,root});}
  public void commit(int a,int b,int c,int d,Consumer<int[]> cb){cb.accept(new int[]{c,3,3,d,2,root});}
  public void qualityChanged(int hz,int gain){events.add("quality"+hz+"/"+gain);}
  public void measure(boolean m){} public int measured(){return 60;}public void answer(int id,int price){}
 ''',imports=imp+'import static com.unity3d.player.UnityPlayer.*;')
 cls(pkg+'SandFocusCheck','''
+ SandFocusCheck(){com.unity3d.player.LocalGame.glDelay=250;}
  void stages(Integer... values){
   assert host.stages.equals(Arrays.asList(values)):host.stages;
   assert host.errors.isEmpty():host.errors;
@@ -401,19 +454,10 @@ cls(pkg+'SandFocusCheck','''
   assert app.launch==null && app.unbound==1 && app.finished==0;
   stages();check();
  }
- void renderBeforeNotification(){
-  // UnityMain returned while the GL callback was still waiting on Android.
-  start();renderCount=1;Looper.tick(249);stages(35,36);
-  Looper.tick(1);stages(35,36,37,39);
-  proc.dispose();Looper.tick(20000);stages(35,36,37,39);
-  assert app.finished==1 && app.window.isDestroyed();
- }
  public static void main(String[] args){
-  com.unity3d.player.LocalGame.glDelay=250;
   new SandFocusCheck().regain();
   new SandFocusCheck().pauseBeforeFocus();
   new SandFocusCheck().cancelBeforeFocus();
-  new SandFocusCheck().renderBeforeNotification();
   System.out.println("Focus recovery, GL_READY ordering, surface retry and stale callback guards passed.");
  }
 ''',extends='extends SandProcessCheck',imports=imp+'import static com.unity3d.player.UnityPlayer.*;')

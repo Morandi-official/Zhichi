@@ -192,11 +192,24 @@ public final class SandLaunchCheck {
         launch.begin(); launch.finish(21); launch.finish(0);
         tick(60000); idle(); assert launch.latest() == 21 && failure == 0;
     }
+    void localOnly() {
+        launch.begin();launch.mark(36);
+        launch.detail(256|512|1,1|(1<<3));
+        String info=SandLaunch.describe(SandLaunch.local(ctx));
+        assert info.contains("W769 R1 T1") && info.contains("未返回");
+        launch.detail(-1,0);launch.detail(0,7);
+        assert info.equals(SandLaunch.describe(SandLaunch.local(ctx)));
+        launch.finish(36);launch.detail(8,3);
+        assert info.equals(SandLaunch.describe(SandLaunch.local(ctx)));
+        launch.begin();assert SandLaunch.local(ctx)==0;
+        launch.detail(0x7ff,3);launch.finish(0);assert SandLaunch.local(ctx)==0;
+        SandLaunch.requestDirect();assert SandLaunch.consumeDirect()&&!SandLaunch.consumeDirect();
+    }
     void restored(int phase) {
         launch.begin();
         if (phase == 32) launch.picture(); else launch.mark(phase);
         stage(phase);
-        assert ctx.disk.keySet().equals(new HashSet<>(Arrays.asList("at","code")));
+        assert ctx.disk.keySet().equals(new HashSet<>(Arrays.asList("at","code","local")));
         terminate();
         SandLaunchCheck fresh = new SandLaunchCheck(new Context(ctx.disk));
         tick(60000); idle();
@@ -220,6 +233,7 @@ public final class SandLaunchCheck {
         new SandLaunchCheck().pictureDeadline();
         new SandLaunchCheck().pausedPicture();
         new SandLaunchCheck().reset();
+        new SandLaunchCheck().localOnly();
         for (int s = 32; s <= 39; s++) new SandLaunchCheck().restored(s);
         java.lang.System.out.println("SandLaunch stages 32–46, retry, foreground timers, reset, restart and expiry passed.");
     }

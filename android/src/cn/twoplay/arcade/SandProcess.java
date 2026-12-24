@@ -21,8 +21,8 @@ import java.util.function.Consumer;
 final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHolder.Callback {
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
-        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13;
-    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30;
+        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14;
+    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31;
     private static final int GAME_WINDOW=5815;
     private final MainActivity owner;
     private final SandHost host;
@@ -79,7 +79,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     @Override public void onServiceConnected(ComponentName name,IBinder binder) {
         if(closed||fault)return;
         channel=new Messenger(binder);
-        send(OPEN,0,0,null);
+        send(OPEN,host.takeDirect()?1:0,0,null);
     }
     @Override public void onServiceDisconnected(ComponentName name){fail(ready?16:12);}
     @Override public void onBindingDied(ComponentName name){fail(13);}
@@ -119,6 +119,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
             case WINDOW:
                 if(!opening&&!ready){launch=m.arg1;openWindow();}
                 break;
+            case BOOT:host.detail(this,m.arg1,m.arg2);break;
             case GL_READY:host.progress(this,37);break;
             case RENDERED_ONCE:host.progress(this,39);break;
             case READY:
@@ -187,8 +188,9 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         if(!ready||!attached||!draw||!run||closed||fault)return;
         Surface s=target.getHolder().getSurface();
         if(!s.isValid())return;
-        send(ATTACH,target.getWidth(),target.getHeight(),s);
-        send(FOCUS,owner.hasWindowFocus()?1:0,0,null);
+        // A failed first PLAY cannot be recovered by a focus message alone.
+        send(RETRY,target.getWidth(),target.getHeight(),s);
+        send(PLAY,owner.hasWindowFocus()?1:0,0,null);
     }
     @Override public View view(){return target;}
     @Override public void focus(boolean on){focus=on;if(run&&attached)send(FOCUS,on?1:0,0,null);}

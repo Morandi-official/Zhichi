@@ -91,70 +91,184 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         }else if(SystemClock.uptimeMillis()>deadline)fail(22);
         else main.postDelayed(this::waitForPlayer,12);
     }
-    private void attach(Surface next,int width,int height){
+    // Only finite local milestones travel back to the owner's preview.
+    // Never send a stack, a Surface, a thread name or a device identifier.
+    private static final int MOUNT=1,DISPLAY=2,INVALID=4,RESUME=8,FOCUSED=16,
+        JOB=32,RENDER=64,RETRYING=128,OWN_WINDOW=256,OWN_READY=512,HANDOFF=1024;
+    private int bits,lastBits=-1,lastState=-1,spot,displayEpoch,playEpoch;
+    private int renderPolls,hostWidth,hostHeight;
+    private boolean wantsPlay,renderReported,firstReady,started,glSeen;
+    private SandFirstWindow first;
+    private final Runnable checkRender=this::observeFirstRender;
+
+    private void mark(int flags){
+        if(dead||player==null)return;
+        bits|=flags;
+        int state=(renderReported?3:player.duoRenderState())|(spot<<3);
+        if(bits==lastBits&&state==lastState)return;
+        lastBits=bits;lastState=state;
+        post(BOOT,bits,state,null);
+    }
+    private int sampleThread(){
+        Thread thread=player.duoMainThread();
+        if(thread==null)return 0;
+        // Sample only during a slow start. Return an enum, not a backtrace.
+        try{
+            for(StackTraceElement frame:thread.getStackTrace()){
+                String method=frame.getMethodName();
+                if("nativeRender".equals(method))return 1;
+                if("nativeRecreateGfxState".equals(method))return 2;
+                if("nativeResume".equals(method))return 3;
+                if("nativeFocusChanged".equals(method))return 4;
+                if("nativeSendSurfaceChangedEvent".equals(method))return 5;
+                if("nativePollOnce".equals(method))return 6;
+                if(frame.getClassName().startsWith("com.unity3d.player.UnityPermissions"))return 7;
+            }
+            return 8;
+        }catch(RuntimeException unavailable){return 0;}
+    }
+    private void attach(Surface next,int width,int height,boolean retry){
+        if(retry){
+            mark(RETRYING);
+            // The same holder cannot unblock a render already inside native
+            // code. Do not remove the engine-owned window while it is in use.
+            if(surface!=null&&surface.isValid()&&(first!=null||player.duoRenderState()==1)){
+                if(next!=null)next.release();
+                return;
+            }
+        }
         if(next==null||!next.isValid()||width<2||height<2){
             if(next!=null)next.release();
             fail(23);return;
         }
         Surface prev=surface;
         surface=next;
-        try{
-            if(!player.displayChanged(0,next)){fail(23);return;}
-            window.mount(player,width,height);
-            player.game.surfaceChanged();
-        }finally{
-            // displayChanged queues nativeRecreateGfxState asynchronously.
-            // Its Runnable owns the old handle until UnityMain passes this fence.
-            if(prev!=null&&!player.duoAfterDisplay(prev::release)){
-                // UnityMain stopped accepting messages. Keep the reference
-                // until teardown has finished, even if release() throws.
-                pendingRelease=prev;
-                fail(23);
+        hostWidth=width;hostHeight=height;
+        if(!started){
+            started=true;
+            first=SandFirstWindow.tryMount(window,player,width,height,this::ownSurfaceReady);
+            if(first!=null){
+                mark(MOUNT|OWN_WINDOW);
+                return;
             }
+        }
+        if(first!=null){
+            // Only retain the newest host handle; none has reached Unity yet.
+            if(prev!=null)prev.release();
+            window.mount(player,width,height);
+            if(wantsPlay&&firstReady){
+                if(!playing)play(appFocus);
+                else observeFirstRender();
+            }
+            return;
+        }
+        showExternal(prev,false);
+        if(playing&&!dead&&!renderReported&&!glSeen){
+            ++playEpoch;waitingGL=false;
+            queueJob();
+        }
+    }
+    private void ownSurfaceReady(){
+        if(dead||first==null||surface==null)return;
+        try{
+            firstReady=true;
+            mark(OWN_READY);
+            fence(null,false);
+            if(!dead&&wantsPlay)play(appFocus);
+        }catch(RuntimeException|LinkageError failed){fail(23);}
+    }
+    private void showExternal(Surface prev,boolean handoff){
+        try{
+            if(!player.displayChanged(0,surface)){fail(23);return;}
+            window.mount(player,hostWidth,hostHeight);
+            player.game.surfaceChanged();
+            mark(MOUNT);
+        }finally{
+            // Even if layout throws, release an old handle only after
+            // UnityMain has consumed the preceding display update.
+            fence(prev,handoff);
+        }
+    }
+    private void fence(Surface previous,boolean handoff){
+        final int epoch=++displayEpoch;
+        bits&=~DISPLAY;
+        if(!player.duoAfterDisplay(()->{
+            if(previous!=null)previous.release();
+            main.post(()->{
+                if(dead||epoch!=displayEpoch||surface==null)return;
+                mark(DISPLAY|(handoff?HANDOFF:0));
+            });
+        })){
+            pendingRelease=previous;
+            fail(23);
         }
     }
     private void detach(){
+        ++displayEpoch;
         pause();
         if(surface==null)return;
-        try{window.unmount(player);player.displayChanged(0,null);}
-        finally{surface.release();surface=null;}
+        boolean local=first!=null;
+        if(local){first.close();first=null;}
+        try{
+            window.unmount(player);
+            if(!local)player.displayChanged(0,null);
+        }finally{surface.release();surface=null;}
     }
     private void play(boolean focused){
-        if(surface==null||!surface.isValid())return;
+        appFocus=focused;wantsPlay=true;
+        if(surface==null||!surface.isValid()){mark(INVALID);return;}
+        if(first!=null&&!firstReady)return;
         if(!playing){
             player.resumePlay();playing=true;
+            mark(RESUME);
             if(settled)player.game.qualityChanged(hz,gain);
             if(monitor)measure(true);
         }
-        appFocus=focused;
         player.windowFocusChanged(appFocus||windowFocus);
-        if(queueRan)observeFirstRender();
-        if(!waitingGL){
+        if(appFocus||windowFocus)mark(FOCUSED);
+        // Do not depend on the order of the engine job and the first
+        // render. Either can complete before the other reaches Android.
+        observeFirstRender();
+        if(!dead)queueJob();
+    }
+    private void queueJob(){
+        if(!waitingGL&&!glSeen&&!renderReported){
             waitingGL=true;
+            final int epoch=playEpoch;
             player.game.queueReady(()->{
-                if(dead)return;
-                queueRan=true;post(GL_READY,0,0,null);
-                observeFirstRender();
+                if(dead||!playing||epoch!=playEpoch||renderReported||glSeen)return;
+                glSeen=true;mark(JOB);post(GL_READY,0,0,null);
             });
         }
     }
-    // Queue callbacks run before nativeRender. Distinguish the first
-    // successful return from both that callback and a visible frame.
-    private int renderPolls;
-    private boolean queueRan,renderReported;
-    private final Runnable checkRender=this::observeFirstRender;
     private void observeFirstRender(){
         if(dead||player==null||renderReported||!playing||renderPolls>160)return;
         main.removeCallbacks(checkRender);
         if(player.duoRenderCount()>0){
+            if(first!=null){
+                if(surface==null||!surface.isValid()){mark(INVALID);return;}
+                first.close();first=null;
+                // At least one render returned with the original Unity
+                // SurfaceView. Transfer output, then require a real visible
+                // host frame and wallet acknowledgement as before.
+                try{showExternal(null,true);}
+                catch(RuntimeException|LinkageError failed){fail(23);}
+                if(dead)return;
+            }
             renderReported=true;
+            mark(RENDER);
             post(RENDERED_ONCE,0,0,null);
-        }else if(renderPolls++<160)main.postDelayed(checkRender,100);
+        }else{
+            if(renderPolls==10||renderPolls==30||renderPolls==80)spot=sampleThread();
+            mark(0);
+            if(renderPolls++<160)main.postDelayed(checkRender,100);
+        }
     }
     private void pause(){
+        wantsPlay=false;waitingGL=false;++playEpoch;
+        main.removeCallbacks(checkRender);
         if(!playing)return;
         playing=false;
-        main.removeCallbacks(checkRender);
         main.removeCallbacks(report);
         player.windowFocusChanged(false);
         player.pausePlay();
@@ -191,10 +305,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private boolean command(Message m){
         if(dead||m.sendingUid!=android.os.Process.myUid())return true;
         try{
-            if(m.what==OPEN){open(m.replyTo);return true;}
+            if(m.what==OPEN){if(client==null)started=m.arg1==1;open(m.replyTo);return true;}
             if(!ready)return true;
             switch(m.what){
-                case ATTACH:attach((Surface)m.obj,m.arg1,m.arg2);break;
+                case ATTACH:case RETRY:attach((Surface)m.obj,m.arg1,m.arg2,m.what==RETRY);break;
                 case DETACH:detach();break;
                 case PLAY:play(m.arg1==1);break;
                 case PAUSE:pause();break;
