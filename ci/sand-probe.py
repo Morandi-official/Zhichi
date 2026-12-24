@@ -6,7 +6,6 @@ with PNGs for private inspection. Never submit diagnostics or change app storage
 import os
 from pathlib import Path
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -311,22 +310,69 @@ def repeat():
 
 
 def pixels(raw):
-    # No image or OCR data leaves the disposable runner. If ImageMagick
-    # isn't installed, keep the evidence and decline coordinate input.
-    binary = shutil.which("magick") or shutil.which("convert")
-    if not binary or not raw:
+    # Android screencap on these disposable AVDs emits non-interlaced,
+    # unpaletted 8-bit PNG. Inspect RGB only, with identical sampling on
+    # the hosted runner and during review. No external image tools needed.
+    import zlib
+    if (not raw or raw[:8]!=b"\x89PNG\r\n\x1a\n" or raw[12:16]!=b"IHDR"
+            or raw[24:29] not in (b"\x08\x06\0\0\0",b"\x08\x02\0\0\0")
+            or (int.from_bytes(raw[16:20],"big"),int.from_bytes(raw[20:24],"big"))!=(WIDTH,HEIGHT)
+            or not (100<=WIDTH<=1100 and 200<=HEIGHT<=2500)):
         return None
-    try:
-        size = (int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big"))
-        if size != (WIDTH, HEIGHT):
+    step = 4 if raw[25]==6 else 3
+    size = WIDTH*step
+    offset, compressed = 8, bytearray()
+    while offset+12 <= len(raw):
+        n = int.from_bytes(raw[offset:offset+4],"big")
+        if offset+n+12>len(raw):
             return None
-        data = subprocess.run([binary, "png:-", "-resize", "100x200!", "-depth", "8", "rgb:-"],
-                              input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=5, check=True).stdout
-    except (OSError, subprocess.SubprocessError):
+        if raw[offset+4:offset+8]==b"IDAT":
+            compressed.extend(raw[offset+8:offset+8+n])
+        offset+=n+12
+    try:
+        expected = (size+1)*HEIGHT
+        d = zlib.decompressobj()
+        buf = d.decompress(compressed, expected+1)
+        if len(buf)!=expected or not d.eof:
+            return None
+    except zlib.error:
         return None
-    if len(data) != 60000:
-        return None
+    rows=[]
+    prev=bytearray(size)
+    for y in range(HEIGHT):
+        pos = y*(size+1)
+        mode = buf[pos]
+        if mode > 4:
+            return None
+        row = bytearray(buf[pos+1:pos+size+1])
+        if mode:
+            for i in range(size):
+                left = row[i-step] if i>=step else 0
+                above = prev[i]
+                if mode==4:
+                    corner = prev[i-step] if i>=step else 0
+                    p=left+above-corner
+                    a,b,c=abs(p-left),abs(p-above),abs(p-corner)
+                    value=left if a<=b and a<=c else above if b<=c else corner
+                else:
+                    value=left if mode==1 else above if mode==2 else (left+above)//2
+                row[i]=(row[i]+value)&255
+        rows.append(row)
+        prev=row
+    data = bytearray()
+    xs = [range(x*WIDTH//100,(x+1)*WIDTH//100) for x in range(100)]
+    for y in range(200):
+        ys = rows[y*HEIGHT//200:(y+1)*HEIGHT//200]
+        for cols in xs:
+            r=g=b=0
+            for scan in ys:
+                for col in cols:
+                    i=col*step
+                    r+=scan[i]
+                    g+=scan[i+1]
+                    b+=scan[i+2]
+            n=len(cols)*len(ys)
+            data.extend((r//n,g//n,b//n))
     def count(x1,y1,x2,y2,match):
         return sum(match(*data[i:i+3]) for y in range(y1,y2) for x in range(x1,x2)
                    for i in [(y*100+x)*3])
