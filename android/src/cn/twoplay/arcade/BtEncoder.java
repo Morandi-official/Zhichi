@@ -158,6 +158,17 @@ final class BtEncoder {
         Timing(long t, int f) { started = t; fps = f; }
     }
 
+    private volatile int cut;
+    void bandwidth(int value) {
+        if (value >= 0 && value <= 3) cut = value;
+    }
+    // Dynamic bitrate changes preserve the codec session, the AVC
+    // reference chain and small text. Keep the vendor limit authoritative.
+    static int adapted(int normal, int cut) {
+        if (cut < 1 || cut > 3) return normal;
+        int percent = cut == 1 ? 78 : cut == 2 ? 59 : 43;
+        return Math.min(normal, Math.max(1400000, normal / 100 * percent));
+    }
     static int targetBitrate(int fps, int width, int height, int maximumBitrate) {
         int target = Math.max(2200000, Math.min(12000000, 400000 + fps * 96000));
         // Extra text and thumbnail detail on large tablet panels. Preserve
@@ -366,7 +377,7 @@ final class BtEncoder {
         f.setInteger(MediaFormat.KEY_FRAME_RATE, mode.fps);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         maximumBitrate = mode.caps.getVideoCapabilities().getBitrateRange().getUpper();
-        bitrate = targetBitrate(Math.min(mode.fps, initialRate), mode.w, mode.h, maximumBitrate);
+        bitrate = adapted(targetBitrate(Math.min(mode.fps, initialRate), mode.w, mode.h, maximumBitrate), cut);
         f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         // Some vendor components reject just one optional low-delay key.
         // Retry with standard AVC defaults on the same hardware first.
@@ -420,7 +431,7 @@ final class BtEncoder {
                 });
                 return;
             }
-            int next = targetBitrate(Math.min(configuredRate, fps), width, height, maximumBitrate);
+            int next = adapted(targetBitrate(Math.min(configuredRate, fps), width, height, maximumBitrate), cut);
             if (dynamic && next != bitrate) {
                 Bundle change = new Bundle();
                 change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, next);

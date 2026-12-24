@@ -100,6 +100,11 @@ class LifecycleCheck {
         boolean atHome(){return foreground;}
         final Calls calls=new Calls();
         static class Calls {boolean prompting(){return false;}}
+        final Sand sand=new Sand();
+        static class Sand {
+            void activity(boolean visible){}
+            boolean windowActive(){return false;}
+        }
 """ + section(main, '    void cinemaBackground()', '    void restoreWeb(') + section(
     main, '    private void pauseGame()', '    @Override protected void onDestroy()') + """
     }
@@ -212,6 +217,20 @@ class LifecycleCheck {
             Run view=new Run(role);view.s.handler.advance(320);
             assert view.page.fitRequests==0 && view.player.fitRequests==0;
             view.s.close();
+            assert view.h.callsEnded==0 && !view.h.hidden;
+            assert view.h.game.parent==view.h.window.decor && !view.h.game.suspended;
+            // Remote end while a permission warning overlays the active
+            // player still has a started screen and must preserve the call.
+            Run notice=new Run(role);
+            notice.s.onActivityPaused(notice.player);
+            notice.s.close();
+            assert !notice.h.paused && notice.h.callsEnded==0;
+            // Once all windows actually stop, a racing remote end must
+            // not cancel the privacy cutoff during the foreground debounce.
+            Run background=new Run(role);
+            background.stop();
+            background.s.close();background.s.handler.advance(1800);
+            assert background.h.callsEnded==1 && background.h.hidden && background.h.game.suspended;
         }
         for (boolean ready:new boolean[]{false,true}){
             MainActivity h=new MainActivity();
@@ -267,7 +286,7 @@ class LifecycleCheck {
         assert s.active() && guest.callsEnded==0;
         guest.onStop();s.onActivityStopped(guest);s.handler.advance(2000);
         assert !s.active() && guest.callsEnded==1;
-        System.out.println("BT lifecycle: 15s warning, same-window resume, private stop/return, shared stop and guest privacy OK");
+        System.out.println("BT/XT lifecycle: warning, handoff, private stop/return, shared stop, late end and guest privacy OK");
     }
 }
 """

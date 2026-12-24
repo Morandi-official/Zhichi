@@ -89,7 +89,12 @@ final class BtBrowse {
     // AVC uses real view traversals, not a free-running 120 Hz screenshot loop.
     private BtEncoder encoder;
     private ViewTreeObserver observer;
-    private int target, warmFrames;
+    private int target, warmFrames, bandwidthCut;
+    void bandwidth(int cut) {
+        if (cut < 0 || cut > 3) return;
+        bandwidthCut = cut;
+        if (encoder != null) encoder.bandwidth(cut);
+    }
     private boolean forceKey, primed;
     private long motionUntil, lastDraw, signature, previousSignature;
     private final BtEncoder.Cadence cadence = new BtEncoder.Cadence();
@@ -175,6 +180,7 @@ final class BtBrowse {
     void stream(int fps) {
         if (fps != 24 && fps != 30 && fps != 45 && fps != 60 && fps != 90 && fps != 120)
             fps = 0;
+        if (fps == 0) bandwidthCut = 0;
         if (target == fps) return;
         if (fps > 0 && Build.VERSION.SDK_INT < 29) { sink.fallback(); return; }
         if (target == 0 || fps == 0) {
@@ -428,6 +434,7 @@ final class BtBrowse {
                         if (generation == rev) sink.video(data, key, w, h, fps, age);
                     }
                 });
+                encoder.bandwidth(bandwidthCut);
                 return;
             }
             if (!encoder.available()) {

@@ -65,6 +65,13 @@ public final class CheckAvcBudget {
         check(quality(1664,1184,90) > quality(1808,1280,60));
         check(quality(1808,1280,120) > quality(1664,1184,120));
         check(quality(1808,1280,120) > quality(1808,1280,90));
+        check(adapted(8000000,0) == 8000000);
+        check(adapted(8000000,1) == 6240000);
+        check(adapted(8000000,2) == 4720000);
+        check(adapted(8000000,3) == 3440000);
+        check(adapted(1800000,3) == 1400000);
+        check(adapted(1250000,2) == 1250000);
+        check(adapted(2500000,7) == 2500000);
         check(targetBitrate(60,1808,1280,20_000_000) == 8_678_400);
         check(targetBitrate(60,1280,912,20_000_000) == 6_160_000);
         check(targetBitrate(45,1808,1280,20_000_000) == 4_720_000);

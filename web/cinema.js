@@ -685,6 +685,8 @@ export class Cinema {
     if(this.host)this.call('detail','1');
     if(avc&&native?.browseHz)this.video=new BrowseVideo(this,native.browseHz());
     if(!this.host)this.data('sync')
+   }else if(this.detail&&this.host&&typeof e.data==='string'){
+    this.video?.lost(e.data)
    }else if(this.detail&&e.data instanceof ArrayBuffer){
     if(new Uint8Array(e.data)[0]===86)this.video?.decode(e.data);
     else if(!this.video?.epoch)this.frame(e.data,true)

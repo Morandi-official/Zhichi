@@ -289,6 +289,9 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 hitboxes=value;
                 if(glass!=null)glass.update(value);
                 break;
+            case "bandwidth":
+                if (sharing() && streamFps>0) browse.bandwidth(Integer.parseInt(value));
+                break;
             case "pressure": browse.pressure("1".equals(value));break;
             case "detail":
                 if (!"1".equals(value)) stopVideo();
@@ -470,6 +473,10 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     }
     void close(){
         if(web==null)return;
+        // A remote end can arrive after the last onStop but before the
+        // delayed lostForeground callback. Closing cancels that callback.
+        // Apply its privacy cutoff only when every app window has stopped.
+        boolean stopped=started.isEmpty() && !home.atHome();
         pendingOpen=null;
         clearListener();
         handler.removeCallbacksAndMessages(null);
@@ -481,6 +488,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         refreshKeys();
         for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
         screens.clear();started.clear();
+        if(stopped)home.cinemaBackground();
     }
     void dispose(){close();browse.dispose();}
 
@@ -493,7 +501,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             return;
         }
         event("background","null");
-        close();home.cinemaBackground();
+        close();
     }};
     private void markStarted(Activity a){
         started.add(a);

@@ -36,10 +36,13 @@ function makePacket(s){
 export class BrowsePace{
  constructor(max,time){
   this.max=limit(max);this.fps=60;this.floor=Infinity;
+  this.cut=0;this.cutAt=-Infinity;this.cool=this.variable=0;
+  this.excess=0;this.lastUp=this.hold=-Infinity;
   this.recover=time+1400;this.downAt=this.repairAt=-Infinity;this.good=this.over=0
  }
  pressure(t,call=false){
-  this.good=this.over=0;
+  this.good=this.over=this.cool=this.variable=0;
+  this.cut=Math.max(this.cut,call?2:1);this.cutAt=t;
   // Call pressure already includes the transport's multi-second hold.
   // Don't double it when the last delayed audio packet is long gone.
   this.recover=t+(call?1500:this.fps<=60?1100:2400);
@@ -59,21 +62,48 @@ export class BrowsePace{
  observe(t,rtt,renderSlow,call=false,camera=false,painted=0){
   this.floor=Math.min(this.floor+.25,rtt);
   const excess=rtt-this.floor;
-  if(call||excess>200)return this.pressure(t,call);
-  // Distinguish camera adaptation from speech congestion. The former
-  // pauses high-refresh probes; only actual pressure carries us below 60.
-  if(excess>42||renderSlow||camera&&this.fps>60){
+  // A receipt includes the host capture and a vsync on the other
+  // screen, in addition to two independent mobile links. On a variable
+  // route lower the bit budget first, leaving the encoder/client warm.
+  // A climbing queue and two elevated receipts just after a rate
+  // increase both indicate that the new rate did not fit. Give back
+  // bytes immediately, then leave a few seconds to drain. A single
+  // delayed receipt and a long, stable RTT do not qualify.
+  const previous=this.excess;
+  this.excess=excess;
+  if(!call&&previous>50&&excess>80&&(excess>previous+18||t-this.lastUp<1300)){
+   this.cut=Math.max(this.cut,excess>120?3:2);
+   this.cutAt=t;this.hold=t+4600;this.cool=0;this.lastUp=-Infinity
+  }
+  if(call||excess>235)return this.pressure(t,call);
+  const jitter=excess>48;
+  this.variable=jitter?Math.min(6,this.variable+1):Math.max(0,this.variable-1);
+  if(jitter){
+   this.cool=0;
+   if(this.variable>=2&&t-this.cutAt>=900){
+    const ceiling=excess>110?3:2;
+    if(this.cut<ceiling){this.cut++;this.cutAt=t}
+   }
+  }else if(this.cut&&painted>=5&&excess<36&&!renderSlow&&!camera){
+   if(++this.cool>=5&&t-this.cutAt>=1700&&t>=this.hold){
+    this.cut--;this.cool=0;this.lastUp=this.cutAt=t
+   }
+  }else this.cool=0;
+  // Still shed work for genuinely backed-up radios, costly displays,
+  // sustained key loss and voice pressure. Camera startup alone is only
+  // a reason to avoid probing above 60.
+  if(excess>115||renderSlow||(camera||jitter)&&this.fps>60){
    this.good=0;
-   this.over+=excess>110?2:1;
+   this.over+=excess>175?2:1;
    if(this.over>=3)return this.pressure(t)
   }else{
    this.over=Math.max(0,this.over-1);
-   // Static pages and a capped/slow display cannot prove headroom.
-   // Below 60 a healthy link should recover promptly after a brief
-   // spike, even with a camera attached. Above 60 require a longer
-   // uninterrupted run. Low delivery and static pages still forbid a rise.
-   if(painted<this.fps*.75||camera&&this.fps>=60)this.good=0;
-   else if(excess>=26)this.good=Math.max(0,this.good-2);
+   // The source deliberately idles between scrolls. Short motion bursts
+   // with healthy feedback can recover to 60 even after a long pause.
+   // Above 60 require sustained delivery and full image quality.
+   const headroom=this.fps<60?painted>=6&&!camera&&excess<48:
+     !this.cut&&!camera&&painted>=this.fps*.75&&excess<26;
+   if(!headroom)this.good=0;
    else if(++this.good>=(this.fps<60?4:6)&&t>=this.recover&&this.fps<this.max){
     this.fps=rates[rates.indexOf(this.fps)+1];this.recover=t+(this.fps<60?1100:1650);this.good=0
    }
@@ -109,7 +139,8 @@ export class BrowseVideo {
   this.pace=new BrowsePace(Math.min(this.hz,this.peer),t);
   if(this.busy())this.pace.pressure(t,true);
   this.start=this.lastAck=t;this.lastSent=this.timeoutAt=0;
-  this.waitKey=true;this.actual=0;this.seq=0;this.keyAt=-Infinity;
+  this.acknowledged=false;this.probeAt=0;this.ackSeq=this.lastIdr=this.lossSeq=0;
+  this.waitKey=true;this.actualCut=0;this.actual=0;this.seq=0;this.keyAt=-Infinity;
   this.c.ack=this.c.uploaded='';
   this.c.refreshHost();this.setRate()
  }
@@ -117,6 +148,10 @@ export class BrowseVideo {
   if(this.epoch&&this.actual!==this.pace.fps){
    this.actual=this.pace.fps;
    this.c.call('stream',String(this.actual))
+  }
+  if(this.epoch&&this.actualCut!==this.pace.cut){
+   this.actualCut=this.pace.cut;
+   this.c.call('bandwidth',String(this.actualCut))
   }
  }
  pause(){
@@ -142,7 +177,9 @@ export class BrowseVideo {
    if(this.busy()){this.pace.pressure(t,true);this.setRate()}
    if(this.c.stalled){this.lastAck=t;return}
    if(this.waitKey&&t-this.start>450)this.requestKey();
-   if(t-this.lastAck>5000)return this.fail();
+   // A failed initial codec negotiation can fall back. Silence after
+   // proven presentation is a different event: recover on a fresh IDR.
+   if(t-this.lastAck>5000&&(!this.acknowledged||t-this.lastSent>5000))return this.fail();
    if(t-this.lastAck>2150&&t>=this.timeoutAt){
     this.timeoutAt=t+900;this.requestKey();this.pace.pressure(t);this.setRate()
    }
@@ -150,7 +187,10 @@ export class BrowseVideo {
    // Some WebViews accept a hardware session while the camera is active
    // but never return a frame or an error. Don't time out an idle page.
    if(this.decoder&&this.hardware&&this.decodeSince!=null&&t-this.decodeSince>850)this.retryDecoder();
-   else if(t-this.lastShown>4200)this.fail()
+   else if(t-this.lastShown>4200){
+    if(!this.drawReady)this.fail();
+    else if(t>=(this.nextRefresh||0)){this.nextRefresh=t+900;this.requestKey()}
+   }
   }
  }
  accept(d){
@@ -165,12 +205,27 @@ export class BrowseVideo {
    this.requestKey();this.pace.repair(clock(),this.busy());this.setRate();return
   }
   const sent=this.sent.get(d.n);
-  if(sent==null)return;
-  const t=clock();this.lastAck=t;
+  if(sent==null||d.n<=this.ackSeq)return;
+  this.ackSeq=d.n;
+  const t=clock();
+  // Late receipts from before a blackout must not re-open the floodgate.
+  if(t-sent<=Math.max(700,Math.min(1350,this.pace.floor+470))||!this.acknowledged){
+   this.lastAck=t;this.acknowledged=true;this.probeAt=0
+  }
   this.sent.delete(d.n);
   this.c.perfReceipt?.(t-sent);
   this.pace.observe(t,t-sent,d.slow===1,this.busy()||d.call===1,
    d.camera===1||!!this.c.phone?.congested,Number.isFinite(d.fps)?d.fps:0);this.setRate()
+ }
+ lost(hint){
+  if(!this.enabled||!this.epoch||!this.c.host||this.c.stalled||this.waitKey)return;
+  const lost=/^lost\/(\d{1,10})\/(\d{1,10})$/.exec(hint);
+  if(!lost||+lost[1]!==this.epoch)return;
+  const n=+lost[2];
+  if(n<=this.lossSeq||n<=this.ackSeq||n<this.lastIdr||!this.sent.has(n))return;
+  this.lossSeq=n;
+  this.pace.repair(clock(),this.busy());
+  this.setRate();this.requestKey()
  }
  cancelRepair(){
   if(this.repairTimer!=null){clearTimeout(this.repairTimer);this.repairTimer=null}
@@ -181,6 +236,7 @@ export class BrowseVideo {
   const t=clock(),delay=240-(t-this.keyAt);
   // If the very first frame after a repair also gets lost, don't rely
   // on the next delta arriving (a scroll can stop on exactly that frame).
+  if(this.c.host&&t<this.probeAt)return;
   if(delay>0){
    if(this.repairTimer==null){
     const epoch=this.epoch;
@@ -203,6 +259,17 @@ export class BrowseVideo {
   const c=this.c,ws=c.pipe;
   if(!this.enabled||!this.epoch||!packet||c.stalled||ws?.readyState!==1)return;
   const [raw,key,w,h,hz,age,stamp]=packet;
+  // The native socket buffer can empty long before the phone radio or
+  // the receiver. Proof of presentation normally comes every 180 ms.
+  // On a sustained outage send sparse key probes only. Never queue a
+  // missing delta for replay. Silence on a static page is harmless.
+  const at=clock();
+  const budget=Math.min(1000,Math.max(540,this.pace.floor+360));
+  if(this.acknowledged&&at-this.lastAck>budget&&this.seq-this.ackSeq>3){
+   if(at<this.probeAt){this.waitKey=true;return}
+   if(!key){this.requestKey();return}
+   this.probeAt=at+750
+  }
   if(!key&&this.waitKey){this.requestKey();return}
   const t=clock(),local=Math.max(0,Math.min(500,Date.now()-stamp))+age;
   const queued=ws.bufferedAmount,tail=this.tail;
@@ -229,6 +296,7 @@ export class BrowseVideo {
   out[25]=key?1:0;v.setUint16(26,w);v.setUint16(28,h);out[30]=Math.min(120,hz);
   this.cancelRepair();this.waitKey=false;
   if(this.sent.size>=180)this.sent.delete(this.sent.keys().next().value);
+  if(key)this.lastIdr=this.seq;
   this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);
   if(key&&out.length>49152&&queued<16384)
    this.tail={at:t,initial:queued+out.length,left:queued+out.length,extra:0};
@@ -242,7 +310,7 @@ export class BrowseVideo {
   this.pause();
   if(!this.capable||this.failed||!Number.isInteger(epoch)||epoch<1||epoch>0xffffffff)return;
   this.epoch=epoch;this.lastShown=clock();this.c.lastImage=this.lastShown;
-  this.seq=this.minPTS=0;this.drawReady=false;this.keyAt=this.lastReport=-Infinity;this.skipped=this.drawn=0;
+  this.seq=this.minPTS=this.nextRefresh=0;this.drawReady=false;this.keyAt=this.lastReport=-Infinity;this.skipped=this.drawn=0;
   this.c.call('panel','1')
  }
  dropDecoder(){
