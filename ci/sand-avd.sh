@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Isolated runner only. The disposable signing key never leaves this machine.
+set -euo pipefail
+umask 077
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+export ANDROID_SERIAL=emulator-5554
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+sdk="$(bash ci/sdk.sh)"
+base="$RUNNER_TEMP"
+install_image() {
+    image="system-images;android-$1;google_apis;x86_64"
+    echo "Preparing Android $1"
+    sdkmanager --install "emulator" "platform-tools" "$image" >"$base/image.log" 2>&1
+    echo no | avdmanager create avd --force --name sand-avd --package "$image" --device pixel_6 >"$base/avd.log" 2>&1
+}
+# Only permit this ephemeral hosted runner user to access hardware acceleration.
+test -c /dev/kvm
+sudo chown "$(id -un)" /dev/kvm
+install_image 35
+cd "$base"
+mkdir -m 700 evidence
+export AVD_LOG="$base/evidence/emulator.log"
+emulator -avd sand-avd -no-window -no-boot-anim -no-audio -no-snapshot -no-metrics \
+    -gpu swiftshader -accel on -cores 2 -memory 3584 -port 5554 > "$AVD_LOG" 2>&1 &
+epid=$!
+trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+timeout 120 adb wait-for-device
+for _ in {1..100}; do
+    if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+    kill -0 "$epid"
+    sleep 2
+done
+[[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+[[ "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
+if ! adb shell getprop ro.product.cpu.abilist | grep -q 'arm64-v8a'; then
+    echo "AVD lacks ARM64 translation. No Unity test possible on this image."
+    exit 1
+fi
+echo "Android booted with ARM64 translation"
+adb shell wm size 900x2000
+adb shell wm density 380
+adb shell settings put global stay_on_while_plugged_in 7
+adb shell settings put secure show_ime_with_hard_keyboard 0
+keytool -genkeypair -keystore scratch.p12 -alias smoke -keyalg RSA -keysize 2048 -dname CN=AVD \
+    -validity 1 -storepass temporary -keypass temporary >/dev/null 2>&1
+"$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26 \
+    --v1-signing-enabled false --v4-signing-enabled false --out smoke.apk unsigned.apk
+adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
+echo "Installed disposable copy"
+adb logcat -c
+rc=0
+timeout 220 python3 -IB "$GITHUB_WORKSPACE/ci/sand-probe.py" "$base/evidence" || rc=$?
+adb logcat -d -b crash -t 300 >evidence/avd-crash.log 2>/dev/null || true
+exit "$rc"

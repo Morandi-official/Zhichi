@@ -1,0 +1,216 @@
+"""Exercise the installed package on an isolated, newly provisioned Android AVD.
+
+Run with python3 -IB probe.py <empty-private-dir>. Pair only strict milestones
+with PNGs for private inspection. Never submit diagnostics or change app storage.
+"""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from xml.etree import ElementTree as ET
+
+PKG = "cn.twoplay.arcade.unity"
+MAIN = PKG + "/cn.twoplay.arcade.MainActivity"
+OUT = Path(sys.argv[1])
+OUT.mkdir(parents=True, mode=0o700, exist_ok=True)
+SERIAL = os.getenv("ANDROID_SERIAL") or "emulator-5554"
+SAFE = False
+COUNT = 0
+START = time.monotonic()
+
+
+def adb(*args, timeout=12):
+    r = subprocess.run(["adb", "-s", SERIAL, *map(str, args)], stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+    return r.stdout if not r.returncode else b""
+
+
+def stage(name):
+    print("AVD " + name, flush=True)
+    with (OUT / "stages.txt").open("a") as f:
+        f.write("%.2f %s\n" % (time.monotonic()-START, name))
+
+
+def screenshot(tag):
+    raw = adb("exec-out", "screencap", "-p")
+    if raw.startswith(b"\x89PNG\r\n"):
+        (OUT / (tag+".png")).write_bytes(raw)
+    else:
+        stage("screenshot-unavailable")
+
+
+def ui(tag):
+    global COUNT
+    COUNT += 1
+    try:
+        # exec-out need not have a controlling tty. A per-request filename
+        # prevents failed dumps from accidentally reusing stale screen bounds.
+        path = "/data/local/tmp/zhichi-%s-%s.xml" % (os.getpid(), COUNT)
+        adb("shell", "uiautomator", "dump", path, timeout=10)
+        raw = adb("exec-out", "cat", path, timeout=4)
+        end = raw.find(b"</hierarchy>")
+        if end < 0:
+            return []
+        raw = raw[raw.index(b"<hierarchy"):end+12]
+        root = ET.fromstring(raw)
+    except (ValueError, ET.ParseError, subprocess.TimeoutExpired):
+        return []
+    (OUT / ("%02d-%s.xml" % (COUNT, tag))).write_bytes(raw)
+    nodes = []
+    for n in root.iter("node"):
+        if n.get("package") != PKG:
+            continue
+        xy = list(map(int, re.findall(r"-?\d+", n.get("bounds", ""))))
+        if len(xy) != 4:
+            continue
+        x, y, w, h = xy
+        if x >= w or y >= h or x < 0 or y < 0 or w > WIDTH or h > HEIGHT:
+            continue
+        for field in ("text", "content-desc"):
+            s = n.get(field, "").strip()
+            if s:
+                nodes.append((s, n.get("enabled") == "true", (x+w)//2, (y+h)//2))
+    return nodes
+
+
+def find(nodes, label):
+    for text, enabled, x, y in nodes:
+        if enabled and text == label:
+            return x, y
+    for text, enabled, x, y in nodes:
+        if enabled and label in text and label == "沙画消消消" and "收藏" not in text and "画面" not in text:
+            return x, y
+    return None
+
+
+def tap(point):
+    if not point:
+        raise RuntimeError()
+    adb("shell", "input", "tap", *point)
+
+
+def scroll():
+    adb("shell", "input", "swipe", WIDTH//2, int(HEIGHT*.73), WIDTH//2, int(HEIGHT*.24), 435)
+    time.sleep(.65)
+
+
+def detail():
+    for _ in range(9):
+        nodes = ui("catalog")
+        if find(nodes, "单人游玩") and any("沙画消消消" in n[0] for n in nodes):
+            return nodes
+        game = find(nodes, "沙画消消消")
+        if game:
+            tap(game)
+            time.sleep(1.1)
+        elif nodes:
+            scroll()
+        else:
+            time.sleep(1)
+    raise RuntimeError()
+
+
+def engine(tag):
+    pid = adb("shell", "pidof", PKG+":sand").strip()
+    running = bool(re.fullmatch(rb"[0-9]+", pid))
+    activity = adb("shell", "dumpsys", "activity", "activities")
+    focused = any(PKG.encode() in line and b"MainActivity" in line
+                  for line in activity.splitlines() if b"ResumedActivity" in line)
+    stage(tag+("-engine" if running else "-no-engine")+("-main" if focused else ""))
+    if running:
+        # Scope the trace to the disposable game's own process.
+        logs = adb("logcat", "-d", "--pid="+pid.decode("ascii"), "-t", "350")
+        if logs:
+            (OUT / "sand-log.txt").write_bytes(logs[-200000:])
+    return running and focused
+
+
+def collect_report():
+    # A crash before the first PID sample should still leave a UID-filtered
+    # engine trace. Never collect from unrelated apps or a shared/system UID.
+    profile = adb("shell", "pm", "list", "packages", "-U", PKG).splitlines()
+    for line in profile:
+        uid = re.fullmatch(rb"package:" + re.escape(PKG.encode()) + rb" uid:(1[0-9]{4})", line.strip())
+        if uid:
+            trace = adb("logcat", "-d", "--uid="+uid[1].decode(), "-t", "1200",
+                        "Unity:V", "AndroidRuntime:E", "libc:E", "linker:E", "*:S")
+            if trace:
+                (OUT / "engine-errors.txt").write_bytes(trace[-200000:])
+    stage("open-local-diagnostics")
+    if adb("shell", "pidof", PKG).strip():
+        adb("shell", "input", "keyevent", "BACK")
+        time.sleep(.8)
+        quit_button = find(ui("menu"), "退出")
+        if quit_button:
+            tap(quit_button)
+            time.sleep(.65)
+            tap(find(ui("exit"), "退出游戏"))
+            time.sleep(1.3)
+    adb("shell", "am", "start", "-W", "-n", MAIN, timeout=18)
+    time.sleep(1)
+    nodes = detail()
+    for _ in range(3):
+        diag = find(nodes, "沙画启动诊断")
+        if diag:
+            tap(diag)
+            time.sleep(1.3)
+            screenshot("diagnosis")
+            ui("diagnosis")
+            return
+        scroll()
+        nodes = ui("find-report")
+
+
+def probe():
+    global SAFE, WIDTH, HEIGHT
+    if not re.fullmatch("emulator-[0-9]+", SERIAL):
+        raise RuntimeError()
+    if adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1" and adb("shell", "getprop", "ro.boot.qemu").strip() != b"1":
+        raise RuntimeError()
+    SAFE = True
+    size = re.findall(rb"(\d+)x(\d+)", adb("shell", "wm", "size"))
+    WIDTH, HEIGHT = map(int, size[-1])
+    stage("launch")
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    adb("shell", "wm", "dismiss-keyguard")
+    adb("shell", "am", "start", "-W", "-n", MAIN, timeout=25)
+    time.sleep(3)
+    screenshot("initial")
+    nodes = detail()
+    stage("sand-detail")
+    screenshot("detail")
+    tap(find(nodes, "单人游玩"))
+    start = time.monotonic()
+    for n in (2, 7, 13, 19, 27):
+        time.sleep(max(0, start+n-time.monotonic()))
+        tag = "at-%02ds" % n
+        running = engine(tag)
+        screenshot(tag)
+        if n in (7, 19, 27):
+            nodes = ui(tag)
+            if running and find(nodes, "经典 100") and find(nodes, "福利兑换") and not any("正在准备沙画" in p[0] for p in nodes):
+                stage("native-controls-observed")
+                time.sleep(2)
+                screenshot("confirm")
+                if engine("confirm"):
+                    return True
+    stage("native-start-unconfirmed")
+    collect_report()
+    return False
+
+
+if __name__ == "__main__":
+    try:
+        good = probe()
+    except Exception:
+        stage("probe-interrupted")
+        good = False
+    if not good and SAFE:
+        try:
+            screenshot("last")
+            ui("last")
+        except Exception:
+            pass
+    sys.exit(0 if good else 1)
