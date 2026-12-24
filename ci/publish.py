@@ -14,12 +14,20 @@ def inspect(apk,sdk,code):
     check("launchable-activity: name='cn.twoplay.arcade.MainActivity'" in badge)
     print('Package, launcher, version and alignment OK',code)
 
+def verify_certificate(raw):
+    # SDK 37 uses a scheme-qualified signer label; SDK 35 uses a signer number.
+    digests=re.findall(r'^(?:Signer #1|V3\.0 Signer:) certificate SHA-256 digest: ([a-f0-9]{64})$',raw,re.M)
+    if (digests!=[SIGNER] or re.findall(r'^Number of signers: (\d+)$',raw,re.M)!=['1']
+            or raw.count(' certificate SHA-256 digest: ')!=1):
+        raise SystemExit('Unexpected signing certificate or signer count')
+    for scheme in ('v2','v3'):
+        if f'Verified using {scheme} scheme (APK Signature Scheme {scheme}): true' not in raw.splitlines():
+            raise SystemExit('Missing signature scheme '+scheme)
+
 def deliver(apk,sdk,code,out):
     inspect(apk,sdk,code)
     raw=subprocess.check_output([sdk/'apksigner','verify','--verbose','--print-certs',apk],text=True)
-    check(re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})$',raw,re.M)==[SIGNER])
-    check('Verified using v2 scheme (APK Signature Scheme v2): true' in raw)
-    check('Verified using v3 scheme (APK Signature Scheme v3): true' in raw)
+    verify_certificate(raw)
     req=os.environ['REQUEST_ID']
     sha=os.environ['SOURCE_SHA']
     check(re.fullmatch('[0-9a-f]{40}',sha))
