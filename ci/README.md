@@ -4,12 +4,14 @@
 
 本地 PC 用现有的 64 位 PowerShell、Git、GitHub CLI 和 ADB。Android 编译、对齐、签名及证书校验都在 GitHub 托管的 Linux 机器上完成。PC 可以没有 Android SDK、JDK、Gradle 和 Unity。游戏源码目录与存放这套脚本的目录分开，避免把构建脚本提交到候选分支。
 
+[云端接续记录与无需电脑的手机验收](SAND-CLOUD.md)
+
 ## 首次使用
 
 1. 仓库所有者在本机通过 GitHub CLI 授权。首次导入需要此仓库的 Secrets 和 Contents 读写权限。完成后，日常构建只需 Contents 和 Actions 读写权限。不要把令牌放进项目、工作流或聊天。
 2. 只在初次注册时，从经过核对的脚本目录运行 `./ci/setup.ps1`。脚本核对身份、仓库、草稿及文件摘要和 GitHub 当前的仓库公钥，向 GitHub 传递三份已密封的密文。如果首次导入中断，在原 PC 上重新执行即可。遇到公钥不一致请停止，不能手动跳过验证。
 3. 导入成功会删除一次性草稿。不要发布这份草稿。不要删除标为 `ci-inputs-184` 的加密构建依赖。它是工作流的输入，不是旧安装包。
-4. 在另一个目录使用游戏分支 `zhichi-184` 或基于 `a12dae3b8e0d27c0cc6bbfce77223558563c6370` 的后代提交。保留现有候选改动，不重置工作区。只提交可公开的沙画修复和测试文件。
+4. 在另一个目录优先使用最新云端候选分支（见接续记录），或基于 `a12dae3b8e0d27c0cc6bbfce77223558563c6370` 的后代提交。保留现有候选改动，不重置工作区。只提交可公开的沙画修复和测试文件。
 
 ## 每轮迭代
 
@@ -56,7 +58,7 @@ python ./ci/loopback.py D:\Work\Zhichi-media
 
 ## 媒体改动验证记录
 
-测试分支 [media-latency-184](https://github.com/Morandi-official/Zhichi/tree/media-latency-184) 基于 zhichi-184，改动仅涉及通话、浏览、点播同步和游戏画面传输，以及配套测试。它独立于原生沙画首帧修复。如需合并，在已验证的沙画分支基础上使用线性提交，重新打包、验收同一新版本。
+测试分支 [media-latency-184](https://github.com/Morandi-official/Zhichi/tree/media-latency-184) 基于 zhichi-184，改动仅涉及通话、浏览、点播同步和游戏画面传输，以及配套测试。本地的沙画开发线已经包含这次改动（8769fef），从 sand-device-62 或后续云端分支继续开发时无需再次合并。
 
 - [GitHub 运行 5](https://github.com/Morandi-official/Zhichi/actions/runs/51539343919) 已实际编译并签名。取回加密 ZIP，校验官方 SHA-256 后通过 PowerShell 解密，另外用 Android 签名工具验证了包名、原证书、v2/v3 签名和 16 KB 对齐。构建结果不代表安卓实机验收。
 - 21 组媒体、同步和房间回归通过，另有 AVC 丢帧恢复及关键帧对齐测试。浏览器端用合成图经过 VP8 编解码，核对四个旋转角度和镜像共 8 种组合。
