@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from playwright.async_api import async_playwright
 import websockets
-out=Path('inspections')
+out=Path(os.environ.get('QA_OUT','inspections'))
 apk=Path(os.getenv('APK','lab/candidate.apk'))
 source=Path('android/src/cn/twoplay/arcade/LocalSite.java').read_text()
 # Read the same literal concatenations as Android, including separate policies
@@ -17,15 +17,21 @@ csp=constants['CSP']
 # Optional local transport benchmark. Leave all bytes in the APK unchanged.
 # The test-only CSP substitutes loopback for the release server. No wildcard.
 direct='--direct-wss' in sys.argv
+if '--blade-outage' in sys.argv:
+ assert direct and '--calls' in sys.argv and '--frame-stats' in sys.argv
 if '--native-sand' in sys.argv:assert direct,'--native-sand requires --direct-wss'
 if direct:
- assert any(f in sys.argv for f in ('--cinema','--diagnostics','--world','--sand','--native-sand','--spectate'))
+ assert any(f in sys.argv for f in ('--blade-outage','--cinema','--diagnostics','--world','--sand','--native-sand','--spectate'))
  relay='wss://127.0.0.1:'+str(int(os.environ['QA_PORT']))
  assert re.fullmatch(r'[A-Za-z0-9+/]{43}=',os.environ['QA_TLS_SPKI'])
 flash_csp=constants['FLASH_CSP']
 sand_csp=constants['SAND_CSP']
 base='https://appassets.androidplatform.net/ui/'
 dest='wss://games.example.invalid/v1/play'
+if direct and 'QA_APK_ORIGIN' in os.environ:
+ origin=os.environ['QA_APK_ORIGIN']
+ assert re.fullmatch(r'wss://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?',origin)
+ dest=origin+'/v1/play'
 games=['rabbit'] if '--rabbit' in sys.argv else ['sand'] if any(f in sys.argv for f in ('--sand','--world','--native-sand')) else 'blade ice drift air box papa slime sand rabbit'.split()
 movies=('blade','ice','papa','slime','box','rabbit')
 land=['drift',*movies]
@@ -33,7 +39,9 @@ release=zipfile.ZipFile(apk)
 asset={f[7:]:f for f in release.namelist() if f.startswith('assets/')}
 assert set(asset).issuperset(['app.js','style.css','index.html'])
 assert dest.encode() in release.read(asset['app.js'])
-if direct:csp=csp.replace(dest.removesuffix('/v1/play'),relay)
+if direct:
+ csp=csp.replace('wss://games.example.invalid',relay)
+ assert relay+'/v1/play' in csp and relay+'/v1/browse' in csp
 assert 'wss://' in csp and base in csp
 assert 'frame-src '+base+'flash/runtime.html '+base+'sand/runtime.html;' in csp and 'unsafe-eval' not in csp
 assert "script-src "+base+"sand/ 'unsafe-eval';" in sand_csp and sand_csp.endswith('connect-src '+base+'sand/')
@@ -147,11 +155,40 @@ async def create(b,slot,storage=None):
      return result
     };
    })()""")
+ if '--observe-pipeline' in sys.argv:
+  await p.add_init_script("""(()=>{
+    const timers=window.timers={open:0,submitted:0,received:0,key:0,stop:0,errors:0,wait:[],depth:[]};
+    if(!globalThis.VideoDecoder)return;
+    window.VideoDecoder=new Proxy(window.VideoDecoder,{construct(F,[cfg]){
+     const starts=new Map();
+     let observe=false;
+     const decoder=new F({...cfg,output:f=>{
+       if(observe){timers.received++;const t=starts.get(f.timestamp);if(t!=null)timers.wait.push(Math.round(performance.now()-t));starts.delete(f.timestamp)}
+       cfg.output(f)
+     },error:e=>{if(observe)timers.errors++;cfg.error(e)}});
+     const close=decoder.close.bind(decoder),decode=decoder.decode.bind(decoder),configure=decoder.configure.bind(decoder);
+     decoder.configure=c=>{observe=c.codedWidth===1280&&c.codedHeight===912;if(observe)timers.open++;return configure(c)};
+     decoder.decode=x=>{if(observe){timers.submitted++;if(x.type==='key')timers.key++;starts.set(x.timestamp,performance.now());timers.depth.push(starts.size)}return decode(x)};
+     decoder.close=()=>{if(observe)timers.stop++;return close()};
+     return decoder
+    }})
+  })()""")
  p.on('console',console)
  p.on('pageerror',lambda e:fault(e.stack))
  await p.route("**/*",load)
  if direct:
   await p.context.grant_permissions(['local-network-access','microphone','camera'],origin='https://appassets.androidplatform.net')
+  if "--blade-outage" in sys.argv:
+   await p.add_init_script("""window.liveFrames=window.drop=window.skippedPictures=0;window.types={};window.rendered=[];
+  const pr=CanvasRenderingContext2D.prototype,drawGame=pr.drawImage;let lastGame=null;
+  pr.drawImage=function(f,...rest){
+   const out=drawGame.call(this,f,...rest);
+   if(this.canvas.id==='board'&&f!==lastGame&&(f instanceof VideoFrame||f instanceof ImageBitmap)){
+    rendered.push(performance.timeOrigin+performance.now());lastGame=f
+   }
+   return out
+  };
+  """)
   await p.add_init_script("""window.counts=[0,0];window.liveFrames=0;window.WebSocket=class extends WebSocket{
    send(data){
     if(typeof data==='string'&&data.startsWith('{')&&JSON.parse(data).t==='i')window.testMoves=(window.testMoves||0)+1;
@@ -164,7 +201,10 @@ async def create(b,slot,storage=None):
     this.addEventListener('message',e=>{
      if(e.data instanceof ArrayBuffer){
       const b=new Uint8Array(e.data);
-      if(b[0]===70&&[1,3,4].includes(b[1]))liveFrames++;
+      if(b[0]===70&&[1,3,4].includes(b[1])){
+       if(performance.now()<window.drop){e.stopImmediatePropagation();skippedPictures++;return}
+       liveFrames++;if(window.types)types[b[1]]=(types[b[1]]||0)+1
+      }
       if(b[0]===67){
        const audio=b[1]===2||b[1]===5;
        counts[audio?0:1]++;
@@ -370,6 +410,9 @@ async def talk(p,q):
  await tap(p,'ready');await tap(q,'ready')
  await asyncio.gather(board(p,game),board(q,game))
  await movie_ready(p)
+ if '--blade-outage' in sys.argv:
+  assert game=='blade'
+  return await blade_outage(p,q,do,code)
  call_video.clear();call_audio.clear();frames.clear()
  for i in range(120):
   if all(call_video.get(j,0)>2 and call_audio.get(j,0)>3 for j in [p,q]) and frames.get(q,0)>2:break
@@ -394,6 +437,66 @@ async def talk(p,q):
  await p.locator('#duocall').wait_for(state='hidden')
  assert not faults,faults[:2]
  print(game,'Signed assets: simultaneous call audio/video, game, orientation, faders and hangup OK',flush=True)
+async def blade_outage(p,q,do,code):
+ # Track the same release app through peer input, incoming pictures,
+ # call overlay, a deliberate transport stall and the room transition.
+ async def until(page,condition,timeout,arg=None):
+  deadline=time.monotonic()+timeout/1000
+  while not await page.evaluate(condition,arg):
+   if time.monotonic()>=deadline:raise TimeoutError('Missing observable '+condition)
+   await asyncio.sleep(.045)
+ f=p.frames[1]
+ await until(f,"typeof duoMovie.statue==='function'",timeout=55000)
+ await f.evaluate("""window.hit=[];for(const name of ['keydown','keyup'])window.addEventListener(name,e=>{
+   if(!e.isTrusted)hit.push([name,e.code,performance.timeOrigin+performance.now()])
+ },true)""")
+ await q.evaluate("""window.taps=[];window.addEventListener('pointerdown',e=>{taps.push(performance.timeOrigin+performance.now())},true)""")
+ await until(q,"liveFrames>=2 && rendered.length>=1",timeout=22000)
+ for j in (p,q):await j.evaluate("counts=[0,0];insetTimes=[];types={};liveFrames=0;rendered=[]")
+ begin=await q.evaluate('performance.timeOrigin+performance.now()')
+ async def attack():
+  await f.evaluate('hit=[]')
+  await q.touchscreen.tap(772,297)
+  await until(f,"""()=>hit.some(x=>x[0]==='keyup'&&x[1]==='KeyG')""",timeout=7000)
+  t=await q.evaluate("taps.at(-1)")
+  result=await f.evaluate("hit.find(x=>x[0]==='keydown'&&x[1]==='KeyG')?.[2]")
+  assert result and t
+  return round(result-t,1)
+ ret=[]
+ for n in range(6):
+  ret.append(await attack());await asyncio.sleep(.13)
+ await asyncio.sleep(2)
+ middle=await q.evaluate("({times:rendered.length,types,liveFrames,seconds:performance.timeOrigin+performance.now()})")
+ print('Before injection. Guest taps to movie keydown (ms)',ret,'display',middle['times'],'frames',middle['types'],'span',round(middle['seconds']-begin),flush=True)
+ t=await q.evaluate("()=>{drop=performance.now()+5370;return drop+performance.timeOrigin}")
+ await asyncio.sleep(1.3)
+ a=await attack();print('During picture outage, guest press+release OK, down ms',a,flush=True)
+ await asyncio.sleep(4.6)
+ await until(q,"t=>rendered.filter(x=>x>t).length>=4",arg=t,timeout=20000)
+ await asyncio.sleep(2)
+ print('Recovery (ms), browser draws',await q.evaluate("t=>[Math.round(rendered.find(v=>v>t)-t),rendered.filter(v=>v>t).length,types,skippedPictures]",t),flush=True)
+ assert await q.evaluate("skippedPictures>0")
+ ret=await attack()
+ print('After recovery input ms',ret,flush=True)
+ for j in (p,q):
+  counts=await j.evaluate("({calls:counts,draws:insetTimes.length})")
+  print('Peer delivered',counts,flush=True)
+  assert min(counts['calls'])>=3 and counts['draws']>=3
+  assert await j.locator('#duocall.cw-live').is_visible()
+ await tap(q,'menu');await tap(q,'quit');await tap(q,'returnLobby')
+ for j in (p,q):
+  await j.locator('.room-code').wait_for()
+  assert await j.locator('.copycode strong').inner_text()==code
+  assert await j.locator('#duocall.cw-live').is_visible()
+  await j.evaluate("counts=[0,0];insetTimes=[]")
+ for j in (p,q):await until(j,"counts[0]>4&&counts[1]>=2&&insetTimes.length>=2",timeout=16000)
+ await q.locator('.cw-move').tap()
+ await do(q,'end')
+ await p.locator('#duocall').wait_for(state='hidden')
+ await q.locator('#duocall').wait_for(state='hidden')
+ assert not faults,faults[:1]
+ print('Guest exit, both calls uninterrupted, then explicit hangup, OK',flush=True)
+
 async def blade_controls(b,p):
  await tap(p,'detail/blade')
  for n in range(7):
@@ -987,6 +1090,12 @@ async def cinema(p,q):
     }''')
     print('capture',settings,'received packets by height',await j.evaluate('incomingHeights'))
     if '--camera30' in sys.argv:assert settings[2]==30, settings
+  if '--observe-pipeline' in sys.argv:
+   ctr=await q.evaluate('timers')
+   for key in ('depth','wait'):
+    a=sorted(ctr[key])
+    ctr[key]=([a[len(a)//2],a[int(len(a)*.95)],max(a)] if a else None)
+   print('Decoder',ctr,'requests',await p.evaluate("br.filter(x=>x.k==='keyFrame').length"),flush=True)
   counts=await q.evaluate('paints')
   stamps=await p.evaluate('started')
   rates=await p.evaluate('br.filter(x=>x.k==="stream").map(x=>x.v)')
