@@ -48,6 +48,41 @@ def screenshot(tag):
         stage("screenshot-unavailable")
 
 
+def focus_snapshot(tag, anr=False):
+    # Fresh, disposable AVD only. Do not include input events, keys or raw
+    # dumps in the evidence. Limit it to window names and our app's ANR reason.
+    if not SAFE:
+        return
+    lines = []
+    query = [("window","windows"), ("input",)]
+    if anr:
+        query.append(("activity","lastanr"))
+    for part in query:
+        try:
+            data = adb("shell", "dumpsys", *part, timeout=4).decode("utf-8","replace")
+        except subprocess.TimeoutExpired:
+            continue
+        if part[0]=="activity" and PKG not in data[:1500]:
+            continue
+        focus = False
+        for line in data.splitlines():
+            row=line.strip()
+            if part[0]=="window":
+                if row.startswith(("mCurrentFocus=", "mFocusedApp=", "mTopFocusedDisplayId=")):
+                    lines.append(row[:300])
+            elif part[0]=="input":
+                if row.startswith(("FocusedApplications:", "FocusedWindows:")):
+                    focus=True
+                    lines.append(row[:60])
+                elif focus and row.startswith("displayId="):
+                    lines.append(row[:260])
+                else:
+                    focus=False
+            elif row.startswith(("Reason:", "Reason=", "ANR in ", "Subject:")):
+                lines.append(row[:480])
+    (OUT / ("focus-"+tag+".txt")).write_text("\n".join(lines)+"\n")
+
+
 def ui(tag):
     global COUNT
     COUNT += 1
@@ -57,7 +92,15 @@ def ui(tag):
         path = "/data/local/tmp/zhichi-%s-%s.xml" % (os.getpid(), COUNT)
         adb("shell", "uiautomator", "dump", path, timeout=10)
         raw = adb("exec-out", "cat", path, timeout=4)
-        end = raw.find(b"</hierarchy>")
+        # The non-touchable Unity Activity can mean that Android has no
+        # active accessibility root. Query all visible windows in that case.
+        if b"</hierarchy>" not in raw and tag.startswith(("at-","confirm-","final","level-","bucket-","restored","menu")):
+            path = path+".all.xml"
+            adb("shell", "uiautomator", "dump", "--windows", path, timeout=10)
+            raw = adb("exec-out", "cat", path, timeout=4)
+            if b"<displays" in raw and b"</displays>" in raw:
+                raw = b"<hierarchy>"+raw[raw.index(b"<displays"):raw.rindex(b"</displays>")+11]+b"</hierarchy>"
+        end = raw.rfind(b"</hierarchy>")
         if end < 0:
             return []
         raw = raw[raw.index(b"<hierarchy"):end+12]
@@ -69,6 +112,7 @@ def ui(tag):
             and root.find(".//node[@package='android'][@resource-id='android:id/aerr_close']") is not None):
         stage("system-anr")
         screenshot("anr")
+        focus_snapshot("anr", True)
         collect_report()
         raise RuntimeError("ANR on test device")
     # Android's first fullscreen hint overlays the app on a fresh image.
@@ -176,6 +220,7 @@ def wait_button(tag, name):
 
 def leave():
     stage("exit-to-lobby")
+    focus_snapshot("exit")
     if adb("shell", "pidof", PKG).strip():
         adb("shell", "input", "keyevent", "BACK")
         time.sleep(.8)
@@ -387,6 +432,7 @@ def enter(index):
                 return False
             pid = sample
         if n >= 19:
+            focus_snapshot(tag)
             raw = evidence(tag, pid)
             if raw is False:
                 return False

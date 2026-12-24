@@ -44,8 +44,8 @@ install_image 35
 cd "$base"
 
 export AVD_LOG="$base/evidence/emulator.log"
-renderer=swiftshader
-if [[ "$AVD_SCREEN" == compact ]]; then renderer=swangle; fi
+# This backend reached interactive scene assets at both screen sizes.
+renderer=swangle
 emulator -avd sand-avd -no-window -no-boot-anim -no-audio -no-snapshot -no-metrics \
     -gpu "$renderer" -accel on -cores 4 -memory 4096 -port 5554 > "$AVD_LOG" 2>&1 &
 epid=$!
