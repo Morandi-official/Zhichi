@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import struct
 import sys
-from zipfile import ZipFile
+from zipfile import ZIP_STORED, ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools/native-sand'))
 sys.path.insert(0, str(Path(os.environ['DUO_UNITY_LIB']).resolve(strict=True)))
@@ -40,6 +40,42 @@ def check_renderers(original, files):
                for obj in member.objects.values() if obj.type.name == 'Shader']
     assert len(shaders) == 84
     assert all(obj.read_typetree()['platforms'] == [9, 18] for obj in shaders)
+
+
+def check_local_catalog(source, apk, output):
+    # Verify the actual APK, independently of the list used by prices.build.
+    original = json.loads(source.read(prices.CATALOG))
+    built = json.loads(output)
+    ignore = {'m_EntryDataString', 'm_ExtraDataString'}
+    assert {k:v for k,v in original.items() if k not in ignore} == {
+        k:v for k,v in built.items() if k not in ignore}
+    extra0, entries0, before = prices.locations(original)
+    extra1, entries1, after = prices.locations(built)
+    assert before.keys() == after.keys()
+    deps = {'fonts_assets_all_9d4067a43694e105a24f07c99089cf8c.bundle': 707585214,
+            'sandartlevelcontent_assets_all_886cac5f85ecdcfa292d0f219bf9668e.bundle': 3368398254}
+    game = Path(prices.BUNDLE).name
+    assert set(deps) | {game} <= before.keys()
+    for key, (field, offset, pos, end, old) in before.items():
+        changed_field, new_offset, new_pos, new_end, new = after[key]
+        assert field == changed_field
+        assert extra0[offset:pos] == extra1[new_offset:new_pos]
+        entries1[field:field+4] = entries0[field:field+4]
+        if key in deps:
+            path = 'assets/aa/Android/' + key
+            assert old['m_Crc'] == deps[key] and old['m_UseUWRForLocalBundles'] is False
+            assert new == dict(old, m_Crc=0)
+            assert apk.getinfo(path).compress_type == ZIP_STORED
+            blob = apk.read(path)
+            assert blob == source.read(path) and len(blob) == new['m_BundleSize']
+            assert prices.inspect(UnityPy.load(blob)) == deps[key]
+        elif key == game:
+            assert new == dict(old, m_Crc=0, m_BundleSize=apk.getinfo(prices.BUNDLE).file_size,
+                               m_Hash=hashlib.sha256(apk.read(prices.BUNDLE)).hexdigest()[:32])
+        else:
+            assert extra0[offset:end] == extra1[new_offset:new_end] and old == new
+    # Compare all 4,232 rows after excluding just the seven extra offsets.
+    assert entries1 == entries0
 
 
 def check_local_start(original, bundle, catalog):
@@ -200,10 +236,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     assert desc['m_Crc']==0 and not desc['m_UseUWRForLocalBundles']
     assert prices.inspect(env)==prices.OFFLINE_CRC==380013275
     assert z.getinfo(prices.BUNDLE).compress_type==0
-    raw=prices.locations(json.loads(source.read(prices.CATALOG)))[-1]
-    built=prices.locations(json.loads(edits[prices.CATALOG]))[-1]
-    assert set(raw)==set(built) and all(raw[k][-1]==built[k][-1] for k in raw if k!=Path(prices.BUNDLE).name)
-    assert desc['m_Hash']==hashlib.sha256(edits[prices.BUNDLE]).hexdigest()[:32]
-    assert desc['m_BundleSize']==len(edits[prices.BUNDLE])
+    del env
+    check_local_catalog(source, z, edits[prices.CATALOG])
 content.verify(original,apk,edits)
 print('Private APK: player, coin shop, scene references, CRC and local data verified.')

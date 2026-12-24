@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import struct
 import sys
-from zipfile import ZipFile
+from zipfile import ZIP_STORED, ZipFile
 import zlib
 
 BUNDLE = 'assets/aa/Android/sandartgameassets_assets_all_aa04ff1d136bee62529895e27cf35ca7.bundle'
@@ -75,6 +75,16 @@ def text_assets(env):
 # the two documented coin tables. Re-evaluate when intentionally changing
 # the edition, never from an unverified catalog received at runtime.
 OFFLINE_CRC = 380013275
+
+# mainView, shopSHCfg and levelSHCfg depend on all three bundles. Unity
+# would otherwise expand another 71,508,988 bytes to verify the two local
+# dependencies at first load. Pin their exact original bytes and CRCs.
+BOOT_DEPS = {
+    'fonts_assets_all_9d4067a43694e105a24f07c99089cf8c.bundle': (
+        11233349, 707585214, 'fe297d2f0afebf65482446b174df160354e0bc99417473c75d3ef67a035eb33e'),
+    'sandartlevelcontent_assets_all_886cac5f85ecdcfa292d0f219bf9668e.bundle': (
+        4011937, 3368398254, '6e4f23599cbf1cde63c056e558fc75f0ea9a6a9eb760c5d78df5c5ded0de8f75'),
+}
 
 
 def inspect(env):
@@ -173,11 +183,33 @@ def locations(catalog):
     return extras, entries, slots
 
 
-def update_catalog(raw, old_data, old_crc, data, crc):
+def checked_dependencies(source, catalog, slots):
+    import UnityPy
+    check(source.mode == 'r', 'expected a read-only APK')
+    updates = {}
+    for name, (size, crc, digest) in BOOT_DEPS.items():
+        local = '{UnityEngine.AddressableAssets.Addressables.RuntimePath}/Android/' + name
+        path = 'assets/aa/Android/' + name
+        check(catalog['m_InternalIds'].count(local) == 1 and name in slots
+              and source.namelist().count(path) == 1, 'expected a unique embedded dependency')
+        record = slots[name][-1]
+        info = source.getinfo(path)
+        check(record['m_UseUWRForLocalBundles'] is False and record['m_Crc'] == crc and
+              record['m_Hash'] == Path(name).stem.rsplit('_', 1)[1] and
+              record['m_BundleSize'] == info.file_size == size and info.compress_type == ZIP_STORED,
+              'expected a seekable local dependency')
+        data = source.read(info)
+        check(hashlib.sha256(data).hexdigest() == digest, 'unexpected local dependency')
+        check(inspect(UnityPy.load(data)) == crc, 'dependency CRC mismatch')
+        updates[name] = dict(record, m_Crc=0)
+    return updates
+
+
+def update_catalog(raw, old_data, old_crc, data, crc, source):
     catalog = json.loads(raw)
     extras, entries, slots = locations(catalog)
     name = BUNDLE.rsplit('/', 1)[-1]
-    _, offset, pos, end, old = slots[name]
+    old = slots[name][-1]
     check(old['m_Crc'] == old_crc and old['m_BundleSize'] == len(old_data)
           and old['m_Hash'] in name, 'wrong source catalog')
     # The single 220 MB game bundle is immutable inside the signed APK.
@@ -190,23 +222,33 @@ def update_catalog(raw, old_data, old_crc, data, crc):
     check(catalog['m_InternalIds'].count(local) == 1 and
           old['m_UseUWRForLocalBundles'] is False, 'expected a local embedded bundle')
     check(crc == OFFLINE_CRC, 'unexpected offline bundle content')
-    new = dict(old, m_Crc=0, m_BundleSize=len(data), m_Hash=hashlib.sha256(data).hexdigest()[:32])
-    payload = json.dumps(new, separators=(',', ':')).encode('utf-16-le')
-    rewritten = extras[:pos] + struct.pack('<I', len(payload)) + payload + extras[end:]
-    delta = len(rewritten) - len(extras)
-    for field, start, _, _, _ in slots.values():
-        if start > offset:
-            struct.pack_into('<i', entries, field, start + delta)
+    updates = checked_dependencies(source, catalog, slots)
+    updates[name] = dict(old, m_Crc=0, m_BundleSize=len(data), m_Hash=hashlib.sha256(data).hexdigest()[:32])
+    # Offsets refer to the type prefix, not to the payload length. Rebase
+    # all seven descriptors by the cumulative change of earlier payloads.
+    rewritten = bytearray()
+    cursor = 0
+    for key, (field, start, pos, end, _) in sorted(slots.items(), key=lambda item: item[1][1]):
+        check(cursor <= start < pos < end <= len(extras), 'overlapping descriptors')
+        struct.pack_into('<i', entries, field, len(rewritten) + start - cursor)
+        if key in updates:
+            payload = json.dumps(updates[key], separators=(',', ':')).encode('utf-16-le')
+            rewritten.extend(extras[cursor:pos])
+            rewritten.extend(struct.pack('<I', len(payload)) + payload)
+        else:
+            rewritten.extend(extras[cursor:end])
+        cursor = end
+    rewritten.extend(extras[cursor:])
     for key, value in (('m_EntryDataString', entries), ('m_ExtraDataString', rewritten)):
         catalog[key] = base64.b64encode(value).decode('ascii')
     output = json.dumps(catalog, ensure_ascii=False, separators=(',', ':')).encode()
     _, _, after = locations(json.loads(output))
     check({k: v[-1] for k, v in after.items()} ==
-          {k: new if k == name else v[-1] for k, v in slots.items()}, 'catalog roundtrip failed')
+          {k: updates.get(k, v[-1]) for k, v in slots.items()}, 'catalog roundtrip failed')
     return output
 
 
-def build(bundle: bytes, catalog: bytes, library: Path | None = None):
+def build(bundle: bytes, catalog: bytes, library: Path | None = None, *, source: ZipFile):
     check(hashlib.sha256(bundle).hexdigest() == ORIGINAL, 'unexpected source bundle')
     check(hashlib.sha256(catalog).hexdigest() == ORIGINAL_CATALOG, 'unexpected source catalog')
     if library:
@@ -222,9 +264,9 @@ def build(bundle: bytes, catalog: bytes, library: Path | None = None):
     actual = {name: json.loads(obj.read().m_Script) for name, obj in text_assets(check_env).items()}
     check(actual == expected, 'price table roundtrip failed')
     crc = inspect(check_env)
-    result = update_catalog(catalog, bundle, original_crc, output, crc)
     del check_env
     gc.collect()
+    result = update_catalog(catalog, bundle, original_crc, output, crc, source)
     return output, result
 
 
@@ -235,7 +277,7 @@ if __name__ == '__main__':
     parser.add_argument('--lib', type=Path)
     args = parser.parse_args()
     with ZipFile(args.source) as source:
-        game, catalog = build(source.read(BUNDLE), source.read(CATALOG), args.lib)
+        game, catalog = build(source.read(BUNDLE), source.read(CATALOG), args.lib, source=source)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / Path(BUNDLE).name).write_bytes(game)
     (args.output / 'catalog.json').write_bytes(catalog)

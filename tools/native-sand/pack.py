@@ -46,7 +46,7 @@ def local_game(source):
         original=z.read(DATA)
         game=scenes.build(original)
         scenes.verify(original,game)
-        assets,catalog=prices.build(z.read(prices.BUNDLE),z.read(prices.CATALOG),lib)
+        assets,catalog=prices.build(z.read(prices.BUNDLE),z.read(prices.CATALOG),lib,source=z)
     return {DATA:game,prices.BUNDLE:assets,prices.CATALOG:catalog}
 
 def bridge(source,root):

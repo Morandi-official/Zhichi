@@ -35,7 +35,12 @@ let closeKeys=null;
 let toastTimer,emoteTimer,delayedEnd;
 function buzz(ms){if(prefs.haptic&&native)try{native.buzz(Math.min(72,Math.max(2,Math.round(ms))))}catch{}}
 function notice(text){
- clearTimeout(toastTimer);toast.textContent=text;toast.classList.add('on');toastTimer=setTimeout(()=>toast.classList.remove('on'),2750);
+ clearTimeout(toastTimer);toast.textContent=text;toast.classList.add('on');toastTimer=setTimeout(()=>{
+   toast.classList.remove('on');
+   // Retire the accessible text after the fade. A replacement notice
+   // cancels either timer, including a new message during the fade.
+   toastTimer=setTimeout(()=>{toast.textContent=''},200)
+ },2750);
 }
 function saveCode(code){s.code=code;store('room',code)}
 function clearDialog(){
