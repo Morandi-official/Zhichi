@@ -104,7 +104,7 @@ cls('android.app.Application','''
 ''')
 cls('android.app.Activity','''
  private android.view.Window window;
- public final android.view.ViewGroup content=new android.view.ViewGroup();
+ public final android.widget.FrameLayout content=new android.widget.FrameLayout();
  public int installs;
  public void setContentView(android.view.View view,android.view.ViewGroup.LayoutParams params){
   assert com.unity3d.player.UnityPlayer.surface!=null:"View attached before display override";
@@ -184,11 +184,15 @@ cls('android.view.SurfaceHolder','''
 cls('android.view.View','''
  public interface Touch{boolean onTouch(View v,MotionEvent e);}
  Touch t;ViewGroup parent;
- public int requests;
+ public int requests,layoutUpdates;
  private ViewGroup.LayoutParams params;
  public ViewParent getParent(){return parent;}
  public boolean requestFocus(){assert parent!=null;requests++;return true;}
- public void setLayoutParams(ViewGroup.LayoutParams p){assert p.width>1&&p.height>1;params=p;}
+ public ViewGroup.LayoutParams getLayoutParams(){return params;}
+ public void setLayoutParams(ViewGroup.LayoutParams p){
+  assert p.width>1&&p.height>1;params=p;layoutUpdates++;
+  if(parent!=null)parent.onSetLayoutParams(this);
+ }
  public int getWidth(){return params==null?0:params.width;}
  public int getHeight(){return params==null?0:params.height;}
  public void setOnTouchListener(Touch cb){t=cb;}public void touch(int x){MotionEvent e=new MotionEvent(x);t.onTouch(this,e);e.recycle();}
@@ -204,11 +208,42 @@ cls('android.view.ViewGroup','''
   public int width,height;
   public LayoutParams(int w,int h){width=w;height=h;}
  }
+ public static class MarginLayoutParams extends LayoutParams {
+  public int leftMargin,topMargin,rightMargin,bottomMargin;
+  public MarginLayoutParams(int w,int h){super(w,h);}
+ }
+ public void onSetLayoutParams(View v){}
+ protected void measureChildWithMargins(View v){
+  MarginLayoutParams lp=(MarginLayoutParams)v.getLayoutParams();
+  assert lp.width>1&&lp.height>1;
+ }
  public void addView(View v,LayoutParams p){
   assert v.getParent()==null && child==null;v.parent=this;child=v;v.setLayoutParams(p);
  }
  public void removeView(View v){assert v==child&&v.parent==this;v.parent=null;child=null;}
 ''',extends='extends View implements ViewParent')
+cls('android.widget.FrameLayout','''
+ public int measures;
+ public static class LayoutParams extends ViewGroup.MarginLayoutParams {
+  public int gravity=-1;
+  public LayoutParams(int w,int h){super(w,h);}
+ }
+ // Android 15: ViewGroup.addViewInner converts incompatible parameters on
+ // insertion. View.setLayoutParams on an attached child does not convert.
+ @Override public void addView(View v,ViewGroup.LayoutParams p){
+  super.addView(v,p instanceof LayoutParams?p:new LayoutParams(p.width,p.height));
+ }
+ @Override public void onSetLayoutParams(View v){
+  // Traversal runs after the service's command handler has returned.
+  postDelayed(()->{if(child==v)onMeasure(v);},16);
+ }
+ private void onMeasure(View v){
+  measureChildWithMargins(v);
+  LayoutParams lp=(LayoutParams)v.getLayoutParams();
+  assert lp!=null;
+  measures++;
+ }
+''',extends='extends ViewGroup',imports='import android.view.*;')
 cls('android.view.SurfaceView','''
  SurfaceHolder holder=new SurfaceHolder();
  public SurfaceView(android.content.Context a){}

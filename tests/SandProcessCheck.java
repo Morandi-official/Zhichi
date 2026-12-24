@@ -3,6 +3,7 @@ import android.os.*;
 import android.app.Application;
 import android.content.*;
 import android.view.*;
+import android.widget.FrameLayout;
 import java.util.*;
 import static android.os.Looper.tick;
 import static com.unity3d.player.UnityPlayer.*;
@@ -25,6 +26,34 @@ public class SandProcessCheck {
  void start(){ready=true;begin();}
  void error(int n){tick(0);assert host.errors.equals(Arrays.asList(n)):host.errors;assert app.unbound==(app.ok?1:0);}
  void check(String...list){assert events.equals(Arrays.asList(list)):"expected "+Arrays.toString(list)+", got "+events;events.clear();}
+ void contentTraversal(){
+  // The first insertion of generic LayoutParams is legal in a PhoneWindow.
+  FrameLayout test=new FrameLayout();
+  View child=new View();
+  test.addView(child,new ViewGroup.LayoutParams(80,120));
+  tick(16);assert test.measures==1 && child.getLayoutParams() instanceof FrameLayout.LayoutParams;
+  start();tick(16);
+  FrameLayout content=app.window.content;
+  View player=content.child;
+  FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)player.getLayoutParams();
+  assert content.measures==1 && lp.width==1080 && lp.height==1920;
+  lp.gravity=17;lp.leftMargin=7;lp.topMargin=8;lp.rightMargin=9;lp.bottomMargin=10;
+  int updates=player.layoutUpdates;
+  holder.change(true,910,1740);tick(16);
+  assert content.measures==2 && player.layoutUpdates==updates+1;
+  assert player.getLayoutParams()==lp && lp.width==910 && lp.height==1740;
+  assert lp.gravity==17 && lp.leftMargin==7 && lp.topMargin==8 && lp.rightMargin==9 && lp.bottomMargin==10;
+  Surface before=surface;
+  proc.retrySurface();tick(16);
+  assert surface!=before && player.getLayoutParams()==lp;
+  assert player.layoutUpdates==updates+1 && content.measures==2:"same size caused a relayout";
+  holder.destroy();tick(0);assert player.getParent()==null && content.child==null;
+  holder.change(true,900,1600);tick(16);
+  assert content.measures==3 && content.child==player && player.requests==2 && app.window.installs==2;
+  assert player.getLayoutParams() instanceof FrameLayout.LayoutParams;
+  assert player.getWidth()==900 && player.getHeight()==1600;
+  proc.dispose();tick(20000);assert host.errors.isEmpty() && player.getParent()==null;
+ }
  void displayLifecycle(){
   start();
   View player=app.window.content.child;
@@ -198,6 +227,8 @@ public class SandProcessCheck {
   assert fresh.isDestroyed()&&currentActivity==null&&currentContext==null&&System.exits==1;
  }
  public static void main(String[] args)throws Exception{
+  new SandProcessCheck().contentTraversal();
+  System.out.println("FrameLayout traversal, resize, same-size retry and remount passed.");
   new SandProcessCheck().rejectUnattached();
   new SandProcessCheck().windowTest();
   new SandProcessCheck().delayedWindow();

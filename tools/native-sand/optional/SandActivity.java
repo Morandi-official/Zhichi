@@ -26,11 +26,18 @@ public final class SandActivity extends Activity {
     // Unity has already moved its display to the host Surface. Attach its
     // now empty player container for View.post, layout and window callbacks.
     void mount(LocalPlayer player,int w,int h){
-        android.view.ViewGroup.LayoutParams p=new android.view.ViewGroup.LayoutParams(w,h);
         if(player.getParent()==null){
-            setContentView(player,p);
+            setContentView(player,new android.widget.FrameLayout.LayoutParams(w,h));
             player.requestFocus();
-        }else player.setLayoutParams(p);
+            return;
+        }
+        // Keep the parent's concrete params. Unlike addView, setLayoutParams
+        // does not convert them before FrameLayout measures the next frame.
+        android.view.ViewGroup.LayoutParams p=player.getLayoutParams();
+        if(p.width==w&&p.height==h)return;
+        p.width=w;
+        p.height=h;
+        player.setLayoutParams(p);
     }
     void unmount(LocalPlayer player){
         // displayChanged(0,null) restores Unity's own SurfaceView. Detach

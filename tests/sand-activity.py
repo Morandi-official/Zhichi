@@ -117,6 +117,14 @@ class Dex:
         assert activity in self.parent, 'Missing real Activity in Unity process'
         self.constructor_arg(local,make[p],(local,'requireActivity','('+activity+')Landroid/app/Activity;'))
         assert self.parent[activity]=='Landroid/app/Activity;'
+        # Verify the packaged host rather than relying on a source-only test.
+        mount=self.invokes(activity,'mount')
+        assert ('Landroid/widget/FrameLayout$LayoutParams;','<init>','(II)V') in mount, 'wrong initial parent layout type'
+        assert ('Landroid/view/ViewGroup$LayoutParams;','<init>','(II)V') not in mount, 'unsafe generic replacement on retry'
+        methods=[m for _,m,_ in mount]
+        assert 'getLayoutParams' in methods and 'setLayoutParams' in methods, 'missing parent params on remount'
+        assert methods.index('getLayoutParams')<methods.index('setLayoutParams')
+        assert (activity,'mount','('+local+'II)V') in self.invokes(service,'attach')
         assert (local,'requireActivity','('+activity+')Landroid/app/Activity;') in make[:p]
         assert any(c[1]=='getPackageCodePath' for c in self.invokes(local,'requireActivity'))
         assert (local,'<init>','('+activity+service+')V') in self.invokes(service,'initialize')
