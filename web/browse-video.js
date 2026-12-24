@@ -2,6 +2,7 @@
 // one complete Annex B access unit. Never decode a broken chain of references.
 const HEADER=31, MAX=270*1024;
 const rates=[24,30,45,60,90,120];
+const retryWait=[3000,12000,30000];
 const clock=()=>performance.now();
 const limit=v=>v>=120?120:v>=90?90:60;
 function codecString(bytes){
@@ -118,14 +119,15 @@ export class BrowseVideo {
   this.peer=0;this.seq=0;this.start=0;this.nextOffer=0;
   this.keyAt=this.lastReport=-Infinity;this.notBefore=0;
   this.active=true;this.frameId=0;this.losses=0;
-  this.decoding=new Map();
+  this.decoding=new Map();this.retries=0;this.proven=false;
   if(!owner.host&&globalThis.VideoDecoder&&globalThis.EncodedVideoChunk){
    this.capable=true;this.announce()
   }
  }
  announce(){
-  if(!this.capable||this.failed||this.c.mode!=='browse')return;
+  if(!this.capable||this.failed||!this.enabled)return;
   this.nextOffer=clock()+1600;
+  if((this.proven||this.rejected)&&this.busy())return;
   this.c.data('ready',{avc:1,hz:this.hz})
  }
  get enabled(){return this.active&&this.c.active&&this.c.detail&&this.c.mode==='browse'&&!this.c.hide&&!this.c.protected}
@@ -138,7 +140,7 @@ export class BrowseVideo {
   this.epoch=this.c.avcSerial=(this.c.avcSerial||0)%0xfffffffe+1;
   this.pace=new BrowsePace(Math.min(this.hz,this.peer),t);
   if(this.busy())this.pace.pressure(t,true);
-  this.start=this.lastAck=t;this.lastSent=this.timeoutAt=0;
+  this.start=this.lastAck=t;this.lastSent=this.timeoutAt=this.receipts=0;
   this.acknowledged=false;this.probeAt=0;this.ackSeq=this.lastIdr=this.lossSeq=0;
   this.waitKey=true;this.actualCut=0;this.actual=0;this.seq=0;this.keyAt=-Infinity;
   this.c.ack=this.c.uploaded='';
@@ -161,11 +163,21 @@ export class BrowseVideo {
   this.waitKey=true;this.losses=0;this.tail=null
  }
  close(){this.pause();this.active=false}
- fail(){
-  if(!this.active||this.failed)return;
-  this.failed=true;this.pause();
-  if(this.c.host){this.c.ack=this.c.uploaded='';this.c.refreshHost()}
-  else this.c.data('ready',{avc:0})
+ // A hardware session can be briefly unavailable while the call changes
+ // camera. Keep JPEG working while the peer negotiates a fresh generation.
+ // A device that never supported AVC must not loop through failed starts.
+ fail(recoverable=this.proven){
+  if(!this.active||this.failed||!this.epoch)return;
+  this.failed=true;this.recoverable=recoverable;
+  this.rejected=this.epoch;this.pause();
+  if(this.c.host){
+   this.retryAt=recoverable&&this.retries<retryWait.length?clock()+retryWait[this.retries]:Infinity;
+   this.c.ack=this.c.uploaded='';this.c.refreshHost()
+  }else this.decline()
+ }
+ decline(){
+  this.nextDecline=clock()+1300;
+  this.c.data('ready',{avc:0,v:this.rejected,retry:+this.recoverable})
  }
  pulse(t){
   if(!this.enabled||this.failed)return;
@@ -179,7 +191,7 @@ export class BrowseVideo {
    if(this.waitKey&&t-this.start>450)this.requestKey();
    // A failed initial codec negotiation can fall back. Silence after
    // proven presentation is a different event: recover on a fresh IDR.
-   if(t-this.lastAck>5000&&(!this.acknowledged||t-this.lastSent>5000))return this.fail();
+   if(t-this.lastAck>5000&&(!this.acknowledged||t-this.lastSent>5000))return this.fail(this.proven||this.seq>0);
    if(t-this.lastAck>2150&&t>=this.timeoutAt){
     this.timeoutAt=t+900;this.requestKey();this.pace.pressure(t);this.setRate()
    }
@@ -188,16 +200,25 @@ export class BrowseVideo {
    // but never return a frame or an error. Don't time out an idle page.
    if(this.decoder&&this.hardware&&this.decodeSince!=null&&t-this.decodeSince>850)this.retryDecoder();
    else if(t-this.lastShown>4200){
-    if(!this.drawReady)this.fail();
+    if(!this.drawReady)this.fail(true);
     else if(t>=(this.nextRefresh||0)){this.nextRefresh=t+900;this.requestKey()}
    }
   }
  }
  accept(d){
-  if(!this.active||this.failed)return;
+  if(!this.active)return;
   if(d.kind==='ready'){
-   if(d.avc===0){this.fail();return}
+   if(d.avc===0){
+    if(d.v==null||d.v===this.epoch)this.fail(d.retry===1);
+    return
+   }
    if(d.avc!==1||![60,90,120].includes(d.hz))return;
+   // Only a new offer can restart capture. No retry timers can outlive
+   // this pipe, bypass an explicit pause or resurrect an old activity.
+   if(this.failed){
+    if(!this.enabled||this.c.stalled||this.busy()||clock()<this.retryAt)return;
+    this.failed=false;this.retries++
+   }
    this.peer=d.hz;this.resume();return
   }
   if(!this.epoch||d.v!==this.epoch)return;
@@ -210,7 +231,8 @@ export class BrowseVideo {
   const t=clock();
   // Late receipts from before a blackout must not re-open the floodgate.
   if(t-sent<=Math.max(700,Math.min(1350,this.pace.floor+470))||!this.acknowledged){
-   this.lastAck=t;this.acknowledged=true;this.probeAt=0
+   this.lastAck=t;this.proven=this.acknowledged=true;this.probeAt=0;
+   if(++this.receipts>=8&&t-this.start>=30000)this.retries=0
   }
   this.sent.delete(d.n);
   this.c.perfReceipt?.(t-sent);
@@ -306,9 +328,19 @@ export class BrowseVideo {
   c.countScreen?.(w,h,out.length-HEADER,local)
  }
  generation(epoch){
-  if(this.c.host||!this.active||epoch===this.epoch)return;
+  if(this.c.host||!this.enabled||!Number.isInteger(epoch)||epoch<0||epoch>0xffffffff)return;
+  // The control queue can discard our first decline. Repeat it only on
+  // a heartbeat for the rejected generation. Never replay that decoder.
+  if(this.rejected&&epoch===this.rejected){
+   if(this.failed&&clock()>=this.nextDecline)this.decline();
+   return
+  }
+  if(this.failed&&this.recoverable){
+   this.failed=false;this.nextOffer=0
+  }
+  if(epoch===this.epoch)return;
   this.pause();
-  if(!this.capable||this.failed||!Number.isInteger(epoch)||epoch<1||epoch>0xffffffff)return;
+  if(!this.capable||this.failed||!epoch)return;
   this.epoch=epoch;this.lastShown=clock();this.c.lastImage=this.lastShown;
   this.seq=this.minPTS=this.nextRefresh=0;this.drawReady=false;this.keyAt=this.lastReport=-Infinity;this.skipped=this.drawn=0;
   this.c.call('panel','1')
@@ -401,7 +433,7 @@ export class BrowseVideo {
    let config;
    if(key){
     const codec=codecString(data);
-    if(!codec)return this.fail();
+    if(!codec)return this.fail(false);
     const spec=codec+'-'+w+'x'+h;
     // An arriving IDR is itself the recovery point. If the old
     // hardware queue is stuck, drop that generation, not the new IDR.
@@ -450,11 +482,13 @@ export class BrowseVideo {
   try{
    if(!this.enabled||!this.epoch||this.waitKey||f.timestamp<this.minPTS)return;
    const c=this.c,s=c.canvas,w=f.displayWidth,h=f.displayHeight;
-   if(!w||!h||w*h>2560*1440)return this.fail();
+   if(!w||!h||w*h>2560*1440)return this.fail(false);
    if(s.width!==w||s.height!==h){s.width=w;s.height=h}
    const context=this.context||(this.context=s.getContext('2d',{alpha:false,desynchronized:true}));
-   context.drawImage(f,0,0,w,h);this.drawReady=true;
-   if(s.hidden){c.clearJpeg();s.hidden=false;c.spinner.hidden=true}
+   context.drawImage(f,0,0,w,h);this.proven=this.drawReady=true;
+   // A fallback JPEG may still be decoding while the old AVC canvas is
+   // visible. Its late onload must not hide the new generation.
+   if(s.hidden||c.url){c.clearJpeg();s.hidden=false;c.spinner.hidden=true}
    const t=this.lastShown=c.lastImage=clock();
    // Don't rewrite the hidden DOM attribute every time the canvas
    // advances while video and call overlays share the compositor.
