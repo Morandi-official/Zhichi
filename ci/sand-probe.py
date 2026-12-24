@@ -6,6 +6,8 @@ with PNGs for private inspection. Never submit diagnostics or change app storage
 import os
 from pathlib import Path
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -41,6 +43,7 @@ def screenshot(tag):
         return
     if raw.startswith(b"\x89PNG\r\n"):
         (OUT / (tag+".png")).write_bytes(raw)
+        return raw
     else:
         stage("screenshot-unavailable")
 
@@ -62,6 +65,12 @@ def ui(tag):
     except (ValueError, ET.ParseError, subprocess.TimeoutExpired):
         return []
     (OUT / ("%02d-%s.xml" % (COUNT, tag))).write_bytes(raw)
+    if (root.find(".//node[@package='android'][@resource-id='android:id/aerr_wait']") is not None
+            and root.find(".//node[@package='android'][@resource-id='android:id/aerr_close']") is not None):
+        stage("system-anr")
+        screenshot("anr")
+        collect_report()
+        raise RuntimeError("ANR on test device")
     # Android's first fullscreen hint overlays the app on a fresh image.
     # Acknowledge only this exact system tutorial, never permission dialogs.
     if tag == "catalog" and root.find(".//node[@package='android'][@text='Viewing full screen']") is not None:
@@ -250,6 +259,114 @@ def repeat():
     return passed == 3
 
 
+def pixels(raw):
+    # No image or OCR data leaves the disposable runner. If ImageMagick
+    # isn't installed, keep the evidence and decline coordinate input.
+    binary = shutil.which("magick") or shutil.which("convert")
+    if not binary or not raw:
+        return None
+    try:
+        size = (int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big"))
+        if size != (WIDTH, HEIGHT):
+            return None
+        data = subprocess.run([binary, "png:-", "-resize", "100x200!", "-depth", "8", "rgb:-"],
+                              input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=5, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if len(data) != 60000:
+        return None
+    def count(x1,y1,x2,y2,match):
+        return sum(match(*data[i:i+3]) for y in range(y1,y2) for x in range(x1,x2)
+                   for i in [(y*100+x)*3])
+    return count
+
+
+def green_start(raw):
+    # Match the centered green button, white glyphs, sea and sand together.
+    c = pixels(raw)
+    green = lambda r,g,b: g>150 and g-r>50 and g-b>85
+    if (c and c(10,65,90,120,lambda r,g,b:r>212 and g>128 and b<154)>1400
+            and c(2,142,98,171,lambda r,g,b:r<95 and g>135 and b>135)>420):
+        rows = [y for y in range(135,175) if c(21,y,79,y+1,green)>24]
+        if len(rows)>=8 and rows[-1]-rows[0]<23:
+            y = (rows[0]+rows[-1])//2
+            if c(25,y-4,75,y+5,lambda r,g,b:min(r,g,b)>130)>27:
+                return WIDTH//2, HEIGHT*y//200
+    return None
+
+
+def banana_bucket(raw):
+    # A fresh profile only. Require the banana artwork, its dark blue belt
+    # and the orange second bucket paired with yellow. Never guess on popups.
+    c = pixels(raw)
+    orange = lambda r,g,b: r>205 and 70<g<165 and b<85
+    yellow = lambda r,g,b: r>210 and g>170 and b<100
+    if not c or not (c(10,20,90,94,lambda r,g,b:b>195 and b-r>14 and b-g>14)>1100
+                      and c(24,34,78,94,orange)>210 and c(21,34,75,91,yellow)>110):
+        return None
+    belt = [y for y in range(86,127)
+            if c(14,y,86,y+1,lambda r,g,b:45<r<145 and 55<g<160 and b>g+18 and b>r+28)>42]
+    if len(belt)<4 or belt[-1]-belt[0]>15:
+        return None
+    for y in range(belt[-1]+7, belt[-1]+28):
+        if c(31,y-3,42,y+4,orange)>35 and c(54,y-3,66,y+4,yellow)>30:
+            return WIDTH*37//100,HEIGHT*y//200
+    return None
+
+
+def evidence(tag, expected):
+    for attempt in range(2):
+        key = tag if not attempt else tag+"-retry"
+        raw = screenshot(key)
+        nodes = ui(key)
+        if any("兼容模式" in p[0] and "进入兼容模式" != p[0] for p in nodes):
+            stage("compatibility-failure")
+            return False
+        if nodes and not ready(nodes):
+            return None
+        if raw and ready(nodes) and engine(key):
+            if (OUT / ("pid-"+key+".txt")).read_bytes() == expected:
+                return raw
+            return False
+        time.sleep(.4)
+    return None
+
+
+def play(index, raw, pid):
+    if index==1:
+        start = green_start(raw)
+        if start:
+            stage("green-start-tap")
+            tap(start)
+            for n in range(1,4):
+                time.sleep(4)
+                board = evidence("level-%d" % n, pid)
+                if board is False:
+                    return False
+                point = banana_bucket(board)
+                if point:
+                    stage("banana-bucket-tap")
+                    tap(point)
+                    for j in range(2):
+                        time.sleep(1+j)
+                        if evidence("bucket-%d" % j, pid) is False:
+                            return False
+                    break
+            else:
+                stage("bucket-unconfirmed")
+        else:
+            stage("green-start-unconfirmed")
+    if index == 2:
+        adb("shell", "input", "keyevent", "HOME")
+        time.sleep(5)
+        adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000",
+            "-n", MAIN, timeout=18)
+        time.sleep(3)
+    return bool(evidence("restored" if index==2 else "final", pid))
+
+
 def enter(index):
     nodes = detail()
     stage("sand-detail")
@@ -258,37 +375,43 @@ def enter(index):
     start = time.monotonic()
     # No screencaps, UI traversals or button presses in Unity's 16s
     # foreground budget. Reading pid/logcat doesn't request GPU work.
-    for n in (3, 10, 19, 26, 33):
+    pid = None
+    for n in (3, 10, 19, 26, 33, 42):
         time.sleep(max(0, start+n-time.monotonic()))
         tag = "at-%02ds" % n
         running = engine(tag)
-        if n >= 19:
-            nodes = ui(tag)
-            screenshot(tag)
-            if not any("正在准备沙画" in p[0] for p in nodes) and any("已切换到兼容模式" in p[0] for p in nodes):
-                stage("compatibility-failure")
+        if running:
+            sample = (OUT / ("pid-"+tag+".txt")).read_bytes()
+            if pid and sample != pid:
+                stage("engine-replaced")
                 return False
-            if running and ready(nodes):
+            pid = sample
+        if n >= 19:
+            raw = evidence(tag, pid)
+            if raw is False:
+                return False
+            if running and raw:
                 stage("native-controls-observed")
                 time.sleep(2)
-                screenshot("confirm")
-                if engine("confirm"):
-                    if index == 2:
-                        adb("shell", "input", "keyevent", "HOME")
-                        time.sleep(5)
-                        adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-                            "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000",
-                            "-n", MAIN, timeout=18)
-                        time.sleep(3)
-                        screenshot("restored")
-                        return bool(engine("restored") and ready(ui("restored")))
-                    return True
+                confirmed = evidence("confirm-%d" % n, pid)
+                if confirmed is False:
+                    return False
+                if confirmed:
+                    return play(index, confirmed, pid)
+            if not running and n>=26:
+                break
     stage("native-start-unconfirmed")
     return False
 
 
 if __name__ == "__main__":
     try:
+        # Leave time to seal evidence before the workflow's outer timeout.
+        def expired(*_):
+            stage("probe-budget-exhausted")
+            raise SystemExit(1)
+        signal.signal(signal.SIGALRM, expired)
+        signal.alarm(545)
         good = probe()
     except Exception as exc:
         import traceback
