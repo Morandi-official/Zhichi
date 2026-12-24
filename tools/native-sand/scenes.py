@@ -196,12 +196,17 @@ def build(blob: bytes) -> bytes:
         if key not in ('globalgamemanagers', 'level0') and hasattr(obj, 'objects'):
             obj.reader.flags = obj.flags
             files[key] = obj.reader
-    return root.save(packer='original')
+    # UnityFS reads the first scene and shared tables on the cold path.
+    # Keep the original alignment flags and make their blocks seekable.
+    return root.save(packer=(int(root.dataflags) & ~63, 0))
 
 
 def verify(original: bytes, result: bytes):
     require(sha256(original).hexdigest() == SOURCE, 'unknown source')
-    a, b = bundle(original).files, bundle(result).files
+    stock, local = bundle(original), bundle(result)
+    require(int(local.dataflags) == int(stock.dataflags) & ~63 and
+            local._block_info_flags == 0, 'boot container must be uncompressed')
+    a, b = stock.files, local.files
     require(list(a) == list(b), 'bundle members changed')
     for key, before in a.items():
         after = b[key]

@@ -87,7 +87,8 @@ def isolated(src, wanted, present):
 def storage(entry):
     # Android can load the 10 MB IL2CPP metadata directly from an aligned
     # asset instead of inflating it into private memory at each cold start.
-    if entry.filename == 'assets/bin/Data/Managed/Metadata/global-metadata.dat':
+    if entry.filename in ('assets/bin/Data/Managed/Metadata/global-metadata.dat',
+                          'assets/bin/Data/unity default resources'):
         return ZIP_STORED
     return entry.compress_type
 
