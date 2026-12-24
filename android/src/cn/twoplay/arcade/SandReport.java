@@ -32,12 +32,24 @@ final class SandReport {
         String m=Build.MODEL;
         return m!=null&&m.matches("[a-zA-Z0-9_. +()-]{1,40}")?m:"Android";
     }
-    private void result(String title,String text){
+    private void result(String title,String text){result(title,text,"");}
+    // These milestones stay local. The user may copy just the numeric
+    // snapshot, without a model name, account, file path or system log.
+    private void result(String title,String text,String snapshot){
         busy=false;
         if(!visible())return;
         try{
-            new AlertDialog.Builder(home).setTitle(title).setMessage(text)
-                .setPositiveButton("知道了",null).show();
+            AlertDialog.Builder panel=new AlertDialog.Builder(home).setTitle(title).setMessage(text)
+                .setPositiveButton("知道了",null);
+            if(!snapshot.isEmpty())panel.setNeutralButton("复制诊断码",(d,i)->{
+                try{
+                    home.getSystemService(android.content.ClipboardManager.class)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("沙画诊断",snapshot));
+                }catch(RuntimeException denied){
+                    result("请截屏保存诊断码",snapshot);
+                }
+            });
+            panel.show();
         }catch(WindowManager.BadTokenException gone){}
     }
     void preview(int code){
@@ -55,6 +67,7 @@ final class SandReport {
                     .put("model",model()).put("page",kb).put("exit",exit).put("code",code);
                 int local=SandLaunch.local(ctx);
                 String detail=SandLaunch.describe(local);
+                String snapshot="B"+version+" S"+code+(detail.isEmpty()?"":" W"+(local>>>8)+" R"+(local&7)+" T"+((local&255)>>>3));
                 String info="智齿组合 · 构建 "+version+"\n"+model()+" · Android API "+api+
                     " · 内存页 "+(kb==0?"未知":kb+" KB")+"\n最近启动阶段或故障码  "+(code==0?"无":"S"+code)+
                     "\n最近启动后的异常退出（最多 7 天）  "+(exit.isEmpty()?"系统未提供":exit);
@@ -71,7 +84,7 @@ final class SandReport {
                             .setNegativeButton("取消",(d,i)->busy=false)
                             .setOnCancelListener(d->busy=false)
                             .setPositiveButton("仅发送这一次",(d,i)->{
-                                if(visible())send(data.toString());else busy=false;
+                                if(visible())send(data.toString(),snapshot);else busy=false;
                             });
                         if((local&0x10000)!=0&&code>=32&&code<=46){
                             panel.setNeutralButton("仅下次直连画面",(d,i)->{
@@ -80,6 +93,8 @@ final class SandReport {
                             });
                         }
                         AlertDialog dialog=panel.show();
+                        android.widget.TextView message=dialog.findViewById(android.R.id.message);
+                        if(message!=null)message.setTextIsSelectable(true);
                         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
                     }catch(WindowManager.BadTokenException gone){busy=false;}
                 });
@@ -88,7 +103,7 @@ final class SandReport {
             }
         },"SandExitRead").start();
     }
-    private void send(String body){
+    private void send(String body,String snapshot){
         new Thread(()->{
             HttpsURLConnection c=null;
             try{
@@ -108,13 +123,13 @@ final class SandReport {
                     }
                     String id=new String(bytes,StandardCharsets.US_ASCII);
                     if(id.matches("[0-9A-F]{8}")){
-                        home.runOnUiThread(()->result("诊断已发送","回执号  "+id+"\n请将这个编号发给开发者，方便核对。"));
+                        home.runOnUiThread(()->result("诊断已发送","回执号  "+id+"\n本机诊断码（未上传）\n"+snapshot,"回执 "+id+" "+snapshot));
                         return;
                     }
                 }
             }catch(Exception ignored){}
             finally{if(c!=null)c.disconnect();}
-            home.runOnUiThread(()->result("未收到回执","请检查网络后重试。应用不会自动重传。"));
+            home.runOnUiThread(()->result("未收到回执","应用不会自动重传。可复制本机诊断码。\n"+snapshot,snapshot));
         },"SandExitSend").start();
     }
 }

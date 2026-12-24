@@ -122,9 +122,12 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         REAL_FOCUS=2048,MAPS_READ=4096,IL2CPP_MAPPED=8192,METADATA_MAPPED=16384;
     private int bits,lastBits=-1,lastState=-1,spot,displayEpoch,playEpoch;
     private int renderPolls,hostWidth,hostHeight;
-    private boolean wantsPlay,renderReported,firstReady,started,glSeen;
+    private boolean wantsPlay,renderReported,renderQueued,firstReady,started,glSeen;
     private SandFirstWindow first;
-    private final Runnable checkRender=this::observeFirstRender;
+    private final Runnable checkRender=()->{
+        renderQueued=false;
+        observeFirstRender(true);
+    };
 
     private void mark(int flags){
         if(dead||player==null)return;
@@ -213,7 +216,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             window.mount(player,width,height);
             if(wantsPlay&&firstReady){
                 if(!playing)play(appFocus);
-                else observeFirstRender();
+                else observeFirstRender(false);
             }
             return;
         }
@@ -295,7 +298,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         if(effectiveFocus())mark(FOCUSED);
         // Do not depend on the order of the engine job and the first
         // render. Either can complete before the other reaches Android.
-        observeFirstRender();
+        observeFirstRender(false);
         if(!dead)queueJob();
     }
     private void queueJob(){
@@ -308,9 +311,11 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             });
         }
     }
-    private void observeFirstRender(){
-        if(dead||player==null||renderReported||!playing||renderPolls>160)return;
-        main.removeCallbacks(checkRender);
+    private void observeFirstRender(boolean timed){
+        // Resize and PLAY callbacks can arrive at display rate. Keep the
+        // pending check in place and count only completed 100 ms intervals.
+        if(dead||player==null||renderReported||!playing||renderQueued||renderPolls>=160)return;
+        if(timed)++renderPolls;
         if(player.duoRenderCount()>0){
             if(first!=null){
                 if(surface==null||!surface.isValid()){mark(INVALID);return;}
@@ -331,15 +336,15 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             mark(RENDER);
             post(RENDERED_ONCE,0,0,null);
         }else{
-            if(renderPolls==10||renderPolls==30||renderPolls==80)spot=sampleThread();
-            if(renderPolls==30&&spot==1&&player.duoRenderState()==1)sampleRuntime();
+            if(timed&&(renderPolls==10||renderPolls==30||renderPolls==80))spot=sampleThread();
+            if(timed&&renderPolls==30&&spot==1&&player.duoRenderState()==1)sampleRuntime();
             mark(0);
-            if(renderPolls++<160)main.postDelayed(checkRender,100);
+            if(renderPolls<160)renderQueued=main.postDelayed(checkRender,100);
         }
     }
     private void pause(){
         wantsPlay=false;waitingGL=false;++playEpoch;
-        main.removeCallbacks(checkRender);
+        main.removeCallbacks(checkRender);renderQueued=false;
         if(!playing)return;
         playing=false;
         main.removeCallbacks(report);

@@ -274,3 +274,15 @@ window.duoSandEvent(key,'error');
 assert.equal(dismissed,key);
 assert.equal(window.duoSandFrame,undefined);
 console.log('Sand media: H.264 framing, pressure, suspend, consent, VP8 switch, key requests, JPEG fallback and cleanup OK');
+
+// An interrupted old build must not skip a real Unity attempt on upgrade.
+const {beginSandLaunch}=await import('../web/games/sand-session.js');
+const kv=new Map([['duo_sand_launch','activity-6'],['save','keep']]);
+const marker={getItem:k=>kv.get(k),setItem:(k,v)=>kv.set(k,v),removeItem:k=>kv.delete(k)};
+assert.equal(beginSandLaunch(marker,62),true);
+assert.equal(beginSandLaunch(marker,63),true);
+assert.equal(beginSandLaunch(marker,63),false);
+assert.equal(kv.has('duo_sand_launch'),false);
+assert.equal(beginSandLaunch(marker,63),true);
+assert.equal(kv.get('save'),'keep');
+console.log('Sand interrupted startup marker is isolated per build and consumed once');

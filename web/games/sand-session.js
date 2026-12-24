@@ -2,7 +2,18 @@ import {nativeSandReady,mountNativeSand,sandHidden} from './sand-native.js';
 import {SandLedger,walletPort} from './sand-wallet.js';
 import {giftWindow} from '../sand/gifts.js';
 
-const launchFlag='duo_sand_launch',generation='activity-6';
+const launchFlag='duo_sand_launch';
+// The CI bundle already embeds the manifest version code. A marker left
+// after a killed process applies once to that exact build only.
+export function beginSandLaunch(storage,build=typeof __DUO_BUILD__==='number'?__DUO_BUILD__:'dev'){
+ const generation='unity-build-'+build;
+ if(storage.getItem(launchFlag)===generation){
+  storage.removeItem(launchFlag);
+  return false
+ }
+ storage.setItem(launchFlag,generation);
+ return true
+}
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // The native board owns the entire simulation. No Canvas game is running
 // underneath Unity. Cocos is instantiated lazily, only for the classic game.
@@ -14,14 +25,10 @@ export function playSand(board,fx,opt,compat){
  try{
   // If Android killed the previous process inside the player during startup,
   // let the next invocation open the local recovery game once.
-  // Older builds put the player inside the UI process and wrote "1".
-  // On upgrade test the isolated player even after an interrupted run.
-  if(localStorage.getItem(launchFlag)===generation){
-   localStorage.removeItem(launchFlag);
+  if(!beginSandLaunch(localStorage)){
    notify('上次加载中断，已临时使用兼容模式');
    return compat(board,fx,opt)
   }
-  localStorage.setItem(launchFlag,generation)
  }catch{return compat(board,fx,opt)}
  let closed=false,held=false,mode='boot',pending=null,dialog,active,port,wrap,classic,watch;
  let gain=opt.sound?.gameVolume?.()??.65;

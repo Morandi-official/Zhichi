@@ -404,6 +404,26 @@ public class SandProcessCheck {
   assert Collections.frequency(events,"resume")==1 && Collections.frequency(events,"attach")==1;
   proc.dispose();tick(20000);released();assert host.errors.isEmpty();
  }
+ void resizeBurstBeforeRender(){
+  SandFirstWindow.enabled=true;start();
+  app.window.resume();app.window.onWindowFocusChanged(true);
+  SandFirstWindow.current.signal();tick(0);
+  // A high-refresh inset animation can resize the host more than 160
+  // times long before the first native render has returned.
+  for(int i=0;i<175;i++){
+   holder.change(true,1080,1920-i);
+   if(i==62)proc.retrySurface();
+   tick(8);
+  }
+  assert internalDisplay && host.phase==37 && !flagged(RENDER_ACK);
+  int reads=renderReads;
+  renderCount=1;tick(100);
+  assert host.phase==39 && flagged(WINDOW_HANDOFF):"resize burst exhausted render polling after "+reads+" reads";
+  assert reads==15:"expected one initial check plus fourteen timed polls, got "+reads;
+  assert Collections.frequency(events,"resume")==1 && Collections.frequency(events,"attach")==1;
+  assert app.window.content.child.getHeight()==1746 && surface.isValid();
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
  void renderProgress(){
   start();
   assert host.stages.equals(Arrays.asList(35,36,37)):host.stages;
@@ -562,6 +582,7 @@ public class SandProcessCheck {
   new SandProcessCheck().windowBoot(true);
   new SandProcessCheck().stopWindowBoot();
   new SandProcessCheck().invalidAtHandoff();
+  new SandProcessCheck().resizeBurstBeforeRender();
   new SandProcessCheck().forceDirect();
   System.out.println("Window readiness, PLAY deferral, pause, handoff and cancelled bootstrap passed.");
   new SandProcessCheck().renderProgress();
