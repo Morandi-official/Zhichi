@@ -198,7 +198,7 @@ export class BrowseVideo {
   }else if(!this.c.waitSince){
    // Some WebViews accept a hardware session while the camera is active
    // but never return a frame or an error. Don't time out an idle page.
-   if(this.decoder&&this.hardware&&this.decodeSince!=null&&t-this.decodeSince>850)this.retryDecoder();
+   if(this.decoder&&(this.hardware||this.decoding.size>=12)&&this.decodeSince!=null&&t-this.decodeSince>850)this.retryDecoder();
    else if(t-this.lastShown>4200){
     if(!this.drawReady)this.fail(true);
     else if(t>=(this.nextRefresh||0)){this.nextRefresh=t+900;this.requestKey()}
@@ -253,7 +253,7 @@ export class BrowseVideo {
   if(this.repairTimer!=null){clearTimeout(this.repairTimer);this.repairTimer=null}
  }
  requestKey(){
-  if(!this.c.host&&this.pending)this.discardPending();
+  if(!this.c.host){this.outAt=null;if(this.pending)this.discardPending()}
   this.waitKey=true;
   const t=clock(),delay=240-(t-this.keyAt);
   // If the very first frame after a repair also gets lost, don't rely
@@ -347,7 +347,7 @@ export class BrowseVideo {
  }
  dropDecoder(){
   const old=this.decoder;this.decoder=null;
-  this.startup=null;this.decodeSince=null;this.decoding.clear();
+  this.startup=null;this.decodeSince=this.outAt=null;this.decoding.clear();
   if(old&&old.state!=='closed')old.close();
   this.discardPending()
  }
@@ -375,12 +375,17 @@ export class BrowseVideo {
      if(this.decoder!==d){f.close();return}
      // WebCodecs removes a chunk from decodeQueueSize as soon as the
      // driver accepts it. Keep tracking it until a frame actually exits.
+     const submitted=this.decoding.get(f.timestamp);
      for(const pts of this.decoding.keys()){
       if(pts>f.timestamp)break;
       this.decoding.delete(pts)
      }
      this.decodeSince=this.decoding.values().next().value??null;
      if(this.waitKey||f.timestamp<this.minPTS){f.close();return}
+     const t=clock();
+     this.outGap=this.outAt==null?0:t-this.outAt;
+     this.outDelay=submitted!=null&&t<=submitted+110?t-submitted:Infinity;
+     this.outAt=t;this.outDepth=this.decoding.size;
      this.startup=null;this.output(f)
     }
    });
@@ -420,12 +425,23 @@ export class BrowseVideo {
   // the extra high-rate allowance keep a genuinely slow decoder blocked.
   const depth=this.decoder?.decodeQueueSize||0;
   const limit=b[30]>=90?4:3;
-  const age=this.decodeSince==null?0:clock()-this.decodeSince;
-  // Leave room for normal 120 Hz bursts, but bound work hidden inside
-  // MediaCodec as well. A fresh IDR can replace a stalled session directly.
-  const expired=depth>3&&age>45||!first&&this.decoding.size>=3&&age>80;
+  const t=clock(),age=this.decodeSince==null?0:t-this.decodeSince;
+  // Pipeline latency isn't a stall when outputs advance at the input
+  // cadence. Do not force a fresh IDR for every frame in that case.
+  // Preserve the original 80 ms guard on silence, a lone output after
+  // a stall or a growing queue. Allow one arrival to cross an output
+  // boundary (e.g. five to six in flight at 60 Hz), never a backlog.
+  const hz=Math.max(24,b[30]),gap=Math.max(22,1800/hz);
+  const flowing=depth<=1&&this.outAt!=null&&t-this.outAt<gap&&this.outGap<gap&&
+   this.outDelay!==Infinity&&t<=this.decodeSince+110&&age<=this.outDelay+10&&
+   this.decoding.size<=this.outDepth+1&&
+   this.decoding.size<Math.min(12,Math.ceil(hz*.11));
+  const full=this.decoding.size>=12;
+  const expired=depth>3&&age>45||!first&&(full||this.decoding.size>=3&&age>80&&!flowing);
   const late=depth>limit||expired;
-  if(!key&&(first?first.chunks.length>=12||first.bytes+buf.byteLength>524288:late)){
+  // A new IDR resets the replay list but not the queue in the driver.
+  // Do not let a stream of repair IDRs sidestep the startup bound.
+  if(first&&full||!key&&(first?first.bytes+buf.byteLength>524288:late)){
    this.requestKey();return
   }
   const data=b.subarray(HEADER);
