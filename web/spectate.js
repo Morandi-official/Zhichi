@@ -7,7 +7,7 @@ const btn=(key,text,kind='')=>'<button type="button" class="button '+kind+'" dat
 
 // Neither a camera stream nor the phone's audio destination is a source.
 // These buses belong exclusively to the game's SoundDesk, before local volume.
-function tapSound(desk,session,up){
+function tapSound(desk,session,cast){
  const ctx=desk.bus?.ctx;
  if(!ctx?.createScriptProcessor)return;
  const buses=[desk._musicGain,desk._effectsGain];
@@ -21,7 +21,7 @@ function tapSound(desk,session,up){
  try{
   tap=ctx.createScriptProcessor(1024,1,1);
   tap.onaudioprocess=e=>{
-   if(!session.overlay&&!session.hidden)up.sound(e.inputBuffer.getChannelData(0),ctx.sampleRate)
+   if(!session.overlay&&!session.hidden)cast.up.sound(e.inputBuffer.getChannelData(0),ctx.sampleRate)
   };
   for(const b of buses)b.connect(tap);
   tap.connect(ctx.destination);
@@ -249,7 +249,7 @@ export class Spectate{
      this.startSand(s,net);
     }else{
      const cast=this.cast=s.caster=new BoardCaster(net,s);
-     const stop=tapSound(this.desk,s,cast.up);
+     const stop=tapSound(this.desk,s,cast);
      this.disconnect=()=>{stop?.();s.caster=null}
     }
     this.badge();if(s.overlay)this.paused(true);

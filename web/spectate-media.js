@@ -12,26 +12,45 @@ function sizeOf(canvas,vp,busy,portrait=false){
  return [Math.max(160,2*Math.round(canvas.width*scale/2)),h]
 }
 
+const boardRetry=[1500,4000,10000,30000];
 export class BoardCaster{
  constructor(net,session){
   this.net=net;
   this.session=session;
   this.vp=!!net.vp;
   this.portrait=net.game==='air'||net.game==='sand';
-  // An invitation can be accepted while the embedded renderer is loading.
-  // Postpone codec creation until we know the first nonzero canvas size.
-  const {canvas}=session;
+  this.start(session.canvas)
+ }
+ // Switching between the two embedded games replaces the canvas, not
+ // the surrounding session. A hidden canvas may never return its last
+ // encode or toBlob callback. Retire its entire queue before measuring
+ // load on the new canvas, even if both canvases have the same size.
+ start(canvas,retry=false){
+  const previous=this.up,net=this.net;
+  previous?.close();
+  this.canvas=canvas;this.retryAt=this.delivered=0;
+  if(!retry)this.retries=0;
+  // Invitation during initial load: wait for nonzero dimensions.
   const [w,h]=canvas?.width&&canvas.height?sizeOf(canvas,this.vp,false,this.portrait):[0,0];
   this.up=new Uplink({
    board:true,round:net.round,
    calling:()=>net.calling?.(),pressured:()=>net.pressured?.(),
-   pending:()=>net.pending(),write:bytes=>net.write(bytes)
+   pending:()=>net.pending(),write:bytes=>{
+    if(this.closed||this.canvas!==this.session.canvas||!net.write(bytes))return false;
+    if((bytes[1]===3||bytes[1]===4)&&++this.delivered===60)this.retries=0;
+    return true
+   }
   },w,h);
+  if(previous){
+   this.up.seq=previous.seq;this.up.audioSeq=previous.audioSeq;
+   this.up.net.perf=previous.net.perf
+  }
   if(w)this.up.codec(this.vp)
  }
  refresh(vp){
   if(this.closed)return;
   if(vp!=null)this.vp=!!vp;
+  if(this.session.canvas!==this.canvas){this.start(this.session.canvas);return}
   if(this.up.width)this.up.codec(this.vp);
   this.up.refresh(true);
   this.up.due=0
@@ -40,9 +59,23 @@ export class BoardCaster{
  // Avoid both a second animation loop and GPU copies for frames we'd drop.
  afterDraw(time){
   if(this.closed)return;
-  const up=this.up,src=this.session.canvas;
+  const src=this.session.canvas;
+  if(!src?.width||!src.height)return;
+  // The RAF timestamp predates drawing. Measure the actual completed
+  // surface, still including every copy and encode in its freshness limit.
+  time=Math.max(time,performance.now());
+  if(src!==this.canvas)this.start(src);
+  // A busy browser may starve both a software codec and idle-time JPEG
+  // callbacks. Probe only on a fresh board draw with room to send a key.
+  if(this.up.failed&&this.vp&&this.retries<boardRetry.length){
+   if(!this.retryAt)this.retryAt=time+boardRetry[this.retries];
+   if(time>=this.retryAt&&this.net.pending()<24000&&!this.net.pressured?.()){
+    this.retries++;this.start(src,true)
+   }
+  }
+  const up=this.up;
   up.net.perf?.paint(time);
-  if(!src?.width||!src.height||!up.dueNow(time,!!up.vp)||(!up.vp&&up.capturing))return;
+  if(!up.dueNow(time,!!up.vp)||(!up.vp&&up.capturing))return;
   if(!up.width){
    [up.width,up.height]=sizeOf(src,this.vp,false,this.portrait);
    up.codec(this.vp)
@@ -85,7 +118,7 @@ export class BoardCaster{
   this.up.close();
   this.up.net=null;
   if(this.scaled)this.scaled.width=this.scaled.height=0;
-  this.ctx=this.scaled=this.session=this.net=null
+  this.ctx=this.scaled=this.canvas=this.session=this.net=null
  }
 }
 
@@ -254,7 +287,7 @@ export class GameViewer extends Downlink{
    }
    this.need=false;this.still=false;this.floor=seq*33333
   }
-  this.lastAVC=now;this.seq=seq;
+  this.incoming('avc',now);this.seq=seq;
   try{
    this.avc.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:seq*33333,data:bytes}))
   }catch{this.failAVC()}
@@ -282,7 +315,7 @@ export class GameViewer extends Downlink{
      this.enableVP();
      if(!this.decoder)this.net.sync(0)
     }
-    this.lastVP=performance.now()
+    this.incoming('vp',performance.now())
    }else if(kind===1&&this.avc)this.closeAVC()
   }
   super.receive(bytes)
@@ -315,6 +348,12 @@ export class GameViewer extends Downlink{
   super.fallback();
   if(had&&!this.closed&&this.canvas)this.net.sync(0)
  }
+ // Time spent loading a different scene or waiting on a paused host
+ // says nothing about the decoder. Start its watchdog with fresh input.
+ incoming(kind,now){
+  if(kind!==this.inputKind||now-this.inputAt>=STALL)this.inputStart=now;
+  this.inputKind=kind;this.inputAt=now
+ }
  watch(){
   if(this.closed)return;
   const now=performance.now(),gap=now-(this.lastAt||this.opened);
@@ -326,8 +365,9 @@ export class GameViewer extends Downlink{
    if(this.closed)return;
    // A broken decoder can still appear configured. Only disable VP8 when
    // packets keep arriving but the decoder cannot produce a picture.
-   if(this.avc&&gap>(this.net.deferVP?1200:2900)&&now-this.lastAVC<STALL)this.failAVC();
-   else if(this.decoder&&gap>(this.net.game==='rabbit'?1800:4400)&&now-this.lastVP<STALL)this.fallback();
+   const blocked=now-this.inputAt<STALL?Math.min(gap,now-this.inputStart):0;
+   if(this.avc&&this.inputKind==='avc'&&blocked>(this.net.deferVP?1200:2900))this.failAVC();
+   else if(this.decoder&&this.inputKind==='vp'&&blocked>(this.net.game==='rabbit'?1800:4400))this.fallback();
    else this.requestKey()
   }
   if(!this.closed)this.timer=setTimeout(()=>this.watch(),gap>=this.stallMs?Math.min(720,this.stallMs):Math.max(1,this.stallMs-gap))
