@@ -228,6 +228,8 @@ def leave():
     if adb("shell", "pidof", PKG).strip():
         adb("shell", "input", "keyevent", "BACK")
         time.sleep(.8)
+        if (OUT/"visual-home.png").exists() and leave_by_picture():
+            return
         quit_button = wait_button("menu", "退出")
         if quit_button:
             tap(quit_button)
@@ -294,7 +296,7 @@ def repeat():
         else:
             collect_report()
         leave()
-        if not ok:
+        if not ok and not (OUT/"visual-home.png").exists():
             diagnostic()
         pid = adb("shell","pidof",PKG+":sand").strip()
         if re.fullmatch(rb"[0-9]+", pid):
@@ -362,6 +364,95 @@ def banana_bucket(raw):
         if c(31,y-3,42,y+4,orange)>35 and c(54,y-3,66,y+4,yellow)>30:
             return WIDTH*37//100,HEIGHT*y//200
     return None
+
+
+def native_header(raw):
+    c = pixels(raw)
+    if not c:
+        return False
+    bright = lambda r,g,b:min(r,g,b)>130
+    dark = lambda r,g,b:max(r,g,b)<100
+    # The two native tabs are white on navy after the app enables input.
+    return any(c(25,y-1,73,y+5,dark)>210 and c(26,y,48,y+4,bright)>=10 and
+               c(51,y,72,y+4,bright)>=10 for y in range(22,42))
+
+
+def purple(raw):
+    c = pixels(raw)
+    if not c:
+        return None
+    rows = [y for y in range(94,157)
+            if c(9,y,91,y+1,lambda r,g,b:b>191 and 85<r<175 and b>g+90)>64]
+    if not rows or not 6 <= len(rows) <= 15 or rows[-1]-rows[0] > 14:
+        return None
+    return (rows[0]+rows[-1])//2
+
+
+def leave_by_picture():
+    raw = screenshot("pause-menu")
+    y = purple(raw)
+    if not y or not 127<=y<=143:
+        return False
+    c = pixels(raw)
+    if c(30,y-35,70,y-24,lambda r,g,b:g-r>20 and b-r>24 and 50<b<98)<145:
+        return False
+    # Only the right-hand exit control immediately above the wide resume button.
+    stage("pause-menu-exit")
+    tap((WIDTH*78//100,HEIGHT*(y-14)//200))
+    time.sleep(1.4)
+    raw = screenshot("confirm-exit")
+    y = purple(raw)
+    if not y or not 107<=y<=124:
+        return False
+    stage("confirm-exit")
+    tap((WIDTH//2,HEIGHT*y//200))
+    time.sleep(1.8)
+    return True
+
+
+def visual_trial(index, raw, pid):
+    # A focused, non-touchable Unity window can expose zero underlying
+    # accessibility nodes. Exercise controls only on the disposable AVD,
+    # keep screenshots for manual review and NEVER count this as a verified
+    # accessibility pass. Require both foreground ownership and a stable PID.
+    if not pid or not native_header(raw) or not green_start(raw):
+        return False
+    def snap(tag, delay):
+        time.sleep(delay)
+        focus_snapshot(tag)
+        focus = (OUT/("focus-"+tag+".txt")).read_text()
+        window = focus.partition("FocusedWindows:")[2]
+        if PKG+"/cn.twoplay.arcade.SandActivity" not in window or not engine(tag):
+            return None
+        if (OUT/("pid-"+tag+".txt")).read_bytes()!=pid:
+            return None
+        return screenshot(tag)
+    check = snap("visual-home",1.3)
+    button = green_start(check)
+    if not button or not native_header(check):
+        return False
+    stage("native-home-for-review")
+    tap(button)
+    stage("green-start-tap")
+    for n in range(1,5):
+        board = snap("board-%d"%n,3)
+        if not board:
+            break
+        point = banana_bucket(board)
+        if point:
+            stage("banana-bucket-tap")
+            tap(point)
+            for j,delay in enumerate((.2,.5,1.3,2)):
+                time.sleep(delay)
+                screenshot("bucket-%d"%j)
+            break
+    if index==2:
+        adb("shell","input","keyevent","HOME")
+        time.sleep(5)
+        adb("shell","am","start","-W","-a","android.intent.action.MAIN","-c",
+            "android.intent.category.LAUNCHER","-f","0x10200000","-n",MAIN,timeout=18)
+        stage("restored-for-review" if snap("visual-return",4) else "restore-unconfirmed")
+    return True
 
 
 def evidence(tag, expected):
@@ -438,6 +529,11 @@ def enter(index):
         if n >= 19:
             focus_snapshot(tag)
             raw = evidence(tag, pid)
+            if running and raw is None:
+                preview = screenshot("preview-%d" % n)
+                if preview and visual_trial(index,preview,pid):
+                    stage("manual-review-required")
+                    return False
             if raw is False:
                 return False
             if running and raw:
