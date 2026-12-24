@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Run at the source checkout root, with no signing keys or GitHub credentials.
+# Usage: bash ci/build.sh INPUTS.tar.gz OUT_DIR VERSION_CODE
+set -euo pipefail
+umask 077
+if [[ $# != 3 || ! "$3" =~ ^[1-9][0-9]{1,3}$ || "$3" -lt 47 || "$3" -gt 9999 ]]; then
+    echo 'Usage: build.sh INPUTS.tar.gz OUT_DIR VERSION_CODE (47..9999)' >&2
+    exit 2
+fi
+source_dir="$PWD"
+archive="$(realpath -e -- "$1")"
+mkdir -p -- "$2"
+dest="$(realpath -e -- "$2")"
+test ! -e "$dest/unsigned.apk"
+code="$3"
+scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/zhichi-ci.XXXXXXXX")"
+cleanup() {
+    if [[ "$scratch" == */zhichi-ci.???????? ]]; then
+        rm -rf -- "$scratch"
+    fi
+}
+trap cleanup EXIT
+cd "$scratch"
+
+# Only the checked-out build inputs are copied. Keep the checkout pristine
+# and never bring its .git, CI credentials or historical outputs into scope.
+python3 -IB - "$source_dir" "$archive" "$code" <<'PY'
+import ipaddress
+import platform
+import re
+import shutil
+import sys
+import tarfile
+from pathlib import Path
+
+source,archive,code=Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3])
+if sys.version_info[:2]!=(3,12) or platform.machine()!='x86_64' or sys.platform!='linux':
+    raise SystemExit('Requires CPython 3.12, Linux x86_64')
+for name in ['android','web','server','tools','tests','package.json']:
+    src=source/name
+    if src.is_symlink() or any(p.is_symlink() for p in src.rglob('*')):
+        raise SystemExit('Unexpected source symlink')
+    if src.is_dir():
+        shutil.copytree(src,name)
+    else:
+        shutil.copyfile(src,name)
+if Path('android/private').exists():
+    raise SystemExit('Do not put signing files in the source tree')
+# The caller verifies the archive digest before invoking this script.
+with tarfile.open(archive,'r|gz',bufsize=1<<20) as tar:
+    for m in tar:
+        p=Path(m.name)
+        if (not m.isfile() or p.is_absolute() or '..' in p.parts or p.exists() or
+            not (m.name.startswith(('private/','lab/assets/','tools/sdk/')) or
+                 m.name in {'tools/ecj.jar','android/res/raw/duo_ca.pem'})):
+            raise SystemExit('Invalid input archive member')
+        p.parent.mkdir(parents=True,exist_ok=True)
+        with tar.extractfile(m) as src,p.open('xb') as dst:
+            shutil.copyfileobj(src,dst,1<<20)
+        p.chmod(0o700 if m.mode&0o100 else 0o600)
+if not Path('android/res/raw/duo_ca.pem').read_bytes().startswith(b'-----BEGIN CERTIFICATE-----'):
+    raise SystemExit('Missing public network trust anchor')
+host=str(ipaddress.IPv4Address(Path('private/host.txt').read_text().strip()))
+for path in (Path('android/src/cn/twoplay/arcade/LocalSite.java'),Path('android/res/xml/network_security_config.xml')):
+    data=path.read_text().replace('games.example.invalid',host)
+    if host not in data:
+        raise SystemExit('Missing configured application endpoint')
+    path.write_text(data)
+manifest=Path('android/AndroidManifest.xml')
+text,n=re.subn(r'android:versionCode="[0-9]+"',f'android:versionCode="{code}"',manifest.read_text())
+text,m=re.subn(r'android:versionName="([0-9]+\.[0-9]+\.[0-9]+)"',lambda q:f'android:versionName="{q[1]}-ci.{code}"',text)
+if (n,m)!=(1,1):
+    raise SystemExit('Unexpected manifest version')
+manifest.write_text(text)
+assets=Path('lab/assets')
+# Replace every editable resource from today's checkout. Preserve frozen
+# game media, fonts and pre-extracted offline assets from the private set.
+for item in assets.rglob('*'):
+    rel=item.relative_to(assets)
+    live=Path('web')/rel
+    if item.is_file() and live.is_file():
+        shutil.copyfile(live,item)
+(assets/'index.html').write_text(Path('web/index.html').read_text().replace('type="module" ',''))
+PY
+
+mkdir -p tools/home tools/tmp
+source tools/emu.env
+export DUO_SAND_NATIVE=1 DUO_SAND_APK="$PWD/private/sand.apk" DUO_UNITY_LIB="$PWD/private/py"
+export DUO_ZIG="$PWD/private/ziglang/zig" ZIG_LIB_DIR="$PWD/private/ziglang/lib"
+export LC_ALL=C.UTF-8
+export PYTHONDONTWRITEBYTECODE=1
+host="$(<private/host.txt)"
+private/esbuild web/app.js --bundle --minify --charset=utf8 --format=iife --platform=browser \
+  --legal-comments=none --target=chrome73 --define:__PLAY_HOST__="\"wss://$host/v1/play\"" \
+  --define:__DUO_BUILD__="$code" --outfile=lab/assets/app.js
+private/esbuild web/style.css --minify --charset=utf8 --target=chrome73 --outfile=lab/assets/style.css
+grep -qF "wss://$host/v1/play" lab/assets/app.js
+if grep -qE 'games\.example\.invalid|ws://127\.0\.0\.1|arcadeQA|PRIVATE KEY' lab/assets/app.js;then
+    echo 'Unexpected test or private data in JS bundle' >&2
+    exit 1
+fi
+for check in first-window process launch frames lifecycle; do
+    python3 -IB "tests/sand-$check.py"
+done
+node tests/sand-native.mjs
+node tests/sand-unity-wallet.mjs
+
+# All compilers run here. The signing job runs on an entirely fresh runner.
+bash tools/bt-shell.sh lab/assets private/bt.apk private/xt.apk private/jadx.jar
+apk=lab/bt-shell.apk
+zipalign -c -P 16 4 "$apk"
+python3 -IB tests/sand-activity.py "$apk"
+python3 -IB tests/sand-world.py "$apk"
+python3 -IB tests/sand-package.py "$apk"
+aapt2 dump badging "$apk" >lab/badging.txt
+grep -qF "package: name='cn.twoplay.arcade.unity' versionCode='$code'" lab/badging.txt
+mv -- "$apk" "$dest/unsigned.apk"
+printf 'Built and validated unsigned Unity ARM64 APK, version code %s\n' "$code"

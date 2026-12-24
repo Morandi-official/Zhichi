@@ -1,0 +1,43 @@
+"""Verify the signed APK and seal it for the one client. No signing credentials here."""
+import hashlib,json,os,re,subprocess,sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from verify import validate,check
+SIGNER='75b2690694cebc674c7cbc0e91b6f383db32b98d8d1836b0a95c6a4772954483'
+PACKAGE='cn.twoplay.arcade.unity'
+def inspect(apk,sdk,code):
+    check(47<=code<=9999 and apk.is_file() and not apk.is_symlink())
+    subprocess.run([sdk/'zipalign','-c','-P','16','4',apk],check=True)
+    badge=subprocess.check_output([sdk/'aapt2','dump','badging',apk],text=True)
+    check(badge.startswith(f"package: name='{PACKAGE}' versionCode='{code}' "))
+    check(re.match(r"^package: .*?versionName='[0-9]+\.[0-9]+\.[0-9]+-ci\."+str(code)+r"'",badge))
+    check("launchable-activity: name='cn.twoplay.arcade.MainActivity'" in badge)
+    print('Package, launcher, version and alignment OK',code)
+
+def deliver(apk,sdk,code,out):
+    inspect(apk,sdk,code)
+    raw=subprocess.check_output([sdk/'apksigner','verify','--verbose','--print-certs',apk],text=True)
+    check(re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})$',raw,re.M)==[SIGNER])
+    check('Verified using v2 scheme (APK Signature Scheme v2): true' in raw)
+    check('Verified using v3 scheme (APK Signature Scheme v3): true' in raw)
+    req=os.environ['REQUEST_ID']
+    sha=os.environ['SOURCE_SHA']
+    check(re.fullmatch('[0-9a-f]{40}',sha))
+    recipient=validate(os.environ['RECIPIENT'],req)
+    name=f'Zhichi-sand-{code}-{sha[:10]}.apk'
+    out.mkdir(mode=0o700)
+    with apk.open('rb') as f:
+        checksum=hashlib.file_digest(f,'sha256').hexdigest()
+    subprocess.run(['openssl','cms','-encrypt','-binary','-outform','DER','-aes-256-cbc',
+                    '-in',apk,'-out',out/(name+'.p7m'),'-recip','/dev/stdin'],input=recipient.encode(),check=True)
+    data=dict(apk=name,apk_sha256=checksum,certificate_sha256=SIGNER,version_code=code,
+              sha=sha,request_id=req)
+    (out/'build.json').write_text(json.dumps(data,sort_keys=True)+'\n')
+    (out/'SHA256SUMS').write_text(f'{checksum}  {name}\n')
+    print('Update signature verified. Encrypted artifact prepared.',name)
+
+if __name__=='__main__':
+    op,path,sdk,version,*dest=sys.argv[1:]
+    if op=='check':inspect(Path(path),Path(sdk),int(version))
+    elif op=='seal':deliver(Path(path),Path(sdk),int(version),Path(dest[0]))
+    else:raise SystemExit('Unexpected operation')
