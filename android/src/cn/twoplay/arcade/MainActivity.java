@@ -326,7 +326,10 @@ public final class MainActivity extends Activity {
         return (foreground || cinema.visible()) && trusted(owner);
     }
     boolean atHome() {return foreground;}
-    boolean captureFocus(){return hasWindowFocus()||cinema.visible();}
+    boolean captureFocus(){return hasWindowFocus()||cinema.visible()||sand.keyFocus();}
+    void sandFocused(){
+        if(sand.keyFocus()&&visibleApp(game)){calls.resume();resumeCallAudio();}
+    }
     void cinemaInteraction(){calls.interaction();}
     void cinemaBackground(){pauseGame();}
     void cinemaForeground(){

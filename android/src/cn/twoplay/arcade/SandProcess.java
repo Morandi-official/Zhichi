@@ -21,8 +21,8 @@ import java.util.function.Consumer;
 final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHolder.Callback {
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
-        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14;
-    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31,BOOT_BACK=32;
+        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14,BACK_TARGET=15;
+    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31,BOOT_BACK=32,KEY_FOCUS=33;
     private static final int GAME_WINDOW=5815;
     private final MainActivity owner;
     private final SandHost host;
@@ -93,6 +93,8 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         try{channel.send(m);}catch(RemoteException|RuntimeException error){fail(15);}
         finally{m.recycle();}
     }
+    private boolean focusedGame;
+    @Override public boolean keyFocus(){return focusedGame&&run&&attached&&windowActive();}
     @Override public boolean windowActive(){return opening&&!closed&&!fault;}
     private void openWindow(){
         if(launch==0||opening||closed||fault||!run||!draw||!owner.atHome())return;
@@ -113,18 +115,38 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
             target.postDelayed(()->{if(!ready&&!closed)fail(26);},15000);
         }catch(RuntimeException denied){fail(26);}
     }
+    // A translucent top Activity may prevent the lower (paused) WebView
+    // Activity from becoming Android's key target even though it remains
+    // visible. Give normal handoff priority. Recheck the actual host window
+    // rather than treating a stale FOCUS message as proof of ownership.
+    private boolean firstFrame;
+    private int focusCheck;
+    private void ensureBackTarget(){
+        if(!firstFrame||!run||!attached||closed||fault)return;
+        int epoch=++focusCheck;
+        target.postDelayed(()->{
+            if(epoch!=focusCheck||!run||!opening||!ready||!attached||closed||fault||
+                    dialog!=null||owner.isFinishing()||owner.isDestroyed()||owner.hasWindowFocus())return;
+            send(BACK_TARGET,1,0,null);
+        },500);
+    }
     private boolean reply(Message m){
         if(closed||fault||m.sendingUid!=android.os.Process.myUid())return true;
         switch(m.what){
             case WINDOW:
                 if(!opening&&!ready){launch=m.arg1;openWindow();}
                 break;
+            case KEY_FOCUS:
+                focusedGame=m.arg1==1&&run&&opening&&ready&&attached;
+                if(focusedGame)owner.sandFocused();
+                break;
             case BOOT_BACK:
-                if(run&&opening&&ready&&attached)host.cancelLoading();
+                if(run&&opening&&ready&&attached&&dialog==null&&!host.cancelLoading())owner.onBackPressed();
                 break;
             case BOOT:host.detail(this,m.arg1,m.arg2);break;
             case GL_READY:host.progress(this,37);break;
-            case RENDERED_ONCE:host.progress(this,39);break;
+            case RENDERED_ONCE:
+                firstFrame=true;host.progress(this,39);ensureBackTarget();break;
             case READY:
                 if(!ready){ready=true;sync();}
                 break;
@@ -134,7 +156,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
                 if(cb!=null)cb.accept(m.getData().getIntArray("row"));
                 break;
             case FPS:fps=m.arg1;sampled=SystemClock.uptimeMillis();break;
-            case BUZZ:if(run&&owner.hasWindowFocus())target.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);break;
+            case BUZZ:if(run&&(owner.hasWindowFocus()||keyFocus()))target.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);break;
             case NOTE:if(run)Toast.makeText(owner,m.getData().getString("text"),Toast.LENGTH_SHORT).show();break;
             case OFFER:
                 confirm(m.arg1,m.arg2,m.getData());break;
@@ -169,7 +191,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         }
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder){
-        draw=false;
+        draw=false;focusedGame=false;
         if(attached){send(DETACH,0,0,null);attached=false;}
         hideDialog();
     }
@@ -186,6 +208,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         send(PLAY,focus?1:0,0,null);
         send(QUALITY,hz,gain,null);
         if(measure)send(MEASURE,1,0,null);
+        ensureBackTarget();
     }
     @Override public void retrySurface(){
         if(!ready||!attached||!draw||!run||closed||fault)return;
@@ -200,11 +223,11 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     @Override public void changed(Configuration config){if(ready)send(CONFIG,0,0,new Configuration(config));}
     @Override public void resumePlay(){
         run=true;
-        if(attached)send(PLAY,focus?1:0,0,null);
+        if(attached){send(PLAY,focus?1:0,0,null);ensureBackTarget();}
         else sync();
     }
     @Override public void pausePlay(){
-        run=false;hideDialog();
+        ++focusCheck;focusedGame=false;run=false;hideDialog();
         if(attached)send(PAUSE,0,0,null);
         pending.clear();
     }

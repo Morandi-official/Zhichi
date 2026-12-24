@@ -106,12 +106,23 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         updateWindow();
     }
     void bootFocusChanged(SandActivity activity,boolean focused){
-        if(activity!=window||dead||first==null)return;
+        if(activity!=window||dead)return;
+        if(first==null){
+            if(ownsBack)post(KEY_FOCUS,focused&&windowResumed?1:0,0,null);
+            return;
+        }
         realFocus=focused;
         updateWindow();
     }
+    private boolean ownsBack;
+    private void backTarget(boolean enabled){
+        if(ownsBack==enabled||first!=null||window==null)return;
+        ownsBack=enabled;
+        if(!enabled)post(KEY_FOCUS,0,0,null);
+        window.bootFocus(enabled);
+    }
     void bootBack(SandActivity activity){
-        if(activity==window&&!dead&&first!=null)post(BOOT_BACK,0,0,null);
+        if(activity==window&&!dead&&(first!=null||ownsBack))post(BOOT_BACK,0,0,null);
     }
     private boolean effectiveFocus(){
         return first==null ? appFocus||windowResumed : windowResumed&&realFocus;
@@ -370,6 +381,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         }
     }
     private void pause(){
+        backTarget(false);
         wantsPlay=false;waitingGL=false;++playEpoch;
         main.removeCallbacks(checkRender);renderQueued=false;
         if(!playing)return;
@@ -426,8 +438,12 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                 case DETACH:detach();break;
                 case PLAY:play(m.arg1==1);break;
                 case PAUSE:pause();break;
+                case BACK_TARGET:
+                    if(playing&&windowResumed&&renderReported&&surface!=null)backTarget(true);
+                    break;
                 case FOCUS:
                     appFocus=m.arg1==1;
+                    if(appFocus)backTarget(false);
                     if(playing)player.windowFocusChanged(effectiveFocus());
                     break;
                 case QUALITY:
@@ -453,7 +469,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         main.removeCallbacksAndMessages(null);
         if(waiting==this)waiting=null;
         if(player!=null&&!settled)guardFailedExit(session);
-        if(first!=null)window.bootFocus(false);
+        if(first!=null||ownsBack)window.bootFocus(false);
         if(window!=null&&!window.isFinishing()&&!window.isDestroyed())window.finish();
         try{
             if(ready)detach();

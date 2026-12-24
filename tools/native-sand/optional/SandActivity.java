@@ -78,11 +78,26 @@ public final class SandActivity extends Activity {
         java.io.File root=externalRoot;
         return root==null?super.getExternalFilesDir(null):new GameDirectory(root,16);
     }
+    private Runnable removeBack;
+    private static final class ModernBack {
+        static Runnable install(SandActivity screen){
+            android.window.OnBackInvokedCallback cb=screen::onBackPressed;
+            android.window.OnBackInvokedDispatcher keys=screen.getOnBackInvokedDispatcher();
+            keys.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,cb);
+            return ()->keys.unregisterOnBackInvokedCallback(cb);
+        }
+    }
     void bootFocus(boolean enable){
         if(bootFocus==enable)return;
         bootFocus=enable;
-        if(enable)getWindow().clearFlags(LayoutParams.FLAG_NOT_FOCUSABLE);
-        else getWindow().addFlags(LayoutParams.FLAG_NOT_FOCUSABLE);
+        // Never take touch input away from the host SurfaceView.
+        if(enable){
+            if(android.os.Build.VERSION.SDK_INT>=33)removeBack=ModernBack.install(this);
+            getWindow().clearFlags(LayoutParams.FLAG_NOT_FOCUSABLE);
+        }else{
+            if(removeBack!=null){removeBack.run();removeBack=null;}
+            getWindow().addFlags(LayoutParams.FLAG_NOT_FOCUSABLE);
+        }
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);

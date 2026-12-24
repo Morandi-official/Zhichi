@@ -21,6 +21,7 @@ final class SandHost implements SandFrames.Listener {
     interface Engine {
         View view();
         boolean windowActive();
+        boolean keyFocus();
         void retrySurface();
         void focus(boolean value);
         void changed(Configuration config);
@@ -73,6 +74,7 @@ final class SandHost implements SandFrames.Listener {
         if(!active()||!launch.pending())return false;
         engineFailed(engine,launch.phase());return true;
     }
+    boolean keyFocus(){return visible()&&engine!=null&&engine.keyFocus();}
     boolean ownsWindow(){return foreground&&windowActive();}
     @Override public void probe(int stage){if(active())launch.probe(stage);}
     boolean installed() { return SandProcess.installed(home); }

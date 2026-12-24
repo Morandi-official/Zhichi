@@ -115,7 +115,16 @@ cls('android.app.Application','''
  public static String name="cn.twoplay.arcade.unity:sand";
  public static String getProcessName(){return name;}
 ''')
+cls('android.window.OnBackInvokedCallback','void onBackInvoked();',typ='interface')
+cls('android.window.OnBackInvokedDispatcher','''
+ public static final int PRIORITY_DEFAULT=0;
+ public OnBackInvokedCallback current;
+ public void registerOnBackInvokedCallback(int p,OnBackInvokedCallback cb){assert current==null;current=cb;}
+ public void unregisterOnBackInvokedCallback(OnBackInvokedCallback cb){assert current==cb;current=null;}
+''')
 cls('android.app.Activity','''
+ private final android.window.OnBackInvokedDispatcher dispatcher=new android.window.OnBackInvokedDispatcher();
+ public android.window.OnBackInvokedDispatcher getOnBackInvokedDispatcher(){return dispatcher;}
  private android.view.Window window;
  public final android.widget.FrameLayout content=new android.widget.FrameLayout();
  public int installs;
@@ -287,7 +296,7 @@ cls(pkg+'SandHost',iface+'''
  List<Integer> stages=new ArrayList<>(),errors=new ArrayList<>();
  List<int[]> details=new ArrayList<>();
  int phase,backRequests;
- boolean cancelLoading(){backRequests++;return true;}
+ boolean loading=true; boolean cancelLoading(){backRequests++;return loading;}
  boolean direct;
  boolean takeDirect(){boolean value=direct;direct=false;return value;}
  void progress(Engine s,int code){
@@ -344,6 +353,7 @@ cls(pkg+'System','''
 cls(pkg+'MainActivity','''
  SandPlayerService svc;int binds,unbound,finished;boolean ok=true,home=true,focused=true;
  boolean denied,delayed,badPath,autoResume;
+ int backs,focusedCalls;public void onBackPressed(){backs++;}public void sandFocused(){focusedCalls++;}
  SandActivity window;Intent launch;
  boolean atHome(){return home;}
  public void finishActivity(int n){assert n==5815;finished++;}

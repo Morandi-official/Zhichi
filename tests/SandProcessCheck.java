@@ -295,6 +295,41 @@ public class SandProcessCheck {
   assert flagged(WINDOW_HANDOFF);
   proc.dispose();tick(20000);released();assert host.errors.isEmpty();
  }
+ void noBackTarget(boolean modern,boolean recovered){
+  if(!modern)Build.VERSION.SDK_INT=31;
+  SandFirstWindow.enabled=true;start();
+  SandActivity game=app.window;
+  game.resume();game.onWindowFocusChanged(true);
+  app.focused=false;proc.focus(false);SandFirstWindow.current.signal();tick(0);
+  renderCount=1;tick(200);
+  game.onWindowFocusChanged(false);
+  if(recovered){app.focused=true;proc.focus(true);}
+  tick(1000);
+  int flags=game.getWindow().flags;
+  assert (flags&WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)!=0;
+  assert ((flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0)==recovered:"no owner for Android Back";
+  if(!recovered){
+   assert !proc.keyFocus();
+   game.onWindowFocusChanged(true);tick(0);
+   assert proc.keyFocus()&&app.focusedCalls==1;
+   game.onWindowFocusChanged(false);tick(0);
+   assert !proc.keyFocus();
+   game.onWindowFocusChanged(true);tick(0);
+   host.loading=false;
+   if(modern)game.getOnBackInvokedDispatcher().current.onBackInvoked();
+   else game.onBackPressed();
+   tick(0);
+   assert app.backs==1&&host.backRequests==1&&!game.isFinishing();
+   proc.pausePlay();tick(0);
+   assert !proc.keyFocus()&&game.getOnBackInvokedDispatcher().current==null;
+   assert (game.getWindow().flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0;
+   proc.resumePlay();tick(1000);
+   assert (game.getWindow().flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)==0;
+   app.focused=true;proc.focus(true);tick(0);
+   assert (game.getWindow().flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0;
+  }
+  proc.dispose();tick(7000);released();assert game.getOnBackInvokedDispatcher().current==null;
+ }
  void staleWindowFence(){
   SandFirstWindow.enabled=true;displayDelay=150;
   start();app.window.resume();
@@ -602,6 +637,9 @@ public class SandProcessCheck {
   assert app.unbound==1&&app.window.isDestroyed();
  }
  public static void main(String[] args)throws Exception{
+  new SandProcessCheck().noBackTarget(true,false);
+  new SandProcessCheck().noBackTarget(false,false);
+  new SandProcessCheck().noBackTarget(true,true);
   new SandProcessCheck().replacedDuringTimeout();
   new SandProcessCheck().unsafeExit(true,true,false,false,true);
   new SandProcessCheck().unsafeExit(true,false,false,false,true);
