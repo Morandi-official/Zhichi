@@ -58,6 +58,16 @@ def ui(tag):
     except (ValueError, ET.ParseError, subprocess.TimeoutExpired):
         return []
     (OUT / ("%02d-%s.xml" % (COUNT, tag))).write_bytes(raw)
+    # Android's first fullscreen hint overlays the app on a fresh image.
+    # Acknowledge only this exact system tutorial, never permission dialogs.
+    if tag == "catalog" and root.find(".//node[@package='android'][@text='Viewing full screen']") is not None:
+        hint = root.find(".//node[@package='android'][@text='Got it'][@resource-id='android:id/ok'][@enabled='true']")
+        if hint is not None:
+            xy = list(map(int, re.findall(r"\d+", hint.get("bounds", ""))))
+            if len(xy) == 4 and 0 < xy[0] < xy[2] <= WIDTH and 0 < xy[1] < xy[3] <= HEIGHT:
+                stage("fullscreen-tutorial")
+                tap(((xy[0]+xy[2])//2, (xy[1]+xy[3])//2))
+                return []
     nodes = []
     for n in root.iter("node"):
         if n.get("package") != PKG:
@@ -116,9 +126,9 @@ def engine(tag):
     pid = adb("shell", "pidof", PKG+":sand").strip()
     running = bool(re.fullmatch(rb"[0-9]+", pid))
     activity = adb("shell", "dumpsys", "activity", "activities")
-    focused = any(PKG.encode() in line and b"MainActivity" in line
+    focused = any(PKG.encode() in line and (b"MainActivity" in line or b"SandActivity" in line)
                   for line in activity.splitlines() if b"ResumedActivity" in line)
-    stage(tag+("-engine" if running else "-no-engine")+("-main" if focused else ""))
+    stage(tag+("-engine" if running else "-no-engine")+("-foreground" if focused else ""))
     if running:
         # Scope the trace to the disposable game's own process.
         logs = adb("logcat", "-d", "--pid="+pid.decode("ascii"), "-t", "350")
@@ -195,6 +205,16 @@ def probe():
                 time.sleep(2)
                 screenshot("confirm")
                 if engine("confirm"):
+                    # The APK is unmodified. Inspect the captured state before
+                    # counting any scene or gameplay outcome. Only exercise
+                    # the clean AVD after both real app controls are ready.
+                    adb("shell", "input", "keyevent", "HOME")
+                    time.sleep(5)
+                    adb("shell", "am", "start", "-W", "-n", MAIN, timeout=18)
+                    time.sleep(3)
+                    screenshot("restored")
+                    ui("restored")
+                    engine("restored")
                     return True
     stage("native-start-unconfirmed")
     collect_report()
@@ -204,7 +224,9 @@ def probe():
 if __name__ == "__main__":
     try:
         good = probe()
-    except Exception:
+    except Exception as exc:
+        import traceback
+        (OUT / "probe-line.txt").write_text(str([f.lineno for f in traceback.extract_tb(exc.__traceback__)]))
         stage("probe-interrupted")
         good = False
     if not good and SAFE:
