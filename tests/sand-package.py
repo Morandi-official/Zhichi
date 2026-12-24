@@ -34,6 +34,9 @@ def check_renderers(original, files):
     assert struct.unpack_from('<III', before, 212) == (2, 21, 11)
     assert struct.unpack_from('<III', after, 212) == (2, 11, 21)
     assert before[:216].replace(b'Assets/Scenes/Load.unity', b'Assets/Scenes/Play.unity', 1) == after[:216]
+    profiles = files['globalgamemanagers'].objects[12].read_typetree()['m_QualitySettings']
+    assert len(profiles) == 3
+    assert all(p['asyncUploadTimeSlice'] == 6 and p['asyncUploadBufferSize'] == 32 for p in profiles)
     # ShaderCompilerPlatform IDs differ from GraphicsDeviceType. Both the
     # GLES3 and Vulkan variants must remain present for the startup scene.
     shaders = [obj for member in files.values() if hasattr(member, 'objects')
