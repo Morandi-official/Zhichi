@@ -129,8 +129,12 @@ public final class FirstCheck {
         player.layout(720,1520);
         holder.changed();
         assert calls==0&&Handler.pending.size()==1;
-        Handler.drain();assert calls==1;
+        Handler.drain();assert calls==1&&first.isReady();
         holder.changed();view.layout(740,1600);Handler.drain();assert calls==1;
+        holder.cb.surfaceDestroyed(holder);
+        assert !first.isReady();
+        holder.changed();assert !first.isReady();
+        Handler.drain();assert calls==2&&first.isReady();
         close(first);assert view.parent==wrapper&&holder.valid;
     }
     void cancel(int mode){

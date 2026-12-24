@@ -126,6 +126,10 @@ class Dex:
         assert methods.index('getLayoutParams')<methods.index('setLayoutParams')
         first=base+'SandFirstWindow;'
         assert first in self.parent, 'Unity window bootstrap missing from host DEX'
+        assert (activity,'bootFocus','(Z)V') in self.invokes(service,'attach')
+        assert (activity,'bootFocus','(Z)V') in self.invokes(service,'closeFirst')
+        assert (service,'bootFocusChanged','('+activity+'Z)V') in self.invokes(activity,'onWindowFocusChanged')
+        assert any(m=='bootBack' for _,m,_ in self.invokes(activity,'onBackPressed'))
         assert any(c[:2]==(first,'tryMount') for c in self.invokes(service,'attach'))
         assert (activity,'mount','('+local+'II)V') in self.invokes(service,'showExternal')
         observe=[m for _,m,_ in self.invokes(service,'observeFirstRender')]

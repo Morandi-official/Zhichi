@@ -134,6 +134,11 @@ cls('android.app.Activity','''
  protected void onDestroy(){destroyed=true;}
  protected void onResume(){}
  protected void onPause(){}
+ private boolean focused;
+ public boolean hasWindowFocus(){return focused;}
+ public void onWindowFocusChanged(boolean focused){this.focused=focused;}
+ public void onBackPressed(){throw new AssertionError("unexpected finish of player Activity");}
+ public boolean dispatchKeyEvent(android.view.KeyEvent event){return false;}
 ''',extends='extends android.content.Context',imports='import android.content.*;import android.os.*;')
 cls('android.app.Service','public abstract android.os.IBinder onBind(android.content.Intent intent);public void onDestroy(){}',extends='extends android.content.Context',typ='abstract class')
 cls('android.app.AlertDialog','''
@@ -162,6 +167,13 @@ cls('android.view.Window','''
  public void clearFlags(int f){flags&=~f;}
  public void setBackgroundDrawableResource(int color){background=color;}
  public void setWindowAnimations(int n){animations=n;}
+''')
+cls('android.view.KeyEvent','''
+ public static final int ACTION_DOWN=0,ACTION_UP=1,KEYCODE_BACK=4;
+ private final int action,code;private final boolean cancelled;
+ public KeyEvent(int a,int c,boolean x){action=a;code=c;cancelled=x;}
+ public int getKeyCode(){return code;} public int getAction(){return action;}
+ public boolean isCanceled(){return cancelled;}
 ''')
 cls('android.view.MotionEvent','public int x; public MotionEvent(int v){x=v;}public void recycle(){x=-1;}')
 cls('android.graphics.PixelFormat','public static final int RGBA_8888=1;')
@@ -261,7 +273,8 @@ iface=re.search(r'interface Engine \{.*?\n    \}',(shell/'SandHost.java').read_t
 cls(pkg+'SandHost',iface+'''
  List<Integer> stages=new ArrayList<>(),errors=new ArrayList<>();
  List<int[]> details=new ArrayList<>();
- int phase;
+ int phase,backRequests;
+ boolean cancelLoading(){backRequests++;return true;}
  boolean direct;
  boolean takeDirect(){boolean value=direct;direct=false;return value;}
  void progress(Engine s,int code){
@@ -289,6 +302,7 @@ cls(pkg+'SandFirstWindow','''
   w.mount(p,width,height);
   return current;
  }
+ boolean isReady(){return signalled&&closes==0;}
  void signal(){
   assert !signalled;
   signalled=true;

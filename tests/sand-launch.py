@@ -202,7 +202,11 @@ public final class SandLaunchCheck {
         launch.finish(36);launch.detail(8,3);
         assert info.equals(SandLaunch.describe(SandLaunch.local(ctx)));
         launch.begin();assert SandLaunch.local(ctx)==0;
-        launch.detail(0x7ff,3);launch.finish(0);assert SandLaunch.local(ctx)==0;
+        launch.detail(0x7fff,3);
+        assert SandLaunch.describe(SandLaunch.local(ctx)).contains("W32767 R3 T0");
+        launch.detail(32768,1);
+        assert SandLaunch.describe(SandLaunch.local(ctx)).contains("W32767 R3 T0");
+        launch.finish(0);assert SandLaunch.local(ctx)==0;
         SandLaunch.requestDirect();assert SandLaunch.consumeDirect()&&!SandLaunch.consumeDirect();
     }
     void restored(int phase) {

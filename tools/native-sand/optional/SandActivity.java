@@ -2,16 +2,39 @@ package cn.twoplay.arcade;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.Window;
 import android.view.WindowManager.LayoutParams;
 
 /**
  * The engine needs a real, framework-attached Activity in its own process.
- * This window never takes input and never hosts a second rendering surface.
- * MainActivity owns the actual game view, call and spectator capture.
+ * The first Unity surface may take window focus, never touch input. Return
+ * focus to MainActivity as soon as display ownership moves to the host.
  */
 public final class SandActivity extends Activity {
     private SandPlayerService service;
+    private boolean bootFocus;
+    void bootFocus(boolean enable){
+        if(bootFocus==enable)return;
+        bootFocus=enable;
+        if(enable)getWindow().clearFlags(LayoutParams.FLAG_NOT_FOCUSABLE);
+        else getWindow().addFlags(LayoutParams.FLAG_NOT_FOCUSABLE);
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(bootFocus&&service!=null)service.bootFocusChanged(this,focused);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event){
+        if(bootFocus&&event.getKeyCode()==KeyEvent.KEYCODE_BACK){
+            if(event.getAction()==KeyEvent.ACTION_UP&&!event.isCanceled())onBackPressed();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    @Override public void onBackPressed(){
+        if(bootFocus&&service!=null)service.bootBack(this);
+        else super.onBackPressed();
+    }
 
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
@@ -55,6 +78,7 @@ public final class SandActivity extends Activity {
     }
     @Override public void setRequestedOrientation(int ignored){ /* MainActivity owns rotation. */ }
     @Override protected void onDestroy(){
+        bootFocus(false);
         if(service!=null)service.windowClosed(this);
         service=null;
         super.onDestroy();

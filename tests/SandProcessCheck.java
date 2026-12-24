@@ -208,6 +208,105 @@ public class SandProcessCheck {
   assert host.phase==37 && flagged(GL_ACK) && Collections.frequency(host.stages,37)==1:host.stages;
   proc.dispose();tick(20000);assert host.errors.isEmpty();
  }
+ static void runtimeFlags(){
+  try{
+   String input="/lib/libil2cpp.so.bak\n/other/not-global-metadata.dat\n";
+   assert SandPlayerService.mappedRuntime(new java.io.BufferedReader(
+       new java.io.StringReader(input)))==4096;
+   input+="unused /lib/libil2cpp.so\nunused /cache/global-metadata.dat\n";
+   assert SandPlayerService.mappedRuntime(new java.io.BufferedReader(
+       new java.io.StringReader(input)))==(4096|8192|16384);
+  }catch(java.io.IOException badFixture){throw new AssertionError(badFixture);}
+ }
+ void replaceBeforeReady(){
+  SandFirstWindow.enabled=true;start();
+  app.window.resume();app.window.onWindowFocusChanged(true);
+  SandFirstWindow old=SandFirstWindow.current;
+  holder.destroy();tick(0);
+  assert old.closes==1 && (app.window.getWindow().flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0;
+  app.window.onWindowFocusChanged(false);
+  valid();tick(0);
+  assert SandFirstWindow.current!=old;
+  SandFirstWindow.current.signal();tick(100);
+  assert !events.contains("resume");
+  app.window.onWindowFocusChanged(true);tick(0);
+  assert Collections.frequency(events,"resume")==1;
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
+ void focusGate(boolean focusFirst){
+  SandFirstWindow.enabled=true;displayDelay=150;
+  start();
+  Window w=app.window.getWindow();
+  assert (w.flags&WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)!=0;
+  assert (w.flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)==0;
+  app.window.resume();
+  if(focusFirst)app.window.onWindowFocusChanged(true);
+  SandFirstWindow.current.signal();
+  tick(149);
+  assert !events.contains("resume") && !flagged(DISPLAY_ACK);
+  tick(1);
+  assert flagged(DISPLAY_ACK);
+  if(!focusFirst){
+   // Neither the main window nor a retry is a real private-window focus event.
+   proc.focus(true);proc.retrySurface();tick(50);
+   assert !events.contains("resume") && !flagged(2048);
+   app.window.pause();
+   app.window.onWindowFocusChanged(true);tick(20);
+   assert !events.contains("resume");
+   app.window.resume();tick(0);
+  }
+  assert flagged(2048|RESUMED|FOCUSED) && Collections.frequency(events,"resume")==1;
+  app.window.onWindowFocusChanged(false);
+  assert events.get(events.size()-1).equals("focusfalse");
+  app.window.onWindowFocusChanged(true);
+  assert events.get(events.size()-1).equals("focustrue");
+  assert Collections.frequency(events,"resume")==1;
+  renderCount=1;tick(300);
+  assert (w.flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0;
+  assert (w.flags&WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)!=0;
+  assert flagged(WINDOW_HANDOFF);
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
+ void staleWindowFence(){
+  SandFirstWindow.enabled=true;displayDelay=150;
+  start();app.window.resume();
+  SandFirstWindow initial=SandFirstWindow.current;
+  initial.signal();tick(50);
+  initial.signalled=false;
+  app.window.onWindowFocusChanged(true);tick(120);
+  assert !events.contains("resume");
+  initial.signal();tick(149);
+  assert !events.contains("resume");
+  tick(1);assert Collections.frequency(events,"resume")==1;
+  app.window.onWindowFocusChanged(false);
+  renderCount=1;tick(300);
+  assert flagged(WINDOW_HANDOFF) && events.get(events.size()-1).equals("focustrue");
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
+ void resizeDuringHandoff(){
+  SandFirstWindow.enabled=true;displayDelay=150;
+  start();app.window.resume();app.window.onWindowFocusChanged(true);
+  SandFirstWindow.current.signal();tick(150);
+  renderCount=1;tick(100);assert !internalDisplay;
+  holder.change(true,1040,1910);tick(149);
+  assert !flagged(WINDOW_HANDOFF);
+  tick(1);assert flagged(WINDOW_HANDOFF);
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
+ void focusCancel(){
+  SandFirstWindow.enabled=true;start();
+  SandActivity activity=app.window;
+  activity.resume();
+  assert activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,false));
+  assert activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,true));
+  tick(0);assert host.backRequests==0;
+  assert activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,false));
+  tick(0);assert host.backRequests==1;
+  activity.onBackPressed();proc.dispose();tick(20000);
+  assert host.backRequests==1;
+  assert (activity.getWindow().flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0;
+  assert !events.contains("resume");released();
+ }
  void windowBoot(boolean pause){
   SandFirstWindow.enabled=true;start();
   SandFirstWindow initial=SandFirstWindow.current;
@@ -217,6 +316,7 @@ public class SandProcessCheck {
   assert SandFirstWindow.current==initial && initial.closes==0;
   assert !events.contains("resume") && !events.contains("attach");
   if(pause){proc.pausePlay();tick(0);}
+  app.window.resume();app.window.onWindowFocusChanged(true);
   initial.signal();tick(100);
   if(pause){
    assert !events.contains("resume") && !events.contains("attach"):"played in background";
@@ -251,6 +351,8 @@ public class SandProcessCheck {
   invalidateBeforePlay=true;
   start();
   assert !host.direct && !host.takeDirect() && SandFirstWindow.current==null;
+  assert (app.window.getWindow().flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0;
+  assert !flagged(2048);
   assert flagged(MOUNTED|INVALID_PLAY) && !flagged(WINDOW_START) && !events.contains("resume");
   proc.retrySurface();tick(100);
   assert flagged(RETRIED|FOCUSED|RESUMED|GL_ACK) && Collections.frequency(events,"resume")==1;
@@ -262,6 +364,7 @@ public class SandProcessCheck {
  void invalidAtHandoff(){
   SandFirstWindow.enabled=true;start();
   SandFirstWindow initial=SandFirstWindow.current;
+  app.window.resume();app.window.onWindowFocusChanged(true);
   initial.signal();tick(5600);
   proc.retrySurface();tick(0);
   // The last watchdog retry was spent while Unity was using its own window.
@@ -421,6 +524,13 @@ public class SandProcessCheck {
   new SandProcessCheck().staleDisplay(false);
   new SandProcessCheck().staleDisplay(true);
   System.out.println("PLAY recovery, independent render progress, diagnostic flags and stale display/GL guards passed.");
+  runtimeFlags();
+  new SandProcessCheck().replaceBeforeReady();
+  new SandProcessCheck().focusGate(true);
+  new SandProcessCheck().focusGate(false);
+  new SandProcessCheck().staleWindowFence();
+  new SandProcessCheck().resizeDuringHandoff();
+  new SandProcessCheck().focusCancel();
   new SandProcessCheck().windowBoot(false);
   new SandProcessCheck().windowBoot(true);
   new SandProcessCheck().stopWindowBoot();

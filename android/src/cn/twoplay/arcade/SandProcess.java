@@ -22,7 +22,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
         TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14;
-    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31;
+    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31,BOOT_BACK=32;
     private static final int GAME_WINDOW=5815;
     private final MainActivity owner;
     private final SandHost host;
@@ -118,6 +118,9 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         switch(m.what){
             case WINDOW:
                 if(!opening&&!ready){launch=m.arg1;openWindow();}
+                break;
+            case BOOT_BACK:
+                if(run&&opening&&ready&&attached)host.cancelLoading();
                 break;
             case BOOT:host.detail(this,m.arg1,m.arg2);break;
             case GL_READY:host.progress(this,37);break;

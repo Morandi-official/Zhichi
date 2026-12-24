@@ -26,7 +26,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private LocalPlayer player;
     private Surface surface,pendingRelease;
     private boolean ready,playing,dead,monitor,settled;
-    private boolean appFocus,windowFocus,waitingGL;
+    private boolean appFocus,windowResumed,realFocus,ownDisplayAck,waitingGL;
     private int hz=60,gain=100;
     private long deadline;
 
@@ -78,8 +78,31 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     }
     void windowResumed(SandActivity activity,boolean resumed){
         if(activity!=window||dead)return;
-        windowFocus=resumed;
-        if(playing)player.windowFocusChanged(appFocus||windowFocus);
+        windowResumed=resumed;
+        updateWindow();
+    }
+    void bootFocusChanged(SandActivity activity,boolean focused){
+        if(activity!=window||dead||first==null)return;
+        realFocus=focused;
+        updateWindow();
+    }
+    void bootBack(SandActivity activity){
+        if(activity==window&&!dead&&first!=null)post(BOOT_BACK,0,0,null);
+    }
+    private boolean effectiveFocus(){
+        return first==null ? appFocus||windowResumed : windowResumed&&realFocus;
+    }
+    private void updateWindow(){
+        try{
+            if(playing)player.windowFocusChanged(effectiveFocus());
+            else if(first!=null&&wantsPlay)play(appFocus);
+        }catch(RuntimeException|LinkageError failed){fail(25);}
+    }
+    private void closeFirst(){
+        if(first==null)return;
+        first.close();first=null;
+        realFocus=ownDisplayAck=firstReady=false;
+        window.bootFocus(false);
     }
     void windowClosed(SandActivity activity){
         if(activity==window&&!dead)fail(26);
@@ -94,7 +117,8 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     // Only finite local milestones travel back to the owner's preview.
     // Never send a stack, a Surface, a thread name or a device identifier.
     private static final int MOUNT=1,DISPLAY=2,INVALID=4,RESUME=8,FOCUSED=16,
-        JOB=32,RENDER=64,RETRYING=128,OWN_WINDOW=256,OWN_READY=512,HANDOFF=1024;
+        JOB=32,RENDER=64,RETRYING=128,OWN_WINDOW=256,OWN_READY=512,HANDOFF=1024,
+        REAL_FOCUS=2048,MAPS_READ=4096,IL2CPP_MAPPED=8192,METADATA_MAPPED=16384;
     private int bits,lastBits=-1,lastState=-1,spot,displayEpoch,playEpoch;
     private int renderPolls,hostWidth,hostHeight;
     private boolean wantsPlay,renderReported,firstReady,started,glSeen;
@@ -108,6 +132,31 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         if(bits==lastBits&&state==lastState)return;
         lastBits=bits;lastState=state;
         post(BOOT,bits,state,null);
+    }
+    // A slow first nativeRender can still be initializing IL2CPP. Observe
+    // only two file names in our own process. No rows or paths leave here.
+    static int mappedRuntime(java.io.BufferedReader input) throws java.io.IOException {
+        int found=0;
+        for(String row;(row=input.readLine())!=null;){
+            if(row.endsWith("/libil2cpp.so"))found|=IL2CPP_MAPPED;
+            if(row.endsWith("/global-metadata.dat"))found|=METADATA_MAPPED;
+        }
+        return MAPS_READ|found;
+    }
+    private void sampleRuntime(){
+        final int epoch=playEpoch;
+        try{
+            new Thread(()->{
+                final int flags;
+                try(java.io.BufferedReader input=new java.io.BufferedReader(
+                        new java.io.FileReader("/proc/self/maps"))){
+                    flags=mappedRuntime(input);
+                }catch(java.io.IOException|SecurityException unavailable){return;}
+                main.post(()->{
+                    if(!dead&&playing&&!renderReported&&epoch==playEpoch)mark(flags);
+                });
+            },"SandBootSample").start();
+        }catch(SecurityException unavailable){/* optional probe */}
     }
     private int sampleThread(){
         Thread thread=player.duoMainThread();
@@ -148,6 +197,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             started=true;
             first=SandFirstWindow.tryMount(window,player,width,height,this::ownSurfaceReady);
             if(first!=null){
+                // A resumed non-focusable Activity is not a focused Unity window.
+                // Only the internal bootstrap surface needs this transition.
+                window.bootFocus(true);
+                realFocus=window.hasWindowFocus();
                 mark(MOUNT|OWN_WINDOW);
                 return;
             }
@@ -171,10 +224,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private void ownSurfaceReady(){
         if(dead||first==null||surface==null)return;
         try{
-            firstReady=true;
+            firstReady=true;ownDisplayAck=false;
             mark(OWN_READY);
+            // Start only after UnityMain has processed the holder's display messages.
             fence(null,false);
-            if(!dead&&wantsPlay)play(appFocus);
         }catch(RuntimeException|LinkageError failed){fail(23);}
     }
     private void showExternal(Surface prev,boolean handoff){
@@ -186,7 +239,8 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         }finally{
             // Even if layout throws, release an old handle only after
             // UnityMain has consumed the preceding display update.
-            fence(prev,handoff);
+            // A resize may supersede the first host fence before it runs.
+            fence(prev,handoff||(renderReported&&(bits&OWN_WINDOW)!=0));
         }
     }
     private void fence(Surface previous,boolean handoff){
@@ -197,6 +251,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             main.post(()->{
                 if(dead||epoch!=displayEpoch||surface==null)return;
                 mark(DISPLAY|(handoff?HANDOFF:0));
+                if(first!=null){
+                    ownDisplayAck=true;
+                    if(wantsPlay&&!playing)updateWindow();
+                }
             });
         })){
             pendingRelease=previous;
@@ -208,7 +266,11 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         pause();
         if(surface==null)return;
         boolean local=first!=null;
-        if(local){first.close();first=null;}
+        if(local){
+            closeFirst();
+            // A replacement host Surface must run the same focus gate.
+            started=false;
+        }
         try{
             window.unmount(player);
             if(!local)player.displayChanged(0,null);
@@ -217,15 +279,18 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private void play(boolean focused){
         appFocus=focused;wantsPlay=true;
         if(surface==null||!surface.isValid()){mark(INVALID);return;}
-        if(first!=null&&!firstReady)return;
+        if(first!=null){
+            if(!firstReady||!ownDisplayAck||!effectiveFocus()||!first.isReady())return;
+            mark(REAL_FOCUS);
+        }
         if(!playing){
             player.resumePlay();playing=true;
             mark(RESUME);
             if(settled)player.game.qualityChanged(hz,gain);
             if(monitor)measure(true);
         }
-        player.windowFocusChanged(appFocus||windowFocus);
-        if(appFocus||windowFocus)mark(FOCUSED);
+        player.windowFocusChanged(effectiveFocus());
+        if(effectiveFocus())mark(FOCUSED);
         // Do not depend on the order of the engine job and the first
         // render. Either can complete before the other reaches Android.
         observeFirstRender();
@@ -247,11 +312,15 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         if(player.duoRenderCount()>0){
             if(first!=null){
                 if(surface==null||!surface.isValid()){mark(INVALID);return;}
-                first.close();first=null;
+                boolean wasFocused=effectiveFocus();
+                closeFirst();
                 // At least one render returned with the original Unity
                 // SurfaceView. Transfer output, then require a real visible
                 // host frame and wallet acknowledgement as before.
-                try{showExternal(null,true);}
+                try{
+                    showExternal(null,true);
+                    if(!dead&&wasFocused!=effectiveFocus())player.windowFocusChanged(effectiveFocus());
+                }
                 catch(RuntimeException|LinkageError failed){fail(23);}
                 if(dead)return;
             }
@@ -260,6 +329,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             post(RENDERED_ONCE,0,0,null);
         }else{
             if(renderPolls==10||renderPolls==30||renderPolls==80)spot=sampleThread();
+            if(renderPolls==30&&spot==1&&player.duoRenderState()==1)sampleRuntime();
             mark(0);
             if(renderPolls++<160)main.postDelayed(checkRender,100);
         }
@@ -314,7 +384,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                 case PAUSE:pause();break;
                 case FOCUS:
                     appFocus=m.arg1==1;
-                    if(playing)player.windowFocusChanged(appFocus||windowFocus);
+                    if(playing)player.windowFocusChanged(effectiveFocus());
                     break;
                 case QUALITY:
                     hz=m.arg1;gain=m.arg2;
@@ -338,6 +408,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         dead=true;
         main.removeCallbacksAndMessages(null);
         if(waiting==this)waiting=null;
+        if(first!=null)window.bootFocus(false);
         if(window!=null&&!window.isFinishing()&&!window.isDestroyed())window.finish();
         try{
             if(ready)detach();

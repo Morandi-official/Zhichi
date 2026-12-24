@@ -17,7 +17,7 @@ final class SandFirstWindow implements SurfaceHolder.Callback, View.OnLayoutChan
     private final SandActivity window;
     private final Runnable deliver=this::deliverReady;
     private Runnable ready;
-    private boolean changed,queued,closed;
+    private boolean changed,queued,closed,delivered;
 
     private SandFirstWindow(SandActivity window,LocalPlayer player,SurfaceView view,Runnable ready){
         this.window=window;
@@ -69,11 +69,12 @@ final class SandFirstWindow implements SurfaceHolder.Callback, View.OnLayoutChan
     @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){
         if(closed||holder!=view.getHolder())return;
         changed=width>1&&height>1&&holder.getSurface().isValid();
+        if(!changed)delivered=false;
         schedule();
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder){
         if(holder!=view.getHolder())return;
-        changed=false;
+        changed=delivered=false;
         main.removeCallbacks(deliver);
         queued=false;
     }
@@ -82,17 +83,21 @@ final class SandFirstWindow implements SurfaceHolder.Callback, View.OnLayoutChan
     }
     private void schedule(){
         // Never start playback inside a holder or traversal callback.
-        if(!closed&&changed&&!queued&&ready!=null)queued=main.post(deliver);
+        if(!closed&&changed&&!queued&&!delivered&&ready!=null)queued=main.post(deliver);
     }
+    private boolean usable(){
+        return !closed&&changed&&!window.isFinishing()&&!window.isDestroyed()&&
+                view.isAttachedToWindow()&&view.isLaidOut()&&view.getWidth()>1&&view.getHeight()>1&&
+                player.isLaidOut()&&player.getWidth()>1&&player.getHeight()>1&&
+                view.getHolder().getSurface().isValid()&&find(player)==view;
+    }
+    boolean isReady(){return delivered&&usable();}
     private void deliverReady(){
         queued=false;
-        if(closed||ready==null||!changed||window.isFinishing()||window.isDestroyed()||
-                !view.isAttachedToWindow()||!view.isLaidOut()||view.getWidth()<2||view.getHeight()<2||
-                !player.isLaidOut()||player.getWidth()<2||player.getHeight()<2||
-                !view.getHolder().getSurface().isValid()||find(player)!=view)return;
-        Runnable action=ready;
-        ready=null;
-        action.run();
+        if(delivered||ready==null||!usable())return;
+        // A destroyed holder loses this grant even if the host is unchanged.
+        delivered=true;
+        ready.run();
     }
 
     void close(){
