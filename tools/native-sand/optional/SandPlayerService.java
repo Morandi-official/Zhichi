@@ -30,7 +30,30 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private int hz=60,gain=100;
     private long deadline;
 
-    @Override public IBinder onBind(Intent intent){return endpoint.getBinder();}
+    // A stopped :sand process may remain stuck inside the native unload
+    // call. Fence cleanup against a new bind, even before its first OPEN.
+    private static final Object sessionLock=new Object();
+    private static Object currentSession;
+    private Object session;
+    @Override public IBinder onBind(Intent intent){
+        synchronized(sessionLock){currentSession=session=new Object();}
+        return endpoint.getBinder();
+    }
+    private static void guardFailedExit(Object ticket){
+        if(ticket==null||!LocalPlayer.privateProcess())return;
+        // Never wait for native unload on this thread. Normal teardown still
+        // posts endSession; only a stranded pre-game process reaches here.
+        HandlerThread cleanup=new HandlerThread("SandFailedExit");
+        cleanup.start();
+        new Handler(cleanup.getLooper()).postDelayed(()->{
+            try{
+                synchronized(sessionLock){
+                    if(ticket==currentSession&&LocalPlayer.privateProcess())
+                        android.os.Process.killProcess(android.os.Process.myPid());
+                }
+            }finally{cleanup.quitSafely();}
+        },6000);
+    }
     private void post(int what,int a,int b,Bundle data){
         if(dead||client==null)return;
         Message m=Message.obtain(null,what,a,b);
@@ -366,7 +389,13 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         if(!playing){complete.accept(null);return;}
         // The host only starts wallet reads after its independent PixelCopy
         // confirms the game is visible on the replacement output.
-        if(mode==0&&renderReported)player.releaseBootstrap();
+        if(mode==0&&renderReported){
+            player.releaseBootstrap();
+            if(!settled){
+                int step=player.game.localReadiness();
+                if(step>=9&&step<=17){spot=step;mark(0);}
+            }
+        }
         if(mode==0)player.game.sync(-1,-1,-1,-1,-1,complete);
         else if(mode==1&&settled)player.game.sync(520,3,3,3,0,complete);
         else if(mode==2&&settled&&args!=null&&args.length==4)
@@ -422,6 +451,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         dead=true;
         main.removeCallbacksAndMessages(null);
         if(waiting==this)waiting=null;
+        if(player!=null&&!settled)guardFailedExit(session);
         if(first!=null)window.bootFocus(false);
         if(window!=null&&!window.isFinishing()&&!window.isDestroyed())window.finish();
         try{
@@ -437,7 +467,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         }
         // Let ActivityThread acknowledge service destruction before exit.
         if(loaded)main.post(()->{
-            if(waiting==null&&launch==sequence)LocalPlayer.endSession();
+            if(waiting==null&&launch==sequence&&session==currentSession)LocalPlayer.endSession();
         });
     }
 }

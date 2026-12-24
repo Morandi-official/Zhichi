@@ -35,6 +35,9 @@ public final class LocalGame {
     private static native long wallet(int mode,int a,int b,int c,int d);
     private static native long inventory();
     private volatile int walletEpoch;
+    private static native int sceneStage();
+    private volatile int readiness=9;
+    public int localReadiness(){return readiness;}
 
     // UnityMain thread only. A retained scene may resume behind a dialog
     // that hides both roots. Require actual new frames in this activation
@@ -71,13 +74,14 @@ public final class LocalGame {
                 if(epoch==walletEpoch&&current==this&&linked()){
                     long money=wallet(mode,a,b,c,d);
                     long stock=money<0?-1:inventory();
+                    if(mode==0&&stock<0)readiness=sceneStage();
                     if(stock>=0){
                         result=new int[]{(int)(money>>>32),(int)(stock&131071),
                             (int)(stock>>>17&131071),(int)money,
                             (int)(stock>>>34&4095),readyRoot(mode,epoch,(int)(stock>>>46))};
                     }
                 }
-            }catch(LinkageError unavailable){/* Cannot confirm a transaction. */}
+            }catch(LinkageError unavailable){if(mode==0)readiness=10;}
             final int[] reply=result;
             main.post(()->cb.accept(epoch==walletEpoch&&live()?reply:null));
         });

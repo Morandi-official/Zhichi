@@ -35,7 +35,7 @@ final class SandLaunch {
     static void requestDirect(){directOnce=true;}
     static boolean consumeDirect(){boolean v=directOnce;directOnce=false;return v;}
     void detail(int bits,int state){
-        if(stage==0||bits<0||bits>0x7fffff||state<0||state>70||(state&7)>6)return;
+        if(stage==0||bits<0||bits>0x7fffff||state<0||state>139||(state&7)>6||(state>70&&(state&7)!=3))return;
         prefs().edit().putInt("local",(bits<<8)|state).apply();
     }
     static int local(Context ctx){
@@ -44,13 +44,15 @@ final class SandLaunch {
         return p.getInt("code",0)==0?0:p.getInt("local",0);
     }
     static String describe(int detail){
-        if(detail<=0||detail>0x7fffff46)return "";
+        if(detail<=0||detail>0x7fffff8b)return "";
         int flags=detail>>>8,step=detail&7,thread=(detail&255)>>>3;
         String[] render={"尚未调用","已进入，未返回","返回失败","已返回成功","运行条件未就绪","窗口未就绪","引擎结束中"};
-        String[] where={"无采样","原生渲染","重建画面","恢复引擎","更新焦点","更新尺寸","等待消息","权限回调","其他"};
+        String[] where={"无采样","原生渲染","重建画面","恢复引擎","更新焦点","更新尺寸","等待消息","权限回调","其他",
+            "等待首次场景查询","本地接口不可用","等待游戏程序集","等待界面管理器","等待场景状态",
+            "场景转场中","等待主页或关卡","等待可操作控件","等待存档确认"};
         if(step>=render.length||thread>=where.length)return "";
         String path=(flags&256)==0?"直接输出":(flags&1024)!=0?"原窗已移交":(flags&512)!=0?"原窗已就绪":"等待原窗";
-        return "本机明细  W"+flags+" R"+step+" T"+thread+"\n"+path+" · 渲染"+render[step]+"\n最近线程采样  "+where[thread];
+        return "本机明细  W"+flags+" R"+step+" T"+thread+"\n"+path+" · 渲染"+render[step]+(thread<9?"\n最近线程采样  ":"\n本机场景进度  ")+where[thread];
     }
     private void save(int code){prefs().edit().putInt("code",code).apply();}
     private final Runnable expire=()->{

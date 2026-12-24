@@ -17,7 +17,17 @@ def cls(name,body='',extends='',imports='',typ='class'):
  f.parent.mkdir(parents=True,exist_ok=True)
  f.write_text('package '+p+';\n'+imports+'\npublic '+typ+' '+n+' '+extends+'{\n'+body+'\n}\n')
 cls('android.os.Build','public static class VERSION {public static int SDK_INT=35;}')
-cls('android.os.Process','public static int myUid(){return 23001;}public static boolean is64Bit(){return true;}')
+cls('android.os.Process','''
+ public static int kills;
+ public static int myUid(){return 23001;}public static boolean is64Bit(){return true;}
+ public static int myPid(){return 42;}
+ public static void killProcess(int pid){assert pid==42;kills++;}
+''')
+cls('android.os.HandlerThread','''
+ public HandlerThread(String name){} public void start(){}
+ public Looper getLooper(){return Looper.getMainLooper();}
+ public boolean quitSafely(){return true;}
+''')
 cls('android.os.IBinder',typ='interface')
 cls('android.os.SystemClock','public static long uptimeMillis(){return Looper.now;}')
 cls('android.os.RemoteException',extends='extends Exception')
@@ -412,6 +422,7 @@ cls(unity+'UnityPlayer','''
 cls(unity+'LocalGame','''
  public interface Host{void haptic();void note(String text);void request(int id,int cost,String title,String text);}
  public LocalGame(UnityPlayer p,Host h){}
+ public int localReadiness(){return 9;}
  public void active(boolean v){}
  public static int glDelay;
  public void queueReady(Runnable r){new Handler(Looper.getMainLooper()).postDelayed(r,glDelay);}

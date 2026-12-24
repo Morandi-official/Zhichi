@@ -134,7 +134,17 @@ static int home_ready(void *assembly, void *view, void *boolean) {
 
 // Never accept a boot animation or empty SurfaceView as gameplay. Probe
 // only the main menu and two boards; polling the full list is for checkout.
+// Local enum, written/read on the UnityMain thread only. Never report
+// user values, object identities or hierarchy names through the bridge.
+static int status;
+__attribute__((visibility("default")))
+int Java_com_unity3d_player_LocalGame_sceneStage(void *env, void *klass) {
+    (void)env; (void)klass;
+    return status;
+}
+
 static int inspect_ui(int readiness) {
+    if (readiness) status = 11;
     // No TLS/domain access until managed startup has published corlib.
     if (!il2cpp_get_corlib() || !il2cpp_thread_current()) return -1;
     void *domain = il2cpp_domain_get();
@@ -152,6 +162,7 @@ static int inspect_ui(int readiness) {
         else if (equal(s, "Unity.TextMeshPro.dll")) tmp = image;
     }
     if (!assembly || !system) return -1;
+    if (readiness) status = 12;
     void *boolean = il2cpp_class_from_name(system, "System", "Boolean");
     void *uiid = il2cpp_class_from_name(assembly, "", "UIID");
     void *mgr = il2cpp_class_from_name(assembly, "Core.Mgr", "UIMgr");
@@ -161,6 +172,7 @@ static int inspect_ui(int readiness) {
         return -1;
 
     if (readiness) {
+        status = 13;
         // The board may be active but still covered by the input shield.
         // Reveal clears this flag when it has unblocked touch events.
         void *loading = il2cpp_class_from_name(assembly, "SandArtMatch.Port", "PortLoading");
@@ -169,13 +181,17 @@ static int inspect_ui(int readiness) {
         void *state = il2cpp_runtime_invoke(busy, 0, 0, &exception);
         if (exception || !state || il2cpp_object_get_class(state) != boolean) return 0;
         unsigned char *blocked = il2cpp_object_unbox(state);
-        if (!blocked || *blocked) return 0;
+        if (!blocked) return 0;
+        status = 14;
+        if (*blocked) return 0;
+        status = 15;
         static const int ids[] = {2, 0, 17};
         for (unsigned index = 0; index < sizeof(ids) / sizeof(ids[0]); ++index) {
             int id = ids[index];
             void *args[] = {&id}, *error = 0;
             void *view = il2cpp_runtime_invoke(get, instance, args, &error);
             if (error || !view || !active(view, "get_isActiveAndEnabled", boolean)) continue;
+            status = 16;
             void *klass = il2cpp_object_get_class(view);
             if (id == 2) {
                 if (klass == il2cpp_class_from_name(assembly, UI, "PortGameUI")
@@ -240,5 +256,6 @@ static int inspect_ui(int readiness) {
 int sand_offer(void) { return inspect_ui(0); }
 int sand_ready(void) {
     int ready = inspect_ui(1);
+    if (ready > 0) status = 17;
     return ready > 0 ? ready : 0;
 }

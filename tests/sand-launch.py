@@ -206,6 +206,10 @@ public final class SandLaunchCheck {
         assert SandLaunch.describe(SandLaunch.local(ctx)).contains("W8388607 R3 T0");
         launch.detail(0x800000,1);
         assert SandLaunch.describe(SandLaunch.local(ctx)).contains("W8388607 R3 T0");
+        launch.detail(0x7fffff,3|(14<<3));
+        assert SandLaunch.describe(SandLaunch.local(ctx)).contains("场景转场中");
+        launch.detail(0x7fffff,3|(18<<3));
+        assert SandLaunch.describe(SandLaunch.local(ctx)).contains("T14");
         launch.finish(0);assert SandLaunch.local(ctx)==0;
         SandLaunch.requestDirect();assert SandLaunch.consumeDirect()&&!SandLaunch.consumeDirect();
     }

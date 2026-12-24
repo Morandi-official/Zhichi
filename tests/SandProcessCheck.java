@@ -17,7 +17,7 @@ public class SandProcessCheck {
  SandProcessCheck(){
   Looper.reset();events.clear();ready=false;root=0;failInit=false;failAttach=failInput=false;surface=null;
   Messenger.broken=false; Messenger.sender=android.os.Process.myUid();
-  System.exits=0;Build.VERSION.SDK_INT=35;Application.name="cn.twoplay.arcade.unity:sand";
+  android.os.Process.kills=0;System.exits=0;Build.VERSION.SDK_INT=35;Application.name="cn.twoplay.arcade.unity:sand";
   currentContext=null;currentActivity=null;failDestroy=false;
   displayDelay=renderCount=renderState=renderReads=LocalGame.glDelay=0;
   rejectDisplayPost=invalidateBeforePlay=internalDisplay=SandFirstWindow.enabled=false;
@@ -565,7 +565,23 @@ public class SandProcessCheck {
   tick(0);
   assert fresh.isDestroyed()&&currentActivity==null&&currentContext==null&&System.exits==1;
  }
+ void strandedExit(boolean playable,boolean replaced,String name){
+  Application.name=name;start();
+  if(playable){root=1;proc.sync(false,rows::add);tick(0);assert rows.get(0)[5]==1;}
+  proc.dispose();tick(5999);
+  assert android.os.Process.kills==0;
+  if(replaced)new SandPlayerService().onBind(new Intent());
+  // Our fake System.exit returns, simulating an Android process that
+  // failed to terminate after its service was torn down.
+  tick(1);
+  int expected=!playable&&!replaced&&name.equals("cn.twoplay.arcade.unity:sand")?1:0;
+  assert android.os.Process.kills==expected:android.os.Process.kills;
+ }
  public static void main(String[] args)throws Exception{
+  new SandProcessCheck().strandedExit(false,false,"cn.twoplay.arcade.unity:sand");
+  new SandProcessCheck().strandedExit(true,false,"cn.twoplay.arcade.unity:sand");
+  new SandProcessCheck().strandedExit(false,true,"cn.twoplay.arcade.unity:sand");
+  new SandProcessCheck().strandedExit(false,false,"cn.twoplay.arcade.unity");
   new SandProcessCheck().contentTraversal();
   System.out.println("FrameLayout traversal, resize, same-size retry and remount passed.");
   new SandProcessCheck().rejectUnattached();

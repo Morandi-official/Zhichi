@@ -55,12 +55,14 @@ public final class LocalPlayer extends UnityPlayer {
             if(currentContext==a)currentContext=null;
         }
     }
+    static boolean privateProcess(){
+        return android.os.Build.VERSION.SDK_INT>=28&&
+                "cn.twoplay.arcade.unity:sand".equals(android.app.Application.getProcessName());
+    }
     static void endSession(){
         // Unity quit is terminal. Never reuse IL2CPP globals after a full
         // release. The lobby/call process has a different exact process name.
-        if(android.os.Build.VERSION.SDK_INT>=28&&
-                "cn.twoplay.arcade.unity:sand".equals(android.app.Application.getProcessName()))
-            System.exit(0);
+        if(privateProcess())System.exit(0);
     }
     @Override protected void kill(){ /* The bound service owns this player. */ }
     @Override protected boolean isUaaLUseCase(){return true;}

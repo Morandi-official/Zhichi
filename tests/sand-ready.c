@@ -96,7 +96,7 @@ const unsigned short *il2cpp_string_chars(void *p) { (void)p; assert(0); return 
 int main(void) {
     ui.cold = 1; assert(!sand_ready() && sand_offer()<0); ui.cold = 0;
     ui.detached = 1; assert(!sand_ready() && sand_offer()<0); ui.detached = 0;
-    ui.no_manager = 1; assert(!sand_ready()); ui.no_manager = 0;
+    ui.no_manager = 1; assert(!sand_ready() && status==12); ui.no_manager = 0;
     assert(!sand_ready());
     ui.gold = 1; assert(!sand_ready());
     ui.prefab = 1; assert(sand_ready() == 1);
@@ -108,8 +108,8 @@ int main(void) {
     ui.beach = 0; ui.header = 1; assert(!sand_ready());
     ui.title = 1; assert(sand_ready() == 1);
     ui.id = 2; ui.session = 1; assert(!sand_ready());
-    ui.level = 1; ui.busy = 1; assert(!sand_ready());
-    ui.busy = 0; assert(sand_ready() == 2);
+    ui.level = 1; ui.busy = 1; assert(!sand_ready() && status==14);
+    ui.busy = 0; assert(sand_ready() == 2 && status==17);
     ui.id = 17; assert(!sand_ready());
     ui.simulation = 1; assert(sand_ready() == 2);
     ui.id = 1; assert(!sand_ready());
