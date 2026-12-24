@@ -7,24 +7,43 @@ export ANDROID_SERIAL=emulator-5554
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 sdk="$(bash ci/sdk.sh)"
 base="$RUNNER_TEMP"
+export ANDROID_USER_HOME="$base/android-user"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+unset ANDROID_SDK_HOME
+mkdir -p "$ANDROID_AVD_HOME" "$base/evidence"
 install_image() {
     image="system-images;android-$1;google_apis;x86_64"
     echo "Preparing Android $1"
     sdkmanager --install "emulator" "platform-tools" "$image" >"$base/image.log" 2>&1
-    echo no | avdmanager create avd --force --name sand-avd --package "$image" --device pixel_6 >"$base/avd.log" 2>&1
+    local dst="$ANDROID_AVD_HOME/sand-avd.avd"
+    avdmanager create avd --force --name sand-avd --package "$image" --path "$dst" --device pixel_6 \
+      > "$base/evidence/avd.log" 2>&1 <<<no
+    test -s "$dst/config.ini"
+    # Some sdkmanager revisions prefer the XDG home. Pin metadata and
+    # actual AVD files to the same ephemeral directory in both tools.
+    printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$dst" "$1" > "$ANDROID_AVD_HOME/sand-avd.ini"
+    emulator -list-avds > "$base/evidence/list.txt"
+    grep -Fxq sand-avd "$base/evidence/list.txt"
 }
 # Only permit this ephemeral hosted runner user to access hardware acceleration.
 test -c /dev/kvm
 sudo chown "$(id -un)" /dev/kvm
 install_image 35
 cd "$base"
-mkdir -m 700 evidence
+
 export AVD_LOG="$base/evidence/emulator.log"
 emulator -avd sand-avd -no-window -no-boot-anim -no-audio -no-snapshot -no-metrics \
     -gpu swiftshader -accel on -cores 2 -memory 3584 -port 5554 > "$AVD_LOG" 2>&1 &
 epid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
-timeout 120 adb wait-for-device
+for _ in {1..60}; do
+    kill -0 "$epid"
+    if [[ "$(adb get-state 2>/dev/null || true)" == device ]]; then break; fi
+    sleep 2
+done
+[[ "$(adb get-state 2>/dev/null || true)" == device ]]
 for _ in {1..100}; do
     if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
     kill -0 "$epid"
@@ -39,6 +58,7 @@ fi
 echo "Android booted with ARM64 translation"
 adb shell wm size 900x2000
 adb shell wm density 380
+adb shell getprop ro.product.cpu.abilist >evidence/abi.txt
 adb shell settings put global stay_on_while_plugged_in 7
 adb shell settings put secure show_ime_with_hard_keyboard 0
 keytool -genkeypair -keystore scratch.p12 -alias smoke -keyalg RSA -keysize 2048 -dname CN=AVD \
