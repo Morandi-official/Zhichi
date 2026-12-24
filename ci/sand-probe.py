@@ -23,6 +23,9 @@ SERIAL = os.getenv("ANDROID_SERIAL") or "emulator-5554"
 SAFE = False
 COUNT = 0
 START = time.monotonic()
+# Optional, explicitly bounded observation time for an already interactive
+# first level on slow hosted ARM translation. Never extends Unity startup.
+OBSERVE = 1350 if os.getenv("SAND_PROBE_SECONDS")=="1350" else 545
 
 
 def adb(*args, timeout=12):
@@ -68,11 +71,12 @@ def lossless_png(source):
             +chunk(b"IDAT",zlib.compress(scan,1))+chunk(b"IEND",b""))
 
 
-def burst(pid):
+def burst(pid,finish=False):
     pictures=[]
     fast=True
     start=time.monotonic()
-    for j,delay in enumerate((.03,.03,.03,.03,.15,.4,1.3,2)):
+    delays=(.03,.03,.03,.03,.15,.4,1.3,2)
+    for j,delay in enumerate(delays[:5] if finish else delays):
         tag="bucket-%d"%j
         time.sleep(delay)
         if fast:
@@ -455,6 +459,7 @@ def probe():
     SAFE = True
     size = re.findall(rb"(\d+)x(\d+)", adb("shell", "wm", "size"))
     WIDTH, HEIGHT = map(int, size[-1])
+    stage("probe-observation-budget-%d"%OBSERVE)
     stage("launch")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
@@ -480,10 +485,40 @@ class Trial:
         self.four=False
         self.exit=False
         self.saved=False
+        self.wallet=None
+        self.settled_wallet=None
+        self.progress=-1
 
     def played(self):
         return (self.entered and self.movement and self.exit and
                 (self.restored if self.index<3 else self.four))
+
+
+def persisted(trials):
+    # Prove each change on the native screen, after the previous process
+    # retired. A full bar or re-reading the starting 520 can never pass.
+    if len(trials)<4:
+        return False,False
+    run,reopen=trials[2:4]
+    saved=(run.entered and run.movement and run.four and run.exit and run.progress>=90
+           and reopen.entered and reopen.saved and reopen.exit
+           and run.pid and reopen.pid and run.pid!=reopen.pid)
+    if not saved:
+        return False,False
+    delta=match_ink(run.wallet,reopen.wallet)
+    if delta is None or delta>.9:
+        return True,False
+    # Some builds go straight to the next board without showing an updated
+    # home balance. In that case look for the *same changed balance* on one
+    # additional, independent fresh launch. Never spend coins for a test.
+    if run.settled_wallet:
+        return True,(match_ink(run.settled_wallet,reopen.wallet) or 0)>=.96
+    if len(trials)==5:
+        extra=trials[4]
+        return True,bool(extra.entered and extra.saved and extra.exit and extra.pid
+                         and extra.pid not in (run.pid,reopen.pid)
+                         and (match_ink(extra.wallet,reopen.wallet) or 0)>=.96)
+    return True,False
 
 
 def repeat():
@@ -493,14 +528,21 @@ def repeat():
     host=adb("shell","pidof",PKG).strip()
     if not re.fullmatch(rb"[0-9]+",host):
         return False
-    for i in range(1,5):
-        # The fourth launch is only a persistence check. It must never
-        # substitute for a failed launch in the three required attempts.
+    for i in range(1,6):
+        # Reopen checks never substitute for any failed gameplay attempt.
         if i==4 and not trials[-1].four:
             break
-        OUT=base/("trial-%d"%i if i<4 else "save-reopen")
+        if i==5:
+            if (OBSERVE==545 or time.monotonic()-START>OBSERVE-80
+                    or trials[2].settled_wallet or not persisted(trials)[0]):
+                break
+            delta=match_ink(trials[2].wallet,trials[3].wallet)
+            if delta is None or delta>.9:
+                break
+        label="trial-%d"%i if i<4 else ("save-reopen" if i==4 else "wallet-reopen")
+        OUT=base/label
         OUT.mkdir(mode=0o700)
-        stage("attempt-%d"%i if i<4 else "save-reopen")
+        stage("attempt-%d"%i if i<4 else label)
         trial=Trial(i)
         trials.append(trial)
         enter(trial)
@@ -519,7 +561,7 @@ def repeat():
             break
         if not trial.entered and not (OUT/"visual-home.png").exists():
             diagnostic()
-        if i<4:
+        if i<5:
             time.sleep(1.2)
     OUT=base
     required=trials[:3]
@@ -527,10 +569,10 @@ def repeat():
     stage("native-movement-observed-%d"%sum(t.movement for t in required))
     stage("native-resume-observed-%d"%sum(t.restored for t in required))
     stage("native-exits-observed-%d"%sum(t.entered and t.exit for t in required))
-    saved=(len(trials)==4 and trials[2].four and trials[3].saved and trials[3].exit
-           and trials[2].pid!=trials[3].pid)
+    saved,wallet=persisted(trials)
     stage("save-reopened-stage-two" if saved else "win-and-save-unconfirmed")
-    full=(len(required)==3 and all(t.played() for t in required) and saved)
+    stage("changed-balance-retained" if wallet else "changed-balance-unconfirmed")
+    full=(len(required)==3 and all(t.played() for t in required) and saved and wallet)
     if full:
         stage("visual-sequence-complete")
     else:
@@ -742,6 +784,67 @@ def home_level(raw):
     return None
 
 
+def wallet_mark(raw):
+    # Read-only comparison of the actual blue balance figures on the home
+    # coin badge. This does not assume a Unity reward amount or use the
+    # compatibility wallet. A starting balance repeated on a new process
+    # is NOT proof of persistence.
+    if not home_level(raw):
+        return None
+    rgb=pixels(raw).rgb
+    def cream(x,y):
+        r,g,b=rgb(*point(x,y))
+        return r>236 and g>229 and b>203 and r-b<38
+    lines=[y for y in range(220,522) if cream(267,y) and cream(341,y)]
+    if not lines or not 30<=max(lines)-min(lines)<=48 or len(lines)<29:
+        return None
+    mid=(max(lines)+min(lines))//2
+    coin=sum(r>215 and g>109 and b<90 for y in range(mid-13,mid+14,2)
+             for x in range(230,255,2) for r,g,b in [rgb(*point(x,y))])
+    if coin<95:
+        return None
+    dots=[(x,y) for y in range(mid-13,mid+14) for x in range(270,340)
+          for r,g,b in [rgb(*point(x,y))] if r<133 and b-r>45 and b-g>19 and b>100]
+    if len(dots)<70:
+        return None
+    left,top=map(min,zip(*dots))
+    right,bottom=map(max,zip(*dots))
+    if not (20<=right-left<=63 and 9<=bottom-top<=21):
+        return None
+    return frozenset((x-left,y-top) for x,y in dots)
+
+
+def match_ink(a,b):
+    # Allow one reference pixel of raster-phase shift between HUD layouts.
+    if not a or not b:
+        return None
+    def overlap(dx,dy):
+        shifted={(x+dx,y+dy) for x,y in b}
+        return len(a & shifted)/len(a | shifted)
+    return max(overlap(dx,dy) for dx in (-1,0,1) for dy in (-1,0,1))
+
+
+def stable_wallet(before,after):
+    a,b=wallet_mark(before),wallet_mark(after)
+    if (match_ink(a,b) or 0)>=.96:
+        return b
+    return None
+
+
+def progress_width(rgb,hud):
+    # Estimate the horizontal blue fill only to choose the sampling cadence.
+    # Never infer a win from a full bar or a guessed percentage.
+    result=[]
+    for y in range(hud+37,hud+41):
+        line=[tuple(rgb(*point(x,y))) for x in range(118,382)]
+        active=[i for i,(r,g,b) in enumerate(line) if r<115 and b-r>126 and b>214 and b-g>39]
+        blank=sum(r>238 and g>235 and b>217 for r,g,b in line)
+        if len(active)+blank<251 or active and (min(active)>5 or max(active)-len(active)>7):
+            continue
+        result.append(len(active))
+    return round(100*max(result)/264) if result else None
+
+
 def lesson(raw):
     # All motion checks use the same native HUD, banana and blue belt.
     # Track the actual lavender pail (not a moving belt arrow), occupancy
@@ -759,10 +862,12 @@ def lesson(raw):
     yellow=lambda r,g,b: r>168 and g>129 and b<91 and g-b>105
     brown=lambda r,g,b: 40<r<126 and g<74 and b<64 and r-g>17
     deck=lambda r,g,b: 50<r<133 and 62<g<145 and b>g+20 and b>r+32
-    # Unity lays out the painting at either of two scales on the same
-    # emulator. Locate the gold score star instead of guessing its row.
-    star=[y for y in range(340,457)
-          if sum(yellow(*rgb(*point(x,y))) for x in range(348,372))>5]
+    # The fixed double-inset build lifts the HUD and doubles the art.
+    # Search the score pill for the gold star, ignoring the banana below.
+    # The 76–82 layouts remain useful for regression replay.
+    star=[y for y in range(220,457)
+          if min(rgb(*point(381,y)))>216 and min(rgb(*point(466,y)))>216
+          and sum(yellow(*rgb(*point(x,y))) for x in range(348,372))>5]
     if len(star)<6 or max(star)-min(star)>26:
         return None
     hud=(min(star)+max(star))//2
@@ -782,9 +887,12 @@ def lesson(raw):
     xcols=[x for x in range(69,466,2)
            if sum(lavender(*rgb(*point(x,y))) for y in range(664,703,2))>6]
     body=(min(xcols)+max(xcols))//2 if len(xcols)>8 else None
+    # The first empty triangles appear at the *upper corners*, far
+    # outside the old board ROI once Unity uses the corrected safe area.
+    holes=(area(116,332,424,462,sand) if hud<315 else area(178,476,361,546,sand))
     return dict(shelf=shelf, zero=zero, one=one, body=body,
                 score=(max(score)-min(score)+1 if score else 0),
-                hud=hud, holes=area(178,476,361,546,sand),
+                hud=hud, progress=progress_width(rgb,hud), holes=holes,
                 art=area(218,550,322,647,orange)>155 and area(218,550,320,647,yellow)>70,
                 lift=area(75,725,457,779,lavender))
 
@@ -928,18 +1036,100 @@ def next_pail(m,index):
     return point((117,218,320,422)[index],814)
 
 
-def finish_lesson(trial):
+def transition(trial):
+    # Unity overlays are not accessible as Android buttons. Preserve the
+    # full animation and report possible controls for manual identification;
+    # never infer "continue" from a colour, buy a reward or touch an ad.
+    stage("settlement-for-review")
+    prev=None
+    for i,delay in enumerate((.4,1,2,3,4)):
+        tag="settlement-%d"%i
+        raw=snap(tag,trial.pid,delay)
+        if not raw:
+            return
+        if home_level(raw)==2:
+            if prev:
+                trial.settled_wallet=stable_wallet(prev,raw)
+                stage("stage-two-home-before-exit")
+                return
+            prev=raw
+        else:
+            prev=None
+        m=metrics(tag,raw)
+        if m and m["progress"] is not None and m["progress"]<10:
+            stage("subsequent-board-for-review")
+    # Positive accessibility labels, when present, are logged individually.
+    # A missing tree remains unknown and must never authorize a coordinate.
+    nodes=ui("level-settlement")
+    for label,event in (("下一关","next-level"),("返回主页","back-home"),
+                        ("回到主页","back-home"),("领取","claim")):
+        if find(nodes,label):
+            stage("settlement-control-"+event)
+
+
+def watch_level(trial):
+    # Spend a longer CI observation allocation exclusively on a level that
+    # has already passed the *same* startup, interaction and sand checks.
+    # Sample sparsely while Unity is running to reduce software GPU stalls.
+    if OBSERVE>545 and SAFE and trial.entered and trial.movement and trial.four:
+        signal.alarm(max(1,int(START+OBSERVE-time.monotonic())))
+        stage("level-observation-extended")
+    deadline=START+OBSERVE-(135 if OBSERVE>545 else 100)
+    gaps=steady=index=0
+    pid=trial.pid
+    while time.monotonic()<deadline:
+        delay=4
+        if OBSERVE>545:
+            delay=14 if trial.progress<82 else 5
+            if trial.progress>=95 and steady<6:
+                delay=1.2
+        if gaps:
+            delay=.65
+        if time.monotonic()+delay>=deadline:
+            break
+        tag="progress-%03d"%index
+        index+=1
+        raw=snap(tag,pid,delay)
+        if not raw:
+            return
+        m=metrics(tag,raw)
+        pct=m["progress"] if m else None
+        if pct is not None and not (trial.progress>=90 and pct<10):
+            gaps=0
+            steady=steady+1 if pct<=trial.progress else 0
+            if trial.progress//10 < pct//10:
+                stage("progress-bar-estimate-%d"%pct)
+            trial.progress=max(trial.progress,pct)
+        else:
+            gaps+=1
+            if gaps>=2 and trial.progress>=90:
+                transition(trial)
+                break
+            if gaps>=4:
+                stage("board-lost-for-review")
+                break
+    stage("peak-progress-bar-estimate-%d"%trial.progress)
+    # Reopen even when the observation limit was reached. The check will
+    # record an unchanged first level without classifying it as a win.
+    stage("awaiting-save-reopen")
+
+
+def finish_lesson(trial,last):
     pid=trial.pid
     for i,name in enumerate(("orange","yellow","brown"),1):
-        for j in range(3):
-            tag=name+"-before-%d"%j
-            frame=snap(tag,pid,.8)
-            if not frame:
-                return
-            target=next_pail(metrics(tag,frame),i)
-            if target:
-                break
-        else:
+        # The immediately preceding burst has a verified foreground owner
+        # and the first pail cannot change the other three shelf positions.
+        target=next_pail(last,i) if i==1 and absorbed(last) else None
+        if not target:
+            for j in range(3):
+                tag=name+"-before-%d"%j
+                frame=snap(tag,pid,.8)
+                if not frame:
+                    return
+                target=next_pail(metrics(tag,frame),i)
+                if target:
+                    break
+        if not target or not owner(name+"-tap",pid):
             stage(name+"-target-unconfirmed")
             return
         stage(name+"-tap")
@@ -954,24 +1144,7 @@ def finish_lesson(trial):
     if not trial.four:
         stage("fourth-pickup-unconfirmed")
         return
-    # Slow software rendering may or may not finish within the existing
-    # overall budget. Leave room to exit and perform a fresh save read.
-    unknown=0
-    for j in range(34):
-        if time.monotonic()-START>=445:
-            break
-        tag="progress-%02d"%j
-        frame=snap(tag,pid,4)
-        if not frame:
-            break
-        m=metrics(tag,frame)
-        unknown=unknown+1 if not m else 0
-        if unknown>=3:
-            stage("level-transition-for-review")
-            break
-    # Neither an empty tray nor an overlay proves a win. Reopen via the
-    # library and verify the first unlocked number on a fresh Unity process.
-    stage("awaiting-save-reopen")
+    watch_level(trial)
 
 
 def restore_check(pid):
@@ -979,7 +1152,7 @@ def restore_check(pid):
         screenshot("return-unconfirmed")
         return False
     readings=[]
-    for i,delay in enumerate((4,1.2,1.5)):
+    for i,delay in enumerate((4,1.2,1.5,.25,.61,.35,.94)):
         tag="visual-return" if not i else "return-%d"%i
         raw=snap(tag,pid,delay)
         if not raw:
@@ -1010,7 +1183,15 @@ def visual_trial(trial,raw,pid,accessible=False):
     trial.controls=accessible
     trial.entered=True
     stage("native-home-observed")
-    if trial.index==4:
+    trial.wallet=stable_wallet(raw,check)
+    if not trial.wallet:
+        extra=snap("balance-check",pid,1.2)
+        if not extra or home_level(check)!=home_level(extra):
+            stage("home-balance-unconfirmed")
+            return False
+        trial.wallet=stable_wallet(check,extra)
+    stage("stable-balance-figures" if trial.wallet else "balance-figures-unconfirmed")
+    if trial.index>=4:
         # 1 -> 2, with repeated reads, is required. This is independent
         # of any fluctuations in the score/particles or transient overlays.
         trial.saved=home_level(raw)==home_level(check)==2
@@ -1046,7 +1227,7 @@ def visual_trial(trial,raw,pid,accessible=False):
     # important on ARM translation where decoding can outlast a whole throw.
     stage("banana-bucket-tap")
     tap(target)
-    pictures=burst(pid)
+    pictures=burst(pid,trial.index==3)
     if not pictures:
         stage("burst-pid-or-image-unconfirmed")
         return False
@@ -1073,7 +1254,7 @@ def visual_trial(trial,raw,pid,accessible=False):
         trial.restored=bool(restore_check(pid))
         stage("restored-and-moving" if trial.restored else "restore-unconfirmed")
     else:
-        finish_lesson(trial)
+        finish_lesson(trial,samples[-1])
     if trial.controls:
         trial.controls=bool(evidence("restored" if trial.index<3 else "final",pid))
     return True
