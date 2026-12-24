@@ -50,6 +50,50 @@ def screenshot(tag):
         stage("screenshot-unavailable")
 
 
+def lossless_png(source):
+    # "screencap" can send RGBA faster than the translated emulator can
+    # compress it. Accept only the precise Android 15 panel and pixel layout.
+    # Do not resize, draw, interpolate or fabricate missing frames.
+    import struct
+    import zlib
+    row=WIDTH*4
+    if (len(source)!=16+row*HEIGHT
+            or struct.unpack_from("<III",source)!=(WIDTH,HEIGHT,1)):
+        return None
+    def chunk(kind,data):
+        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
+    ihdr=struct.pack(">IIBBBBB",WIDTH,HEIGHT,8,6,0,0,0)
+    scan=b"".join(b"\0"+source[i:i+row] for i in range(16,len(source),row))
+    return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",ihdr)
+            +chunk(b"IDAT",zlib.compress(scan,1))+chunk(b"IEND",b""))
+
+
+def burst(pid):
+    pictures=[]
+    fast=True
+    start=time.monotonic()
+    for j,delay in enumerate((.03,.03,.03,.03,.15,.4,1.3,2)):
+        tag="bucket-%d"%j
+        time.sleep(delay)
+        if fast:
+            try:
+                image=lossless_png(adb("exec-out","screencap",timeout=6))
+            except subprocess.TimeoutExpired:
+                return []
+            fast=bool(image)
+        if fast:
+            (OUT/(tag+".png")).write_bytes(image)
+        else:
+            image=screenshot(tag)
+        if not image or adb("shell","pidof",PKG+":sand").strip()!=pid:
+            return []
+        (OUT/("pid-"+tag+".txt")).write_bytes(pid)
+        with (OUT/"burst.txt").open("a") as f:
+            f.write("%s %.3fs %s\n"%(tag,time.monotonic()-start,"rgba" if fast else "png"))
+        pictures.append((tag,image))
+    return pictures
+
+
 def focus_snapshot(tag, anr=False):
     # Fresh, disposable AVD only. Do not include input events, keys or raw
     # dumps in the evidence. Limit it to window names and our app's ANR reason.
@@ -187,6 +231,50 @@ def detail():
     raise RuntimeError()
 
 
+def timeline(logs):
+    # Allowlisted process-relative milestones only. No log messages,
+    # timestamps, system locale, driver strings, UID, thread ID or paths.
+    markers=(
+        ("Using Collector","runtime"),
+        ("Initialized Berberis","arm-translation"),
+        ("JNI_OnLoad","jni"),
+        ("Opening libGLESv2","gles-open"),
+        ("MemoryManager:","unity-heap"),
+        ("Built from","unity-build"),
+        ("Product Name:","unity-product"),
+        ("no ES 3.2 support","es32-unavailable"),
+        ("GL_EXT_debug_marker","gl-extensions"),
+        ("Locale ","managed-locale"),
+        ("UniversalRenderPipelineAsset:CreatePipeline","urp-pipeline"),
+        ("RenderPipelineManager:DoRenderLoop_Internal","urp-loop"),
+        ("ANR in ","anr"),
+        ("FATAL EXCEPTION","java-fatal"),
+        ("Fatal signal ","native-fatal"))
+    anchor=None
+    channels={}
+    rows=[]
+    for line in logs.decode("utf-8","replace").splitlines():
+        m=re.match(r"^\d+-\d+ (\d+):(\d+):(\d+)\.(\d+) +\d+ +(\d+) [A-Z] \S+ *: (.*)",line)
+        if not m:
+            continue
+        h,minute,second,ms=map(int,m.groups()[:4])
+        t=3600000*h+60000*minute+1000*second+ms
+        if anchor is None:
+            anchor=t
+        elapsed=t-anchor
+        if elapsed< -43200000:
+            elapsed+=86400000
+        message=m[6]
+        label=next((value for text,value in markers if text in message),None)
+        stats=re.match(r"app_time_stats: avg=(\d+\.?\d*)ms min=(\d+\.?\d*)ms max=(\d+\.?\d*)ms count=(\d+)",message)
+        if stats:
+            channel=channels.setdefault(m[5],len(channels)+1)
+            label="egl-%d avg=%s min=%s max=%s count=%s"%((channel,)+stats.groups())
+        if label:
+            rows.append("%+dms %s"%(elapsed,label))
+    return "\n".join(rows)+"\n" if rows else ""
+
+
 def engine(tag):
     pid = adb("shell", "pidof", PKG+":sand").strip()
     running = bool(re.fullmatch(rb"[0-9]+", pid))
@@ -200,6 +288,9 @@ def engine(tag):
         logs = adb("logcat", "-d", "--pid="+pid.decode("ascii"), "-t", "350")
         if logs:
             (OUT / "sand-log.txt").write_bytes(logs[-200000:])
+            summary=timeline(logs)
+            if summary:
+                (OUT/("timing-"+tag+".txt")).write_text(summary)
     return running and focused
 
 
@@ -435,7 +526,7 @@ def repeat():
     stage("native-home-observed-%d"%sum(t.entered for t in required))
     stage("native-movement-observed-%d"%sum(t.movement for t in required))
     stage("native-resume-observed-%d"%sum(t.restored for t in required))
-    stage("native-exits-observed-%d"%sum(t.exit for t in required))
+    stage("native-exits-observed-%d"%sum(t.entered and t.exit for t in required))
     saved=(len(trials)==4 and trials[2].four and trials[3].saved and trials[3].exit
            and trials[2].pid!=trials[3].pid)
     stage("save-reopened-stage-two" if saved else "win-and-save-unconfirmed")
@@ -446,7 +537,9 @@ def repeat():
         stage("visual-sequence-incomplete")
     confirmed=sum(t.played() and t.controls for t in required)
     stage("native-attempts-confirmed-%d"%confirmed)
-    return full and all(t.controls for t in trials)
+    accepted=full and all(t.controls for t in trials)
+    stage("automation-verified" if accepted else "automation-unconfirmed")
+    return accepted
 
 
 def pixels(raw):
@@ -640,11 +733,11 @@ def home_level(raw):
         x=left+(right-left)*x//100
         y=top+(bottom-top)*y//100
         return sum((i,j) in dotset for i in range(x-2,x+3) for j in range(y-2,y+3))>13
-    if not (ink(50,91) and ink(50,10)):
+    if not (ink(50,94) and ink(50,10)):
         return None
     if ink(55,45) and ink(55,65) and not ink(88,32) and not ink(17,70):
         return 1
-    if ink(86,30) and ink(22,72) and not ink(50,33) and not ink(87,67):
+    if ink(82,30) and ink(80,43) and ink(45,79) and not ink(50,33) and not ink(88,71):
         return 2
     return None
 
@@ -733,28 +826,86 @@ def purple(raw):
     return (rows[0]+rows[-1])//2
 
 
+def activity_key(focus):
+    # Use the exact SandActivity instance and task, not just a package
+    # substring or the topmost process in an unrelated task.
+    apps=focus.partition("FocusedApplications:")[2].partition("FocusedWindows:")[0]
+    m=re.search(r"displayId=0, name='ActivityRecord\{(\w+) u0 "+re.escape(SAND)+r" t(\d+)\}'",apps)
+    return m.groups() if m else None
+
+
+def menu_identity(before,now):
+    key=activity_key(before)
+    if not key or key!=activity_key(now) or "mTopFocusedDisplayId=0" not in now:
+        return None
+    keyboard=now.partition("FocusedWindows:")[2].strip()
+    if keyboard=="<none>":
+        return "released"
+    if re.fullmatch(r"displayId=0, name='\w+ "+re.escape(SAND)+"'",keyboard):
+        return "owned"
+    return None
+
+
+def menu_snapshot(tag,pid):
+    # A pause deliberately removes keyboard focus from the non-touchable
+    # Unity window (backTarget(false)). The lower WebView still receives
+    # touches. This exception applies only to the two exit dialogs. Keep
+    # the full keyboard-focus requirement for every action inside Unity.
+    if (not SAFE or not pid or tag not in ("pause-menu","pause-menu-retry","confirm-exit")
+            or adb("shell","pidof",PKG+":sand").strip()!=pid):
+        return None
+    focus_snapshot(tag)
+    before=(OUT/"focus-before-back.txt").read_text()
+    now=(OUT/("focus-"+tag+".txt")).read_text()
+    keyboard=menu_identity(before,now)
+    if not keyboard or resumed()!=SAND:
+        stage(tag+"-owner-unconfirmed")
+        return None
+    raw=screenshot(tag)
+    if not raw or adb("shell","pidof",PKG+":sand").strip()!=pid or resumed()!=SAND:
+        stage(tag+"-transition-unconfirmed")
+        return None
+    (OUT/("pid-"+tag+".txt")).write_bytes(pid)
+    stage(tag+"-keyboard-"+keyboard)
+    return raw
+
+
+def menu_target(raw,confirmation):
+    y=purple(raw)
+    if not y:
+        return None
+    c=pixels(raw)
+    def ink(left,mid,right):
+        return sum(min(c.rgb(x,j))>208 for x in range(WIDTH*left//100,WIDTH*right//100)
+                   for j in range(HEIGHT*(mid-3)//200,HEIGHT*(mid+3)//200))
+    if ink(40,y,60)<WIDTH//5:
+        return None
+    if confirmation:
+        if not 107<=y<=124 or ink(9,y-28,36)<WIDTH//4 or ink(40,y+14,60)<WIDTH//6:
+            return None
+        return WIDTH//2,HEIGHT*y//200
+    if (not 127<=y<=143 or ink(68,y-14,88)<WIDTH//6
+            or c(30,y-35,70,y-24,lambda r,g,b:g-r>20 and b-r>24 and 50<b<98)<145):
+        return None
+    return WIDTH*78//100,HEIGHT*(y-14)//200
+
+
 def leave_by_picture(pid):
     for tag in ("pause-menu", "pause-menu-retry"):
-        raw = snap(tag,pid)
-        y = purple(raw)
-        if y and 127<=y<=143:
+        target=menu_target(menu_snapshot(tag,pid),False)
+        if target:
             break
         time.sleep(1.5)
     else:
         return False
-    c = pixels(raw)
-    if c(30,y-35,70,y-24,lambda r,g,b:g-r>20 and b-r>24 and 50<b<98)<145:
-        return False
-    # Only the right-hand exit control immediately above the wide resume button.
     stage("pause-menu-exit")
-    tap((WIDTH*78//100,HEIGHT*(y-14)//200))
+    tap(target)
     time.sleep(1.4)
-    raw = snap("confirm-exit",pid)
-    y = purple(raw)
-    if not y or not 107<=y<=124:
+    target=menu_target(menu_snapshot("confirm-exit",pid),True)
+    if not target:
         return False
     stage("confirm-exit")
-    tap((WIDTH//2,HEIGHT*y//200))
+    tap(target)
     time.sleep(1.8)
     return True
 
@@ -895,16 +1046,10 @@ def visual_trial(trial,raw,pid,accessible=False):
     # important on ARM translation where decoding can outlast a whole throw.
     stage("banana-bucket-tap")
     tap(target)
-    pictures=[]
-    for j,delay in enumerate((.12,.08,.18,.4,1.3,2)):
-        tag="bucket-%d"%j
-        time.sleep(delay)
-        frame=screenshot(tag)
-        if not frame or adb("shell","pidof",PKG+":sand").strip()!=pid:
-            stage("burst-pid-or-image-unconfirmed")
-            return False
-        (OUT/("pid-"+tag+".txt")).write_bytes(pid)
-        pictures.append((tag,frame))
+    pictures=burst(pid)
+    if not pictures:
+        stage("burst-pid-or-image-unconfirmed")
+        return False
     if not owner("landed",pid):
         return False
     samples=[metrics(tag,image) for tag,image in pictures]
