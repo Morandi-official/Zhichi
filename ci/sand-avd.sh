@@ -34,8 +34,10 @@ install_image 35
 cd "$base"
 
 export AVD_LOG="$base/evidence/emulator.log"
+renderer=swiftshader
+if [[ "$AVD_SCREEN" == compact ]]; then renderer=swangle; fi
 emulator -avd sand-avd -no-window -no-boot-anim -no-audio -no-snapshot -no-metrics \
-    -gpu swiftshader -accel on -cores 4 -memory 4096 -port 5554 > "$AVD_LOG" 2>&1 &
+    -gpu "$renderer" -accel on -cores 4 -memory 4096 -port 5554 > "$AVD_LOG" 2>&1 &
 epid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
 for _ in {1..60}; do

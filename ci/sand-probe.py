@@ -34,7 +34,11 @@ def stage(name):
 
 
 def screenshot(tag):
-    raw = adb("exec-out", "screencap", "-p")
+    try:
+        raw = adb("exec-out", "screencap", "-p", timeout=6)
+    except subprocess.TimeoutExpired:
+        stage("screenshot-timeout")
+        return
     if raw.startswith(b"\x89PNG\r\n"):
         (OUT / (tag+".png")).write_bytes(raw)
     else:
@@ -132,6 +136,7 @@ def engine(tag):
                   for line in activity.splitlines() if b"ResumedActivity" in line)
     stage(tag+("-engine" if running else "-no-engine")+("-foreground" if focused else ""))
     if running:
+        (OUT / ("pid-"+tag+".txt")).write_bytes(pid)
         # Scope the trace to the disposable game's own process.
         logs = adb("logcat", "-d", "--pid="+pid.decode("ascii"), "-t", "350")
         if logs:
@@ -173,6 +178,8 @@ def leave():
             time.sleep(1.3)
     if not adb("shell", "pidof", PKG).strip():
         raise RuntimeError()
+    if adb("shell", "pidof", PKG+":sand").strip():
+        stage("engine-still-resident")
 
 
 def diagnostic():
@@ -231,6 +238,11 @@ def repeat():
         leave()
         if not ok:
             diagnostic()
+        pid = adb("shell","pidof",PKG+":sand").strip()
+        if re.fullmatch(rb"[0-9]+", pid):
+            stage("engine-after-exit")
+            (OUT / "after-exit.txt").write_bytes(adb("shell", "ps", "-T", "-p", pid.decode(),
+                "-o", "PID,TID,STAT,WCHAN,NAME")[:8000])
         if index < 3:
             time.sleep(1.2)
     OUT = base
@@ -244,14 +256,16 @@ def enter(index):
     screenshot("detail")
     tap(find(nodes, "单人游玩"))
     start = time.monotonic()
-    for n in (2, 7, 13, 19, 27):
+    # No screencaps, UI traversals or button presses in Unity's 16s
+    # foreground budget. Reading pid/logcat doesn't request GPU work.
+    for n in (3, 10, 19, 26, 33):
         time.sleep(max(0, start+n-time.monotonic()))
         tag = "at-%02ds" % n
         running = engine(tag)
-        screenshot(tag)
-        if n in (7, 19, 27):
+        if n >= 19:
             nodes = ui(tag)
-            if any("兼容模式" in p[0] for p in nodes):
+            screenshot(tag)
+            if not any("正在准备沙画" in p[0] for p in nodes) and any("已切换到兼容模式" in p[0] for p in nodes):
                 stage("compatibility-failure")
                 return False
             if running and ready(nodes):
