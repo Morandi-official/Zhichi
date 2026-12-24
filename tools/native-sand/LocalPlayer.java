@@ -42,6 +42,7 @@ public final class LocalPlayer extends UnityPlayer {
         }
         super.removeView(child);
     }
+    boolean handoffPending(){return bootstrap!=null;}
     void releaseBootstrap(){
         android.view.View previous=bootstrap;
         bootstrap=null;

@@ -360,6 +360,9 @@ public class SandProcessCheck {
   LocalPlayer owner=(LocalPlayer)app.window.content.child;
   View old=owner.glChild;
   assert old.getParent()==owner:"original queue abandoned before external presentation";
+  Surface presenting=surface;
+  proc.retrySurface();tick(100);
+  assert presenting==surface&&presenting.isValid():"retry reused a producer still being presented";
   if(pause){
    holder.change(true,990,1830);tick(200);
    assert old.getParent()==owner:"resize released the pending queue";

@@ -184,9 +184,11 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private void attach(Surface next,int width,int height,boolean retry){
         if(retry){
             mark(RETRYING);
-            // The same holder cannot unblock a render already inside native
-            // code. Do not remove the engine-owned window while it is in use.
-            if(surface!=null&&surface.isValid()&&(first!=null||player.duoRenderState()==1)){
+            // A retry passes another Java wrapper for the exact same queue.
+            // Reconnecting during handoff can tear down an output which
+            // already has a producer. A real surfaceChanged uses ATTACH.
+            if(surface!=null&&surface.isValid()&&
+                    (first!=null||player.handoffPending()||player.duoRenderState()==1)){
                 if(next!=null)next.release();
                 return;
             }
