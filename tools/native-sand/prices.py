@@ -71,6 +71,12 @@ def text_assets(env):
     return targets
 
 
+# CRC32 of this exact edition's decompressed game data after applying
+# the two documented coin tables. Re-evaluate when intentionally changing
+# the edition, never from an unverified catalog received at runtime.
+OFFLINE_CRC = 380013275
+
+
 def inspect(env):
     # Addressables CRC covers the complete uncompressed bundle payload in order.
     crc = 0
@@ -174,7 +180,17 @@ def update_catalog(raw, old_data, old_crc, data, crc):
     _, offset, pos, end, old = slots[name]
     check(old['m_Crc'] == old_crc and old['m_BundleSize'] == len(old_data)
           and old['m_Hash'] in name, 'wrong source catalog')
-    new = dict(old, m_Crc=crc, m_BundleSize=len(data), m_Hash=hashlib.sha256(data).hexdigest()[:32])
+    # The single 220 MB game bundle is immutable inside the signed APK.
+    # Local LZ4 bundles support seeking directly to the requested blocks.
+    # A non-zero LoadFromFile CRC would decode *all* textures, even those
+    # only used in later chapters, ahead of the home screen. Verify the
+    # full decompressed content at pack time and again in sand-package.
+    # Preserve the Addressables hash, Android signature and zip checks.
+    local = '{UnityEngine.AddressableAssets.Addressables.RuntimePath}/Android/' + name
+    check(catalog['m_InternalIds'].count(local) == 1 and
+          old['m_UseUWRForLocalBundles'] is False, 'expected a local embedded bundle')
+    check(crc == OFFLINE_CRC, 'unexpected offline bundle content')
+    new = dict(old, m_Crc=0, m_BundleSize=len(data), m_Hash=hashlib.sha256(data).hexdigest()[:32])
     payload = json.dumps(new, separators=(',', ':')).encode('utf-16-le')
     rewritten = extras[:pos] + struct.pack('<I', len(payload)) + payload + extras[end:]
     delta = len(rewritten) - len(extras)

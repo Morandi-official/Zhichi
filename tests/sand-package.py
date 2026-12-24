@@ -197,7 +197,12 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     for item in (4001,4002,4003):
         assert 2*prices.PRICES[item,3]==5*prices.PRICES[item,1]
     desc = prices.locations(json.loads(edits[prices.CATALOG]))[-1][Path(prices.BUNDLE).name][-1]
-    assert desc['m_Crc']==prices.inspect(env)
+    assert desc['m_Crc']==0 and not desc['m_UseUWRForLocalBundles']
+    assert prices.inspect(env)==prices.OFFLINE_CRC==380013275
+    assert z.getinfo(prices.BUNDLE).compress_type==0
+    raw=prices.locations(json.loads(source.read(prices.CATALOG)))[-1]
+    built=prices.locations(json.loads(edits[prices.CATALOG]))[-1]
+    assert set(raw)==set(built) and all(raw[k][-1]==built[k][-1] for k in raw if k!=Path(prices.BUNDLE).name)
     assert desc['m_Hash']==hashlib.sha256(edits[prices.BUNDLE]).hexdigest()[:32]
     assert desc['m_BundleSize']==len(edits[prices.BUNDLE])
 content.verify(original,apk,edits)
