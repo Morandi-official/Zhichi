@@ -92,7 +92,10 @@ export function assist(id,m,frame,now,solo){
  // joystick/button input. A fresh selection still supports guest picks.
  if(id==='ice'&&m.entered&&!m.menu&&now>(m.scanUntil||0))return;
  if(now<(m.testAt||0))return;
- m.testAt=now+180;
+ // During combat the two statue states arrive as movie events. Do
+ // not synchronously sample the Canvas six times per second for menus
+ // that are no longer visible. Retain a safety scan for scene changes.
+ m.testAt=now+(id==='blade'&&m.entered&&m.menu!=='pause'&&now>(m.scanUntil||0)?1200:180);
  const menu=identify(id,m,frame);
  if(menu!==m.menu){
   cancelFlavour(m);

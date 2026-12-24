@@ -10,11 +10,19 @@ const merged=fx=>mergeKeys(fx.net?.game,fx.mem.pad?.mask||0,fx.mem.keyboard?.mas
 const congested=fx=>!!fx.net?.pressured?.()||performance.now()<fx.mem.downlink?.slowUntil;
 const packet=fx=>congested(fx)?{k:mask(fx),slow:1}:{k:mask(fx)};
 const mask=fx=>merged(fx)|(fx.mem.downlink?.decoder?256:0);
+// The parent RAF runs before the movie iframe. On a busy device a
+// delayed RAF does not mean the previous picture has changed. Sample
+// immediately without notifications, or resume only if they disappear.
+const hasMovieFrame=(id,m,now)=>!!m.presented&&now-m.presented<(id==='blade'?750:100);
+function scanBlade(m){
+ m.testAt=0;m.scanUntil=performance.now()+1800
+}
 function applyInput(id,fx,cancel){
  const m=fx.mem;
  if(!m.host)return packet(fx);
  let bits=merged(fx),old=m.sent||0;
  m.sent=bits;
+ if(id==='blade'&&(bits&64)&&!(old&64))scanBlade(m);
  if(id==='blade'&&m.menu!=='pause'){
   if((bits&64)&&!(old&64))m.movie?.tap(486,12);
   bits&=191
@@ -140,11 +148,12 @@ export function draw(id,c,s,fx){
  const d=m.downlink;
  if(d){
   // Keep the capability bit and held keys fresh after reconnection.
+  if(id==='blade')d.serviceBlade?.(now,m.start);
   const slow=congested(fx);
   if(now>=m.repeat||m.vp!==!!d.decoder||slow!==m.slow){
    m.slow=slow;m.vp=!!d.decoder;m.repeat=now+750;fx.net.act(packet(fx))
   }
-  if(now-(d.lastAt||m.start)>1250){
+  if(id!=='blade'&&now-(d.lastAt||m.start)>1250){
    d.requestKey();
    if(d.firstVideo&&now-Math.max(d.lastAt,d.firstVideo)>4400&&d.decoder)d.fallback()
   }
@@ -179,7 +188,7 @@ export function draw(id,c,s,fx){
  if(m.host){
   if(img&&!m.error){
    // Fallback for Canvas or lost WebGL presentation notifications.
-   if(!m.presented||now-m.presented>100)(m.up||m.liveUp)?.video(img,now,fx.rtt);
+   if(!hasMovieFrame(id,m,now))(m.up||m.liveUp)?.video(img,now,fx.rtt);
    if(!panel)assist(id,m,img,now,fx.solo);
    if(id==='blade'&&['map','bladeTitle','bladeCount'].includes(m.menu)&&
      (m.statue||m.lastStatus))m.movie.clearStatues()
@@ -191,14 +200,22 @@ function paintFrame(id,c,fx,img,info,now){
  const m=fx.mem,d=m.downlink,l=m.layout,ice=id==='ice';
  // Do not repaint static game frames at the display refresh rate.
  // A relocated stick or a touch still gets immediate visual feedback.
- if(img&&!m.error){
-  const p=m.pad,stamp=d?img:now-m.presented<100?m.presented:Math.floor(now/(1000/60));
+ const waiting=!img||m.error;
+ if(!waiting||id==='blade'){
+  // Ruffle normally notifies us on each draw. A WebView without
+  // notifications should sample Blade at its movie rate, too.
+  const timedHz=id==='blade'?30:60;
+  const p=m.pad,stamp=waiting?null:d?img:hasMovieFrame(id,m,now)?m.presented:Math.floor(now/(1000/timedHz));
   const hud=[m.popup,m.statue,p?.mask,p?.aim,p?.floating?.x,p?.floating?.y,
    Math.round((p?.dx||0)*150),Math.round((p?.dy||0)*150),m.mute,info.latency,
-   c.canvas.width,c.canvas.height,now<m.noteUntil,d&&now-d.lastAt>1450].join('/');
-  if(stamp===m.drawn&&m.drawLayout===l&&m.hud===hud&&now-m.drawAt<95)return;
-  // Exclude stick/HUD redraws reusing the same game picture.
-  if(stamp!==m.drawn)(m.up||m.liveUp||d)?.net?.perf?.paint(now);
+   c.canvas.width,c.canvas.height,now<m.noteUntil,d&&now-d.lastAt>1450,
+   waiting&&m.error,waiting&&now-m.start>22000].join('/');
+  // Leave the last image in place during startup and link gaps. All HUD
+  // changes still draw immediately, including input and retry prompts.
+  const keep=id==='blade'?750:95;
+  if(stamp===m.drawn&&m.drawLayout===l&&m.hud===hud&&now-m.drawAt<keep)return;
+  // Exclude loading screens and HUD redraws reusing the same picture.
+  if(!waiting&&stamp!==m.drawn)(m.up||m.liveUp||d)?.net?.perf?.paint(now);
   m.drawn=stamp;m.drawLayout=l;m.hud=hud;m.drawAt=now
  }
  paint(c,id,fx,l,info);
@@ -233,6 +250,7 @@ export function touch(id,s,e,fx){
    m.movie?.end();m.frame.remove();m.start=performance.now();m.loaded=false;m.error=false;
    mount(id,m,fx);return
   }
+  if(id==='blade')scanBlade(m);
   if(m.menu==='bladeCount'||m.menu==='iceCount')m.manual=true;
   if(id==='ice'){
    m.scanUntil=performance.now()+1800;

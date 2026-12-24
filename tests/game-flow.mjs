@@ -129,6 +129,7 @@ for(const [game,w,h] of [['blade',550,400],['ice',550,550],['box',640,480],['pap
  console.log('Sand: portrait WebGL source, audio, pause, VP8, JPEG and late frame cleanup OK')
 }
 const link=Object.assign(Object.create(Link.prototype),{
+ lanes:{},
  ev:{gameStream:()=>true},history:[39,38,35,40],match:true,hello:true,
  beat:now,last:now,probe(){this.probes=(this.probes||0)+1},retry(){this.retried=true},
  ws:{readyState:1,close(){this.closed=true}}

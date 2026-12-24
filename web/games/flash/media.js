@@ -92,6 +92,27 @@ async function accelerated(ctor,config){
  }catch{return false}
 }
 const decoding={codec,optimizeForLatency:true};
+// Blade refreshes its VP8 capability on every pad keepalive and
+// services these retries. No timer can outlive the current match. After
+// repeated driver failures leave enough time for the camera to settle.
+const retrySteps=[1500,4000,10000,30000,60000],blankWindow=2400;
+function deferVpRetry(link){
+ const now=performance.now(),step=Math.min(link.backoff||0,retrySteps.length-1);
+ link.retryFrom=now;link.retryAt=now+retrySteps[step];
+ // Canvas toBlob is scheduled as idle work in some WebViews. If JPEG
+ // cannot send any pictures, allow one early retry of a codec that
+ // actually worked. A new attempt must earn that allowance again.
+ link.blankAt=link.good>=4?now+blankWindow:0;
+ link.backoff=step+1;link.good=0
+}
+function retryDue(link,now){
+ return now>=link.retryAt||link.blankAt>0&&now>=link.blankAt
+}
+function noteVpSuccess(link){
+ link.good=(link.good||0)+1;
+ if(link.good===4)link.proven=true;
+ if(link.good===60)link.backoff=0
+}
 function packet(round,type,seq,size){
  const bytes=new Uint8Array(size+8),head=new DataView(bytes.buffer);
  bytes[0]=70;bytes[1]=type;head.setUint16(2,round&65535);head.setUint32(4,seq);
@@ -101,6 +122,7 @@ export class Uplink{
  constructor(net,W,H){
   this.net=net;this.width=W;this.height=H;this.seq=0;this.audioSeq=0;
   this.rabbit=net.game==='rabbit';
+  this.blade=net.game==='blade';
   this.avc=this.canScale=this.rabbit&&!!net.avc;
   this.compactUntil=0;this.slowFrames=0;this.staleFrames=0;
   this.ceiling=this.rabbit?25:net.board?60:net.game==='box'?50:30;
@@ -135,7 +157,12 @@ export class Uplink{
   return calling?960000:1250000
  }
  codec(on){
-  if(this.failed||this.closed)return;
+  if(this.closed)return;
+  if(this.blade)this.peerVP=on;
+  if(this.failed){
+   if(!this.blade||!on||!retryDue(this,performance.now())||this.net.pending()>32000)return;
+   this.failed=false
+  }
   if(!on){
    if(this.vp){try{this.vp.close()}catch{}this.vp=null}
    this.prefer=false;this.activeHW=false;this.boost=false;this.healthy=0;this.pendingFrames.length=0
@@ -162,7 +189,19 @@ export class Uplink{
       // packet and would block fresh video, input and call audio.
       if(elapsed>(this.rabbit?250:180)){
        this.waitKey=this.wantKey=true;
-       if(++this.staleFrames>=3){this.staleFrames=0;this.stalled()}
+       if(this.blade){
+        // Ruffle can hold the event loop during level loads. Several
+        // late callbacks then run back-to-back. Never send their bytes.
+        // Give a responsive driver a chance to submit a fresh key.
+        const now=performance.now();
+        if(!this.staleFrames)this.staleSince=now;
+        this.paceUntil=now+900
+       }
+       // An overloaded software encoder may still be the only path
+       // capable of meeting the next deadline. Test JPEG first below.
+       if(++this.staleFrames>=3&&(!this.blade||this.activeHW&&performance.now()-this.staleSince>=600)){
+        this.staleFrames=0;this.stalled()
+       }
        return
       }
      }
@@ -190,6 +229,7 @@ export class Uplink{
      if(!this.net.write(out))this.waitKey=this.wantKey=true;
      else{
       if(key)this.waitKey=false;
+      if(this.blade)noteVpSuccess(this);
       this.net.perf?.video(this.config.width,this.config.height,this.avc?1:2,this.activeHW,elapsed,out.byteLength)
      }
     },
@@ -235,7 +275,8 @@ export class Uplink{
  }
  fallback(){
   this.failed=true;try{this.vp?.close()}catch{}
-  this.vp=null
+  this.vp=null;this.pendingFrames.length=0;
+  if(!this.closed&&this.blade)deferVpRetry(this)
  }
  configure(bitrate,framerate){
   this.constant=!!this.net.calling?.()&&!this.compat;
@@ -266,6 +307,9 @@ export class Uplink{
    if(age>(this.avc?480:640)){
     this.stalled();return false
    }
+   // Temporarily keep only one frame in flight after a missed
+   // deadline. Permit a probe for drivers that require another input.
+   if(this.blade&&now<this.paceUntil&&age<110)return false;
    if(pending.length===2&&!this.vp.encodeQueueSize&&!this.probed&&age>=180){
     this.probed=true;
     pending.pop()
@@ -297,11 +341,27 @@ export class Uplink{
    this.healthy=0;this.boost=false;this.since=now;this.lastCall=calling
   }
   if(!busy&&this.healthy>=36&&now-this.since>=1700)this.boost=true;
+  // A busy main thread can starve toBlob for seconds. If this
+  // session has delivered VP8 before, try it at most once per four
+  // seconds while JPEG is also stalling. Do not probe unsupported APIs.
+  if(this.blade&&this.failed&&this.proven&&!this.blankAt&&
+    (now<this.slowJpegUntil||this.capturing&&now-this.jpegAt>250)){
+   this.blankAt=this.retryFrom+4000
+  }
+  // A transient encoder fault should not force a whole round of JPEGs.
+  // Retry only when this peer still advertises VP8, with the latest picture.
+  if(this.failed&&this.peerVP&&retryDue(this,now))this.codec(true);
   const rate=this.rate(calling,busy);
   const fps=this.rabbit?25:this.boost&&presented&&!this.net.prefs?.fps30?this.ceiling:30;
-  if(this.vp){
+  if(this.vp&&!this.canEncode(now))return;
+  // One alternative frame after repeated missed deadlines. Keep VP8
+  // alive until the alternative actually arrives in time and is sent.
+  // This uses the same single in-flight JPEG slot as normal fallback.
+  const probe=this.blade&&this.vp&&!this.activeHW&&!this.capturing&&
+   this.staleFrames>=3&&now-this.staleSince>=600&&
+   !(now<this.slowJpegUntil)&&!(now<this.nextProbe)?this.vp:null;
+  if(this.vp&&!probe){
    const vp=this.vp;
-   if(!this.canEncode(now))return;
    const resize=this.canScale&&((this.config.width!==this.width)!==(this.compactUntil>now));
    if(this.bitrate!==rate||this.config.framerate!==fps||resize||this.constant!==(calling&&!this.compat)||(!this.avc&&!!this.prefer!==this.activeHW)){
     if(now>=this.recheck||busy&&rate<this.bitrate){
@@ -322,12 +382,19 @@ export class Uplink{
   }
   if(this.capturing)return;
   this.capturing=true;
+  if(this.blade)this.jpegAt=now;
   const period=1000/(this.rabbit?25:24);
   // A 30 Hz renderer may deliver the closest 24 Hz slot up to 33 ms late.
-  this.due=now>this.due+period?now+period:this.due+period;
-  surface.toBlob(async blob=>{
+  if(probe)this.nextProbe=now+4000;
+  else this.due=now>this.due+period?now+period:this.due+period;
+  const seq=this.seq;
+  const obsolete=()=>this.closed||this.blade&&this.seq!==seq||
+   (probe?this.vp!==probe||!this.staleFrames:!!this.vp);
+  const finish=async blob=>{
    try{
-    if(!blob||this.closed||this.vp)return;
+    if(obsolete())return;
+    if(this.blade&&performance.now()-now>180)this.slowJpegUntil=performance.now()+14000;
+    if(!blob)return;
     const budget=busy?190:calling?350:610;
     const target=budget*(busy?83:58);
     if(blob.size>target)this.jpegQuality=Math.max(.38,this.jpegQuality-.055);
@@ -337,15 +404,20 @@ export class Uplink{
     const late=()=>performance.now()-now>(this.rabbit?250:180)||this.net.pending()>(this.rabbit?16000:27000);
     if(blob.size+8>LIMIT||late())return;
     const bytes=await blob.arrayBuffer();
-    if(this.closed||this.vp||late())return;
+    if(obsolete()||late())return;
     const out=packet(this.net.round,1,++this.seq,bytes.byteLength);
     out.set(new Uint8Array(bytes),8);
     if(this.net.write(out)){
+     if(probe)this.fallback();
+     if(this.blankAt)this.blankAt=performance.now()+blankWindow;
+     if(this.blade)this.slowJpegUntil=0;
      this.due=Math.max(this.due,now+blob.size/budget);
      this.net.perf?.video(this.width,this.height,3,false,performance.now()-now,out.byteLength)
     }
    }catch{}finally{this.capturing=false}
-  },'image/jpeg',this.jpegQuality)
+  };
+  try{surface.toBlob(finish,'image/jpeg',this.jpegQuality)}
+  catch(error){this.capturing=false;if(!this.blade)throw error}
  }
  sound(mono,rate){
   if(this.closed||this.net.pending()>46000)return;
@@ -365,6 +437,9 @@ export class Uplink{
 export class Downlink{
  constructor(net,fx){
   this.net=net;this.fx=fx;this.need=true;this.seq=0;this.lastAt=0;
+  // A solo spectator has a separate negotiation loop in GameViewer.
+  this.blade=net.game==='blade'&&!!net.act;
+  if(this.blade)this.decodeTickets=[];
   this.voices=new Set();this.playAt=0;
   if(!net.deferVP&&globalThis.VideoDecoder&&globalThis.EncodedVideoChunk){
    this.startDecoder();
@@ -377,8 +452,20 @@ export class Downlink{
    try{
     const decoder=new VideoDecoder({
      output:frame=>{
-      if(this.decoder!==decoder||this.need||this.still||frame.timestamp<this.floor)frame.close();
+      if(this.decoder!==decoder||this.blade&&frame.timestamp>this.seq*33333){
+       frame.close();return
+      }
+      if(this.blade){
+       this.waiting=null;
+       const jobs=this.decodeTickets;
+       while(jobs.length&&jobs[0]<=frame.timestamp)jobs.shift()
+      }
+      // A missing delta does not invalidate the last picture submitted
+      // before it. Show only that one, briefly, until a fresh key arrives.
+      const tail=this.blade&&this.need&&frame.timestamp===this.seq*33333&&performance.now()<this.tailUntil;
+      if((this.need&&!tail)||this.still||frame.timestamp<this.floor)frame.close();
       else{
+       if(this.blade)noteVpSuccess(this);
        this.net.perf?.decoded(Math.round(frame.timestamp/33333),frame.displayWidth,frame.displayHeight,2,this.activeHW);
        this.put(frame)
       }
@@ -386,6 +473,7 @@ export class Downlink{
      error:()=>{if(this.decoder===decoder&&!this.closed)this.decoderError()}
     });
     this.decoder=decoder;
+    if(this.blade){this.waiting=null;this.decodeTickets.length=0;this.tailUntil=0}
     this.decoder.configure(decoding)
    }catch{this.fallback()}
  }
@@ -403,7 +491,26 @@ export class Downlink{
  }
  fallback(){
   try{this.decoder?.close()}catch{}
-  this.decoder=null;this.need=true
+  this.decoder=null;this.need=true;
+  if(this.blade&&!this.closed)deferVpRetry(this)
+ }
+ // A long network gap, app pause or missing reference is not a broken
+ // decoder. Inspect actual VP8 submissions, never the age of a JPEG or
+ // the last draw alone. Keep asking for a fresh key on the same stream.
+ serviceBlade(now,start){
+  if(this.closed)return;
+  if(!this.decoder){
+   if(this.retryAt&&retryDue(this,now)){
+    this.retryAt=0;this.startDecoder();
+    if(this.decoder)this.requestKey()
+   }
+   return
+  }
+  if(now-(this.lastAt||start)<(this.lastAt?400:1250))return;
+  if(this.waiting!=null&&now-this.waiting>1150&&now-this.submitted<450){
+   this.decoderError();return
+  }
+  this.requestKey()
  }
  // The stall watchdog may run many times before a key finishes
  // decoding. It must not invalidate that frame on every display tick.
@@ -451,6 +558,7 @@ export class Downlink{
     try{
      const pic=await createImageBitmap(new Blob([job.data],{type:'image/jpeg'}));
      if(this.activeJob===job&&this.still&&this.validSize(pic.width,pic.height)){
+      if(this.blankAt)this.blankAt=performance.now()+blankWindow;
       this.net.perf?.decoded(job.seq,pic.width,pic.height,3,false);
       this.put(pic)
      }
@@ -467,19 +575,45 @@ export class Downlink{
   if(kind===2){this.sound(v);return}
   if(!this.firstVideo)this.firstVideo=performance.now();
   const seq=v.getUint32(4),data=new Uint8Array(bytes,8);
+  // During a media-lane switch an earlier frame can arrive over the
+  // previous route after a fresh reference. A replaced host can also
+  // start counting at 1 within this round. Permit a new independent
+  // picture after one key-request interval without forward progress.
+  if(this.blade&&seq<=this.lastPicture&&(kind===4||performance.now()-this.pictureAt<400))return;
   if(kind===1||kind===3||kind===4)this.net.perf?.incoming(seq,bytes.byteLength);
-  if(kind===1){this.stillFrame(data,seq);return}
+  if(kind===1){
+   if(this.blade){
+    if(seq<=this.lastPicture)this.activeJob=null;
+    this.lastPicture=seq;this.pictureAt=performance.now()
+   }
+   this.stillFrame(data,seq);return
+  }
   if(!this.decoder||kind!==3&&kind!==4)return;
   const key=kind===3;
-  const overloaded=this.decoder.decodeQueueSize>2;
+  // Five 550x400 VP8 pictures can arrive together after a short
+  // radio delay. Bound work already accepted by the platform as well
+  // as the public queue. Do not request a key for a 4-picture burst.
+  // Keep the shorter queue for a resync key that supersedes old
+  // pictures. A periodic key in a continuous burst needs no reset.
+  const resync=key&&(this.need||seq!==this.seq+1);
+  const depth=this.decoder.decodeQueueSize||0;
+  const backlog=this.blade?Math.max(depth,this.decodeTickets.length):depth;
+  const overloaded=this.blade&&!resync?backlog>=5:backlog>2;
   if(overloaded)this.slowUntil=performance.now()+3200;
-  if(!key&&(this.need||seq!==this.seq+1||overloaded)){this.refresh();return}
+  if(!key&&(this.need||seq!==this.seq+1||overloaded)){
+   if(this.blade&&!this.need&&this.decodeTickets.length)this.tailUntil=performance.now()+90;
+   this.refresh();return
+  }
   if(key){
    if(data.length<10||!this.validSize(v.getUint16(14,true)&16383,v.getUint16(16,true)&16383))return;
    const activate=!!this.prefer&&!this.activeHW;
-   if(activate||overloaded&&this.decoder.reset){
+   if(this.blade&&overloaded&&!this.decoder.reset){this.decoderError();return}
+   const restart=this.blade&&seq<=this.seq;
+   if(restart)this.waiting=null;
+   if(activate||restart||overloaded&&this.decoder.reset){
     try{
      this.decoder.reset?.();
+     if(this.blade)this.decodeTickets.length=0;
      this.activeHW=!!this.prefer;
      this.decoder.configure(this.activeHW?{...decoding,hardwareAcceleration:'prefer-hardware'}:decoding)
     }catch{this.decoderError();return}
@@ -488,6 +622,14 @@ export class Downlink{
    this.need=false;this.still=false;this.latest=this.activeJob=null;
   }
   this.seq=seq;
+  if(this.blade){
+   if(key)this.tailUntil=0;
+   this.decodeTickets.push(seq*33333);
+   const now=performance.now();
+   this.lastPicture=seq;this.pictureAt=now;
+   if(this.waiting==null||now-this.submitted>=450)this.waiting=now;
+   this.submitted=now
+  }
   try{this.decoder.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:seq*33333,data}))}catch{this.decoderError()}
  }
  close(){

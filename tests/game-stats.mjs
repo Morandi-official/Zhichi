@@ -103,6 +103,9 @@ const screen={canvas:{width:1280,height:720},drawImage(){paints++}};
 for(let i=0;i<10;i++){
  time+=100;
  if(i===5)d.image={};
+ // Alternate real control states. A stationary HUD no longer redraws
+ // the whole game image every 100 ms.
+ fx.mem.pad={mask:i%2?8:0,dx:0,dy:0};
  draw('blade',screen,{host:0},fx)
 }
 assert.equal(paints,10);
