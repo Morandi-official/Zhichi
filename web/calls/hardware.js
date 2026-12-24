@@ -48,7 +48,7 @@ export class CameraFrames{
    this.processor=source;
    this.reader=source.readable.getReader();
    this.since=performance.now();
-   this.run(this.reader)
+   this.drained=this.run(this.reader)
   }catch{this.close()}
  }
  async run(reader){
@@ -97,10 +97,33 @@ export class CameraFrames{
   // fill in. Both sources share the exact same pacing and encoder queue.
   return !!this.reader&&(this.last==null?t-this.since<=350:t-this.last<=115)
  }
+ // Only the owner requests a physical stop. First disable real camera
+ // content and revoke JS delivery, then release the track at a read boundary.
+ // Chromium can discard a frame in transit before reader.read() sees it
+ // if track.stop() races a queued native pull. Bound a stalled read, even if the device mutes.
+ stopTrack(track){
+  if(!track)return;
+  if(track!==this.track||!this.reader||!this.drained||track.readyState==='ended'){
+   track.stop();return
+  }
+  const drained=this.drained;
+  track.enabled=false;
+  this.close();
+  return new Promise(resolve=>{
+   let timer;
+   const stop=()=>{
+    if(timer==null)return;
+    clearTimeout(timer);timer=null;track.stop();resolve()
+   };
+   timer=setTimeout(stop,90);
+   drained.then(stop,stop)
+  })
+ }
  close(){
   const reader=this.reader;
+  this.drained=null;
   this.reader=this.processor=this.track=this.last=null;
-  // The owner stops capture immediately. Drain a read already being
+  // The owner disables capture immediately. Drain a read already being
   // delivered first. Its identity check prevents any post-hangup send.
   if(reader)setTimeout(()=>{
    try{reader.cancel().catch(()=>{})}catch{}

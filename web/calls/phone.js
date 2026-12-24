@@ -50,6 +50,13 @@ function speechOutput(ctx){
  return gain
 }
 function hangup(track){if(track){track.onended=null;track.stop()}}
+function stopCamera(s){
+ const camera=s.camera,reader=s.relay?.capture;
+ if(!camera)return;
+ camera.onended=null;
+ if(reader?.stopTrack)return reader.stopTrack(camera);
+ camera.stop()
+}
 const reason={busy:'对方正在通话，请稍后再试',offline:'伙伴不在线',unsupported:'搭档暂时无法接听',timeout:'对方未接听'};
 function getTracks(mic,video){
  native?.prepareCapture?.(mic,!!video);
@@ -244,13 +251,14 @@ export class Phone{
  async video(s,on,flip=false){
   if(s.changing)return;
   s.changing=true;
-  const old=s.camera;hangup(old);s.camera=null;
+  const released=stopCamera(s);s.camera=null;
   s.relay?.resetVideo();
   s.perf=null;this.syncPerf(s);
   this.preview(s);this.send(s,'mode',info(s));this.draw();
   if(flip)s.front=!s.front;
   try{
    if(on){
+    if(released){await released;if(this.s!==s)return}
     const input=await getTracks(false,face(s.front,s.captureHeight=captureHeight(s)));
     if(this.s!==s){input.getTracks().forEach(hangup);return}
     s.camera=input.getVideoTracks()[0];
@@ -651,8 +659,8 @@ export class Phone{
   this.s=null;this.syncPerf(s);
   this.stopInset(s);s.insetMeter=null;s.insetSnapshot='';
   clearTimeout(s.deadline);clearTimeout(s.timer);clearInterval(s.tick);
-  const pc=s.pc;s.pc=null;pc?.close();s.relay?.close();
-  hangup(s.camera);hangup(s.mic);
+  const pc=s.pc;s.pc=null;pc?.close();
+  hangup(s.mic);stopCamera(s);s.relay?.close();
   s.ctx?.close().catch(()=>{});
   this.draw();this.mix(false);native?.callActive?.(false);
   if(text)this.notice(text)

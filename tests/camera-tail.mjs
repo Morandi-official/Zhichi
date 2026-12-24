@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import {CameraFrames} from '../web/calls/hardware.js';
+const delay=ms=>new Promise(done=>setTimeout(done,ms));
+const tick=()=>new Promise(done=>setImmediate(done));
+const streams=[];
+globalThis.MediaStreamTrackProcessor=class {
+ constructor({track,maxBufferSize}){
+  assert.equal(maxBufferSize,1);
+  this.readable=new ReadableStream({start:c=>streams.push({track,c})})
+ }
+};
+let used=[],closed=0;
+const capture=new CameraFrames((_,f)=>used.push(f.number));
+const camera=()=>({enabled:true,stops:0,readyState:'live',stop(){this.stops++;this.readyState='ended'}});
+const frame=number=>({displayWidth:16,displayHeight:16,number,close(){closed++}});
+const front=camera(),back=camera(),stalled=camera();
+capture.attach(front);
+streams[0].c.enqueue(frame(1));await tick();
+assert.deepEqual(used,[1]);
+streams[0].c.enqueue(frame(2));
+const released=capture.stopTrack(front);
+assert.equal(front.enabled,false,'mute the sensor synchronously');
+assert.equal(capture.active(performance.now()),false,'no preview after hangup');
+assert.equal(front.stops,0);
+capture.close();
+capture.attach(back);
+streams[1].c.enqueue(frame(3));
+await released;await tick();
+assert.deepEqual(used,[1,3],'never send an old camera frame');
+assert.equal(closed,3);
+assert.equal(front.stops,1);
+assert.equal(back.stops,0);
+capture.stopTrack(back);
+streams[1].c.enqueue(frame(4));await tick();
+assert.equal(back.stops,1);
+assert.deepEqual(used,[1,3]);
+assert.equal(closed,4);
+capture.attach(stalled);capture.stopTrack(stalled);
+assert.equal(stalled.enabled,false);
+await delay(130);
+assert.equal(stalled.stops,1);
+streams[2].c.enqueue(frame(5));await tick();
+assert.equal(closed,5);
+assert.equal(stalled.stops,1);
+assert.equal(front.stops,1);
+assert.equal(back.stops,1);
+assert.deepEqual(used,[1,3]);
+const noReader=camera();capture.stopTrack(noReader);
+assert.equal(noReader.stops,1,'direct WebRTC without a reader stops synchronously');
+console.log('camera tail ownership, hangup, switch, timeout, no late sends: OK');
