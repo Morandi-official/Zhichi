@@ -178,38 +178,12 @@ def shared_for_play(shared):
     return reader
 
 
-def upload_settings(obj):
-    # The local board streams its interface, models and font atlas together
-    # on first entry. Keep the visual presets intact. A larger shared ring
-    # avoids reallocating it for individual assets; a modest longer upload
-    # slice is useful when the loading surface is rendering infrequently.
-    require(obj.type.name == 'QualitySettings', 'unexpected quality record')
-    data = obj.read_typetree()
-    presets = data['m_QualitySettings']
-    require(len(presets) == 3, 'unexpected quality presets')
-    for profile in presets:
-        require(profile['asyncUploadTimeSlice'] == 2 and profile['asyncUploadBufferSize'] == 16,
-                'unexpected upload settings')
-        profile['asyncUploadTimeSlice'] = 6
-        profile['asyncUploadBufferSize'] = 32
-    target = copy(obj)
-    target.save_typetree(data)
-    raw, updated = obj.get_raw_data(), target.data
-    # Precisely six low bytes may change. Reject type-tree drift.
-    require(len(raw) == len(updated) and
-            [(a, b) for a, b in zip(raw, updated) if a != b] == [(2, 6), (16, 32)] * 3,
-            'unrelated quality data changed')
-    return updated
-
-
 def build(blob: bytes) -> bytes:
     require(sha256(blob).hexdigest() == SOURCE, 'supply the original data.unity3d')
     root = bundle(blob)
     files = root.files
     settings = files['globalgamemanagers'].objects[11]
     settings.set_raw_data(play_settings(settings))
-    quality = files['globalgamemanagers'].objects[12]
-    quality.set_raw_data(upload_settings(quality))
     make_scene(files['level0'], files['level1'])
     files['sharedassets0.assets'] = shared_for_play(files['sharedassets0.assets'])
     # Match Main's ambient probe and baked skybox. Cubemap metadata in each
@@ -246,8 +220,6 @@ def verify(original: bytes, result: bytes):
         raw = obj.get_raw_data()
         if i == 11:
             raw = play_settings(obj)
-        elif i == 12:
-            raw = upload_settings(obj)
         require(b['globalgamemanagers'].objects[i].get_raw_data() == raw, 'settings changed')
     first = b['level0']
     require(first.externals == a['level0'].externals, 'shared references changed')
