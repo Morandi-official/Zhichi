@@ -215,7 +215,7 @@ def verify(data):
     entry = NS + 'UnityPlayer'
     api = declared_methods(data, {entry}, native=False)
     for signature in ('duoQueueReady()Z', 'duoAfterDisplay(Ljava/lang/Runnable;)Z', 'duoRenderCount()I',
-                      'duoRenderState()I', 'duoMainThread()Ljava/lang/Thread;'):
+                      'duoRenderState()I', 'duoMainThread()Ljava/lang/Thread;', 'duoTakeTimeout()Z'):
         check((entry, signature, False) in api, 'UnityMain API missing: ' + signature)
     external = {s for s in refs - defined if not s.startswith(
         ('android/', 'java/', 'javax/', 'dalvik/', 'org/json/', 'org/xml/', 'org/apache/'))}
@@ -274,6 +274,32 @@ def bind_host_lifecycle(smali):
           and 'invoke-static {v4, v2}, Landroid/os/Message;->obtain(Landroid/os/Handler;Ljava/lang/Runnable;)' in display[0]
           and '->-$$Nest$mnativeRecreateGfxState(' in (root / 'L0.smali').read_text(),
           'display updates no longer use the UnityMain handler')
+    # Observe the two actual failed semaphore waits, not elapsed wall time.
+    # Both are UI-thread paths. The overwritten temporary immediately becomes
+    # the original log string. Leave Unity's timeouts, logs and branches intact.
+    for method, reg, literal in (
+            ("pauseUnity()V", "v1", " ms) while trying to pause the Unity Engine."),
+            ("updateDisplayInternal(ILandroid/view/Surface;)Z", "v0",
+             " ms) while trying detaching primary window.")):
+        start = source.index('.method private ' + method + '\n')
+        body = source[start:source.index('.end method', start)]
+        marker = f'    const-string {reg}, "{literal}"'
+        check(source.count(marker) == 1 and marker in body and
+              'Semaphore;->tryAcquire(' in body.split(marker)[0], 'missing Unity shutdown wait')
+        source = source.replace(marker, f'    const/4 {reg}, 0x1\n'
+                                f'    iput-boolean {reg}, p0, Lcom/unity3d/player/UnityPlayer;->duoTimedOut:Z\n'
+                                + marker)
+    source = source.replace('.field private mQuitting:Z',
+                            '.field private duoTimedOut:Z\n.field private mQuitting:Z')
+    source += """
+.method public duoTakeTimeout()Z
+    .registers 3
+    iget-boolean v0, p0, Lcom/unity3d/player/UnityPlayer;->duoTimedOut:Z
+    const/4 v1, 0x0
+    iput-boolean v1, p0, Lcom/unity3d/player/UnityPlayer;->duoTimedOut:Z
+    return v0
+.end method
+"""
     # This player posts display work and nativeRender to the same UnityMain
     # Looper. An event in executeGLThreadJobs runs BEFORE that frame's render.
     # Count true native returns on the single writer only. No callbacks, extra
@@ -476,7 +502,7 @@ def compile_api(tmp, smali, ecj, platform):
         'boolean onGenericMotionEvent(android.view.MotionEvent e)',
         'boolean displayChanged(int index, android.view.Surface surface)',
         'boolean duoQueueReady()', 'boolean duoAfterDisplay(java.lang.Runnable done)',
-        'int duoRenderCount()', 'int duoRenderState()', 'java.lang.Thread duoMainThread()',
+        'int duoRenderCount()', 'int duoRenderState()', 'java.lang.Thread duoMainThread()', 'boolean duoTakeTimeout()',
         'void setMainSurfaceViewAspectRatio(float aspect)',
         'static void UnitySendMessage(java.lang.String obj, java.lang.String method, java.lang.String msg)'
     ] + ['void ' + name + '()' for name in

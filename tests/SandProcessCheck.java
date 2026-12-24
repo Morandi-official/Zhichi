@@ -15,6 +15,7 @@ public class SandProcessCheck {
  SurfaceHolder holder=((SurfaceView)proc.view()).getHolder();
  List<int[]> rows=new ArrayList<>();
  SandProcessCheck(){
+  pauseTimeout=detachTimeout=false;
   Looper.reset();events.clear();ready=false;root=0;failInit=false;failAttach=failInput=false;surface=null;
   Messenger.broken=false; Messenger.sender=android.os.Process.myUid();
   android.os.Process.kills=0;System.exits=0;Build.VERSION.SDK_INT=35;Application.name="cn.twoplay.arcade.unity:sand";
@@ -577,7 +578,37 @@ public class SandProcessCheck {
   int expected=!playable&&!replaced&&name.equals("cn.twoplay.arcade.unity:sand")?1:0;
   assert android.os.Process.kills==expected:android.os.Process.kills;
  }
+ void replacedDuringTimeout(){
+  start();pauseTimeout=true;
+  proc.dispose();
+  new Handler(Looper.getMainLooper()).post(()->new SandPlayerService().onBind(new Intent()));
+  tick(7000);released();
+  assert !events.contains("destroy")&&android.os.Process.kills==0&&System.exits==0;
+ }
+ void unsafeExit(boolean pause,boolean detach,boolean recovered,boolean playable,boolean privateApp){
+  if(!privateApp)Application.name="cn.twoplay.arcade.unity";
+  start();
+  if(playable){root=1;proc.sync(false,rows::add);tick(0);assert rows.get(0)[5]==1;}
+  pauseTimeout=pause;detachTimeout=detach;
+  if(recovered){
+   proc.pausePlay();tick(0);pauseTimeout=detachTimeout=false;
+   proc.resumePlay();tick(0);
+  }
+  proc.dispose();tick(0);released();
+  boolean abandon=privateApp&&!playable&&!recovered&&(pause||detach);
+  assert events.contains("destroy")!=abandon:"destroy must not unload a busy pre-game engine: "+events;
+  assert android.os.Process.kills==(abandon?1:0);
+  assert System.exits==(privateApp&&!abandon?1:0);
+  assert app.unbound==1&&app.window.isDestroyed();
+ }
  public static void main(String[] args)throws Exception{
+  new SandProcessCheck().replacedDuringTimeout();
+  new SandProcessCheck().unsafeExit(true,true,false,false,true);
+  new SandProcessCheck().unsafeExit(true,false,false,false,true);
+  new SandProcessCheck().unsafeExit(false,true,false,false,true);
+  new SandProcessCheck().unsafeExit(true,false,true,false,true);
+  new SandProcessCheck().unsafeExit(true,true,false,true,true);
+  new SandProcessCheck().unsafeExit(true,true,false,false,false);
   new SandProcessCheck().strandedExit(false,false,"cn.twoplay.arcade.unity:sand");
   new SandProcessCheck().strandedExit(true,false,"cn.twoplay.arcade.unity:sand");
   new SandProcessCheck().strandedExit(false,true,"cn.twoplay.arcade.unity:sand");

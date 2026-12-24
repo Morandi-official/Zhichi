@@ -401,10 +401,14 @@ cls(unity+'UnityPlayer','''
   assert ready&&i==0;
   if(s==null)assert getParent()==null:"Unity's own SurfaceView would reappear before unmount";
   if(s!=null&&glChild!=null&&glChild.getParent()==this)removeView(glChild);
+  if(s==null)unconfirmed|=detachTimeout;
   surface=s;events.add(s==null?"detach":"attach");return !failAttach;
  }
  public void onStart(){}public void onStop(){}
- public void onPause(){events.add("pause");}
+ public static boolean pauseTimeout,detachTimeout;
+ private boolean unconfirmed;
+ public boolean duoTakeTimeout(){boolean value=unconfirmed;unconfirmed=false;return value;}
+ public void onPause(){events.add("pause");unconfirmed|=pauseTimeout;}
  public void onResume(){
   assert (internalDisplay||surface!=null&&surface.isValid())&&getParent()!=null;
   events.add("resume");

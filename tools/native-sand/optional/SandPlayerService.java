@@ -315,6 +315,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             mark(REAL_FOCUS);
         }
         if(!playing){
+            player.duoTakeTimeout(); // A previous pause belongs to the old play interval.
             player.resumePlay();playing=true;
             mark(RESUME);
             if(settled)player.game.qualityChanged(hz,gain);
@@ -458,8 +459,14 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             if(ready)detach();
         }catch(RuntimeException|LinkageError ignored){}
         boolean loaded=player!=null;
+        // A timed-out pause or window detach leaves Unity callbacks live.
+        // destroy() would still unload the library after its bounded join.
+        // Before gameplay, retire only our own failed process without
+        // running native destructors against these outstanding callbacks.
+        final boolean unsafe=loaded&&!settled&&session!=null&&LocalPlayer.privateProcess()
+                &&player.duoTakeTimeout();
         try{
-            if(loaded)player.release(window);
+            if(loaded&&!unsafe)player.release(window);
         }catch(RuntimeException|LinkageError ignored){}
         finally{
             if(pendingRelease!=null){pendingRelease.release();pendingRelease=null;}
@@ -467,7 +474,17 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         }
         // Let ActivityThread acknowledge service destruction before exit.
         if(loaded)main.post(()->{
-            if(waiting==null&&launch==sequence&&session==currentSession)LocalPlayer.endSession();
+            synchronized(sessionLock){
+                if(waiting!=null||launch!=sequence||session!=currentSession)return;
+                if(unsafe&&LocalPlayer.privateProcess()){
+                    currentSession=null;
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                    return;
+                }
+            }
+            // endSession may itself block on native shutdown. Keep the
+            // independent failed-exit guard free to recheck the ticket.
+            LocalPlayer.endSession();
         });
     }
 }
