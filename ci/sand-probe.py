@@ -3,6 +3,8 @@
 Run with python3 -IB probe.py <empty-private-dir>. Pair only strict milestones
 with PNGs for private inspection. Never submit diagnostics or change app storage.
 """
+from functools import lru_cache
+from io import BytesIO
 import os
 from pathlib import Path
 import re
@@ -14,6 +16,7 @@ from xml.etree import ElementTree as ET
 
 PKG = "cn.twoplay.arcade.unity"
 MAIN = PKG + "/cn.twoplay.arcade.MainActivity"
+SAND = PKG + "/cn.twoplay.arcade.SandActivity"
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, mode=0o700, exist_ok=True)
 SERIAL = os.getenv("ANDROID_SERIAL") or "emulator-5554"
@@ -221,24 +224,41 @@ def wait_button(tag, name):
     return None
 
 
-def leave():
+def leave(pid, host):
+    # Exit through the actual game menu only. Confirm the same app process
+    # and a responsive library, and require the old :sand process to retire.
     stage("exit-to-lobby")
     focus_snapshot("exit")
-    if adb("shell", "pidof", PKG).strip():
-        adb("shell", "input", "keyevent", "BACK")
-        time.sleep(.8)
-        if (OUT/"visual-home.png").exists() and leave_by_picture():
-            return
-        quit_button = wait_button("menu", "退出")
-        if quit_button:
-            tap(quit_button)
-            time.sleep(.65)
-            tap(wait_button("exit", "退出游戏"))
-            time.sleep(1.3)
-    if not adb("shell", "pidof", PKG).strip():
-        raise RuntimeError()
-    if adb("shell", "pidof", PKG+":sand").strip():
-        stage("engine-still-resident")
+    if not host or adb("shell","pidof",PKG).strip()!=host:
+        stage("main-process-lost")
+        return False
+    if pid and not owner("before-back",pid):
+        return False
+    adb("shell","input","keyevent","BACK")
+    time.sleep(.8)
+    if pid and (OUT/"visual-home.png").exists():
+        if not leave_by_picture(pid):
+            stage("exit-dialog-unconfirmed")
+            return False
+    else:
+        quit_button=wait_button("menu","退出")
+        if not quit_button:
+            return False
+        tap(quit_button)
+        time.sleep(.65)
+        confirm=wait_button("exit","退出游戏")
+        if not confirm:
+            return False
+        tap(confirm)
+        time.sleep(1.3)
+    nodes=ui("lobby")
+    screenshot("lobby")
+    ok=(adb("shell","pidof",PKG).strip()==host
+        and not adb("shell","pidof",PKG+":sand").strip()
+        and resumed()==MAIN
+        and (find(nodes,"单人游玩") or find(nodes,"大厅") or find(nodes,"全部")))
+    stage("lobby-confirmed" if ok else "lobby-unconfirmed")
+    return bool(ok)
 
 
 def diagnostic():
@@ -280,14 +300,59 @@ def task_history(tag):
     (OUT/("task-"+tag+".txt")).write_text("\n".join(items)+"\n")
 
 
-def home_and_back():
+def resumed():
+    data=adb("shell","dumpsys","activity","activities").decode("utf-8","replace")
+    top=[l for l in data.splitlines() if "topResumedActivity=" in l]
+    for line in top:
+        hit=re.search(r" u[0-9]+ ([^ ]+/[^ ]+) t[0-9]+",line)
+        if hit:
+            return hit[1]
+    return None
+
+
+def owner(tag, pid):
+    if not SAFE or not pid or adb("shell","pidof",PKG+":sand").strip()!=pid:
+        stage(tag+"-pid-unconfirmed")
+        return False
+    focus_snapshot(tag)
+    focus = (OUT/("focus-"+tag+".txt")).read_text()
+    apps,_,windows=focus.partition("FocusedWindows:")
+    if (SAND not in apps.partition("FocusedApplications:")[2] or SAND not in windows
+            or resumed()!=SAND or adb("shell","pidof",PKG+":sand").strip()!=pid):
+        stage(tag+"-window-unconfirmed")
+        return False
+    (OUT/("pid-"+tag+".txt")).write_bytes(pid)
+    return True
+
+
+def snap(tag,pid,delay=0):
+    time.sleep(delay)
+    if not owner(tag,pid):
+        return None
+    raw=screenshot(tag)
+    if adb("shell","pidof",PKG+":sand").strip()!=pid:
+        stage(tag+"-pid-changed")
+        return None
+    return raw
+
+
+def home_and_back(pid):
     task_history("game")
     adb("shell","input","keyevent","HOME")
     time.sleep(5)
     task_history("background")
+    other=resumed()
+    background=bool(other and not other.startswith(PKG+"/")
+                    and adb("shell","pidof",PKG+":sand").strip()==pid)
+    stage("home-background" if background else "home-background-unconfirmed")
     launcher()
     time.sleep(1)
     task_history("return")
+    def task(tag):
+        row=(OUT/("task-"+tag+".txt")).read_text()
+        m=re.search(r"topResumedActivity=ActivityRecord\{(\w+) u0 "+re.escape(SAND)+r" t(\d+)",row)
+        return m.groups() if m else None
+    return background and task("game") and task("game")==task("return")
 
 
 def probe():
@@ -313,39 +378,86 @@ def ready(nodes):
             and not any("正在准备沙画" in p[0] or "兼容模式" in p[0] for p in nodes))
 
 
+class Trial:
+    def __init__(self,index):
+        self.index=index
+        self.pid=None
+        self.controls=False
+        self.entered=False
+        self.movement=False
+        self.restored=False
+        self.four=False
+        self.exit=False
+        self.saved=False
+
+    def played(self):
+        return (self.entered and self.movement and self.exit and
+                (self.restored if self.index<3 else self.four))
+
+
 def repeat():
     global OUT
-    base = OUT
-    passed = 0
-    for index in range(1,4):
-        OUT = base / ("trial-%d" % index)
+    base=OUT
+    trials=[]
+    host=adb("shell","pidof",PKG).strip()
+    if not re.fullmatch(rb"[0-9]+",host):
+        return False
+    for i in range(1,5):
+        # The fourth launch is only a persistence check. It must never
+        # substitute for a failed launch in the three required attempts.
+        if i==4 and not trials[-1].four:
+            break
+        OUT=base/("trial-%d"%i if i<4 else "save-reopen")
         OUT.mkdir(mode=0o700)
-        stage("attempt-%d" % index)
-        ok = enter(index)
-        if ok:
-            passed += 1
-        else:
+        stage("attempt-%d"%i if i<4 else "save-reopen")
+        trial=Trial(i)
+        trials.append(trial)
+        enter(trial)
+        if not trial.entered or (i<4 and not trial.movement):
             collect_report()
-        leave()
-        if not ok and not (OUT/"visual-home.png").exists():
+        if trial.entered and not trial.controls:
+            stage("manual-review-required")
+        trial.exit=leave(trial.pid,host)
+        if not trial.exit:
+            stage("exit-unconfirmed")
+            pid=adb("shell","pidof",PKG+":sand").strip()
+            if re.fullmatch(rb"[0-9]+",pid):
+                stage("engine-after-exit")
+                (OUT/"after-exit.txt").write_bytes(adb("shell","ps","-T","-p",pid.decode(),
+                    "-o","PID,TID,STAT,WCHAN,NAME")[:8000])
+            break
+        if not trial.entered and not (OUT/"visual-home.png").exists():
             diagnostic()
-        pid = adb("shell","pidof",PKG+":sand").strip()
-        if re.fullmatch(rb"[0-9]+", pid):
-            stage("engine-after-exit")
-            (OUT / "after-exit.txt").write_bytes(adb("shell", "ps", "-T", "-p", pid.decode(),
-                "-o", "PID,TID,STAT,WCHAN,NAME")[:8000])
-        if index < 3:
+        if i<4:
             time.sleep(1.2)
-    OUT = base
-    stage("native-attempts-confirmed-%d" % passed)
-    return passed == 3
+    OUT=base
+    required=trials[:3]
+    stage("native-home-observed-%d"%sum(t.entered for t in required))
+    stage("native-movement-observed-%d"%sum(t.movement for t in required))
+    stage("native-resume-observed-%d"%sum(t.restored for t in required))
+    stage("native-exits-observed-%d"%sum(t.exit for t in required))
+    saved=(len(trials)==4 and trials[2].four and trials[3].saved and trials[3].exit
+           and trials[2].pid!=trials[3].pid)
+    stage("save-reopened-stage-two" if saved else "win-and-save-unconfirmed")
+    full=(len(required)==3 and all(t.played() for t in required) and saved)
+    if full:
+        stage("visual-sequence-complete")
+    else:
+        stage("visual-sequence-incomplete")
+    confirmed=sum(t.played() and t.controls for t in required)
+    stage("native-attempts-confirmed-%d"%confirmed)
+    return full and all(t.controls for t in trials)
 
 
 def pixels(raw):
+    return decode(raw, WIDTH, HEIGHT)
+
+
+@lru_cache(maxsize=2)
+def decode(raw, width, height):
     # Android screencap on these disposable AVDs emits non-interlaced,
     # unpaletted 8-bit PNG. Inspect RGB only, with identical sampling on
     # the hosted runner and during review. No external image tools needed.
-    import zlib
     if (not raw or raw[:8]!=b"\x89PNG\r\n\x1a\n" or raw[12:16]!=b"IHDR"
             or raw[24:29] not in (b"\x08\x06\0\0\0",b"\x08\x02\0\0\0")
             or (int.from_bytes(raw[16:20],"big"),int.from_bytes(raw[20:24],"big"))!=(WIDTH,HEIGHT)
@@ -353,6 +465,25 @@ def pixels(raw):
         return None
     step = 4 if raw[25]==6 else 3
     size = WIDTH*step
+    # Decode once per PNG across the independent controls, board and score
+    # checks. Use the same pixels with or without the optional PNG decoder.
+    try:
+        from PIL import Image
+    except ImportError:
+        rows = decode_rows(raw, size, step)
+    else:
+        with Image.open(BytesIO(raw), formats=["PNG"]) as im:
+            if im.size!=(WIDTH, HEIGHT) or im.mode!=("RGBA" if step==4 else "RGB"):
+                return None
+            image = im.tobytes()
+        rows = [image[y:y+size] for y in range(0, len(image), size)]
+    if not rows:
+        return None
+    return sample(rows, step)
+
+
+def decode_rows(raw, size, step):
+    import zlib
     offset, compressed = 8, bytearray()
     while offset+12 <= len(raw):
         n = int.from_bytes(raw[offset:offset+4],"big")
@@ -391,6 +522,10 @@ def pixels(raw):
                 row[i]=(row[i]+value)&255
         rows.append(row)
         prev=row
+    return rows
+
+
+def sample(rows, step):
     data = bytearray()
     xs = [range(x*WIDTH//100,(x+1)*WIDTH//100) for x in range(100)]
     for y in range(200):
@@ -408,6 +543,7 @@ def pixels(raw):
     def count(x1,y1,x2,y2,match):
         return sum(match(*data[i:i+3]) for y in range(y1,y2) for x in range(x1,x2)
                    for i in [(y*100+x)*3])
+    count.rgb = lambda x,y: rows[y][x*step:x*step+3]
     return count
 
 
@@ -457,13 +593,133 @@ def banana_bucket(raw):
 
 def native_header(raw):
     c = pixels(raw)
-    if not c:
+    if not c or (WIDTH,HEIGHT) not in ((540,1200),(380,844)):
         return False
     bright = lambda r,g,b:min(r,g,b)>130
     dark = lambda r,g,b:max(r,g,b)<100
-    # The two native tabs are white on navy after the app enables input.
+    # All active labels have bright white ink. A disabled label can pass
+    # a brightness check after averaging, but has no near-white pixels.
+    top, bottom = (164,196) if WIDTH==540 else (152,174)
+    for left in (29,52):
+        n=sum(min(c.rgb(x,y))>204 for x in range(WIDTH*left//100,WIDTH*(left+18)//100)
+              for y in range(top,bottom))
+        if n<WIDTH//3:
+            return False
     return any(c(25,y-1,73,y+5,dark)>210 and c(26,y,48,y+4,bright)>=10 and
                c(51,y,72,y+4,bright)>=10 for y in range(22,42))
+
+
+def point(x,y):
+    # Coordinates relative to the Unity surface, *not* Android screen
+    # percentages. The two designated virtual panel sizes have different
+    # toolbar and status insets. Unknown sizes must not receive taps.
+    if (WIDTH,HEIGHT)==(540,1200):
+        return x,y
+    if (WIDTH,HEIGHT)==(380,844):
+        return 15+round((x-6)*350/528),188+round((y-214)*624/940)
+    raise ValueError("unrecognised virtual panel")
+
+
+def home_level(raw):
+    if not native_header(raw) or not green_start(raw):
+        return None
+    # Inspect only the white stage number on the gold pail. The single
+    # upright stem of 1 and upper-right/lower-left diagonal of 2 must be
+    # distinguishable, or the save can only be assessed by a reviewer.
+    rgb=pixels(raw).rgb
+    dots=[(x,y) for y in range(632,705) for x in range(245,302)
+          if min(rgb(*point(x,y)))>210]
+    if len(dots)<260:
+        return None
+    left,top=map(min,zip(*dots))
+    right,bottom=map(max,zip(*dots))
+    if not 19<=right-left<=47 or not 36<=bottom-top<=54:
+        return None
+    dotset=set(dots)
+    def ink(x,y):
+        x=left+(right-left)*x//100
+        y=top+(bottom-top)*y//100
+        return sum((i,j) in dotset for i in range(x-2,x+3) for j in range(y-2,y+3))>13
+    if not (ink(50,91) and ink(50,10)):
+        return None
+    if ink(55,45) and ink(55,65) and not ink(88,32) and not ink(17,70):
+        return 1
+    if ink(86,30) and ink(22,72) and not ink(50,33) and not ink(87,67):
+        return 2
+    return None
+
+
+def lesson(raw):
+    # All motion checks use the same native HUD, banana and blue belt.
+    # Track the actual lavender pail (not a moving belt arrow), occupancy
+    # digit, score ink and exposed grey cells in the painting independently.
+    if not native_header(raw):
+        return None
+    rgb=pixels(raw).rgb
+    def area(x1,y1,x2,y2,match):
+        return sum(match(*rgb(*point(x,y))) for x in range(x1,x2,2)
+                   for y in range(y1,y2,2))
+    blue=lambda r,g,b: r<115 and 60<g<153 and b>100 and b-r>65 and b>g+30
+    sand=lambda r,g,b: 74<=r<=95 and abs(g-r)<4 and abs(b-r)<4
+    lavender=lambda r,g,b: 143<r<205 and abs(r-g)<19 and b>184 and b-r>31
+    orange=lambda r,g,b: r>170 and 56<g<155 and b<66 and r-g>81
+    yellow=lambda r,g,b: r>168 and g>129 and b<91 and g-b>105
+    brown=lambda r,g,b: 40<r<126 and g<74 and b<64 and r-g>17
+    deck=lambda r,g,b: 50<r<133 and 62<g<145 and b>g+20 and b>r+32
+    # Unity lays out the painting at either of two scales on the same
+    # emulator. Locate the gold score star instead of guessing its row.
+    star=[y for y in range(340,457)
+          if sum(yellow(*rgb(*point(x,y))) for x in range(348,372))>5]
+    if len(star)<6 or max(star)-min(star)>26:
+        return None
+    hud=(min(star)+max(star))//2
+    if (area(77,678,453,719,deck)<1900 or area(197,hud-11,261,hud+12,blue)<16
+            or area(348,hud-12,372,hud+12,yellow)<15):
+        return None
+    # A 0 has two side strokes. A 1 has a single centre stroke. Do not
+    # use the immutable "/4" suffix as evidence that a bucket landed.
+    badge=lambda a,b:sum(blue(*rgb(*point(x,y))) for y in range(745,751)
+                          for x in range(a,b))
+    one=badge(65,68)>8 and badge(62,65)<6 and badge(69,71)<5
+    zero=badge(62,65)>7 and badge(69,71)>5 and badge(65,68)<5
+    score=[x for x in range(378,480)
+           if any(blue(*rgb(*point(x,y))) for y in range(hud-10,hud+10))]
+    shelf=tuple(area(x-32,786,x+32,839,f)
+                for x,f in [(117,lavender),(218,orange),(320,yellow),(422,brown)])
+    xcols=[x for x in range(69,466,2)
+           if sum(lavender(*rgb(*point(x,y))) for y in range(664,703,2))>6]
+    body=(min(xcols)+max(xcols))//2 if len(xcols)>8 else None
+    return dict(shelf=shelf, zero=zero, one=one, body=body,
+                score=(max(score)-min(score)+1 if score else 0),
+                hud=hud, holes=area(178,476,361,546,sand),
+                art=area(218,550,322,647,orange)>155 and area(218,550,320,647,yellow)>70,
+                lift=area(75,725,457,779,lavender))
+
+
+def first_pail(raw):
+    hit=banana_bucket(raw)
+    m=lesson(raw) if hit else None
+    if (m and m["art"] and m["zero"] and not m["one"] and m["body"] is None
+            and 5<=m["score"]<=15 and m["holes"]<4 and min(m["shelf"])>70):
+        return point(117,814)
+    return None
+
+
+def on_belt(m):
+    return (m and m["one"] and not m["zero"] and m["shelf"][0]<15
+            and min(m["shelf"][1:])>70 and m["art"])
+
+
+def absorbed(m):
+    # Require score growth AND actual holes in the corresponding sand.
+    # Combo numbers are rendered in colour and do not match these holes.
+    return bool(on_belt(m) and m["score"]>=20 and m["holes"]>=6)
+
+
+def motion(samples):
+    aboard=[m["body"] for m in samples if on_belt(m) and m["body"] is not None]
+    return dict(pickup=bool(aboard), travel=len(aboard)>=2 and max(aboard)-min(aboard)>=25,
+                absorption=any(absorbed(m) for m in samples))
 
 
 def purple(raw):
@@ -477,9 +733,9 @@ def purple(raw):
     return (rows[0]+rows[-1])//2
 
 
-def leave_by_picture():
+def leave_by_picture(pid):
     for tag in ("pause-menu", "pause-menu-retry"):
-        raw = screenshot(tag)
+        raw = snap(tag,pid)
         y = purple(raw)
         if y and 127<=y<=143:
             break
@@ -493,7 +749,7 @@ def leave_by_picture():
     stage("pause-menu-exit")
     tap((WIDTH*78//100,HEIGHT*(y-14)//200))
     time.sleep(1.4)
-    raw = screenshot("confirm-exit")
+    raw = snap("confirm-exit",pid)
     y = purple(raw)
     if not y or not 107<=y<=124:
         return False
@@ -503,48 +759,178 @@ def leave_by_picture():
     return True
 
 
-def visual_trial(index, raw, pid):
-    # A focused, non-touchable Unity window can expose zero underlying
-    # accessibility nodes. Exercise controls only on the disposable AVD,
-    # keep screenshots for manual review and NEVER count this as a verified
-    # accessibility pass. Require both foreground ownership and a stable PID.
+def metrics(tag,raw):
+    m=lesson(raw)
+    if m:
+        with (OUT/"lesson.txt").open("a") as stream:
+            stream.write(tag+" "+str(m)+"\n")
+    return m
+
+
+def next_pail(m,index):
+    if not m or not 1<=index<=3:
+        return None
+    # Only tap the next visible starter pail on the original shelf. Never
+    # infer a target from elapsed time or touch modal buttons/ads.
+    if max(m["shelf"][:index])>=25 or min(m["shelf"][index:])<=75:
+        return None
+    return point((117,218,320,422)[index],814)
+
+
+def finish_lesson(trial):
+    pid=trial.pid
+    for i,name in enumerate(("orange","yellow","brown"),1):
+        for j in range(3):
+            tag=name+"-before-%d"%j
+            frame=snap(tag,pid,.8)
+            if not frame:
+                return
+            target=next_pail(metrics(tag,frame),i)
+            if target:
+                break
+        else:
+            stage(name+"-target-unconfirmed")
+            return
+        stage(name+"-tap")
+        tap(target)
+    for j in range(3):
+        tag="fourth-after-%d"%j
+        m=metrics(tag,snap(tag,pid,1.4))
+        if m and max(m["shelf"])<25:
+            stage("four-shelf-departures-observed")
+            trial.four=True
+            break
+    if not trial.four:
+        stage("fourth-pickup-unconfirmed")
+        return
+    # Slow software rendering may or may not finish within the existing
+    # overall budget. Leave room to exit and perform a fresh save read.
+    unknown=0
+    for j in range(34):
+        if time.monotonic()-START>=445:
+            break
+        tag="progress-%02d"%j
+        frame=snap(tag,pid,4)
+        if not frame:
+            break
+        m=metrics(tag,frame)
+        unknown=unknown+1 if not m else 0
+        if unknown>=3:
+            stage("level-transition-for-review")
+            break
+    # Neither an empty tray nor an overlay proves a win. Reopen via the
+    # library and verify the first unlocked number on a fresh Unity process.
+    stage("awaiting-save-reopen")
+
+
+def restore_check(pid):
+    if not home_and_back(pid):
+        screenshot("return-unconfirmed")
+        return False
+    readings=[]
+    for i,delay in enumerate((4,1.2,1.5)):
+        tag="visual-return" if not i else "return-%d"%i
+        raw=snap(tag,pid,delay)
+        if not raw:
+            screenshot("return-unconfirmed")
+            return False
+        m=metrics(tag,raw)
+        if not absorbed(m):
+            return False
+        readings.append(m)
+        # A frozen screenshot with the right task, controls and score is
+        # insufficient. Require renewed motion on the restored board.
+        if all(motion(readings).values()):
+            return True
+    return False
+
+
+def visual_trial(trial,raw,pid,accessible=False):
+    # The transparent activity can hide the WebView's accessibility tree.
+    # Visual milestones have their own evidence, but can never stand in
+    # for an accessibility pass. Always use the same foreground process.
     if not pid or not native_header(raw) or not green_start(raw):
-        return False
-    def snap(tag, delay):
-        time.sleep(delay)
-        focus_snapshot(tag)
-        focus = (OUT/("focus-"+tag+".txt")).read_text()
-        window = focus.partition("FocusedWindows:")[2]
-        if PKG+"/cn.twoplay.arcade.SandActivity" not in window or not engine(tag):
-            return None
-        if (OUT/("pid-"+tag+".txt")).read_bytes()!=pid:
-            return None
-        return screenshot(tag)
-    check = snap("visual-home",1.3)
-    button = green_start(check)
+        return None
+    check=snap("visual-home",pid,1.3)
+    button=green_start(check)
     if not button or not native_header(check):
+        return None
+    trial.pid=pid
+    trial.controls=accessible
+    trial.entered=True
+    stage("native-home-observed")
+    if trial.index==4:
+        # 1 -> 2, with repeated reads, is required. This is independent
+        # of any fluctuations in the score/particles or transient overlays.
+        trial.saved=home_level(raw)==home_level(check)==2
+        stage("stage-two-observed" if trial.saved else "saved-level-unconfirmed")
+        return trial.saved
+    if home_level(check)!=1 or home_level(raw)!=1:
+        stage("fresh-stage-unconfirmed")
         return False
-    stage("native-home-for-review")
     tap(button)
     stage("green-start-tap")
     for n in range(1,5):
-        board = snap("board-%d"%n,3)
+        board=snap("board-%d"%n,pid,3)
         if not board:
+            return False
+        target=first_pail(board)
+        if target:
+            metrics("board-%d"%n,board)
             break
-        point = banana_bucket(board)
-        if point:
-            stage("banana-bucket-tap")
-            tap(point)
-            for j,delay in enumerate((.2,.5,1.3,2)):
-                time.sleep(delay)
-                screenshot("bucket-%d"%j)
+    else:
+        stage("banana-tutorial-unconfirmed")
+        return False
+    if accessible:
+        board=evidence("level-controls",pid)
+        trial.controls=bool(board)
+        if board is False:
+            return False
+        if not board:
+            board=snap("level-visual",pid)
+        target=first_pail(board)
+    if not target or not owner("throw",pid):
+        return False
+    # Capture the burst BEFORE doing any PNG analysis. This is particularly
+    # important on ARM translation where decoding can outlast a whole throw.
+    stage("banana-bucket-tap")
+    tap(target)
+    pictures=[]
+    for j,delay in enumerate((.12,.08,.18,.4,1.3,2)):
+        tag="bucket-%d"%j
+        time.sleep(delay)
+        frame=screenshot(tag)
+        if not frame or adb("shell","pidof",PKG+":sand").strip()!=pid:
+            stage("burst-pid-or-image-unconfirmed")
+            return False
+        (OUT/("pid-"+tag+".txt")).write_bytes(pid)
+        pictures.append((tag,frame))
+    if not owner("landed",pid):
+        return False
+    samples=[metrics(tag,image) for tag,image in pictures]
+    pictures.clear()
+    if any(m and m["lift"]>100 and not m["zero"] and m["shelf"][0]<75 for m in samples):
+        stage("mid-flight-candidate-for-review")
+    else:
+        stage("mid-flight-not-sampled")
+    for i in range(2):
+        if all(motion(samples).values()):
             break
-    if index in (1,2) and not (OUT.parent/"trial-1"/"task-return.txt").exists():
-        home_and_back()
-        restored = snap("visual-return",4)
-        if not restored:
-            screenshot("return-unconfirmed")
-        stage("restored-for-review" if restored else "restore-unconfirmed")
+        tag="late-%d"%i
+        samples.append(metrics(tag,snap(tag,pid,1.5)))
+    marks=motion(samples)
+    for key,ok in marks.items():
+        stage(key+("-observed" if ok else "-unconfirmed"))
+    trial.movement=all(marks.values())
+    if not trial.movement:
+        return False
+    if trial.index in (1,2):
+        trial.restored=bool(restore_check(pid))
+        stage("restored-and-moving" if trial.restored else "restore-unconfirmed")
+    else:
+        finish_lesson(trial)
+    if trial.controls:
+        trial.controls=bool(evidence("restored" if trial.index<3 else "final",pid))
     return True
 
 
@@ -566,77 +952,48 @@ def evidence(tag, expected):
     return None
 
 
-def play(index, raw, pid):
-    if index==1:
-        start = green_start(raw)
-        if start:
-            stage("green-start-tap")
-            tap(start)
-            for n in range(1,4):
-                time.sleep(4)
-                board = evidence("level-%d" % n, pid)
-                if board is False:
-                    return False
-                point = banana_bucket(board)
-                if point:
-                    stage("banana-bucket-tap")
-                    tap(point)
-                    for j in range(2):
-                        time.sleep(1+j)
-                        if evidence("bucket-%d" % j, pid) is False:
-                            return False
-                    break
-            else:
-                stage("bucket-unconfirmed")
-        else:
-            stage("green-start-unconfirmed")
-    if index == 2:
-        home_and_back()
-        time.sleep(3)
-    return bool(evidence("restored" if index==2 else "final", pid))
-
-
-def enter(index):
-    nodes = detail()
+def enter(trial):
+    nodes=detail()
     stage("sand-detail")
     screenshot("detail")
-    tap(find(nodes, "单人游玩"))
-    start = time.monotonic()
-    # No screencaps, UI traversals or button presses in Unity's 16s
-    # foreground budget. Reading pid/logcat doesn't request GPU work.
-    pid = None
-    for n in (3, 10, 19, 26, 33, 42):
-        time.sleep(max(0, start+n-time.monotonic()))
-        tag = "at-%02ds" % n
-        running = engine(tag)
+    tap(find(nodes,"单人游玩"))
+    start=time.monotonic()
+    # Keep all original deadlines. No screenshots, taps or accessibility
+    # queries inside Unity's 16 second foreground budget.
+    pid=None
+    for n in (3,10,19,26,33,42):
+        time.sleep(max(0,start+n-time.monotonic()))
+        tag="at-%02ds"%n
+        running=engine(tag)
         if running:
-            sample = (OUT / ("pid-"+tag+".txt")).read_bytes()
-            if pid and sample != pid:
+            sample=(OUT/("pid-"+tag+".txt")).read_bytes()
+            if pid and sample!=pid:
                 stage("engine-replaced")
-                return False
-            pid = sample
-        if n >= 19:
-            focus_snapshot(tag)
-            raw = evidence(tag, pid)
-            if running and raw is None:
-                preview = screenshot("preview-%d" % n)
-                if preview and visual_trial(index,preview,pid):
-                    stage("manual-review-required")
-                    return False
-            if raw is False:
-                return False
-            if running and raw:
-                stage("native-controls-observed")
-                time.sleep(2)
-                confirmed = evidence("confirm-%d" % n, pid)
-                if confirmed is False:
-                    return False
-                if confirmed:
-                    return play(index, confirmed, pid)
-            if not running and n>=26:
+                return
+            pid=sample
+        if n<19:
+            continue
+        focus_snapshot(tag)
+        raw=evidence(tag,pid)
+        if raw is False:
+            return
+        if not running:
+            if n>=26:
                 break
+            continue
+        accessible=False
+        if raw:
+            stage("native-controls-observed")
+            time.sleep(2)
+            raw=evidence("confirm-%d"%n,pid)
+            if raw is False:
+                return
+            accessible=bool(raw)
+        if not raw:
+            raw=snap("preview-%d"%n,pid)
+        if raw and visual_trial(trial,raw,pid,accessible) is not None:
+            return
     stage("native-start-unconfirmed")
-    return False
 
 
 if __name__ == "__main__":
