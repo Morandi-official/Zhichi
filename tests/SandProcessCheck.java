@@ -212,13 +212,31 @@ public class SandProcessCheck {
   try{
    SandActivity activity=new SandActivity();
    java.io.File dir=new java.io.File(".").getCanonicalFile();
-   java.io.File external=activity.engineDirectory(dir,true);
-   assert dir.equals(external.getParentFile()) && dir.equals(external.getCanonicalFile());
+   activity.internalDir=activity.externalDir=dir;
+   assert activity.getFilesDir()==dir && activity.getExternalFilesDir(null)==dir;
+   activity.prepareStorage();
+   assert activity.storageStatus()==3;
+   assert activity.getExternalFilesDir("typed")==dir && activity.storageStatus()==3;
+   java.io.File external=activity.getExternalFilesDir(null);
+   java.io.File internal=activity.getFilesDir();
+   assert activity.storageStatus()==15;
    assert external.getPath().endsWith(java.io.File.separator+".");
-   java.io.File internal=activity.engineDirectory(dir,false);
-   assert dir.equals(internal.getParentFile()) && dir.equals(internal.getCanonicalFile());
+   assert dir.getPath().equals(external.getParent());
    assert internal.getPath().endsWith(java.io.File.separator+".");
-   assert activity.engineDirectory(null,true)==null && activity.storageStatus()==63;
+   assert activity.storageStatus()==127;
+   assert activity.getPackageCodePath()!=null && activity.storageStatus()==127;
+   Thread other=new Thread(()->activity.getPackageCodePath());
+   other.start();
+   try{other.join();}catch(InterruptedException e){throw new AssertionError(e);}
+   assert activity.storageStatus()==255;
+   assert dir.equals(external.getCanonicalFile()) && dir.equals(internal.getCanonicalFile());
+   activity.finishStorage();
+   assert activity.getFilesDir()==dir && activity.getExternalFilesDir(null)==dir;
+   SandActivity noExternal=new SandActivity();
+   noExternal.internalDir=dir;
+   noExternal.prepareStorage();
+   assert noExternal.getExternalFilesDir(null)==null;
+   assert dir.equals(noExternal.getFilesDir().getCanonicalFile());
    String input="/lib/libil2cpp.so.bak\n/other/not-global-metadata.dat\n";
    assert SandPlayerService.mappedRuntime(new java.io.BufferedReader(
        new java.io.StringReader(input)))==4096;

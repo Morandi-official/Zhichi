@@ -14,38 +14,69 @@ import android.view.WindowManager.LayoutParams;
 public final class SandActivity extends Activity {
     private SandPlayerService service;
     private boolean bootFocus;
-    // Unity validates the parent before using the directory returned by Android.
-    // The parent of an app directory may be inaccessible under scoped storage.
-    // files/. names the same directory with an app-owned immediate parent.
+    // Resolve the platform directories on the Activity thread before constructing
+    // the player. Native initialization also runs from threads other than UnityMain.
+    // Only this Activity, and only until the first render, returns these snapshots.
     private final java.util.concurrent.atomic.AtomicInteger storage=new java.util.concurrent.atomic.AtomicInteger();
+    private volatile java.io.File internalRoot,externalRoot;
+    private volatile boolean starting;
     int storageStatus(){return storage.get();}
-    private void observed(int value){storage.getAndUpdate(bits->bits|value);}
+    private void observed(int value){
+        int old;
+        do{old=storage.get();}while(!storage.compareAndSet(old,old|value));
+    }
     private final class GameDirectory extends java.io.File {
         private final int accessed;
-        GameDirectory(java.io.File root,int accessed){super(root,".");this.accessed=accessed;}
+        private final String parent;
+        GameDirectory(java.io.File dir,int accessed){
+            super(dir,".");
+            this.accessed=accessed;
+            parent=dir.getPath();
+        }
         @Override public String getPath(){
             observed(accessed);
             return super.getPath();
         }
+        @Override public String getParent(){
+            observed(64);
+            return parent;
+        }
     }
-    java.io.File engineDirectory(java.io.File dir,boolean external){
-        int shift=external?0:3;
-        observed(1<<shift);
-        if(dir==null||!dir.isAbsolute())return dir;
+    // The same native Context also requests the package path. Ignore the
+    // Activity thread's constructor preflight. Never retain any path text.
+    private Thread owner;
+    @Override public String getPackageCodePath(){
+        if(starting&&Thread.currentThread()!=owner)observed(128);
+        return super.getPackageCodePath();
+    }
+    private java.io.File prepare(boolean external){
         try{
-            if(!dir.isDirectory()&&!dir.mkdirs()&&!dir.isDirectory())return dir;
-            if(!dir.canWrite())return dir;
-            observed(2<<shift);
-            return new GameDirectory(dir,4<<shift);
-        }catch(SecurityException denied){return dir;}
+            java.io.File dir=external?super.getExternalFilesDir(null):super.getFilesDir();
+            if(dir==null||!dir.isAbsolute()||!dir.isDirectory()||!dir.canWrite())return null;
+            observed(external?1:2);
+            return dir;
+        }catch(RuntimeException unavailable){return null;}
+    }
+    void prepareStorage(){
+        internalRoot=prepare(false);
+        externalRoot=prepare(true);
+        owner=Thread.currentThread();
+        starting=true;
+    }
+    void finishStorage(){
+        starting=false;
     }
     @Override public java.io.File getFilesDir(){
-        java.io.File dir=super.getFilesDir();
-        return "UnityMain".equals(Thread.currentThread().getName())?engineDirectory(dir,false):dir;
+        if(!starting)return super.getFilesDir();
+        observed(8);
+        java.io.File root=internalRoot;
+        return root==null?super.getFilesDir():new GameDirectory(root,32);
     }
     @Override public java.io.File getExternalFilesDir(String type){
-        java.io.File dir=super.getExternalFilesDir(type);
-        return type==null&&"UnityMain".equals(Thread.currentThread().getName())?engineDirectory(dir,true):dir;
+        if(type!=null||!starting)return super.getExternalFilesDir(type);
+        observed(4);
+        java.io.File root=externalRoot;
+        return root==null?super.getExternalFilesDir(null):new GameDirectory(root,16);
     }
     void bootFocus(boolean enable){
         if(bootFocus==enable)return;

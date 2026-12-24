@@ -71,6 +71,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private void initialize(){
         if(dead||window==null)return;
         try{
+            window.prepareStorage();
             player=new LocalPlayer(window,this);
             deadline=SystemClock.uptimeMillis()+5000;
             main.post(this::waitForPlayer);
@@ -325,6 +326,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                 catch(RuntimeException|LinkageError failed){fail(23);}
                 if(dead)return;
             }
+            window.finishStorage();
             renderReported=true;
             mark(RENDER);
             post(RENDERED_ONCE,0,0,null);
