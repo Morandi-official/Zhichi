@@ -114,6 +114,31 @@ def stream_frames(source,pid,count,lane):
     return [] if reader.read(1) else frames
 
 
+def movie(pid,clip):
+    # Private disposable emulator only. screenrecord captures the visible
+    # display without audio. Independent review source for fast parabolic
+    # throws that may be missed between two discrete ADB screenshots.
+    if (not SAFE or SERIAL!="emulator-5554" or not re.fullmatch(rb"[0-9]+",pid)
+            or not re.fullmatch(r"/data/local/tmp/throw-[a-f0-9]{24}\.mp4",clip)):
+        return
+    try:
+        if adb("shell","pidof",PKG+":sand").strip()!=pid:
+            return
+        adb("shell","screenrecord","--bit-rate","6000000","--time-limit","5",clip,timeout=12)
+        if adb("shell","pidof",PKG+":sand").strip()!=pid:
+            return
+        blob=adb("exec-out","cat",clip,timeout=12)
+        if len(blob)<12_000_000 and blob[4:8]==b"ftyp":
+            (OUT/"throw.mp4").write_bytes(blob)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        try:
+            adb("shell","rm","-f",clip,timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def burst(pid,target,finish=False):
     # Two short, staggered lanes on the same foreground AVD. Neither
     # waits for the host to compress a frame or query dumpsys before
@@ -122,7 +147,10 @@ def burst(pid,target,finish=False):
     count=4 if finish else 5
     start=time.monotonic()
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            if SAFE and OBSERVE==1350:
+                pool.submit(movie,pid,"/data/local/tmp/throw-"+os.urandom(12).hex()+".mp4")
+                time.sleep(1.15)
             lanes=[pool.submit(throw_stream,count,d) for d in (0,.22)]
             tap(target)
             payloads=[job.result() for job in lanes]
