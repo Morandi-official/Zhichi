@@ -13,6 +13,13 @@ export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 unset ANDROID_SDK_HOME
 mkdir -p "$ANDROID_AVD_HOME" "$base/evidence"
+# Reviewed in the disposable device job only. Capture is silent. Refuse
+# to skip frame-by-frame evidence just because the base image changed.
+if [[ "${SAND_PROBE_SECONDS:-545}" == 1350 ]] && ! command -v ffmpeg >/dev/null; then
+    sudo -n apt-get -o Acquire::Retries=2 -qq update
+    sudo -n apt-get -o Acquire::Retries=2 -y -qq --no-install-recommends install ffmpeg
+    command -v ffmpeg >/dev/null
+fi
 install_image() {
     image="system-images;android-$1;google_apis;x86_64"
     echo "Preparing Android $1"
