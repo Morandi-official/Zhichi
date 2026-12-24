@@ -81,7 +81,11 @@ jobs:
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
             JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" \
             "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out" "$((46 + GITHUB_RUN_NUMBER))" \
-            > "$RUNNER_TEMP/build.log" 2>&1 || { echo '::error::Compilation or regression tests failed. Private logs were withheld.'; exit 1; }
+            > "$RUNNER_TEMP/build.log" 2>&1 || {
+              /usr/bin/python3 -IB "$GITHUB_WORKSPACE/ci/diagnose.py" "$RUNNER_TEMP/build.log"
+              echo '::error::Compilation or regression tests failed. Private logs were withheld.'
+              exit 1
+            }
       - name: Seal the unsigned package
         if: ${{ !inputs.verify_only }}
         env:

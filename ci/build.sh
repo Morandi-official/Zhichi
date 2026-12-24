@@ -7,6 +7,7 @@ if [[ $# != 3 || ! "$3" =~ ^[1-9][0-9]{1,3}$ || "$3" -lt 47 || "$3" -gt 9999 ]];
     echo 'Usage: build.sh INPUTS.tar.gz OUT_DIR VERSION_CODE (47..9999)' >&2
     exit 2
 fi
+echo "CHECK prepare"
 source_dir="$PWD"
 archive="$(realpath -e -- "$1")"
 mkdir -p -- "$2"
@@ -90,6 +91,7 @@ export DUO_ZIG="$PWD/private/ziglang/zig" ZIG_LIB_DIR="$PWD/private/ziglang/lib"
 export LC_ALL=C.UTF-8
 export PYTHONDONTWRITEBYTECODE=1
 host="$(<private/host.txt)"
+echo "CHECK bundle"
 private/esbuild web/app.js --bundle --minify --charset=utf8 --format=iife --platform=browser \
   --legal-comments=none --target=chrome73 --define:__PLAY_HOST__="\"wss://$host/v1/play\"" \
   --define:__DUO_BUILD__="$code" --outfile=lab/assets/app.js
@@ -100,18 +102,27 @@ if grep -qE 'games\.example\.invalid|ws://127\.0\.0\.1|arcadeQA|PRIVATE KEY' lab
     exit 1
 fi
 for check in first-window process launch frames lifecycle; do
+    echo "CHECK $check"
     python3 -IB "tests/sand-$check.py"
 done
+echo "CHECK native"
 node tests/sand-native.mjs
+echo "CHECK wallet"
 node tests/sand-unity-wallet.mjs
 
 # All compilers run here. The signing job runs on an entirely fresh runner.
+echo "CHECK package"
 bash tools/bt-shell.sh lab/assets private/bt.apk private/xt.apk private/jadx.jar
 apk=lab/bt-shell.apk
+echo "CHECK alignment"
 zipalign -c -P 16 4 "$apk"
+echo "CHECK activity"
 python3 -IB tests/sand-activity.py "$apk"
+echo "CHECK world"
 python3 -IB tests/sand-world.py "$apk"
+echo "CHECK content"
 python3 -IB tests/sand-package.py "$apk"
+echo "CHECK version"
 aapt2 dump badging "$apk" >lab/badging.txt
 grep -qF "package: name='cn.twoplay.arcade.unity' versionCode='$code'" lab/badging.txt
 mv -- "$apk" "$dest/unsigned.apk"
