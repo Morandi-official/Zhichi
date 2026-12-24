@@ -107,7 +107,9 @@ def scroll():
 
 
 def detail():
-    for _ in range(9):
+    # A fresh image may show the launcher, tutorial and an empty WebView
+    # before the first library frame. This runs BEFORE the game is tapped.
+    for _ in range(22):
         nodes = ui("catalog")
         if find(nodes, "单人游玩") and any("沙画消消消" in n[0] for n in nodes):
             return nodes
@@ -115,10 +117,10 @@ def detail():
         if game:
             tap(game)
             time.sleep(1.1)
-        elif nodes:
+        elif find(nodes,"全部") or find(nodes,"大厅") or find(nodes,"游戏"):
             scroll()
         else:
-            time.sleep(1)
+            time.sleep(.45)
     raise RuntimeError()
 
 
@@ -149,16 +151,25 @@ def collect_report():
             if trace:
                 (OUT / "engine-errors.txt").write_bytes(trace[-200000:])
 
+def wait_button(tag, name):
+    for _ in range(4):
+        point = find(ui(tag), name)
+        if point:
+            return point
+        time.sleep(.4)
+    return None
+
+
 def leave():
     stage("exit-to-lobby")
     if adb("shell", "pidof", PKG).strip():
         adb("shell", "input", "keyevent", "BACK")
         time.sleep(.8)
-        quit_button = find(ui("menu"), "退出")
+        quit_button = wait_button("menu", "退出")
         if quit_button:
             tap(quit_button)
             time.sleep(.65)
-            tap(find(ui("exit"), "退出游戏"))
+            tap(wait_button("exit", "退出游戏"))
             time.sleep(1.3)
     if not adb("shell", "pidof", PKG).strip():
         raise RuntimeError()
