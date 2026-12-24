@@ -396,6 +396,9 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             if(!settled&&playing&&row!=null&&row.length==6&&row[5]>0){
                 settled=true;
                 player.game.qualityChanged(hz,gain);
+                // The first visible host frame and Unity scene are confirmed.
+                // Never change the window during the bootstrap surface gate.
+                if(renderReported&&first==null&&window!=null)window.exposeHostControls();
             }
             Bundle b=new Bundle();b.putIntArray("row",row);post(RESULT,n,0,b);
         };

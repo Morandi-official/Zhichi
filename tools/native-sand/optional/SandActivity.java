@@ -78,6 +78,23 @@ public final class SandActivity extends Activity {
         java.io.File root=externalRoot;
         return root==null?super.getExternalFilesDir(null):new GameDirectory(root,16);
     }
+    // Android can give this translucent window the Back key after handoff.
+    // NOT_TOUCHABLE blocks touch, but accessibility still subtracts a focused
+    // app window's full input region. The WebView underneath owns all controls.
+    // Change only this window's region, never its bounds or key focus.
+    private static final class HostControls {
+        static void expose(Window w){
+            android.view.AttachedSurfaceControl root=w.getDecorView().getRootSurfaceControl();
+            if(root==null)return;
+            w.addFlags(LayoutParams.FLAG_NOT_TOUCH_MODAL);
+            root.setTouchableRegion(new android.graphics.Region());
+        }
+    }
+    void exposeHostControls(){
+        if(android.os.Build.VERSION.SDK_INT<33||isFinishing()||isDestroyed())return;
+        try{HostControls.expose(getWindow());}
+        catch(RuntimeException|LinkageError unavailable){/* keep existing key and touch routing */}
+    }
     private Runnable removeBack;
     private static final class ModernBack {
         static Runnable install(SandActivity screen){

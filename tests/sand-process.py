@@ -178,7 +178,7 @@ cls('android.app.AlertDialog','''
 cls('android.R','public static class style{public static final int Theme_Material_Light_Dialog_Alert=1;}public static class color{public static final int transparent=7;}')
 cls('android.view.WindowManager','''
  public static class LayoutParams {
-  public static final int FLAG_NOT_FOCUSABLE=8,FLAG_NOT_TOUCHABLE=16,FLAG_DIM_BEHIND=2;
+  public static final int FLAG_NOT_FOCUSABLE=8,FLAG_NOT_TOUCHABLE=16,FLAG_NOT_TOUCH_MODAL=32,FLAG_DIM_BEHIND=2;
  }
 ''')
 cls('android.view.HapticFeedbackConstants','public static final int VIRTUAL_KEY=1;')
@@ -227,8 +227,13 @@ cls('android.view.WindowInsets','''
  public Object getDisplayCutout(){return hole;}
  public WindowInsets consumeDisplayCutout(){return new WindowInsets(null,navigation);}
 ''')
+cls('android.graphics.Region')
+cls('android.view.AttachedSurfaceControl','public void setTouchableRegion(android.graphics.Region region);',typ='interface')
 cls('android.view.View','''
  public WindowInsets dispatchApplyWindowInsets(WindowInsets i){return i;}
+ public AttachedSurfaceControl getRootSurfaceControl(){
+  return region->{assert android.os.Build.VERSION.SDK_INT>=33 && region!=null;};
+ }
  public interface Touch{boolean onTouch(View v,MotionEvent e);}
  Touch t;ViewGroup parent;
  public int requests,layoutUpdates;
