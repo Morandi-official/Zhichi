@@ -71,30 +71,88 @@ def lossless_png(source):
             +chunk(b"IDAT",zlib.compress(scan,1))+chunk(b"IEND",b""))
 
 
-def burst(pid,finish=False):
-    pictures=[]
-    fast=True
-    start=time.monotonic()
-    delays=(.03,.03,.03,.03,.15,.4,1.3,2)
-    for j,delay in enumerate(delays[:5] if finish else delays):
-        tag="bucket-%d"%j
-        time.sleep(delay)
-        if fast:
-            try:
-                image=lossless_png(adb("exec-out","screencap",timeout=6))
-            except subprocess.TimeoutExpired:
-                return []
-            fast=bool(image)
-        if fast:
-            (OUT/(tag+".png")).write_bytes(image)
-        else:
-            image=screenshot(tag)
-        if not image or adb("shell","pidof",PKG+":sand").strip()!=pid:
+def throw_stream(count,delay):
+    # AVD only. Stream from a fixed shell program, not a device-side
+    # recording/file. One PID read guards both sides of adjacent frames.
+    # Bracket the raw payload itself with device uptime (not the host's
+    # PNG/file/transport completion time). Input is injected separately.
+    if count not in (4,5):
+        raise ValueError("invalid shutter count")
+    time.sleep(delay)
+    script=(
+        'stamp() { read -r t rest </proc/uptime || exit 31; printf "T %s\\n" "$t"; }; '
+        'guard() { p=$(pidof '+PKG+':sand) || exit 32; printf "P %s\\n" "$p"; }; '
+        'guard; for i in '+' '.join(str(i) for i in range(count))+
+        '; do stamp; screencap || exit 33; stamp; guard; done')
+    return adb("exec-out","sh","-c",script,timeout=15)
+
+
+def stream_frames(source,pid,count,lane):
+    if not re.fullmatch(rb"[0-9]+",pid):
+        return []
+    reader=BytesIO(source)
+    def guard():
+        return reader.readline(48)==b"P "+pid+b"\n"
+    def stamp():
+        marker=re.fullmatch(rb"T ([0-9]+\.[0-9]+)\n",reader.readline(48))
+        return float(marker[1]) if marker else -1
+    previous=0
+    frames=[]
+    if not guard():
+        return []
+    for index in range(count):
+        start=stamp()
+        rgba=reader.read(16+WIDTH*HEIGHT*4)
+        end=stamp()
+        if start<previous or end<start or not guard():
             return []
-        (OUT/("pid-"+tag+".txt")).write_bytes(pid)
-        with (OUT/"burst.txt").open("a") as f:
-            f.write("%s %.3fs %s\n"%(tag,time.monotonic()-start,"rgba" if fast else "png"))
-        pictures.append((tag,image))
+        frame=lossless_png(rgba)
+        if not frame:
+            return []
+        frames.append((start,end,lane,index,frame))
+        previous=end
+    return [] if reader.read(1) else frames
+
+
+def burst(pid,target,finish=False):
+    # Two short, staggered lanes on the same foreground AVD. Neither
+    # waits for the host to compress a frame or query dumpsys before
+    # requesting the next. Exactly one tap, no retries on parse failure.
+    from concurrent.futures import ThreadPoolExecutor
+    count=4 if finish else 5
+    start=time.monotonic()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            lanes=[pool.submit(throw_stream,count,d) for d in (0,.22)]
+            tap(target)
+            payloads=[job.result() for job in lanes]
+    except subprocess.TimeoutExpired:
+        return []
+    stop=time.monotonic()
+    if adb("shell","pidof",PKG+":sand").strip()!=pid:
+        return []
+    frames=[]
+    for lane,source in enumerate(payloads):
+        shots=stream_frames(source,pid,count,lane)
+        if not shots:
+            stage("burst-stream-unconfirmed")
+            return []
+        frames.extend(shots)
+    frames.sort(key=lambda frame: (frame[0]+frame[1],*frame[:4]))
+    origin=min(f[0] for f in frames)
+    pictures=[]
+    with (OUT/"burst.txt").open("a") as log:
+        log.write("streams=2 wall=%.3fs order=estimated-midpoint device-relative\n"%(stop-start))
+        for j,(a,b,lane,index,image) in enumerate(frames):
+            tag="bucket-%d"%j
+            duplicate=next((name for name,other in pictures if image==other),None)
+            log.write("%s %.3f..%.3fs lane=%d seq=%d %s\n"%
+                      (tag,a-origin,b-origin,lane,index,"repeat="+duplicate if duplicate else "rgba"))
+            if duplicate:
+                continue
+            (OUT/(tag+".png")).write_bytes(image)
+            (OUT/("pid-"+tag+".txt")).write_bytes(pid)
+            pictures.append((tag,image))
     return pictures
 
 
@@ -481,6 +539,8 @@ class Trial:
         self.controls=False
         self.entered=False
         self.movement=False
+        self.airborne=False
+        self.victory=False
         self.restored=False
         self.four=False
         self.exit=False
@@ -490,35 +550,28 @@ class Trial:
         self.progress=-1
 
     def played(self):
-        return (self.entered and self.movement and self.exit and
+        return (self.entered and self.movement and self.airborne and self.exit and
                 (self.restored if self.index<3 else self.four))
 
 
 def persisted(trials):
-    # Prove each change on the native screen, after the previous process
-    # retired. A full bar or re-reading the starting 520 can never pass.
-    if len(trials)<4:
+    # The complete first level and two new native processes are mandatory.
+    # Separate stage and wallet so a correct level with lost coins is clear.
+    if len(trials)!=5:
         return False,False
-    run,reopen=trials[2:4]
-    saved=(run.entered and run.movement and run.four and run.exit and run.progress>=90
-           and reopen.entered and reopen.saved and reopen.exit
-           and run.pid and reopen.pid and run.pid!=reopen.pid)
-    if not saved:
+    run,*fresh=trials[2:]
+    pids={row.pid for row in trials[2:]}
+    if (not run.entered or not run.movement or not run.four or not run.exit
+            or run.progress<90 or not run.victory or len(pids)!=3
+            or not all(pid and re.fullmatch(rb"[0-9]+",pid) for pid in pids)
+            or any(not row.entered or not row.saved or not row.exit for row in fresh)):
         return False,False
-    delta=match_ink(run.wallet,reopen.wallet)
-    if delta is None or delta>.9:
+    if (balance(run.wallet)!=520 or any(balance(row.wallet)!=545 for row in fresh)
+            or (match_ink(fresh[0].wallet,fresh[1].wallet) or 0)<.96
+            or (run.settled_wallet and
+                (match_ink(run.settled_wallet,fresh[0].wallet) or 0)<.96)):
         return True,False
-    # Some builds go straight to the next board without showing an updated
-    # home balance. In that case look for the *same changed balance* on one
-    # additional, independent fresh launch. Never spend coins for a test.
-    if run.settled_wallet:
-        return True,(match_ink(run.settled_wallet,reopen.wallet) or 0)>=.96
-    if len(trials)==5:
-        extra=trials[4]
-        return True,bool(extra.entered and extra.saved and extra.exit and extra.pid
-                         and extra.pid not in (run.pid,reopen.pid)
-                         and (match_ink(extra.wallet,reopen.wallet) or 0)>=.96)
-    return True,False
+    return True,True
 
 
 def repeat():
@@ -533,11 +586,10 @@ def repeat():
         if i==4 and not trials[-1].four:
             break
         if i==5:
+            # Collect both launches even on a balance mismatch. A failure
+            # on the first one cannot be replaced by the second launch.
             if (OBSERVE==545 or time.monotonic()-START>OBSERVE-80
-                    or trials[2].settled_wallet or not persisted(trials)[0]):
-                break
-            delta=match_ink(trials[2].wallet,trials[3].wallet)
-            if delta is None or delta>.9:
+                    or not trials[2].victory):
                 break
         label="trial-%d"%i if i<4 else ("save-reopen" if i==4 else "wallet-reopen")
         OUT=base/label
@@ -566,12 +618,15 @@ def repeat():
     OUT=base
     required=trials[:3]
     stage("native-home-observed-%d"%sum(t.entered for t in required))
+    stage("mid-flight-sampled-%d"%sum(t.airborne for t in required))
     stage("native-movement-observed-%d"%sum(t.movement for t in required))
     stage("native-resume-observed-%d"%sum(t.restored for t in required))
     stage("native-exits-observed-%d"%sum(t.entered and t.exit for t in required))
     saved,wallet=persisted(trials)
     stage("save-reopened-stage-two" if saved else "win-and-save-unconfirmed")
     stage("changed-balance-retained" if wallet else "changed-balance-unconfirmed")
+    if wallet:
+        stage("coins-520-plus-25-retained-545-twice")
     full=(len(required)==3 and all(t.played() for t in required) and saved and wallet)
     if full:
         stage("visual-sequence-complete")
@@ -785,10 +840,8 @@ def home_level(raw):
 
 
 def wallet_mark(raw):
-    # Read-only comparison of the actual blue balance figures on the home
-    # coin badge. This does not assume a Unity reward amount or use the
-    # compatibility wallet. A starting balance repeated on a new process
-    # is NOT proof of persistence.
+    # Read the native coin badge only, never the compatibility wallet.
+    # The initial figure repeated on a new process cannot prove a save.
     if not home_level(raw):
         return None
     rgb=pixels(raw).rgb
@@ -824,11 +877,81 @@ def match_ink(a,b):
     return max(overlap(dx,dy) for dx in (-1,0,1) for dy in (-1,0,1))
 
 
+# Small, closed-set OCR for these two fresh Android 15 emulators only.
+# Each hex integer is one row of the HUD's blue digit strokes, LSB at
+# the left. Keep the two rasterisations separate. Unknown numbers, any
+# other screen size or missing strokes must go to manual review.
+DIGITS={
+    (540,1200):{
+        520:("3c03e0fe 7e07f0fe c70e1006 c30c0003 1c30c0003 1830c0003 1830e007f "
+             "1830600e2 1830300c0 1830381c0 c301c1c0 c300e0c0 c60070e1 7e1ff87f 381ff83c"),
+        545:("fe0700fe fe0700fe 6078006 306c003 306c003 3066003 7f06607f "
+             "e20630e2 c00618c0 1c01ff9c0 1c01ff9c0 c00600c0 e10600e1 7f06007f 3c06003c"),
+        "+25":("1f00000 1ff803fc0000 1ff807fe0000 1ff80f9e00e0 380f0400e0 "
+               "380e0000e0 380e0000e0 7fc0f0000e0 ffc0f001fff 1ff807801fff "
+               "1e0007801fff 3c0003c000e0 3c0001e000e0 3c0001f000e0 3e0400f800e0 "
+               "1f1c007c00e0 1ffe1ffe0000 ffc1ffe0000 3f01ffe0000")},
+    (380,844):{
+        520:("7001c000 7001c000 ee0e30ff 820c0003 820c0003 820c0003 3820c00ff "
+             "3820c00ff 3820200c0 3820381c0 3820381c0 8201c0c0 8e0070c3 8e0070c3 7c1ff03f"),
+        545:("fe0f80ff 20d8003 20d8003 20c4003 7e0c40ff 7e0c40ff 800c30c0 "
+             "801ff9c0 801ff9c0 800c00c0 e00c00c3 e00c00c3 7e0c003f"),
+        "+25":("ff803fc0000 ff807fe0000 ff807fe0000 38070000e0 38070000e0 "
+               "38070000e0 3fe070000e0 ffe07800fff ffe07800fff 1e00038000e0 "
+               "1e0000e000e0 1e0000e000e0 1e00007000e0 e06007c00e0 e06007c00e0 "
+               "ffe1ffe0000 1f81ffe0000 1f81ffe0000")}}
+
+
+def digits_match(dots,value):
+    template=DIGITS.get((WIDTH,HEIGHT),{}).get(value)
+    if not dots or not template:
+        return False
+    wanted={(x,y) for y,line in enumerate(template.split())
+            for x in range(48) if int(line,16)&(1<<x)}
+    # Score individual digits too. A missing stroke on one digit should
+    # not be masked by an otherwise correct match on the other two.
+    edges=(0,15,31,48) if value=="+25" else (0,10,23,48)
+    for left,right in zip(edges,edges[1:]):
+        observed={p for p in dots if left<=p[0]<right}
+        ref={p for p in wanted if left<=p[0]<right}
+        if len(ref & observed)<.96*len(ref | observed):
+            return False
+    return len(wanted & dots)>=.96*len(wanted | dots)
+
+
+def balance(mark):
+    return next((n for n in (520,545) if digits_match(mark,n)),None)
+
+
 def stable_wallet(before,after):
     a,b=wallet_mark(before),wallet_mark(after)
-    if (match_ink(a,b) or 0)>=.96:
+    if (match_ink(a,b) or 0)>=.96 and balance(a)==balance(b):
         return b
     return None
+
+
+def victory_panel(raw):
+    # Several independent parts of the first-level result screen must
+    # coexist with the base reward. A multiplier, a full bar or the next
+    # button alone is insufficient. Never press an ad/reward button.
+    if not native_header(raw):
+        return False
+    rgb=pixels(raw).rgb
+    blue=lambda r,g,b:r<133 and b-r>45 and b-g>19 and b>100
+    def ratio(x1,y1,x2,y2,match):
+        xs,ys=range(x1,x2,2),range(y1,y2,2)
+        return sum(match(*rgb(*point(x,y))) for x in xs for y in ys)/(len(xs)*len(ys))
+    if (ratio(170,366,350,417,blue)<.15
+            or ratio(270,786,310,824,lambda r,g,b:r>214 and 90<g<225 and b<74)<.44
+            or ratio(220,530,350,683,lambda r,g,b:r>210 and 80<=g<190 and b<80)<.25
+            or ratio(290,943,467,991,lambda r,g,b:g>184 and g-r>65 and g-b>118)<.80):
+        return False
+    dots={(x,y) for x in range(332,384) for y in range(796,821)
+          if blue(*rgb(*point(x,y)))}
+    if not dots:
+        return False
+    left,top=map(min,zip(*dots))
+    return digits_match({(x-left,y-top) for x,y in dots},"+25")
 
 
 def progress_width(rgb,hud):
@@ -915,6 +1038,18 @@ def absorbed(m):
     # Require score growth AND actual holes in the corresponding sand.
     # Combo numbers are rendered in colour and do not match these holes.
     return bool(on_belt(m) and m["score"]>=20 and m["holes"]>=6)
+
+
+def flight(samples):
+    # Do not count a changed counter, tutorial finger or just a bucket
+    # on the belt. Look for its actual lavender body across the open gap
+    # after leaving the shelf, followed by a separate on-belt reading.
+    for j,m in enumerate(samples):
+        if (m and m["one"] and not m["zero"] and m["art"] and m["lift"]>100
+                and m["shelf"][0]<75 and min(m["shelf"][1:])>70
+                and any(on_belt(n) and n["body"] is not None for n in samples[j+1:])):
+            return True
+    return False
 
 
 def motion(samples):
@@ -1041,12 +1176,21 @@ def transition(trial):
     # full animation and report possible controls for manual identification;
     # never infer "continue" from a colour, buy a reward or touch an ad.
     stage("settlement-for-review")
+    wins=set()
     prev=None
     for i,delay in enumerate((.4,1,2,3,4)):
         tag="settlement-%d"%i
         raw=snap(tag,trial.pid,delay)
         if not raw:
             return
+        if not trial.victory and victory_panel(raw):
+            # Require distinct renders, not the same frozen screenshot.
+            wins.add(raw)
+            stage("base-reward-plus-25-read-%d"%len(wins))
+            if len(wins)>=2:
+                trial.victory=True
+                wins.clear()
+                stage("banana-victory-panel-confirmed")
         if home_level(raw)==2:
             if prev:
                 trial.settled_wallet=stable_wallet(prev,raw)
@@ -1191,6 +1335,8 @@ def visual_trial(trial,raw,pid,accessible=False):
             return False
         trial.wallet=stable_wallet(check,extra)
     stage("stable-balance-figures" if trial.wallet else "balance-figures-unconfirmed")
+    amount=balance(trial.wallet)
+    stage("native-balance-%d"%amount if amount else "native-balance-unreadable")
     if trial.index>=4:
         # 1 -> 2, with repeated reads, is required. This is independent
         # of any fluctuations in the score/particles or transient overlays.
@@ -1226,8 +1372,7 @@ def visual_trial(trial,raw,pid,accessible=False):
     # Capture the burst BEFORE doing any PNG analysis. This is particularly
     # important on ARM translation where decoding can outlast a whole throw.
     stage("banana-bucket-tap")
-    tap(target)
-    pictures=burst(pid,trial.index==3)
+    pictures=burst(pid,target,trial.index==3)
     if not pictures:
         stage("burst-pid-or-image-unconfirmed")
         return False
@@ -1235,15 +1380,13 @@ def visual_trial(trial,raw,pid,accessible=False):
         return False
     samples=[metrics(tag,image) for tag,image in pictures]
     pictures.clear()
-    if any(m and m["lift"]>100 and not m["zero"] and m["shelf"][0]<75 for m in samples):
-        stage("mid-flight-candidate-for-review")
-    else:
-        stage("mid-flight-not-sampled")
     for i in range(2):
         if all(motion(samples).values()):
             break
         tag="late-%d"%i
         samples.append(metrics(tag,snap(tag,pid,1.5)))
+    trial.airborne=flight(samples)
+    stage("mid-flight-candidate-for-review" if trial.airborne else "mid-flight-not-sampled")
     marks=motion(samples)
     for key,ok in marks.items():
         stage(key+("-observed" if ok else "-unconfirmed"))
