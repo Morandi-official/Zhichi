@@ -88,6 +88,7 @@ export class BrowseVideo {
   this.peer=0;this.seq=0;this.start=0;this.nextOffer=0;
   this.keyAt=this.lastReport=-Infinity;this.notBefore=0;
   this.active=true;this.frameId=0;this.losses=0;
+  this.decoding=new Map();
   if(!owner.host&&globalThis.VideoDecoder&&globalThis.EncodedVideoChunk){
    this.capable=true;this.announce()
   }
@@ -122,7 +123,7 @@ export class BrowseVideo {
   if(this.epoch)this.c.call(this.c.host?'stream':'panel','0');
   this.cancelRepair();
   this.epoch=0;this.sent.clear();this.dropDecoder();this.pending=null;
-  this.waitKey=true;this.losses=0
+  this.waitKey=true;this.losses=0;this.tail=null
  }
  close(){this.pause();this.active=false}
  fail(){
@@ -204,7 +205,18 @@ export class BrowseVideo {
   const [raw,key,w,h,hz,age,stamp]=packet;
   if(!key&&this.waitKey){this.requestKey();return}
   const t=clock(),local=Math.max(0,Math.min(500,Date.now()-stamp))+age;
-  if(ws.bufferedAmount>49152||local>150||raw.length>MAX*4/3){
+  const queued=ws.bufferedAmount,tail=this.tail;
+  // A large IDR can still be draining when the next small reference
+  // arrives. Discarding that reference would trigger another large IDR.
+  // Keep the ordinary 48 KiB limit for sustained queues, slow links and
+  // voice pressure. Permit at most 24 KiB of deltas for 40 ms only when
+  // the total queue (including this frame) is demonstrably shrinking.
+  const bytes=HEADER+raw.length/4*3;
+  const draining=queued>49152&&tail&&!key&&t>tail.at&&t-tail.at<=40&&
+   local<=45&&queued<=98304&&tail.extra+bytes<=24576&&queued+bytes<=tail.left&&
+   (queued+bytes)*(t-tail.at)<=(tail.initial+tail.extra-queued)*60&&!this.busy();
+  this.tail=null;
+  if(queued>49152&&!draining||local>150||raw.length>MAX*4/3){
    this.lag();this.requestKey();return
   }
   if(local>60&&!key&&++this.losses>=3){this.lag();this.losses=0}
@@ -217,7 +229,13 @@ export class BrowseVideo {
   out[25]=key?1:0;v.setUint16(26,w);v.setUint16(28,h);out[30]=Math.min(120,hz);
   this.cancelRepair();this.waitKey=false;
   if(this.sent.size>=180)this.sent.delete(this.sent.keys().next().value);
-  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);c.countScreen?.(w,h,out.length-HEADER,local)
+  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);
+  if(key&&out.length>49152&&queued<16384)
+   this.tail={at:t,initial:queued+out.length,left:queued+out.length,extra:0};
+  else if(draining){
+   tail.left=queued+out.length;tail.extra+=out.length;this.tail=tail
+  }
+  c.countScreen?.(w,h,out.length-HEADER,local)
  }
  generation(epoch){
   if(this.c.host||!this.active||epoch===this.epoch)return;
@@ -229,7 +247,7 @@ export class BrowseVideo {
  }
  dropDecoder(){
   const old=this.decoder;this.decoder=null;
-  this.startup=null;this.decodeSince=null;
+  this.startup=null;this.decodeSince=null;this.decoding.clear();
   if(old&&old.state!=='closed')old.close();
   this.discardPending()
  }
@@ -247,15 +265,23 @@ export class BrowseVideo {
   this.config=config;
   this.hardware=clock()>=(this.retryHardwareAt||0);
   this.decodeSince=clock();
+  for(const frame of chunks)this.decoding.set(frame.timestamp,this.decodeSince);
   this.startup={chunks,bytes:chunks.reduce((n,f)=>n+f.byteLength,0)};
   let d;
   try{
    d=this.decoder=new VideoDecoder({
     error:()=>{if(this.decoder===d)this.retryDecoder()},
     output:f=>{
-     if(this.decoder!==d||this.waitKey||f.timestamp<this.minPTS){f.close();return}
-     this.decodeSince=null;this.startup=null;
-     this.output(f)
+     if(this.decoder!==d){f.close();return}
+     // WebCodecs removes a chunk from decodeQueueSize as soon as the
+     // driver accepts it. Keep tracking it until a frame actually exits.
+     for(const pts of this.decoding.keys()){
+      if(pts>f.timestamp)break;
+      this.decoding.delete(pts)
+     }
+     this.decodeSince=this.decoding.values().next().value??null;
+     if(this.waitKey||f.timestamp<this.minPTS){f.close();return}
+     this.startup=null;this.output(f)
     }
    });
    d.configure({...config,hardwareAcceleration:this.hardware?'prefer-hardware':'no-preference'});
@@ -294,7 +320,10 @@ export class BrowseVideo {
   // the extra high-rate allowance keep a genuinely slow decoder blocked.
   const depth=this.decoder?.decodeQueueSize||0;
   const limit=b[30]>=90?4:3;
-  const expired=depth>3&&this.decodeSince!=null&&clock()-this.decodeSince>45;
+  const age=this.decodeSince==null?0:clock()-this.decodeSince;
+  // Leave room for normal 120 Hz bursts, but bound work hidden inside
+  // MediaCodec as well. A fresh IDR can replace a stalled session directly.
+  const expired=depth>3&&age>45||!first&&this.decoding.size>=3&&age>80;
   const late=depth>limit||expired;
   if(!key&&(first?first.chunks.length>=12||first.bytes+buf.byteLength>524288:late)){
    this.requestKey();return
@@ -326,7 +355,9 @@ export class BrowseVideo {
     if(key)this.startup={chunks:[chunk],bytes:chunk.byteLength};
     else{first.chunks.push(chunk);first.bytes+=chunk.byteLength}
    }
-   if(this.decodeSince==null)this.decodeSince=clock();
+   const queuedAt=clock();
+   if(this.decodeSince==null)this.decodeSince=queuedAt;
+   this.decoding.set(chunk.timestamp,queuedAt);
    this.decoder.decode(chunk)
   }catch{this.retryDecoder()}
  }

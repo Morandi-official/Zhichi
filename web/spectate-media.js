@@ -42,14 +42,14 @@ export class BoardCaster{
   if(this.closed)return;
   const up=this.up,src=this.session.canvas;
   up.net.perf?.paint(time);
-  if(!src?.width||!src.height||time<up.due-(up.vp?12:2)||up.vp?.encodeQueueSize||(!up.vp&&up.capturing))return;
+  if(!src?.width||!src.height||!up.dueNow(time,!!up.vp)||(!up.vp&&up.capturing))return;
   if(!up.width){
    [up.width,up.height]=sizeOf(src,this.vp,false,this.portrait);
    up.codec(this.vp)
   }
   const q=this.net.pending();
   if(q>24000||this.net.pressured?.())up.busyUntil=Math.max(up.busyUntil,time+4000);
-  if(q>32000)return;
+  if(q>32000||up.vp&&!up.canEncode(time))return;
   const busy=time<up.busyUntil;
   const [w,h]=sizeOf(src,!!up.vp,busy,this.portrait);
   if(w!==up.width||h!==up.height){
@@ -292,6 +292,10 @@ export class GameViewer extends Downlink{
  put(frame){
   try{
    if(this.closed||!this.ctx)return;
+   // On a burst, skip redundant GPU uploads inside one display
+   // interval. Always paint the last picture in a decoded run.
+   if(this.net.game!=='sand'&&this.status==='ready'&&frame.timestamp<this.seq*33333&&
+      performance.now()-this.lastAt<6)return;
    const w=frame.displayWidth||frame.width,h=frame.displayHeight||frame.height;
    if(!this.validSize(w,h))return;
    if(this.canvas.width!==w||this.canvas.height!==h){

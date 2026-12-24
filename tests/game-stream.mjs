@@ -83,3 +83,77 @@ for(const [game,w,h,ceiling,bitrate] of [
  console.log(game,ceiling,'fps,',bitrate,'bit/s, pressure and hardware fallback OK')
 }
 assert.equal(requests,8);
+
+// A mobile WebCodecs driver can stop producing output after accepting
+// the input, leaving encodeQueueSize at zero. A silent encoder must not
+// keep accepting frames indefinitely or hold the camera's codec slot.
+for(const queued of [0,1]){
+ const up=new Uplink({round:5,game:'ice',pending:()=>0,write:()=>true},550,550);
+ up.codec(true);
+ const stuck=encoder;
+ stuck.hold=true;up.video({},now+=40,.04,true);
+ stuck.encodeQueueSize=queued;
+ let jpeg=0;
+ for(let i=0;i<30;i++){
+  up.video({toBlob(cb){jpeg++;cb(null)}},now+=1000/30,.04,true);
+  assert(up.pendingFrames.length<=2)
+ }
+ assert(stuck.closed&&up.failed&&jpeg>0);
+ assert.equal(stuck.frames,queued?1:3);
+ up.close()
+}
+{
+ // A transient 90 ms stall should reduce the rate, not repeatedly
+ // discard each delta and force a large key frame on the next tick.
+ const packets=[],net={round:6,game:'blade',pending:()=>0,write:p=>packets.push(p[1])};
+ const up=new Uplink(net,550,400);
+ up.codec(true);
+ let lag=90;
+ encoder.encode=function(frame,opts){
+  now+=lag;
+  this.cb.output({type:opts.keyFrame?'key':'delta',timestamp:frame.timestamp,byteLength:30,copyTo(){}})
+ };
+ for(let i=0;i<12;i++)up.video({},now+=10,.04,true);
+ assert.equal(packets.length,12);
+ assert(packets.filter(k=>k===4).length>=10);
+ up.refresh();lag=220;up.video({},now+=10,.04,true);
+ assert.equal(packets.length,12,'late key must not enter the socket');
+ lag=5;up.video({},now+=10,.04,true);
+ assert.equal(packets.at(-1),3,'resume on a fresh key');
+ up.close()
+}
+{
+ let queued=0,writes=0,callback;
+ const up=new Uplink({round:7,game:'ice',pending:()=>queued,write:()=>++writes},550,550);
+ const capture=()=>{callback=null;up.video({toBlob(cb){callback=cb}},now+=45);assert(callback)};
+ capture();await callback({size:200000});
+ capture();await callback({size:8000,async arrayBuffer(){queued=32000;return new ArrayBuffer(8000)}});
+ queued=0;capture();await callback({size:8000,async arrayBuffer(){now+=210;return new ArrayBuffer(8000)}});
+ assert.equal(writes,0,'stale or oversized JPEG has no wire budget');
+ capture();await callback(new Blob(['fresh']));
+ assert.equal(writes,1);up.close()
+}
+{
+ const {BoardCaster,GameViewer}=await import('../web/spectate-media.js');
+ let copies=0,sent=0;
+ const ctx={drawImage(){copies++},clearRect(){}};
+ globalThis.document={createElement:()=>({getContext:()=>ctx})};
+ const cast=new BoardCaster({round:9,vp:1,game:'drift',pending:()=>0,write:()=>++sent},
+  {canvas:{width:2400,height:1350}});
+ for(let i=0;i<480;i++)cast.afterDraw(now+=1000/120);
+ const frames=sent,before=copies;
+ for(let i=0;i<240;i++)cast.afterDraw(now+=1000/120);
+ assert.equal(sent-frames,120);
+ assert.equal(copies-before,120,'only scale the 60 fps stream on a 120 Hz display');
+ cast.close();
+ const viewer=new GameViewer({round:9,game:'ice',ready(){},sync(){},stall(){}},
+  {getContext:()=>ctx},null);
+ viewer.seq=7;
+ let released=0;
+ const start=copies;
+ for(let i=1;i<=7;i++)viewer.put({displayWidth:550,displayHeight:550,timestamp:i*33333,close(){released++}});
+ assert.equal(released,7);
+ assert.equal(copies-start,2,'paint immediately, skip redundant uploads, then paint the latest');
+ viewer.close()
+}
+console.log('Silent encoder, delayed key/delta, late JPEG, high-refresh board and burst recovery OK');

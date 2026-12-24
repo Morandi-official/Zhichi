@@ -47,7 +47,10 @@ export class Follower {
   if(external>2400||external< -2100)return false;
   const at=now-clamp(0,external,1900),prev=this.ref;
   if(prev?.id!==data.id)this.reset();
-  else if(Math.abs(project(prev,at)-data.ms)>380){
+  // Two deliberate scrubs while paused can be much closer than the
+  // running-player discontinuity threshold. Do not debounce the second.
+  else if(!data.live&&Math.abs(project(prev,at)-data.ms)>
+   (!prev.play&&!data.play&&prev.ready&&data.ready?64:380)){
    this.jump=true;this.lastSeek=-Infinity
   }
   this.ref={...data,at,received:now};return true
@@ -79,9 +82,16 @@ export class Follower {
                             :(!play?64:this.jump?125:this.recovered?260:575);
    if(gap>threshold&&now-this.lastSeek>(play?(localPair?850:1450):420)){
     ms=target;this.lastSeek=now;this.correcting=false
-   }else if(play&&ref.running&&now-this.lastSeek>(localPair?300:600)){
-    this.correcting=gap>(localPair?(this.correcting?28:75):(this.correcting?45:110));
-    if(this.correcting)speed=clamp(.125,ref.speed+Math.sign(diff)*(gap>280?.055:.032),5)
+   }else if(play&&ref.running&&now-this.lastSeek>(localPair?250:600)){
+    // A seek completes a few decoded frames after the command. Correct
+    // that residual with a brief speed trim instead of chasing another
+    // keyframe. Leave ordinary playback thresholds alone during jitter.
+    const settling=now-this.lastSeek<3000&&local.running;
+    const enter=localPair?(settling?40:75):(settling?65:110);
+    const leave=localPair?28:45;
+    this.correcting=gap>(this.correcting?leave:enter);
+    const trim=gap>280 ? .055 : settling&&localPair ? .045 : .032;
+    if(this.correcting)speed=clamp(.125,ref.speed+Math.sign(diff)*trim,5)
    }else this.correcting=false;
    this.jump=false;this.recovered=false
   }
@@ -91,6 +101,11 @@ export class Follower {
  }
 }
 export function publish(last,d,now){
- return !last||last.id!==d.id||last.running!==d.running||last.ready!==d.ready||last.play!==d.play||
-   last.speed!==d.speed||last.cached!==d.cached||now-last.at>=590||Math.abs(project(last,now)-d.ms)>150
+ if(!last||last.id!==d.id||last.running!==d.running||last.ready!==d.ready||last.play!==d.play||
+    last.speed!==d.speed||last.cached!==d.cached||now-last.at>=590)return true;
+ if(!d.live)return Math.abs(project(last,now)-d.ms)>(!d.play&&d.ready?64:150);
+ // Live positions are always zero. Detect a program-clock discontinuity
+ // without waiting for the periodic heartbeat or seeking into a CDN window.
+ const a=liveTime(last,now),b=liveTime({...d,at:now},now);
+ return a===null||b===null?a!==b:Math.abs(a-b)>260
 }

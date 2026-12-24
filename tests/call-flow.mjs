@@ -411,3 +411,109 @@ const frame=seq=>({timestamp:seq*40000,width:640,height:360,close(){this.closed=
  link.pressured=true;phone.tune(s);assert.equal(s.quality,0,'real link pressure remains an emergency')
 }
 console.log('Calls: adaptive tiers, voice priority, bounded camera work, key repair and late callbacks passed');
+
+// A front camera track may carry rotation and a mirror flag on Android.
+// Simulate a 30 Hz sensor while the WebView preview presents at only 15 Hz.
+{
+ const {CallStats}=await import('../web/calls/stats.js');
+ const {o,relay:r}=setup();
+ const old=globalThis.MediaStreamTrackProcessor;
+ let controller,normalised=0,released=0;
+ const wait=()=>new Promise(done=>setImmediate(done));
+ const track={};
+ o.level=4;o.cap.fhd=true;o.playing=()=>false;
+ o.local={videoWidth:1080,videoHeight:1920,srcObject:{getVideoTracks:()=>[track]},
+  requestVideoFrameCallback(callback){this.callback=callback;return 1}};
+ globalThis.MediaStreamTrackProcessor=class {
+  constructor({track:t,maxBufferSize}){
+   assert.equal(t,track);assert.equal(maxBufferSize,1);
+   this.readable=new ReadableStream({start(c){controller=c}})
+  }
+ };
+ r.g={drawImage(frame,x,y,w,h){
+  assert.equal(frame.rotation,90);assert.equal(frame.flip,true);
+  assert.deepEqual([x,y,w,h],[0,0,1080,1920]);normalised++
+ }};
+ r.perf=new CallStats(clock);
+ try{
+  r.source(track);
+  for(let n=0;n<90;n++){
+   clock+=1000/30;
+   controller.enqueue({timestamp:Math.round(n*1e6/30),rotation:90,flip:true,displayWidth:1080,
+    displayHeight:1920,close(){released++}});
+   await wait();
+   if(!(n%2))o.local.callback(clock,{mediaTime:n/30});
+   assert.equal(r.ve.inputs.length,n+1);
+   r.ve.emit(n)
+  }
+  assert.equal(normalised,90);assert.equal(released,90);
+  assert.equal(o.packets.length,90);assert.match(r.summary(),/相机回调 30\.0/);
+  r.perf=null;assert.doesNotMatch(r.summary(),/回调/);
+  const enc=r.ve;
+  r.g.drawImage=()=>{throw Error('no GPU import')};
+  controller.enqueue({timestamp:3000000,rotation:90,displayWidth:1080,displayHeight:1920,close(){released++}});
+  clock+=34;await wait();assert(!r.capture.active(clock));assert.equal(released,91);
+  assert.equal(enc,r.ve);assert(!r.noVP,'unsupported surface is not a codec rejection')
+ }finally{r.close();globalThis.MediaStreamTrackProcessor=old}
+}
+// A short game write that drains during a normal 20 ms hardware encode
+// no longer costs an entire camera frame. Never overlap a sustained queue.
+{
+ const {o,relay:r}=setup();
+ Codec.isConfigSupported=async config=>({supported:true,config});
+ try{
+  o.level=3;o.local={videoWidth:1280,videoHeight:720};
+  r.draw(clock+=33);await new Promise(resolve=>setImmediate(resolve));
+  for(let i=0;i<60;i++){
+   o.queue=i?11200:0;
+   const t=clock+=1000/30;
+   r.draw(t,null,(i+1)/30);
+   assert.equal(r.ve.inputs.length,i+1);
+   clock+=20;o.queue=0;r.ve.emit(i);clock=t
+  }
+  assert.equal(o.packets.length,60);
+  o.pressured=()=>true;o.queue=11200;r.draw(clock+=34);
+  assert.equal(r.ve.inputs.length,60,'audio and control pressure veto camera overlap');
+  o.pressured=()=>false;o.queue=28000;r.draw(clock+=35);
+  assert.equal(r.ve.inputs.length,60,'larger queues still defer the camera')
+ }finally{r.close();delete Codec.isConfigSupported}
+}
+// A decoder may accept chunks while decodeQueueSize stays at zero. Do
+// not flood its private queue or replay every late image on a single tick.
+{
+ const {relay:r,o}=setup();
+ r.receive(packet(3,1));const d=r.vd;
+ for(let n=2;n<=5;n++){clock+=3;r.receive(packet(4,n))}
+ assert.equal(d.inputs.length,5);
+ clock+=100;
+ for(let n=1;n<=5;n++){
+  const picture=frame(n);d.cb.output(picture);assert(picture.closed)
+ }
+ assert.equal(o.shown,2,'the latest image is always rendered');
+ assert.equal(r.decodeJobs.length,0);
+ for(let n=6;n<=12;n++)r.receive(packet(4,n));
+ assert.equal(d.inputs.length,10);assert.equal(o.asked,1);
+ r.receive(packet(3,13));assert(d.closed);assert.equal(r.decodeJobs.length,1);
+ r.vd.cb.output(frame(13));assert.equal(o.shown,3);
+ r.receive(packet(4,14));clock+=10;r.receive(packet(4,15));r.vd.cb.output(frame(14));
+ assert.equal(r.decodeAt,clock,'older completion cannot clear the watchdog of an outstanding frame');
+ r.close();assert(!r.decodeJobs.length)
+}
+// TCP bursts and repeated key requests may replace a wedged hardware
+// decoder repeatedly. Preserve its watchdog across same-mode retries.
+{
+ const {relay:r}=setup();
+ Codec.isConfigSupported=async config=>({config,supported:true});
+ try{
+  const start=clock;
+  for(let i=0;i<5;i++){
+   clock=start+i*180;
+   for(let j=0;j<5;j++)r.receive(packet(j?4:3,1+i*5+j));
+   r.checkDecode(clock);assert(r.hwDecode&&r.vd)
+  }
+  clock=start+801;r.checkDecode(clock);assert(!r.vd);
+  r.receive(packet(3,26));assert(!r.hwDecode,'stuck mode must reach fallback');
+  r.close()
+ }finally{delete Codec.isConfigSupported}
+}
+console.log('Rotated 1080p capture, game overlap, bounded decoder burst and fresh presentation passed');

@@ -54,14 +54,39 @@ function read(s,p,elapsed,v){
  }
 }
 
+// Local-only camera callback counters. getSettings().frameRate reports
+// the negotiated camera rate and can stay at 30 while preview callbacks
+// fall to 15. Keep the last complete measurement for the settings view.
+class CaptureMeter{
+ constructor(){this.reset()}
+ reset(){this.count=this.pace=this.busy=this.queue=0}
+ input(t,kind){
+  if(this.kind!==kind||t-this.start>3800){
+   this.kind=kind;this.reset();this.start=t;this.last=null
+  }
+  if(t-this.start>=1800){
+   this.last={kind,at:t,fps:this.count*1000/(t-this.start),pace:this.pace,busy:this.busy,queue:this.queue};
+   this.reset();this.start=t
+  }
+  this.count++
+ }
+ skip(reason){this[reason]++}
+ read(){
+  const s=this.last;
+  if(!s||performance.now()-s.at>3800)return '';
+  return s.kind+'回调 '+s.fps.toFixed(1)+' 帧/秒 · 跳帧（限频 '+s.pace+'，编码 '+s.busy+'，网络 '+s.queue+'）'
+ }
+}
+
 export class CallStats{
  constructor(now=performance.now()){
   this.started=this.since=now;
-  this.tx=stream();this.rx=stream();
+  this.tx=stream();this.rx=stream();this.capture=new CaptureMeter();
   // Relay has at most a few frames in flight. Match decoder output to
   // input by local slot, never by subtracting unrelated device clocks.
   this.pending=new Float64Array(8*3)
  }
+ captureSummary(){return this.capture.read()}
  sent(w,h,codec,preferred,bytes,at){
   if(at>=this.started)add(this.tx,w,h,codec,preferred,bytes,performance.now()-at)
  }

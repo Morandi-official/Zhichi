@@ -160,3 +160,40 @@ console.log('BT hardware preference, bounded IDR replay, stalled decoder, call c
  assert.equal(guest.repairTimer,null,'clear all pending repairs on privacy transition');
  assert.equal(reports.filter(x=>x.key).length,1)
 }
+// The WebCodecs input queue is empty while the hardware driver is still
+// holding several access units. A single output must not hide that backlog.
+{
+ const {guest,send,reports,images}=makeGuest();
+ send(1,true);
+ const active=guest.decoder;
+ active.show();raf();
+ now+=8;send(2);
+ now+=8;send(3);
+ now+=8;send(4);
+ now+=8;send(5);
+ now+=65;
+ active.output({timestamp:20000,displayWidth:1280,displayHeight:912,close(){}});
+ assert.equal(active.decodeQueueSize,0);
+ assert.equal(guest.decoding.size,3);
+ send(6);
+ assert.equal(active.input.length,5,'stop adding deltas behind a stalled hardware decoder');
+ assert.equal(reports.filter(x=>x.key).length,1);
+ send(7,true);
+ assert.notEqual(guest.decoder,active);
+ assert.equal(active.state,'closed');
+ active.show();guest.decoder.show();if(guest.pending)raf();
+ assert.equal(guest.decoding.size,0);assert.equal(guest.decodeSince,null);
+ assert.deepEqual(images,[1,2,7]);
+ send(8);guest.pause();
+ assert.equal(guest.decoding.size,0,'forget in-flight timestamps when consent ends')
+}
+{
+ const {guest,send,reports}=makeGuest();
+ send(1,true);guest.decoder.show();raf();
+ for(let n=2;n<=8;n++){now+=8;send(n)}
+ guest.decoder.show();
+ assert.equal(guest.decoding.size,0,'normal 120 Hz burst drained');
+ assert(!reports.some(x=>x.key));
+ guest.close()
+}
+console.log('BT/XT driver-internal queue stall and short 120 Hz burst checks passed');
