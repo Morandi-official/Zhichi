@@ -4,6 +4,7 @@
 param(
     [string]$Worktree = (Get-Location).Path,
     [switch]$NoInstall,
+    [switch]$KeepApk,
     [ValidateRange(1,90)][int]$TimeoutMinutes = 45
 )
 Set-StrictMode -Version Latest
@@ -172,7 +173,21 @@ try {
         }
         Write-Host "Installed $package build $($meta.version_code). Continue the device checks."
     }
-    Write-Output $apk
+    # Only these two exact files belong to this invocation. Retain diagnostic
+    # metadata, all failure evidence and all files from other requests.
+    $discard = @($sealed)
+    if (!$NoInstall -and !$KeepApk) { $discard += $apk }
+    foreach ($file in $discard) {
+        try {
+            foreach ($item in @($root,$output,$file)) {
+                if ((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw 'Temporary path changed.'
+                }
+            }
+            [IO.File]::Delete($file)
+        } catch { Write-Warning "Could not safely remove temporary file: $file" }
+    }
+    if ($NoInstall -or $KeepApk) { Write-Output $apk }
 } finally {
     if ($cert) { $cert.Dispose() }
     $key.Dispose()
