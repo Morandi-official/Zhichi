@@ -21,6 +21,16 @@ install_image() {
     avdmanager create avd --force --name sand-avd --package "$image" --path "$dst" --device pixel_6 \
       > "$base/evidence/avd.log" 2>&1 <<<no
     test -s "$dst/config.ini"
+    # A wm size override leaves the compositor and virtual GPU at 1080x2400.
+    # Change the virtual panel itself, with the same dp bounds in both tests.
+    case "${AVD_SCREEN:-}" in
+      normal) panel_w=540; panel_h=1200; panel_dpi=228 ;;
+      compact) panel_w=380; panel_h=844; panel_dpi=160 ;;
+      *) exit 1 ;;
+    esac
+    sed -i -E '/^(hw[.]lcd[.](width|height|density)|skin[.](name|path|dynamic))[[:space:]]*=/d' "$dst/config.ini"
+    printf '\nhw.lcd.width=%s\nhw.lcd.height=%s\nhw.lcd.density=%s\nskin.dynamic=yes\n' \
+      "$panel_w" "$panel_h" "$panel_dpi" >> "$dst/config.ini"
     # Some sdkmanager revisions prefer the XDG home. Pin metadata and
     # actual AVD files to the same ephemeral directory in both tools.
     printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$dst" "$1" > "$ANDROID_AVD_HOME/sand-avd.ini"
@@ -58,11 +68,9 @@ if ! adb shell getprop ro.product.cpu.abilist | grep -q 'arm64-v8a'; then
     exit 1
 fi
 echo "Android booted with ARM64 translation"
-case "${AVD_SCREEN:-}" in
-  normal) adb shell wm size 900x2000; adb shell wm density 380 ;;
-  compact) adb shell wm size 540x1200; adb shell wm density 228 ;;
-  *) exit 1 ;;
-esac
+adb shell wm size >evidence/panel.txt
+adb shell wm density >>evidence/panel.txt
+grep -Fqx "Physical size: ${panel_w}x${panel_h}" <(tr -d '\r' <evidence/panel.txt)
 adb shell getprop ro.product.cpu.abilist >evidence/abi.txt
 adb shell settings put global stay_on_while_plugged_in 7
 adb shell settings put secure show_ime_with_hard_keyboard 0
