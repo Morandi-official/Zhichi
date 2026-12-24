@@ -5,6 +5,13 @@ import {colors} from './grains.js';
 
 const shelf=new Map(),poses=new Map();
 let gravel;
+const pose=tilt=>Math.round(Math.max(-1,Math.min(1,tilt))*8);
+// One projection for both the fill mask and the incoming grains. It follows
+// the squash at touchdown and the different width of a two-slot bucket.
+export function opening({x,y,w,h,tilt=0}){
+ const depth=pose(tilt)/8;
+ return {x,y:y+(-31+10*depth)*h/208,rx:66*w/184,ry:(73+12*depth)*.75*h/208}
+}
 function enamel(index,ready,step){
  const tile=document.createElement('canvas');
  tile.width=208;tile.height=232;
@@ -102,7 +109,7 @@ function bed(){
 export function drawPail(c,b,x,y,w,h,front=true,tilt=0,lift=0){
  const resting=lift<=0;
  const cache=resting?shelf:poses;
- const step=resting?null:Math.round(Math.max(-1,Math.min(1,tilt))*8);
+ const step=resting?null:pose(tilt);
  const key=b.color*20+(resting?Number(front):step+8);
  let tile=cache.get(key);
  if(!tile){
@@ -120,12 +127,12 @@ export function drawPail(c,b,x,y,w,h,front=true,tilt=0,lift=0){
  c.drawImage(tile,x-104*sx,y-116*sy,208*sx,232*sy);
  c.globalAlpha=alpha;
  if(!resting&&b.full>0&&b.qty<b.full){
-  const ratio=1-Math.max(0,b.qty)/b.full,depth=step/8;
-  const mouth=y+(-31+10*depth)*sy;
+  const ratio=1-Math.max(0,b.qty)/b.full;
+  const mouth=opening({x,y,w,h,tilt});
   const rx=(56+10*ratio)*sx,ry=(45+10*ratio)*sy;
-  const level=mouth+(68-66*ratio)*sy;
+  const level=mouth.y+(68-66*ratio)*sy;
   c.save();c.beginPath();
-  c.ellipse(x,mouth,66*sx,(73+12*depth)*.75*sy,0,0,2*Math.PI);c.clip();
+  c.ellipse(x,mouth.y,mouth.rx,mouth.ry,0,0,2*Math.PI);c.clip();
   c.beginPath();c.ellipse(x,level,rx,ry,0,0,2*Math.PI);
   c.fillStyle=colors[b.color];c.fill();
   if(b.color===4||b.color===11||b.color===12||b.color===13)c.globalAlpha=alpha*.64;
@@ -140,4 +147,45 @@ export function drawPail(c,b,x,y,w,h,front=true,tilt=0,lift=0){
  const label=String(b.qty),line=y+h*(resting ? .385 : .475);
  c.strokeText(label,x,line,w*.83);c.fillText(label,x,line,w*.83);
  c.restore()
+}
+
+// A small ring of simulation ticks belongs to one pot. Drawing at 30, 60
+// or 120 Hz, pausing, resizing, and turning a corner all use the same clock.
+// Never keep screen-space targets after the pot disappears or merges.
+export const pourTicks=8;
+export class GrainTrail {
+ constructor(){
+  this.rows=Array.from({length:pourTicks+1},()=>({tick:-100,n:0,x:new Uint8Array(3)}))
+ }
+ collect(tick,n,columns){
+  const row=this.rows[tick%this.rows.length];
+  row.tick=tick;row.n=n;
+  row.x[0]=columns[0];
+  row.x[1]=columns[n>>1];
+  row.x[2]=columns[n-1]
+ }
+ pending(tick){
+  let n=0;
+  for(const row of this.rows)if(tick-row.tick<pourTicks)n+=row.n;
+  return n
+ }
+ draw(c,l,a,tick,color){
+  const m=opening(a),cell=l.side/80,top=l.y+l.side-cell*.5;
+  for(const row of this.rows){
+   const dt=tick-row.tick;
+   if(dt>pourTicks)continue;
+   const t=dt/pourTicks,side=(1-t)**2;
+   const y=top+(m.y-top)*t*t;
+   for(let i=0;i<Math.min(row.n,3);i++){
+    // Keep the last grains inside the lip, even when a boosted bucket
+    // drew sand twenty columns back from the detection edge.
+    const seed=(row.tick*7+i*11)%23;
+    const dst=m.x+m.rx*(seed-11)/28;
+    const src=l.x+cell*(row.x[i]+.5);
+    const x=dst+(src-dst)*side,r=cell*(.49+.025*(seed%7)-.12*t);
+    c.fillStyle=color;c.fillRect(x-r,y-r,r*2,r*2);
+    c.fillStyle=seed%2?'#391a4740':'#ffffff77';c.fillRect(x-r,y-r,r*2,r*.76)
+   }
+  }
+ }
 }

@@ -118,10 +118,14 @@ function sweep(g,age){
  return 35
 }
 {
- const g=new Sand(stripe),x=sweep(g,23);
+ let source;
+ const g=new Sand(stripe,(event,b,n,columns)=>{
+  if(event==='sand')source=Array.from(columns.subarray(0,n))
+ }),x=sweep(g,23);
  g.step();
  assert.equal(g.column(g.belt[0]),x);
  assert.equal(g.total-g.remaining,7);
+ assert.deepEqual(source,[x,x-1,x-2,x-3,x-4,x-5,x]);
  for(let i=0;i<6;i++)assert.equal(g.grid[79*80+x-i],blank);
  assert.equal(g.grid[79*80+x-6],0);assert.equal(g.grid[79*80+x+1],0);
  assert.equal(g.grid[78*80+x],blank);
@@ -356,16 +360,53 @@ for(const [n,size] of [[26,2],[173,3],[188,4]]){
  assert(g.force(g.belt[0],false));assert.equal(g.space,6);balance(g)
 }
 {
- // Fill six alternating positions before a large bucket. The simulator
- // should regroup the slots to fit a contiguous pair without overlap.
+ // Leave two isolated slots before sending a large bucket. The shortest
+ // intervening run should slide in order instead of teleporting the rack.
  const singles=Array.from({length:6},(_,i)=>[i,80,0,0]);
  const giant=[6,39,601,0];
  const g=new Sand({id:5,init:8,max:8,scale:10,map:'ABCDEFGG'.split('').map(c=>c.repeat(800)).join(''),
   extra:'',rows:[singles.slice(0,4),[...singles.slice(4),giant,giant],[[6,2,0,0],[6,2,0,0],giant,giant]]});
  for(const col of [0,1,2,3,0,1])assert(g.place(g.q[col][0]));
  g.belt.forEach((b,i)=>b.slot=[0,1,3,4,6,7][i]);
+ const row=g.belt.slice(),old=row.map(b=>g.carrier(b));
  const wide=g.q[2][0];assert.equal(wide.wide,2);
  assert(g.place(wide));assert.equal(g.used,8);balance(g)
+ assert.deepEqual(row.map(b=>b.slot),[0,1,4,5,6,7]);
+ row.forEach((b,i)=>assert(Math.abs(g.carrier(b)-old[i])<1e-8));
+ for(let i=0;i<g.flightTicks;i++){
+  const before=row.map(b=>g.carrier(b));
+  g.step();
+  row.forEach((b,j)=>{
+   const distance=(g.carrier(b)-before[j]+8)%8;
+   assert(distance>0&&distance<.17,'single-tick bulk shift');
+   const gap=(g.carrier(row[(j+1)%row.length])-g.carrier(b)+8)%8;
+   assert(gap>=1-1e-8,'settled pails must never overlap')
+  })
+ }
+ assert(row.every(b=>!g.lag(b)));
+ balance(g)
+}
+{
+ // The shorter run can itself be a giant occupying the last and first
+ // slots. Its centre must cross zero continuously while both slots move.
+ const g=new Sand({...stripe,id:9,init:8,max:8});
+ const giant={slot:7,wide:2,age:120};
+ g.phase=.04;
+ g.belt=[giant,...[2,3,4,5].map(slot=>({slot,wide:1,age:120}))];
+ const old=g.carrier(giant);
+ assert.equal(g.makePair(g.occupied()),6);
+ assert.equal(giant.slot,0);
+ assert.equal(g.carrier(giant),old);
+ for(let i=0;i<g.flightTicks;i++){
+  const before=g.carrier(giant);
+  g.tick++;
+  const dp=(g.carrier(giant)-before+8)%8;
+  assert(dp<.13);
+  if(g.pos(giant)===null)assert.equal(g.column(giant),-1)
+ }
+ assert(!g.lag(giant));
+ assert(Math.abs(g.carrier(giant)-.54)<1e-8);
+ assert.equal(g.occupied()[1],giant)
 }
 {
  const g=new Sand(stage(2));

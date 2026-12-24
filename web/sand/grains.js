@@ -15,6 +15,8 @@ const board=80*80;
 const startX=-4.82,endX=4.70,gap=1.62,checkStart=-4.2,checkEnd=4;
 const run=(endX-startX)/gap,initialTracks=Math.floor(run)+1;
 export const trackPitch=1/run;
+export const trackTravel=(speed,ticks=1)=>speed*ticks/(gap*60);
+const slideTicks=14;
 
 // The bundle stores points by column. Transpose the field into screen coordinates
 // before any settling, so the thumbnails and the falling grains agree.
@@ -34,6 +36,9 @@ export class Sand {
   this.slots=level.init;this.belt=[];this.phase=run-Math.floor(run);this.combo=0;this.best=0;
   this.tick=0;this.last=-200;this.idle=0;this.moves=0;this.status='play';
   this.seed=level.id;this.grid=letters(level.map);this.fall=0;
+  // Scratch space, consumed synchronously by the renderer. The exact
+  // columns are important when the boosted sweep reaches behind a pot.
+  this.taken=new Uint8Array(7);
   // The source distributes each 50-grain block round-robin across 80
   // independent columns. Read each lane at stride 80, in original order.
   const blocks=letters(level.extra);
@@ -107,6 +112,35 @@ export class Sand {
  }
  get used(){let n=0;for(const b of this.belt)n+=b.wide;return n}
  get space(){return this.slots-this.used}
+ // When the free slots are isolated, move one contiguous group forward
+ // by a single pitch. Keep the circular order and avoid moving airborne
+ // buckets if another gap is available. The new pair is reserved now,
+ // but its two neighbours finish sliding before the giant touches down.
+ makePair(slots){
+  const n=slots.length;
+  let pair=-1,best=Infinity,move;
+  for(let j=0;j<n;j++){
+   if(slots[j])continue;
+   const group=[];
+   let cost=0;
+   for(let i=(j+1)%n;slots[i];i=(i+slots[i].wide)%n){
+    const b=slots[i];
+    group.push(b);
+    cost+=b.wide+(b.age<this.flightTicks||this.lag(b)?n:0)
+   }
+   if(cost<best){best=cost;pair=j;move=group}
+  }
+  for(const b of move){
+   b.shift=this.lag(b)+1;b.since=this.tick;
+   b.slot=(b.slot+1)%n
+  }
+  return pair
+ }
+ lag(b){
+  if(b.since==null||this.tick-b.since>=slideTicks)return 0;
+  const u=(this.tick-b.since)/slideTicks;
+  return b.shift*(1-u*u*(3-2*u))
+ }
  group(b){return linked(b.tag)?this.pending.filter(x=>x.tag===b.tag):[b]}
  reason(b){
   if(!b||!this.pending.includes(b))return '请选择待出发的桶';
@@ -150,12 +184,9 @@ export class Sand {
     const d=offset>=run?2*n-offset:offset<(checkStart-startX)/gap+.5?n+offset:offset;
     if(d<dist){dist=d;slot=j}
    }
-   if(slot<0){
-    // A giant needs two neighbouring carriers. Close fragmented gaps once.
-    slot=0;
-    for(const v of [...this.belt].sort((a,b)=>a.slot-b.slot)){v.slot=slot;slot+=v.wide}
-   }
-   const active={id,color,wide,qty,full:qty,slot,age:0,power:false};
+   if(slot<0)slot=this.makePair(slots);
+   const active={id,color,wide,qty,full:qty,slot,age:0,power:false,
+    launch:this.offset(slot,wide)};
    this.belt.push(active);this.event('send',active,pot);
    const same=this.belt.filter(x=>x.color===color&&!x.power&&x.wide===1);
    if(same.length>=3){
@@ -239,12 +270,16 @@ export class Sand {
  // Distances are in carrier pitches. The hidden return path still counts
  // against the limit, but neither renders a duplicate nor takes any sand.
  offset(slot,wide=1){return (slot+(wide-1)*.5+this.phase)%this.tracks}
+ carrier(b){
+  const lag=this.lag(b);
+  return this.offset(lag?b.slot+this.tracks-lag:b.slot,b.wide)
+ }
  pos(b){
-  const offset=this.offset(b.slot,b.wide);
+  const offset=this.carrier(b);
   return offset<run?offset/run:null
  }
  column(b){
-  const x=startX+this.offset(b.slot,b.wide)*gap;
+  const x=startX+this.carrier(b)*gap;
   if(x<checkStart||x>checkEnd)return -1;
   return Math.min(79,Math.floor((x-checkStart)*80/(checkEnd-checkStart)))
  }
@@ -253,7 +288,7 @@ export class Sand {
   this.tick++;
   if(this.fall&&!this.drop())this.fall=0;
   const speed=this.pending.length?(this.space?1.7:Math.min(5.2,2.7+Math.max(0,this.idle-3)*.5)):3.2;
-  const dp=speed/(gap*60);
+  const dp=trackTravel(speed);
   this.phase=(this.phase+dp)%this.tracks;
   this.idle+=dp/this.tracks;
   const g=this.grid;
@@ -270,12 +305,12 @@ export class Sand {
    for(let row=79;row>=top&&n<limit;row--){
     for(let j=row*80+x;j>=row*80+left&&n<limit;j--){
      if(g[j]!==b.color)continue;
-     g[j]=blank;n++
+     this.taken[n++]=j-row*80;g[j]=blank
     }
    }
    if(n){
     this.fall=1;this.idle=0;this.remaining-=n;b.qty-=n;
-    this.event('sand',b,n);
+    this.event('sand',b,n,this.taken);
     if(!b.qty)this.complete(b)
    }
   }

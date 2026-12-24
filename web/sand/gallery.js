@@ -1,4 +1,5 @@
-import {layout,flight,arc,onShelf,softPress,beltX,pitch} from './motion.js';
+import {layout,flight,arc,onShelf,softPress,pitch,gate,gateBounds} from './motion.js';
+import {GrainTrail,pourTicks} from './pail.js';
 import {prices,bundles,supplies,revive} from './prices.js';
 import {daily,readDaily} from './daily.js';
 import {hub,gear,chapterSize,scrollLimit} from './home.js';
@@ -6,6 +7,10 @@ import {giftWindow} from './gifts.js';
 import {Sand,colors,orient,primaryRows} from './grains.js';
 import {paint,round,miniature,theme,ink,cream,tools,icons} from './studio.js';
 const pages=100,perPage=25,last=pages*perPage,refillMs=15*60*1000;
+// The drawing gate and the physics step must agree. Rounded 60/120 Hz
+// timestamps can arrive a fraction early. Carry that fraction forward
+// instead of redrawing the same simulation state on every display tick.
+const stepMs=1000/60,dueMs=stepMs-.8;
 const clock=ms=>{
  const n=Math.max(0,Math.ceil(ms/1000));
  return Math.floor(n/60)+'分'+String(n%60).padStart(2,'0')+'秒'
@@ -81,8 +86,8 @@ function audio(state){
 export async function boot(){
  const canvas=document.getElementById('GameCanvas'),state=read(),sound=audio(state);
  canvas.setAttribute('aria-label','沙画消消消');document.title='沙画消消消';
- let g,view,H,side,x,y,track,rows,rowHeight,foot,bg,geometry,pressed,merges=[];
- const origins=new WeakMap();
+ let g,view,H,side,x,y,track,rows,rowHeight,foot,bg,geometry,pressed,merges=[],finishing=[];
+ const origins=new WeakMap(),trails=new WeakMap();
  const press=(id,x,y,draw)=>softPress(view.c,pressed,time,id,x,y,draw);
  function measure(){
   if(g)({side,x,y,track,rows,foot,rowHeight}=geometry=layout(H,g))
@@ -151,30 +156,38 @@ export async function boot(){
   for(let i=0;i<82;i++)particles.push({x:375,y:H*.51,vx:(Math.random()-.5)*850,vy:-330-Math.random()*850,
    t:0,life:1+Math.random(),size:7+Math.random()*9,color:colors[i%11],party:true})
  }
- function effect(type,b,n){
+ function sparkle(a){
+  if(!a||a.x<gate||a.x>750-gate)return;
+  for(let i=0;i<9;i++)particles.push({x:a.x,y:a.y-11,spark:true,vx:Math.cos(i*2.4)*103,
+   vy:Math.sin(i*2.4)*104-120,t:0,life:.29,size:10+i%4,color:'#fff397'})
+ }
+ function effect(type,b,n,columns){
   if(state.vibrate&&(type==='send'||type==='win'))globalThis.navigator?.vibrate?.(type==='send'?10:42);
-  if(type==='send')origins.set(b,{...n,since:null});
+  if(type==='send')origins.set(b,{...n,fired:g.tick});
   if(type==='triple')for(const source of n){
    if(source===b)continue;
+   trails.delete(source);
    const from=flight(geometry,g,source,origins.get(source));
-   if(from)merges.push({from,to:b,tick:g.tick,b:source})
+   if(!from)continue;
+   const leave=Math.min(1,source.age/g.flightTicks);
+   const mask=gateBounds(from,leave);
+   if(mask.right>mask.left&&mask.alpha)
+    merges.push({from,leave,dy:from.y-geometry.track,to:b,tick:g.tick,b:source})
   }
   if(type==='win')return win();
   if(type==='stuck'){panel='stuck';tool=-1;sound.play('lose');return}
   if(type==='sand'){
    sound.play('xisha');
-   const from=x+(g.column(b)+.5)*side/80;
-   // A short curved stream follows the mouth as the carrier moves.
-   const goal=beltX(g.pos(b)??1);
-   if(particles.length<154)for(let i=0;i<Math.min(4,n);i++)particles.push({
-    x:from+(Math.random()-.6)*49,y:y+side-6,b,goal,dx:(Math.random()-.5)*36,
-    t:0,life:.123+Math.random()*.086,size:5+Math.random()*6,color:colors[b.color],lit:Math.random()-.46});
+   let trail=trails.get(b);
+   if(!trail)trails.set(b,trail=new GrainTrail());
+   trail.collect(g.tick,n,columns);
    return
   }
-  if(type==='done'&&b.slot!=null&&g.pos(b)!==null){
-   const px=beltX(g.pos(b));
-   for(let i=0;i<9;i++)particles.push({x:px,y:track-32,spark:true,vx:Math.cos(i*2.4)*103,
-    vy:Math.sin(i*2.4)*104-120,t:0,life:.29,size:10+i%4,color:'#fff397'})
+  if(type==='done'&&b.slot!=null){
+   // The slot is free immediately. Keep the last cup on its carrier only
+   // for the falling grains, always shorter than a new throw into that slot.
+   if(trails.get(b)?.pending(g.tick))finishing.push({b,tick:g.tick});
+   else sparkle(flight(geometry,g,b,origins.get(b)))
   }
   if(type==='done'&&g.combo>1)hint(g.combo+' 连击！',900);
   if(type==='triple')hint('同色合成 · 加速收集');
@@ -210,7 +223,7 @@ export async function boot(){
     if(state.energy===5)state.refillAt=Date.now()+refillMs;
     state.energy--
    }
-   g=next;measure();merges=[];bg=level.bg;home=showHome;
+   g=next;measure();merges=[];finishing=[];bg=level.bg;home=showHome;
    tab='home';scroll=0;chapter=-1;sound.music(home);
    persist();
    panel=home?'home':'';tool=-1;particles=[];until=acc=0;previous=0;changed=true;
@@ -373,31 +386,64 @@ export async function boot(){
   rect(275,y-23,206,47,24,'#2e203976');
   txt('✦',273,y,56,'#ffe73e','#c96520');
   txt(amount,386,y+1,35,'#fff','#756b79',145);
-  const lift=[];
-  function cast(a,b,air){
-   const {x:px,y:py,w,h,tilt,roll,arch,ground}=a;
-   if(air){
-    c.save();c.globalAlpha=.19-.09*arch;
-    c.fillStyle='#392306';c.beginPath();
-    c.ellipse(px-12-arch*22,ground+h*.34,w*.43,h*.3,-.35,0,2*Math.PI);c.fill();c.restore()
-   }
-   if(tool===2)rect(px-w/2,py-46,w,92,30,'#fff899');
-   if(roll){c.save();c.translate(px,py);c.rotate(roll);c.translate(-px,-py)}
-   pail(b,px,py,w,h,true,tilt,1);
-   if(roll)c.restore()
+  const lift=[],carried=[];
+  function beltHit(a,b,bounds){
+   const {left,right}=bounds;
+   if(right>left&&bounds.alpha>.05)
+    touch('belt'+b.id,(left+right)/2,a.y,right-left,a.h,()=>pick(b,false))
   }
-  c.save();c.beginPath();c.rect(20,track-120,710,170);c.clip();
+  function cast(a,b,bounds,active=true,opacity=1){
+   const {x:px,y:py,w,h,tilt,roll}=a;
+   const {left,right,edge,alpha}=bounds;
+   if(right<=left||!alpha)return;
+   c.save();
+   if(edge&&Math.min(px,750-px)<edge+w*.7){
+    // The metal side covers stay in front of the moving belt. Incoming
+    // sand and numbers pass under exactly the same edge as the shell.
+    c.beginPath();c.rect(edge,0,750-2*edge,H);c.clip()
+   }
+   c.globalAlpha=alpha*opacity;
+   if(active&&tool===2)rect(px-w/2,py-h/2,w,h,30,'#fff899');
+   if(roll){c.translate(px,py);c.rotate(roll);c.translate(-px,-py)}
+   const trail=trails.get(b),pending=trail?.pending(g.tick);
+   pail(pending?{...b,qty:b.qty+pending}:b,px,py,w,h,true,tilt,1);
+   if(trail){
+    c.globalAlpha=alpha*opacity;
+    trail.draw(c,l,a,g.tick,colors[b.color])
+   }
+   c.restore()
+  }
+  // Project shadows before drawing any bodies. A rapid second throw
+  // should never darken the first cup, the controls, or the labels.
   for(const b of g.belt){
    const a=flight(l,g,b,origins.get(b));
    if(!a)continue;
-   // The moving shadow and bucket fly above the tray, never through it.
-   const air=b.age<g.flightTicks;
-   if(air)lift.push([a,b]);else cast(a,b,false);
-   touch('belt'+b.id,air?beltX(g.pos(b)??0):a.x,track-16,a.w,97,()=>pick(b,false))
+   const air=b.age<g.flightTicks,bounds=gateBounds(a,b.age/g.flightTicks);
+   if(bounds.right<=bounds.left||!bounds.alpha)continue;
+   const {x:px,w,h,arch,ground}=a;
+   c.save();
+   if(bounds.edge&&Math.min(px,750-px)<bounds.edge+w*.72+12){
+    c.beginPath();c.rect(bounds.edge,0,750-2*bounds.edge,H);c.clip()
+   }
+   c.globalAlpha=(.27-.16*arch)*bounds.alpha;
+   c.fillStyle='#392306';c.beginPath();
+   c.ellipse(px-6-arch*16,ground+h*.39,w*(.43-.09*arch),h*(.14+.09*arch),-.13,0,2*Math.PI);
+   c.fill();c.restore();
+   (air?lift:carried).push([a,b,bounds]);
+   if(!air||tool!==2)beltHit(a,b,bounds)
   }
-  c.restore();
-  icon('capacity',99,track+70,138,71);
-  txt(g.used+'/'+g.slots,99,track+69,34,'white','#903e24',96);
+  for(const [a,b,bounds] of carried)cast(a,b,bounds);
+  for(let i=finishing.length-1;i>=0;i--){
+   const {b,tick}=finishing[i],age=g.tick-tick;
+   const a=flight(l,g,b,origins.get(b),b.age+age);
+   if(!a||age>pourTicks+3){
+    finishing.splice(i,1);
+    sparkle(a);continue
+   }
+   cast(a,b,gateBounds(a,1),false,Math.min(1,(pourTicks+4-age)/4))
+  }
+  icon('capacity',99,track+76,138,71);
+  txt(g.used+'/'+g.slots,99,track+75,34,'white','#903e24',96);
   if(!g.space)txt('已满',211,track+65,24,'#fff8e4','#703928');
   if(g.pending.length>4)txt('余 '+g.pending.length+' 桶',560,track+64,23,'white','#624026',164);
   const list=[],links=new Map();
@@ -437,16 +483,23 @@ export async function boot(){
    icon('help',p.x+87+8*Math.sin(time/200),p.y-31+7*Math.sin(time/200),151,77);
    txt('轻点彩桶，接住同色的沙子',375,l.first+l.size*1.09,30,'#854025','#ffefac')
   }
-  for(const [a,b] of lift)cast(a,b,true);
+  // When two throws cross, the one closer to the player is in front.
+  if(lift.length>1)lift.sort((a,b)=>a[0].ground-b[0].ground);
+  for(const [a,b,bounds] of lift){
+   cast(a,b,bounds);
+   if(tool===2)beltHit(a,b,bounds)
+  }
+  if(merges.length)merges=merges.filter(m=>g.tick-m.tick<g.flightTicks&&g.belt.includes(m.to));
   for(const merge of merges){
    const to=flight(l,g,merge.to,origins.get(merge.to));
    if(!to)continue;
-   const u=Math.min(1,(g.tick-merge.tick)/g.flightTicks);
-   const a=arc(merge.from,to,u);
-   c.save();c.globalAlpha=1-u*u;
-   cast(a,merge.b,true);c.restore()
+   const u=(g.tick-merge.tick)/g.flightTicks;
+   // The target is already in flight. A second lift would pass through
+   // the board frame. Uncover the old cup only after it clears its gate.
+   merge.from.y=track+merge.dy;
+   const a=arc(merge.from,to,u,0);
+   cast(a,merge.b,gateBounds(a,Math.max(u,(1-u)*merge.leave)),false,1-u*u)
   }
-  merges=merges.filter(m=>g.tick-m.tick<g.flightTicks&&g.belt.includes(m.to));
   const base=H-91;
   for(let i=0;i<3;i++){
    const px=105+169*i;
@@ -641,16 +694,7 @@ export async function boot(){
    if(!p.party&&panel)continue;
    const c=view.c;
    c.fillStyle=p.color;
-   if(p.b){
-    const u=t/p.life,end=g.pos(p.b);
-    const target=end===null?p.goal:beltX(end);
-    // A returning carrier cannot pull the last grains across the board.
-    const tx=Math.abs(target-p.goal)>90?p.goal:target;
-    const px=p.x+(tx+p.dx-p.x)*u,py=p.y+(track-34-p.y)*u*u;
-    const size=p.size*(1-.24*u);
-    c.fillRect(px,py,size,size);
-    c.fillStyle=p.lit<0?'#391a4740':'#ffffff77';c.fillRect(px,py,size,size*.44)
-   }else if(p.spark){
+   if(p.spark){
     const u=1-t/p.life,x=p.x+p.vx*t,y=p.y+p.vy*t,s=u*p.size;
     c.fillRect(x-s,y-2,2*s,4);c.fillRect(x-2,y-s,4,2*s)
    }else c.fillRect(p.x+p.vx*t,p.y+p.vy*t+910*t*t,p.size,p.size*1.65)
@@ -701,7 +745,7 @@ export async function boot(){
   if(closed)return;
   requestAnimationFrame(frame);
   if(held||loading){previous=0;return}
-  if(previous&&now-previous+acc<15&&!changed)return;
+  if(previous&&now-previous+(panel?0:acc)<dueMs&&!changed)return;
   const elapsed=previous?Math.min(100,now-previous):0;
   previous=now;time+=elapsed;
   if(pressed){
@@ -711,7 +755,7 @@ export async function boot(){
   if((panel==='home'&&!dialog)||time-openedAt<265)changed=true;
   if(!panel){
    acc+=elapsed;
-   while(acc>=1000/60){g.step();acc-=1000/60}
+   while(acc>=dueMs){g.step();acc-=stepMs}
    changed=true
   }
   if(message&&time>=until){message='';changed=true}

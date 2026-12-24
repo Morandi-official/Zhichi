@@ -162,8 +162,10 @@ export function paint(canvas,touch,press){
    drawPail(c,b,x,y,w,h,front,tilt,lift);
    if(tag===1)icon('suo',x,y-h*.24,h*.41,h*.48);
    if(tag===501)c.drawImage(art.get('key'),48,2,58,104,x-h*.16,y-h*.69,h*.33,h*.59);
-   if(tag===5||b.power)txt(b.power?'★':'羽',x,y-h*.28,h*.29,'#fff9a5');
-   if(b.wide===2)txt('大',x,y-h*.28,h*.18,'#fff9a5')
+   // On the conveyor the mouth is in use. Keep badges on the side wall.
+   const badgeX=lift?x+w*.34:x,badgeY=lift?y+h*.12:y-h*.28;
+   if(tag===5||b.power)txt(b.power?'★':'羽',badgeX,badgeY,h*(lift ? .2 : .29),'#fff9a5');
+   if(b.wide===2)txt('大',badgeX,badgeY,h*.18,'#fff9a5')
   }
   c.globalAlpha=1
  }
