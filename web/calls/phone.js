@@ -21,7 +21,7 @@ function captureHeight(s){
  return 1080
 }
 const face=(front,height)=>({facingMode:{ideal:front?'user':'environment'},
- width:{ideal:height*16/9},height:{ideal:height},frameRate:{ideal:height>=720?30:20,max:30}});
+ width:{ideal:height*16/9},height:{ideal:height},frameRate:{ideal:30,max:30}});
 // The user setting is a ceiling. Don't advertise 1080p or waste encoder
 // bandwidth when the camera delivered 720p or the peer lacks support.
 function ceiling(s,dims){
@@ -136,12 +136,12 @@ export class Phone{
  // can be reduced before it forces the camera down a level.
  get urgent(){
   const s=this.s,now=performance.now();
-  return this.ready&&(s.hot||now<s.relay?.audioLagUntil||now<s.peerLagUntil||now<s.rtcBusyUntil||!!s.backedUp)
+  return this.ready&&(s.hot||now<s.relay?.audioLagUntil||now<s.peerLagUntil||now<s.rtcSpeechUntil||!!s.backedUp)
  }
  get congested(){
   const s=this.s,now=performance.now();
   return this.ready&&(now<s.slowUntil||now<s.relay?.slowUntil||now<s.holdUntil||
-   now<s.relay?.audioLagUntil||now<s.peerLagUntil||now<s.rtcBusyUntil||!!s.backedUp)
+   now<s.relay?.audioLagUntil||now<s.peerLagUntil||now<s.rtcBusyUntil||now<s.rtcSpeechUntil||!!s.backedUp)
  }
  send(s,op,data={}){
   return this.s===s&&this.link.send('call',{op,id:s.id,data})
@@ -227,6 +227,9 @@ export class Phone{
   if(s.phase==='talk')native?.cameraActive?.(!!s.camera);
   s.relay?.source(s.camera);
   if(s.camera){
+   // Camera motion should survive resolution adaptation. This is a
+   // WebRTC preference, never a change to the game clock.
+   try{if('contentHint' in s.camera)s.camera.contentHint='motion'}catch{}
    video.srcObject=new MediaStream([s.camera]);video.play().catch(()=>{});
    s.camera.onended=()=>{if(this.s===s)this.video(s,false)}
   }else video.srcObject=null
@@ -317,6 +320,7 @@ export class Phone{
     if(fresh)this.tune(s)
    }
    if(data.noVP===true&&s.peer.vp){s.peer.vp=false;s.relay?.resetVideo()}
+   else if(data.vpBusy===true)s.relay?.suspendVP()
    if(data.noOpus===true)s.peer.opus=false;
    // Transport feedback must not replace the on-screen controls mid-touch.
    if(typeof data.video!=='boolean')return;
@@ -411,7 +415,8 @@ export class Phone{
   const relay=s.relay=new CallRelay({
    id:s.id,ctx:s.ctx,output:s.output,cap:s.peer,mic:s.mic,local:this.view.me,remote:this.view.canvas,
    stagger:!s.caller,small:()=>!!s.mini,camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,playing:()=>s.playing,
-   queued:()=>this.link.ws?.bufferedAmount??Infinity,
+   queued:()=>this.link.mediaPending?.('C')??this.link.ws?.bufferedAmount??Infinity,
+   voiceQueue:()=>this.link.ws?.bufferedAmount??Infinity,
    pressured:()=>this.link.pressured||this.urgent,
    send:bytes=>this.s===s&&this.link.media(bytes),
    requestKey:()=>{
@@ -422,6 +427,7 @@ export class Phone{
    fail:k=>{
     if(this.s!==s)return;
     if(k==='audio')this.finish('当前设备无法转接语音',true);
+    else if(k==='vpBusy')this.send(s,'mode',{vpBusy:true});
     else this.send(s,'mode',k==='avc'?{noAvc:true}:k==='vp'?{noVP:true}:k==='fhd'?{noFHD:true}:{noOpus:true})
    },
    // The sender also needs audio feedback while sharing a game. Without
@@ -470,9 +476,19 @@ export class Phone{
    // One local snapshot for both directions, including receive-only calls.
    const report=await (pc.getStats?pc.getStats():sender?.getStats?.());
    if(!report||this.s!==s||s.pc!==pc||s.sender!==sender||s.camera!==camera)return;
-   let limited=false;
+   let limited=false,voiceRisk=false,roundTrip;
    const sample={at:now,camera};
    report.forEach(stat=>{
+    if(stat.type==='transport'){
+     const t=report.get?.(stat.selectedCandidatePairId)?.currentRoundTripTime;
+     if(Number.isFinite(t)&&t>0)roundTrip=t
+    }
+    if((stat.kind||stat.mediaType)==='audio'){
+     if(stat.type==='inbound-rtp'&&stat.jitter>.075||
+        stat.type==='remote-inbound-rtp'&&(stat.jitter>.075||stat.fractionLost>.055))
+       voiceRisk=true;
+     return
+    }
     const out=stat.type==='outbound-rtp';
     if(!out&&stat.type!=='inbound-rtp')return;
     const kind=stat.kind||stat.mediaType;
@@ -483,14 +499,23 @@ export class Phone{
    s.rtcSample=sample;
    if(limited&&s.rtcLimited)s.rtcBusyUntil=performance.now()+3000;
    s.rtcLimited=limited;
+   // WebRTC bandwidth adaptation is normal. Give audio priority when
+   // there is actual late speech or rising transport delay, not whenever
+   // a video sender reports a bitrate restriction.
+   if(roundTrip){
+    s.bestTrip=Math.min((s.bestTrip??Infinity)+.003,roundTrip);
+    if(roundTrip>s.bestTrip+.16&&roundTrip>.24)voiceRisk=true
+   }
+   if(voiceRisk)s.rtcSpeechUntil=performance.now()+3100;
    if(perf&&s.perf===perf)perf.rtc(report,now,s)
   }catch{}finally{s.inspecting=false}
  }
  tune(s,force=false){
   if(s!==this.s)return;
   this.syncPerf(s);
-  const now=performance.now(),queue=this.link.ws?.bufferedAmount||0;
-  if(s.modeRetries&&!s.changing&&now>=s.repeatMode&&queue<8192){
+  const now=performance.now(),queue=s.relay?
+   (this.link.mediaPending?.('C')??this.link.ws?.bufferedAmount??0):0;
+  if(s.modeRetries&&!s.changing&&now>=s.repeatMode&&(this.link.ws?.bufferedAmount??0)<8192){
    if(this.send(s,'mode',info(s)))s.modeRetries--;
    s.repeatMode=now+3200
   }
@@ -505,12 +530,16 @@ export class Phone{
   const high=transport&&queue>32768;
   const backedUp=s.backedUp=high&&s.queueHigh;
   s.queueHigh=high;
-  const pressure=now<s.slowUntil||now<s.relay?.slowUntil;
-  const severe=game&&(this.link.pressured||queue>32000||now<s.slowUntil);
+  const cameraBusy=!!(s.relay&&this.link.lanes?.C?.busy);
+  const pressure=cameraBusy||now<s.slowUntil||now<s.relay?.slowUntil;
+  const isolated=!!(s.pc&&!s.relay&&this.link.lanes?.G?.live);
+  const gameBacklog=game&&this.link.pressured;
+  const emergency=gameBacklog&&(!isolated||this.urgent||(this.link.ws?.bufferedAmount||0)>32000);
+  const severe=game&&(emergency||queue>32000||now<s.slowUntil);
   // Local codec load or a pair of late speech packets is a reason to
   // ease the upload. Reserve the emergency tier for real link pressure.
   const busy=game?severe||queue>14000||pressure||now<s.peerLagUntil:backedUp||pressure;
-  if(game&&this.link.pressured)this.feedback(s,false,true);
+  if(emergency)this.feedback(s,false,true);
   // Start games conservatively. Earn the 720p ceiling only after an
   // uninterrupted interval with clean audio, input and hardware headroom.
   if(game&&!s.tier&&s.camera&&s.connected){
@@ -554,7 +583,11 @@ export class Phone{
   const cap=Math.min(ceiling(s,dims),s.hot?game?1:2:4);
   const chosen=s.tier&&s.tier!==s.lastTier;
   s.lastTier=s.tier;
-  let q=Math.min(cap,s.quality);
+  // An isolated picture stall can compete for uplink capacity, but
+  // signals and speech still flow. Trim resolution one step, without
+  // repeatedly telling the other camera to switch to emergency mode.
+  const softCap=gameBacklog&&isolated&&!severe?Math.min(2,cap):cap;
+  let q=Math.min(softCap,s.quality);
   if(busy){
    if(severe)q=0;
    else if(now>=(s.reduceAt||0)){
@@ -571,8 +604,8 @@ export class Phone{
    }
    s.raiseAt=s.holdUntil=now+(game?3200:1800)
   }else{
-   if(chosen&&now>=(s.holdUntil||0))q=cap;
-   else if(!high&&now>=s.raiseAt&&!(transport&&q+1===s.retryTier&&now<s.retryAt))q=Math.min(cap,q+1);
+   if(chosen&&now>=(s.holdUntil||0))q=softCap;
+   else if(!high&&now>=s.raiseAt&&!(transport&&q+1===s.retryTier&&now<s.retryAt))q=Math.min(softCap,q+1);
    if(s.raiseAt==null||q!==s.quality||!high&&now>=s.raiseAt)
     s.raiseAt=now+(game&&!s.tier?5000:q===3?4200:2400)
   }
@@ -585,9 +618,25 @@ export class Phone{
      if(p.encodings?.length){
       const a=p.encodings[0];
       const scale=Math.max(1,Math.min(dims?.width||720,dims?.height||720)/plan.height);
-      if(a.maxBitrate!==plan.rate||a.maxFramerate!==plan.fps||a.scaleResolutionDownBy!==scale){
-       a.maxBitrate=plan.rate;a.maxFramerate=plan.fps;a.scaleResolutionDownBy=scale;
-       v.setParameters(p).catch(()=>{})
+      const fps=q>0&&!s.hot?30:plan.fps;
+      if(a.maxBitrate!==plan.rate||a.maxFramerate!==fps||a.scaleResolutionDownBy!==scale){
+       const epoch=s.paramEpoch=(s.paramEpoch||0)+1;
+       const assign=enc=>Object.assign(enc,{maxBitrate:plan.rate,maxFramerate:fps,scaleResolutionDownBy:scale});
+       assign(a);
+       const retry=()=>{
+        if(this.s!==s||s.sender!==v||epoch!==s.paramEpoch)return;
+        // Older WebViews may reject the preference. Read a fresh
+        // transaction ID and keep the requested resolution/bitrate caps.
+        try{
+         const next=v.getParameters();
+         if(!next.encodings?.length)return;
+         assign(next.encodings[0]);v.setParameters(next).catch(()=>{})
+        }catch{}
+       };
+       try{
+        p.degradationPreference='maintain-framerate';
+        v.setParameters(p).catch(retry)
+       }catch{retry()}
       }
      }
     }catch{}

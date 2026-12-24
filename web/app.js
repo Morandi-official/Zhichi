@@ -45,14 +45,14 @@ function clearDialog(){
 }
 function closeDialog(){
  if(dialog?.kind==='end')return;
- if(dialog?.kind==='error')return leaveRoom();
+ if(dialog?.kind==='error')return endRound();
  clearDialog();
 }
 function modal(kind,arg){
  closeKeys?.();
  if(session){session.hold(true);live.paused(true)}
  dialog={kind,arg};
- overlays.innerHTML=ui.dialog(s,kind,arg);
+ overlays.innerHTML=ui.dialog(s,kind,arg,!!phone.s);
  if(kind==='join')id('code')?.focus();
 }
 function setMusic(){desk.set(prefs.music,prefs.sfx);store('prefs',prefs)}
@@ -159,7 +159,9 @@ function activate(room){
  s.nextRoom=null;s.dispatch=false;closeRunner();s.room=room;
  goto('play');
  session=new Session(g,room,{sound:desk,prefs,buzz,turn:()=>turn,ping:()=>s.ping,
-   calling:()=>phone.ready,pressured:()=>link.pressured,binary:b=>link.media(b),pending:()=>link.ws?.bufferedAmount??Infinity,
+   calling:()=>phone.ready,
+   serviceControl:()=>link.serviceControl()||phone.s?.mic?.enabled&&phone.s?.relay?.voiceBusyUntil>now(),
+   pressured:()=>link.pressured,binary:b=>link.media(b),pending:()=>link.mediaPending('G'),
    sandSwitched:()=>live.sandSwitched(),
    sandPaused:on=>live.paused(on||!!session?.overlay),
    endSandShare:()=>live.end(true),
@@ -182,6 +184,21 @@ function activate(room){
    crash:()=>{live.end(true);modal('error')}
  });
  session.start(id('board'));if(g.adaptive)resize();refreshPause();
+}
+// A round belongs to the room. A call belongs to the two people.
+// Keep playing until the server confirms both seats are back in the
+// lobby; congestion, a stale reply or a failed send must not disconnect us.
+function endRound(){
+ const r=s.room;
+ if(!r||r.solo)return leaveRoom();
+ if(s.nextRoom){s.dispatch=true;frame(s.nextRoom);return}
+ if(s.returnLobby&&s.net==='online'){
+   if(transmit('returnLobby',{code:r.code,round:r.round}))s.dispatch=true;
+ }else if(r.phase==='end'&&s.net==='online'){
+   // Older servers already reset a finished round on game selection.
+   if(transmit('choose',{game:r.game}))s.dispatch=true
+ }else if(phone.s)modal('leave');
+ else leaveRoom()
 }
 function leaveRoom(exit=false){
  if(s.room?.solo&&!exit&&lobby){
@@ -227,7 +244,7 @@ function frame(m){
    const meter=id('perfCount');if(meter)meter.textContent=String(s.perfCount);
    return
  }
- if(m.t==='hello')diagnostics.ready=m.perf===1;
+ if(m.t==='hello'){diagnostics.ready=m.perf===1;s.returnLobby=m.returnLobby===1}
  if(m.t==='snap'||m.t==='pad')return dispatchFrame(m);
  try{return dispatchFrame(m)}
  finally{if(['room','left','replace','spectate','call','cinema'].includes(m.t)&&m.op!=='data')diagnostics.check()}
@@ -272,6 +289,12 @@ function dispatchFrame(m){
  if(s.room?.solo){
    if(!creating&&!lobby){link.send('leave');return}
    if(m.phase!=='lobby'){
+     // Ready and the local switch to practice may cross in flight.
+     // Keep practice private and retire the stale online round.
+     if(s.returnLobby&&lobby?.code===m.code){
+       if(transmit('returnLobby',{code:m.code,round:m.round}))notice('继续单人练习，正在取消双人对局');
+       return
+     }
      live.end(true);lobby=null;creating=false;saveCode(null);
      link.send('leave');phone.finish();return notice('练习期间已退出双人对局')
    }
@@ -288,7 +311,7 @@ function dispatchFrame(m){
    if(wasMatch&&session?.finished&&r?.outcome&&!s.dispatch){
      // A peer may leave the table without dismissing this player's results.
      s.nextRoom=m;
-     if(dialog?.kind==='end')overlays.innerHTML=ui.dialog(s,'end');
+     if(dialog?.kind==='end')overlays.innerHTML=ui.dialog(s,'end',null,!!phone.s);
      return
    }
    s.dispatch=false;s.nextRoom=null;
@@ -303,7 +326,7 @@ function dispatchFrame(m){
  else{
    if(r.outcome)m.outcome=r.outcome;
    session.update(m);s.room=m;
-   if(m.phase==='end'&&dialog?.kind==='end')overlays.innerHTML=ui.dialog(s,'end');
+   if(m.phase==='end'&&dialog?.kind==='end')overlays.innerHTML=ui.dialog(s,'end',null,!!phone.s);
    refreshPause()
  }
 }
@@ -379,8 +402,8 @@ function startPractice(k,h=0,restore=false){
  if(!s.room&&s.code)return notice('正在恢复联机房间');
  if(s.room&&!s.room.solo){
    if(s.room.phase!=='lobby'||live.sid||cinema.active||cinema.sid||cinema.offered)return notice('请先结束当前活动');
-   lobby=s.room;
-   if(lobby.players[lobby.seat]?.ready)transmit('ready',{on:false})
+   if(s.room.players[s.room.seat]?.ready&&!transmit('ready',{on:false}))return;
+   lobby=s.room
  }
  if(g.id==='air'||g.flash||g.single)h=0;
  else if(restore)h=read('seat_'+k,0);
@@ -499,7 +522,13 @@ function handle(a,arg){
  case 'resetSave':clearDialog();transmit('mode',{restore:false});break;
  case 'say':closeDialog();transmit('emote',{id:+arg});break;
  case 'quit':modal('leave');break;
- case 'leave':leaveRoom();break;
+ case 'returnLobby':endRound();break;
+ case 'leave':
+   // A call may have started since a result or exit sheet was drawn.
+   if(r&&!r.solo&&phone.s){if(session)endRound();else modal('leave')}
+   else leaveRoom();
+   break;
+ case 'leaveCall':if(dialog?.kind==='leave')leaveRoom();break;
  case 'again':if(r?.solo)startPractice(r.game,r.seat,!!practiceSlot(games[r.game]));else transmit('again',{on:!r.players[r.seat]?.ready});break;
  case 'appExit':leaveRoom(true);native?.exit();break;
  case 'resume':clearDialog();link.reconnect();break;
@@ -573,10 +602,15 @@ function visibility(on){
   }
  }
 }
-document.addEventListener('visibilitychange',()=>{if(cinema.active||document.hidden&&(native?.capturePrompt?.()||native?.sandWindowVisible?.()===true))return;visibility(document.hidden)});
+// Android moves the *same* WebView between the lobby and BT / XT. A late
+// visibilitychange on detach can arrive after cinema.active was cleared.
+// Once Android reports lifecycle state, only its foreground owner decides
+// when the application itself was hidden. Browser builds still use the DOM.
+let nativeVisibility=false;
+document.addEventListener('visibilitychange',()=>{if(nativeVisibility||cinema.active||document.hidden&&(native?.capturePrompt?.()||native?.sandWindowVisible?.()===true))return;visibility(document.hidden)});
 window.addEventListener('pagehide',()=>visibility(true));
-window.addEventListener('pageshow',()=>visibility(false));
-window.duoVisibility=visibility;
+window.addEventListener('pageshow',()=>{if(!nativeVisibility)visibility(false)});
+window.duoVisibility=on=>{nativeVisibility=!!native;visibility(on)};
 window.duoBack=back;
 goto('home',false);link.connect();
 if(typeof __PLAY_HOST__==='undefined')window.arcadeQA={live,cinema,get phone(){return phone},get session(){return session},get room(){return s.room},get game(){return session?.g},get page(){return s.page},link,frame,handle,visibility,startPractice,go:goto};

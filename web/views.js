@@ -276,7 +276,7 @@ function prizeText(p){
  (badge?'<div class="earned">解锁徽章 · '+badge+'</div>':'')+
  (ids.length?'<div class="earned buddies">'+ids.map(j=>portrait(j,31)).join('')+'<span>新伙伴 · '+ids.map(j=>masks[j-8].name).join('、')+'</span></div>':'')
 }
-export function dialog(s,kind,arg){
+export function dialog(s,kind,arg,calling=false){
  const r=s.room,g=games[r?.game||s.detail||s.focus];
  let body='',title='',cls='',wide=s.page==='play'&&g?.landscape;
  const submit=(k,t)=>button(k,t,'button primary full');
@@ -313,7 +313,22 @@ export function dialog(s,kind,arg){
    (practiceSlot(m)?submit('soloResume/'+arg,'继续 · '+E(practiceSlot(m).label))+'<p class="muted">新开练习将替换上次进度</p>':'')+
    '<div class="pairbuttons">'+button('solo0/'+arg,'一号位','button')+button('solo1/'+arg,'二号位','button')+'</div>';break
  }
- case 'leave':if(g.id==='sand'&&r.solo){title='退出本关？';body='<p class="muted">已保存的关卡进度会留在这台设备上，本关的沙粒布局不会保留。</p>'+submit('leave','退出游戏')+button('close','继续玩','button full');break}title=r.solo?'退出练习？':'退出这个房间？';body='<p class="muted">'+(g.save?'当前进度将保留，下次可继续。':r.solo?'本局练习将结束。':'退出后本局结束，好友会回到等待房间。')+'</p>'+submit('leave','确定退出')+button('close','取消','button full');break;
+ case 'leave':{
+   if(g.id==='sand'&&r.solo){
+     title='退出本关？';
+     body='<p class="muted">已保存的关卡进度会留在这台设备上，本关的沙粒布局不会保留。</p>'+submit('leave','退出游戏')+button('close','继续玩','button full');break
+   }
+   if(!r.solo&&s.page==='play'&&s.net==='online'&&s.returnLobby){
+     title='结束本局？';
+     body='<p class="muted">两人一起回到房间，'+(calling?'通话会继续。':'可以重新选游戏。')+'</p>'+
+       submit('returnLobby','回到房间')+button('close','继续游戏','button full')+
+       (calling?'':button('leave','退出房间','link full'));break
+   }
+   const hangup=calling&&!r.solo;
+   title=r.solo?'退出练习？':'退出房间？';
+   const note=hangup?'离开房间会同时结束通话。':g.save?'当前进度将保留，下次可继续。':r.solo?'本局练习将结束。':'好友可以留在房间。';
+   body='<p class="muted">'+note+'</p>'+submit(hangup?'leaveCall':'leave',hangup?'退出并挂断':'确定退出')+button('close','取消','button full');break
+ }
  case 'overwrite':title='开始新冒险？';body='<p class="muted">双方准备并开始后，将覆盖房主在这款游戏中的旧进度。</p>'+submit('resetSave','改为新开')+button('close','取消','button full');break;
  case 'exit':title='离开智齿组合？';body=submit('appExit','退出应用')+button('close','取消','button full');break;
  case 'menu':
@@ -322,7 +337,7 @@ export function dialog(s,kind,arg){
     (r.solo?button('emotes',I('cast',19)+'好友观战与通话','button full live-practice'):phoneKey())+bladeTools(g,r.solo||r.host===r.seat)+'<div class="menuactions">'+button('how',I('help',19)+'玩法','button')+button('settings',I('settings',19)+'设置','button')+button('quit',I('leave',19)+'退出','button')+'</div>'+submit('close','继续游戏');break;
  case 'emotes':title='快捷语';body='<div class="chatgrid">'+emotions.map((a,i)=>button('say/'+i,a,'button')).join('')+'</div>';break;
  case 'resume':title='回到上次的房间';body='<p class="muted">房间码 '+E(s.code)+'</p>'+submit('resume','重新连接')+button('escape','放弃重连','button full');break;
- case 'error':title='本局已中断';body='<p>画面加载失败。可以退回大厅后重试。</p>'+submit('leave','回到大厅');break;
+ case 'error':title='本局已中断';body='<p>画面加载失败，请重新进入。</p>'+submit('returnLobby',r&&!r.solo&&s.returnLobby?'回到房间':'退出游戏');break;
  case 'end':{
    const outcome=r.outcome;if(!outcome)return '';
    const own=r.seat,won=outcome.winner==='both'||own===outcome.winner,score=outcome.score||[0,0];
@@ -334,7 +349,8 @@ export function dialog(s,kind,arg){
    body='<div class="resultmark victory">'+I(r.solo?'star':'heart',38)+'</div><p class="verdict">'+E(outcome.text)+'</p><div class="score">'+r.players.map((p,j)=>'<div>'+portrait(p?.avatar||0,39)+'<span>'+E(j===own?'我':p?.name||'搭档')+'</span><b>'+E(score[j]??'')+'</b></div>').join('')+'</div>'+
     (prize?prizeText(prize):'')+
     (s.nextRoom?submit('table',s.nextRoom.players.every(Boolean)?'回到房间':'伙伴已离开 · 回到房间'):
-    (wait?'<div class="center muted">'+wait+'</div>':'')+'<div class="rowacts">'+button(r.solo?'leave':'chooseNew',r.solo?'回到大厅':'换款游戏','button')+button('again',ready&&!r.solo?'取消准备':replay,'button primary')+'</div>')+(r.solo?'':button('leave','退出房间','link full'));
+    (wait?'<div class="center muted">'+wait+'</div>':'')+'<div class="rowacts">'+button(r.solo?'leave':'chooseNew',r.solo?'回到大厅':'换款游戏','button')+button('again',ready&&!r.solo?'取消准备':replay,'button primary')+'</div>')+
+    (r.solo?'':calling?(s.nextRoom?'':button('returnLobby','回到房间','link full')):button('leave','退出房间','link full'));
    cls='result';break
  }
  }

@@ -226,7 +226,7 @@ export class Spectate{
   }
   const net={round:m.sid,game:m.game,vp:m.vp,avc:m.avc===1,calling:()=>this.phone.ready,
    pressured:()=>this.link.pressured||this.link.ping>170||!!this.phone.urgent,
-   pending:()=>this.link.ws?.bufferedAmount??Infinity,
+   pending:()=>this.link.mediaPending?.('G')??this.link.ws?.bufferedAmount??Infinity,
    write:b=>this.sid===m.sid&&this.link.media(b),
    sync:(vp,avc)=>{if(!this.peerPaused&&this.sid===m.sid)this.send('refresh',{vp,...(avc===0?{avc:0}:{})})},
    ready:()=>{this.board.dataset.ready='1';if(!this.peerPaused)this.status('')},

@@ -126,8 +126,28 @@ export class CallRelay{
    this.resetPicture(true);
    if(this.hwDecode){
     remember(this.failedDecoders,spec,t+30000);this.missing()
+   }else if(this.decodedSpec===spec){
+    // An output-proven mode can miss its watchdog when the WebView is
+    // suspended. Request a fresh reference before revoking this codec
+    // for the peer. Explicit decoder errors are handled separately.
+    this.decodedSpec=null;this.missing()
+   }else if(!full&&!this.decodeAvc){
+    // Consecutive busy callbacks can occur throughout the same heavy
+    // game. They are not an unsupported codec. The publisher controls
+    // bounded backoff; never auto-open a decoder or accept a stale delta.
+    this.waitVP=t+4000;
+    this.o.fail('vpBusy')
    }else this.rejectMode(this.decodeAvc,full)
   }
+ }
+ suspendVP(){
+  const now=performance.now();
+  if(this.done||this.noVP||!this.o.cap.vp||now<this.peerWait)return;
+  // A repeated hint cannot extend an active hold. Probe with a fresh
+  // 360p key after 5/10/20/30 s and reset after a minute without trouble.
+  this.peerDelay=now-this.peerWait<60000?Math.min(30000,this.peerDelay*2):5000;
+  this.peerWait=now+this.peerDelay;
+  this.resetVideo()
  }
  rejectMode(avc,full){
   const retry=performance.now()+1800;
@@ -138,6 +158,7 @@ export class CallRelay{
  }
  source(track){
   this.path=null;this.paths.clear();this.timeoutAt=0;this.avoidFullUntil=0;
+  this.coolUntil=this.retryEncoderAt=this.retryCount=0;
   this.capture.attach(track);
   this.sampled=this.capturePTS=undefined;this.lastFrame=0;
   const v=this.o.local;
@@ -207,7 +228,11 @@ export class CallRelay{
     });
     processor.port.onmessage=({data})=>{
      if(this.processor!==processor||this.done||!this.o.mic.enabled)return;
-     if(c.currentTime-data.at<.14)this.speech(data.pcm,c.sampleRate)
+     const age=c.currentTime-data.at;
+     if(age<.14)this.speech(data.pcm,c.sampleRate);
+     // A queue this stale is a local scheduling problem, not link loss.
+     // Discard the audio as before. Keep only a short-lived timestamp.
+     else if(age>=.7)this.voiceBusyUntil=performance.now()+240
     };
     processor.onprocessorerror=()=>{
      if(this.processor!==processor||this.done)return;
@@ -247,7 +272,7 @@ export class CallRelay{
   this.processor=this.sink=null
  }
  speech(samples,sourceRate=16000){
-  if(this.o.queued()>(this.o.playing?.()?46000:220*1024))return;
+  if((this.o.voiceQueue?.()??this.o.queued())>(this.o.playing?.()?46000:220*1024))return;
   if(!this.noOpus&&this.o.cap.opus&&globalThis.AudioEncoder&&globalThis.AudioData){
    let frame;
    try{
@@ -402,9 +427,9 @@ export class CallRelay{
    this.capturePTS=undefined;this.due=now+(burst?12:70);return
   }
   this.busyAt=overlapWrite?now:undefined;
-  const vp=!this.noVP&&this.o.cap.vp&&globalThis.VideoEncoder&&globalThis.VideoFrame;
+  const vp=!(now<this.peerWait)&&!this.noVP&&this.o.cap.vp&&globalThis.VideoEncoder&&globalThis.VideoFrame&&!(now<this.retryEncoderAt);
   const short=Math.min(vw,vh);
-  const q=this.o.quality();
+  const q=now<this.coolUntil||now<this.peerWait+3500?Math.min(this.o.quality(),1):this.o.quality();
   let p=profiles[q===4&&this.fullHD&&short>=1080&&!(now<this.avoidFullUntil)?4:Math.min(3,q)];
   // Both ends recover on nearly identical timer ticks. Offset only the
   // answerer's upward change, so each device need not start a new encoder
@@ -447,7 +472,18 @@ export class CallRelay{
    this.easeUntil=now+2000;
    this.pressure(now);
    if(age<deadline){this.capturePTS=undefined;this.due=now+4;return}
-   if(this.txConfig?.hardwareAcceleration||this.timeoutAt&&now-this.timeoutAt<4000)return this.videoError(full);
+   if(this.txConfig?.hardwareAcceleration)return this.videoError(full);
+   if(this.timeoutAt&&now-this.timeoutAt<4000){
+    // Two late callbacks do not prove the codec unsupported. Restart
+    // small, keeping the user's tier intact. If even that wedges,
+    // bound the cost of JPEG and space out key-frame probes.
+    if(now<this.coolUntil){
+     this.retryCount=Math.min((this.retryCount||0)+1,4);
+     this.retryEncoderAt=now+5000*2**(this.retryCount-1);
+     this.coolUntil=this.retryEncoderAt+4500
+    }else this.coolUntil=now+4500;
+    this.timeoutAt=now;this.resetVideo();return
+   }
    this.timeoutAt=now;this.resetVideo()
   }
   // Keep the selected cadence even in a small floating window. Only real
@@ -464,10 +500,11 @@ export class CallRelay{
     if(!this.ve){
      const avc=this.avc=config.codec!==VP;
      this.txConfig=config;this.txPath=this.path;
-     let seen=0,late=0;
+     let seen=0,late=0,successful=0;
      const ve=this.ve=new VideoEncoder({output:chunk=>{
       if(this.done||this.ve!==ve||!this.o.camera()||!this.o.cap.vp)return;
       this.timeoutAt=0;
+      if(++successful===15)this.retryCount=0;
       // If automatic 1080p encoding is actually missing its deadline
       // repeatedly, seek a real-time 720p hardware session. Avoid a
       // resolution oscillation and never apply a fixed inset fps cap.
@@ -728,6 +765,12 @@ export class CallRelay{
    }
    if(!annexB(data,kind===6))return this.missing()
   }else if(kind!==3&&kind!==4)return;
+  if(!avc&&this.waitVP){
+   // A stale delta from before the suspension must never start a decoder.
+   if(performance.now()<this.waitVP)return;
+   if(kind!==3)return this.missing();
+   this.waitVP=0
+  }
   if(this.noVD){
    if(performance.now()>=(this.retryVideoAt||0)){
     this.retryVideoAt=performance.now()+1800;this.o.fail('vp')
@@ -775,6 +818,7 @@ export class CallRelay{
     this.hwDecode=!!VideoDecoder.isConfigSupported&&!(performance.now()<this.failedDecoders.get(spec));
     const vd=this.vd=new VideoDecoder({output:frame=>{
      if(this.done||this.vd!==vd){frame.close();return}
+     this.decodedSpec=spec;
      const seq=frame.timestamp/40000,now=performance.now();
      const i=this.decodeJobs.findIndex(j=>j.seq===seq);
      const started=this.decodeJobs[i]?.at;

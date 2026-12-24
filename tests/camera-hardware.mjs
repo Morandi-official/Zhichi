@@ -42,12 +42,14 @@ feed.attach('back');streams[1].c.enqueue(raw(2));await wait();
 assert.deepEqual(outputs,[2]);assert.equal(releases,2);
 streams[1].c.enqueue(raw(3,90));await wait();
 assert.equal(releases,3);assert(!feed.active(clock));
-feed.attach('front');assert(feed.active(clock));assert(!feed.active(clock+351));
+feed.attach('front');assert(feed.active(clock+349));assert(!feed.active(clock+351));
 clock+=400;
 streams[2].c.enqueue(raw(4));await wait();
 assert(feed.active(clock),'restore direct capture when the JS thread resumes');
+assert(feed.active(clock+115)&&!feed.active(clock+116),'fill a missed primary read from preview');
 assert.deepEqual(outputs,[2,4]);assert.equal(releases,4);
 streams[2].c.enqueue(raw(5));feed.close();await wait();
+assert(!feed.active(clock),'closing the feed must end preview ownership');
 assert.deepEqual(outputs,[2,4]);assert.equal(releases,5);
 
 const id='1122334455667788';
@@ -292,3 +294,35 @@ const tick=r=>r.draw(clock+=1000/30);
  assert(failed);r.close();globalThis.VideoFrame=Frame
 }
 console.log('Camera mode probes, direct frames, 30 fps cadence, hardware rejection, recovery and teardown OK');
+// A permanently-ready reader can otherwise monopolize every microtask.
+// Stop immediately on hangup, including a hangup during a scheduled yield.
+{
+ const previous=globalThis.scheduler,source=globalThis.MediaStreamTrackProcessor;
+ for(const [waitMs,cost,limit] of [[0,6,2],[0,0,6],[31,.2,0]]){
+  let opened=0,closed=0,reads=0,unlocked=0,yields=0;
+  let resume;
+  const guard=new CameraFrames(()=>{clock+=cost;opened++});
+  globalThis.scheduler={yield(){
+   assert.equal(opened,closed,'release the frame before yielding');
+   yields++;
+   return new Promise(r=>{resume=r})
+  }};
+  globalThis.MediaStreamTrackProcessor=class {
+   constructor(){
+    this.readable={getReader:()=>({
+     read(){clock+=waitMs;return Promise.resolve(++reads===13?{done:true}:
+      {value:{displayWidth:1920,displayHeight:1080,close(){closed++}}})},
+     async cancel(){},releaseLock(){unlocked++}
+    })}
+   }
+  };
+  guard.attach('capture');await wait();
+  assert.equal(yields,limit?1:0);assert.equal(opened,limit||12);
+  guard.close();resume?.();await wait();
+  assert.equal(unlocked,1);assert.equal(opened,closed);assert.equal(opened,limit||12)
+ }
+ if(previous===undefined)delete globalThis.scheduler;
+ else globalThis.scheduler=previous;
+ globalThis.MediaStreamTrackProcessor=source
+}
+console.log('Fair camera scheduling under load, no delay on 30 Hz capture, and hangup passed');

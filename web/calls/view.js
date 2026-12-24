@@ -105,7 +105,7 @@ export class CallView{
    toggle.setAttribute('aria-controls','cw-settings')
   }
   this.message.hidden=talk||wait;
-  this.message.textContent=(start||incoming)?'优先直连，必要时中继。退出房间或切到后台将挂断。':'请允许本次通话使用所需设备';
+  this.message.textContent=(start||incoming)?'优先直连，必要时中继。结束共享或游戏后可继续通话。退出房间或切到后台会挂断。':'请允许本次通话使用所需设备';
   this.update(s)
  }
  update(s){

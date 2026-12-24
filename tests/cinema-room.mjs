@@ -209,6 +209,12 @@ async function fastLane(){
  for(let n=0;n<48;n++)x.ws.send(avcUnit(sid,n,120));
  await drain(x,y);
  assert(y.frames.length>0&&y.frames.length<=5+Math.ceil((Date.now()-t)*.124));
+ await drain(x);
+ assert.equal(x.frames.length,0,'no screen data returned to the publisher');
+ const hints=x.control.slice(1);
+ assert(hints.length>=1&&hints.length<=1+Math.floor((Date.now()-t)/240));
+ for(const hint of hints)assert.match(hint,/^lost\/1\/\d{1,2}$/);
+ assert.deepEqual(y.control,['ready'],'only the publisher handles repair hints');
  // A negotiated receiver may not inject pictures.
  y.ws.send(avcUnit(sid,1,120));assert.equal(await y.closed,1008);await x.closed;
  a.film('end',sid);await verifyEnd(a,b,sid)

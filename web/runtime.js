@@ -256,6 +256,15 @@ export class Session{
    const room=this.room,fx=this.fx;
    const limit=this.opt.prefs.fps30?32:0;
    if(time-this.lastFrame<limit&&this.lastFrame&&!this.freshTouch)return;
+   // Under extreme main-thread contention Chromium can still dispatch
+   // animation frames while starving voice and room control. Give them a
+   // scheduling opportunity on idle networked Air/Drift frames only. Never
+   // defer twice in a row, delay touch handling or change simulation rate.
+   const late=!this.solo&&this.opt.calling?.()&&this.opt.serviceControl?.();
+   if(late&&this.fast&&!this.spared&&!this.freshTouch&&this.move==null&&!this.pointers.size){
+     this.spared=true;return
+   }
+   this.spared=false;
    this.freshTouch=false;
    let dt=Math.min(.133,(time-(this.lastFrame||time))*.001);this.lastFrame=time;
    if(this.solo&&this.overlay||room.paused||this.opt.frozen()){this.startAt+=dt*1000;return}

@@ -52,8 +52,10 @@ export class CameraFrames{
   }catch{this.close()}
  }
  async run(reader){
+  let hot=0,batch=0;
   try{
    while(this.reader===reader){
+    const before=performance.now();
     const {done,value}=await reader.read();
     if(done){value?.close();break}
     try{
@@ -66,6 +68,18 @@ export class CameraFrames{
      this.last=performance.now();
      this.onFrame(this.last,value)
     }finally{value.close()}
+    // A 1-frame queue bounds memory, not execution time. A slow
+    // transform may finish with another read already resolved. Break
+    // consecutive microtasks for socket, voice and encoder callbacks.
+    // Never hold a frame across the yield, or poll on a healthy camera.
+    if(this.reader!==reader)break;
+    if(this.last-before>2){hot=0;batch=this.last}
+    else if(++hot===1)batch=this.last;
+    if(hot>=2&&(performance.now()-batch>=9||hot>=6)){
+     hot=0;
+     if(typeof globalThis.scheduler?.yield==='function')await globalThis.scheduler.yield();
+     else await new Promise(resolve=>setTimeout(resolve,0))
+    }
    }
   }catch{}finally{
    if(this.reader===reader)this.reader=this.processor=this.track=this.last=null;
@@ -78,7 +92,10 @@ export class CameraFrames{
   // continuation while Chromium already owns a camera frame. Let that
   // read finish and close its frame. A preview callback fills the gap
   // without canceling the producer or duplicating the camera track.
-  return !!this.reader&&t-(this.last??this.since)<=350
+  // Allow sensor startup. Once producing, a gap longer than three
+  // normal 30 Hz camera intervals is enough to let the video callback
+  // fill in. Both sources share the exact same pacing and encoder queue.
+  return !!this.reader&&(this.last==null?t-this.since<=350:t-this.last<=115)
  }
  close(){
   const reader=this.reader;

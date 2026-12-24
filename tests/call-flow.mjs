@@ -517,3 +517,73 @@ console.log('Calls: adaptive tiers, voice priority, bounded camera work, key rep
  }finally{delete Codec.isConfigSupported}
 }
 console.log('Rotated 1080p capture, game overlap, bounded decoder burst and fresh presentation passed');
+// Slow camera callbacks while a game is consuming the UI thread must
+// not permanently lock a proven codec into full-resolution JPEG.
+{
+ const {o,relay:r}=setup();
+ o.local={videoWidth:1920,videoHeight:1080};o.level=4;o.cap.fhd=true;
+ const draw=(ms=100)=>r.draw(clock+=ms);
+ draw();r.ve.emit(0);draw();draw(900);draw(900);
+ assert.equal(r.ve,null);assert(!r.noVP&&!r.noFHD);
+ draw();assert.equal(r.ve.config.height,360);
+ draw(900);assert(!r.ve);draw();assert(!r.ve);assert.equal(r.sheet.height,360);
+ await r.sheet.finish(new Blob(['thumbnail']));
+ assert.equal(o.packets.at(-1),1);
+ draw(5100);assert.equal(r.ve.config.height,360);
+ r.ve.emit(0);draw(5000);assert.equal(r.ve.config.height,1080);
+ r.ve.cb.error();draw();assert.equal(r.ve.config.height,720);
+ r.ve.cb.error();assert(r.noVP,'a real codec error must still revoke VP8');
+ r.close()
+}
+{
+ const {o,relay:r}=setup(),fail=[];
+ o.fail=k=>fail.push(k);
+ r.receive(packet(3,1));r.vd.cb.output(frame(1));
+ r.receive(packet(4,2));clock+=900;r.checkDecode(clock);
+ assert(!r.vd&&o.asked&&fail.length===0);
+ r.receive(packet(3,3));clock+=900;r.checkDecode(clock);
+ assert.deepEqual(fail,['vpBusy']);assert(!r.noVD);
+ r.receive(packet(3,4));assert(!r.vd,'ignore stale keys during the cooldown');
+ clock+=5200;r.receive(packet(4,5));assert(!r.vd,'never prime with a delta');
+ r.receive(packet(3,6));assert(r.vd);r.vd.cb.output(frame(6));
+ assert.equal(o.shown,2);
+ r.receive(packet(4,7));clock+=900;r.checkDecode(clock);
+ r.receive(packet(3,8));clock+=900;r.checkDecode(clock);
+ assert.deepEqual(fail,['vpBusy','vpBusy']);assert(!r.noVD);
+ clock+=10500;r.receive(packet(3,9));r.vd.cb.output(frame(9));assert.equal(o.shown,3);r.close()
+}
+{
+ const {o,relay:r}=setup(),fail=[];
+ o.fail=k=>fail.push(k);r.receive(packet(3,1));r.vd.cb.error();
+ assert.deepEqual(fail,['vp']);assert(r.noVD,'explicit error is terminal');r.close()
+}
+{
+ const {o,relay:r}=setup();
+ o.local={videoWidth:1280,videoHeight:720};o.level=3;
+ r.draw(clock+=100);r.ve.emit(0);
+ const s={id,phase:'talk',relay:r,peer:o.cap};
+ const phone=Object.assign(Object.create(Phone.prototype),{s});
+ const hint=call=>phone.event({op:'mode',id:call,data:{vpBusy:true}});
+ await hint(id+'1');assert(r.ve,'ignore stale calls');
+ await hint(id);assert(!r.ve&&s.peer.vp);
+ r.draw(clock+=90);assert(!r.ve&&r.sheet.height===360);
+ await r.sheet.finish(new Blob(['cooldown']));
+ assert.equal(o.packets.at(-1),1);r.speech(new Float32Array(320));
+ assert.equal(o.packets.at(-1),2,'voice survives the video retry');
+ clock+=4000;await hint(id);
+ r.draw(clock+=1100);assert(r.ve&&r.ve.config.height===360);
+ assert(r.ve.inputs[0][1],'first resumed picture must be a key');
+ r.ve.emit(0);r.draw(clock+=3800);
+ assert.equal(r.ve.config.height,720);
+ for(const expected of [10000,20000,30000,30000]){
+  await hint(id);assert.equal(r.peerWait-clock,expected);assert(!r.ve);
+  clock+=expected-100;await hint(id);assert.equal(r.peerWait-clock,100);
+  r.draw(clock+=150);assert(r.ve&&r.ve.config.height===360);
+  r.ve.emit(0)
+ }
+ clock+=61000;await hint(id);assert.equal(r.peerWait-clock,5000);
+ await phone.event({op:'mode',id,data:{noVP:true}});
+ assert(!s.peer.vp);clock+=40000;await hint(id);assert(!s.peer.vp);
+ r.close()
+}
+console.log('Camera codec stalls: bounded retries, true rejection, key-frame recovery passed');

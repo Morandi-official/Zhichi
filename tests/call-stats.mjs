@@ -21,7 +21,7 @@ assert.deepEqual(p.perfSample(),{});
 peer.online=true;
 p.perfActive=true;
 assert(s.perf);
-const read=async(n,hw='MediaCodec')=>{
+const read=async(n,hw='MediaCodec',speech=.020)=>{
  report=new Map([
   ['transport',{type:'transport',selectedCandidatePairId:'private'}],
   ['private',{currentRoundTripTime:.034,address:'private'}],
@@ -31,7 +31,7 @@ const read=async(n,hw='MediaCodec')=>{
   ['in',{type:'inbound-rtp',kind:'video',codecId:'v',decoderImplementation:'libvpx',
    framesPerSecond:29.96,jitter:.012,packetsReceived:99*n,packetsLost:n,frameWidth:720,frameHeight:1280,
    framesDecoded:60*n,bytesReceived:250000*n,totalDecodeTime:.12*n}],
-  ['audio',{type:'inbound-rtp',kind:'audio',codecId:'private',jitter:20}],
+  ['audio',{type:'inbound-rtp',kind:'audio',codecId:'private',jitter:speech}],
   ['inactive',{type:'outbound-rtp',kind:'video',active:false,frameWidth:10000}]
  ]);
  await p.inspectRTC(s,t)
@@ -43,12 +43,14 @@ assert.deepEqual(p.perfSample(),{cPath:1,cHot:0,cLoad:0,cCamW:1920,cCamH:1080,cC
  cTxFps:30,cTxW:1920,cTxH:1080,cTxCodec:1,cTxHw:0,cTxKbps:2000,cTxMs:5,
  cRxFps:30,cRxW:720,cRxH:1280,cRxCodec:2,cRxHw:3,cRxKbps:1000,cRxMs:2,
  cRtt:34,cJitter:12,cLost:10,cViewFps:20,cViewP95:50,cViewMax:50});
-t+=2000;await read(3,'HardwareVideoEncoder');
+t+=2000;await read(3,'HardwareVideoEncoder',.120);
 const stalled=p.perfSample();
+assert.equal(stalled.cJitter,12,'video jitter stays separate from microphone jitter');
+assert.equal(stalled.cLoad,1,'120 ms speech jitter sets the load flag');
 assert.equal(stalled.cTxHw,2);assert.equal(stalled.cViewFps,0);
 assert.equal(stalled.cViewMax,2000);assert.equal(stalled.cViewP95,undefined);
 p.perfActive=false;assert(!s.perf);
-t+=2000;const pending=read(4);p.perfActive=true;
+t+=3200;assert(!p.urgent,"speech hold expires after the quiet interval");const pending=read(4);p.perfActive=true;
 await pending;assert.equal(p.perfSample().cTxKbps,undefined,'ignore pre-opt-in report');
 const avc=Uint8Array.of(0,0,0,1,103,66,224,31,0,0,1,104,1,0,0,1,101,3);
 let chunk;
