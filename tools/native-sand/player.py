@@ -91,8 +91,8 @@ def native_methods(data, selected):
     return declared_methods(data, selected, native=True)
 
 
-def declared_methods(data, selected, *, native):
-    """Inspect JNI declarations or public instance methods with actual code."""
+def declared_methods(data, selected, *, native, static_api=False):
+    """Inspect JNI declarations, implemented static entries or public instance methods."""
     names = dex_names(data)
     strings, _, _, _, protos, _, _, _, methods, count, classes = struct.unpack_from('<11I', data, 60)
 
@@ -131,6 +131,9 @@ def declared_methods(data, selected, *, native):
                     if not flags & 0x100:
                         continue
                     check(not code, 'bad JNI declaration')
+                elif static_api:
+                    if not code or not flags & 0x8 or flags & 0x100:
+                        continue
                 elif not code or not flags & 1 or flags & (0x8 | 0x100):
                     continue
                 cls, proto, name = struct.unpack_from('<HHI', data, methods+8*index)
@@ -146,9 +149,56 @@ def declared_methods(data, selected, *, native):
     return result
 
 
+# Unity resolves this runtime proxy by name on UnityMain, before resolving
+# the Android file directories. It has no ordinary DEX reference from PLAYER.
+BRIDGE = 'bitter/jnibridge/JNIBridge'
+BRIDGE_INVOKE = 'invoke(JLjava/lang/Class;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;'
+BRIDGE_CALLS = {
+    'newInterfaceProxy(J[Ljava/lang/Class;)Ljava/lang/Object;',
+    'disableInterfaceProxy(Ljava/lang/Object;)V',
+}
+
+
+def bridge_types(defined):
+    return {name for name in defined if re.fullmatch(
+        r'bitter/jnibridge/(?:JNIBridge(?:\$[A-Za-z0-9_]+)*|[a-z])', name)}
+
+
+def player_inputs(archive):
+    inputs = {name: set(classes) for name, classes in INPUTS.items()}
+    bridge = set()
+    for name in archive.namelist():
+        if not re.fullmatch(r'classes(?:[2-9]|[1-9][0-9]+)?\.dex', name):
+            continue
+        data = archive.read(name)
+        if b'Lbitter/jnibridge/' not in data:
+            continue
+        found = bridge_types(dex_types(data)[1])
+        if found:
+            check(not bridge.intersection(found), 'duplicate engine proxy definition')
+            bridge.update(found)
+            inputs.setdefault(name, set()).update(found)
+    check(BRIDGE in bridge and len(bridge) <= 8, 'missing or unexpected Unity interface proxy')
+    return inputs, bridge
+
+
+def check_proxy(data, defined):
+    proxy = bridge_types(defined)
+    check(BRIDGE in proxy and len(proxy) <= 8, 'missing Unity JNI proxy')
+    methods = declared_methods(data, {BRIDGE}, native=False, static_api=True)
+    for signature in BRIDGE_CALLS:
+        check((BRIDGE, signature, True) in methods, 'missing static proxy entry: ' + signature)
+    native = native_methods(data, proxy)
+    check((BRIDGE, BRIDGE_INVOKE, True) in native, 'missing native interface invocation')
+    check(native <= {(BRIDGE, BRIDGE_INVOKE, True), (BRIDGE, 'delete(J)V', True)},
+          'unexpected proxy native method')
+    return proxy
+
+
 def verify(data):
     refs, defined = dex_types(data)
-    check(defined == ALLOW, 'unexpected Unity, FMOD or frame pacing classes: '+str(defined ^ ALLOW))
+    proxy = check_proxy(data, defined)
+    check(defined == ALLOW | proxy, 'unexpected engine class set')
     native = native_methods(data, ALLOW)
     # 49 registrations in libunity plus NativeLoader.load and unload in libmain.
     check(len(native) == 51, 'incomplete JNI registration set')
@@ -498,14 +548,15 @@ def build(source, output, jar, ecj, platform):
                   'expected the supplied 1.0.2 APK')
             file.seek(0)
             with ZipFile(file) as z:
-                for name, selected in INPUTS.items():
+                inputs, proxy = player_inputs(z)
+                for name, selected in inputs.items():
                     raw = z.read(name)
                     check(selected <= dex_types(raw)[1], 'incomplete player input: '+name)
                     expected.update(native_methods(raw, selected))
                     (tmp / name).write_bytes(raw)
                     classes = ','.join('L' + s + ';' for s in sorted(selected))
                     run('baksmali', 'd', '-j', '2', '--classes', classes, '-o', smali, tmp / name)
-        check(len(list(smali.rglob('*.smali'))) == len(ALLOW), 'unexpected smali count')
+        check(len(list(smali.rglob('*.smali'))) == len(ALLOW | proxy), 'unexpected smali count')
         bind_surface_resources(smali)
         bind_host_lifecycle(smali)
         compile_api(tmp, smali, ecj, platform)
@@ -513,10 +564,10 @@ def build(source, output, jar, ecj, platform):
         run('smali', 'a', '-j', '2', '-o', result, smali)
         data = result.read_bytes()
         verify(data)
-        check(native_methods(data, ALLOW) == expected, 'JNI declaration changed during assembly')
+        check(native_methods(data, ALLOW | proxy) == expected, 'JNI declaration changed during assembly')
         for name in ('player.dex', 'stubs.jar'):
             (tmp / name).replace(output / name)
-        print('Unity 2022.3.62f3c1: verified', len(ALLOW), 'player, FMOD and pacing classes,',
+        print('Unity 2022.3.62f3c1: verified', len(ALLOW | proxy), 'player, FMOD, JNI proxy and pacing classes,',
               len(expected), 'JNI signatures and compile API')
 
 

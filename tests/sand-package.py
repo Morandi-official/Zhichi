@@ -157,6 +157,14 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     assert not z.testzip()
     engine = z.read('classes6.dex')
     player.verify(engine)
+    # The actual packaged proxy must come from the pinned private Unity input.
+    inputs, proxy = player.player_inputs(source)
+    assert player.bridge_types(player.dex_types(engine)[1]) == proxy
+    expected = set()
+    for dex, classes in inputs.items():
+        if classes & proxy:
+            expected.update(player.native_methods(source.read(dex), classes & proxy))
+    assert player.native_methods(engine, proxy) == expected
     player.verify_surface_resources(z.read('resources.arsc'))
     runtime = json.loads(z.read('assets/bin/Data/RuntimeInitializeOnLoads.json'))['root']
     assert [(r['className'], r['methodName']) for r in runtime if r['assemblyName']=='Assembly-CSharp'] == [
