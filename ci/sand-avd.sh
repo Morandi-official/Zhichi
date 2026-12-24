@@ -82,6 +82,13 @@ adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
 echo "Installed disposable copy"
 adb logcat -c
 rc=0
-timeout 570 python3 -IB "$GITHUB_WORKSPACE/ci/sand-probe.py" "$base/evidence" || rc=$?
+# This sets only the emulator QA observation budget for the full first
+# level. It never changes native game launch, recovery or control deadlines.
+case "${SAND_PROBE_SECONDS:-545}" in
+    545) budget=570 ;;
+    1350) budget=1375 ;;
+    *) exit 1 ;;
+esac
+timeout "$budget" python3 -IB "$GITHUB_WORKSPACE/ci/sand-probe.py" "$base/evidence" || rc=$?
 adb logcat -d -b crash -t 300 >evidence/avd-crash.log 2>/dev/null || true
 exit "$rc"
