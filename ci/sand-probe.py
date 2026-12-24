@@ -258,6 +258,38 @@ def diagnostic():
         nodes = ui("find-report")
 
 
+def launcher():
+    # Use the same base intent on cold launch and return. A component-only
+    # start followed by a launcher intent can layer a second MainActivity
+    # over the original task when its top Activity is the Unity window.
+    if not SAFE:
+        raise RuntimeError()
+    adb("shell","am","start","-W","-a","android.intent.action.MAIN","-c",
+        "android.intent.category.LAUNCHER","-f","0x10200000","-n",MAIN,timeout=25)
+
+
+def task_history(tag):
+    if not SAFE:
+        return
+    rows = adb("shell","dumpsys","activity","activities").decode("utf-8","replace")
+    # Record only our two Activity identities and their task membership.
+    items = [line.strip()[:200] for line in rows.splitlines()
+             if ("Hist #" in line or "ResumedActivity" in line)
+             and PKG+"/cn.twoplay.arcade." in line and
+             ("SandActivity " in line or "MainActivity " in line)]
+    (OUT/("task-"+tag+".txt")).write_text("\n".join(items)+"\n")
+
+
+def home_and_back():
+    task_history("game")
+    adb("shell","input","keyevent","HOME")
+    time.sleep(5)
+    task_history("background")
+    launcher()
+    time.sleep(1)
+    task_history("return")
+
+
 def probe():
     global SAFE, WIDTH, HEIGHT
     if not re.fullmatch("emulator-[0-9]+", SERIAL):
@@ -270,7 +302,7 @@ def probe():
     stage("launch")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
-    adb("shell", "am", "start", "-W", "-n", MAIN, timeout=25)
+    launcher()
     time.sleep(3)
     screenshot("initial")
     return repeat()
@@ -507,11 +539,8 @@ def visual_trial(index, raw, pid):
                 time.sleep(delay)
                 screenshot("bucket-%d"%j)
             break
-    if index==2:
-        adb("shell","input","keyevent","HOME")
-        time.sleep(5)
-        adb("shell","am","start","-W","-a","android.intent.action.MAIN","-c",
-            "android.intent.category.LAUNCHER","-f","0x10200000","-n",MAIN,timeout=18)
+    if index in (1,2) and not (OUT.parent/"trial-1"/"task-return.txt").exists():
+        home_and_back()
         restored = snap("visual-return",4)
         if not restored:
             screenshot("return-unconfirmed")
@@ -562,11 +591,7 @@ def play(index, raw, pid):
         else:
             stage("green-start-unconfirmed")
     if index == 2:
-        adb("shell", "input", "keyevent", "HOME")
-        time.sleep(5)
-        adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-            "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000",
-            "-n", MAIN, timeout=18)
+        home_and_back()
         time.sleep(3)
     return bool(evidence("restored" if index==2 else "final", pid))
 
