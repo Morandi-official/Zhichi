@@ -1,3 +1,4 @@
+import {syncVideo,closeVideo,routeVideo} from './video.mjs';
 import {SnapWriter,standardFrame} from '../web/wire.js';
 import {randomBytes,randomInt} from 'node:crypto';
 import {offerBrowse,checkBrowse,closeBrowse} from './browse.mjs';
@@ -25,7 +26,7 @@ const markOnline=p=>!!(p&&p.ws?.readyState===1&&!p.hidden);
 function closeSpectate(r){
  if(!r.spectate)return;
  const {sid}=r.spectate;
- r.spectate=null;r.created=Date.now();
+ r.spectate=null;r.created=Date.now();syncVideo(r);
  each(r.p,p=>emit(p,{t:'spectate',op:'end',sid}));
 }
 // Coalesce rapid toggles, keeping the final resume instead of dropping it.
@@ -81,7 +82,8 @@ function spectate(hub,p,{op,sid,game,vp,avc,on},now){
    // Only a consenting new Rabbit viewer may opt in. Older senders ignore
    // the extra field and their VP8 / JPEG remain decodable by either build.
    live.avc=live.game==='rabbit'&&vp===1&&avc===1;
-   hub.tell(r,{t:'spectate',op:'start',sid,game:live.game,seat:live.seat,vp,...(live.avc?{avc:1}:{})})
+   hub.tell(r,{t:'spectate',op:'start',sid,game:live.game,seat:live.seat,vp,...(live.avc?{avc:1}:{})});
+   syncVideo(r,now)
  }else if(op==='refresh'&&live.active&&(live.avc&&avc===0||now-(live.refreshAt??0)>=250)){
    live.refreshAt=now;
    if(live.avc&&avc===0)live.avc=false;
@@ -190,6 +192,24 @@ function closeCall(r,reason){
  r.call=null;
  each(r.p,p=>emit(p,{t:'call',op:'end',id:call.id,data:{reason}}));
 }
+// This is a one-way transport switch on an accepted call. A dropped
+// notification leaves one peer using WebRTC while the other has already
+// closed it. Retain only the target seat until the control queue drains.
+function deliverFallback(r){
+ const c=r.call;
+ if(!c?.active||c.notifySeat==null||!r.p.every(markOnline))return;
+ const p=r.p[c.notifySeat];
+ if(p.ws.bufferedAmount>maxMedia*2)return;
+ c.notifySeat=null;
+ emit(p,{t:'call',op:'fallback',id:c.id,data:{}});
+ return true
+}
+function cameraMode(c,p,data){
+ // Legacy callers use mode as a UI hint only. On the split transport
+ // suppress late pictures from a disabled camera on *both* routes.
+ if(!p.fastVideo||typeof data.video!=='boolean')return;
+ (c.cameraOff??=[false,false])[p.seat]=!data.video
+}
 function validData(op,data){
  if(data===null||typeof data!=='object'||Array.isArray(data))return false;
  const keys=Object.keys(data);
@@ -209,7 +229,12 @@ function signal(p,m,now,bytes){
  if(!callOps.has(op)||typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)||!validData(op,data))return;
  // ICE bursts must not consume the game's control-message budget. Even
  // under congestion, always allow participants to stop a pending/live call.
- if(op!=='end'&&op!=='decline'){
+ // Once a peer has closed WebRTC it cannot continue the call until the
+ // other peer receives this one-way switch. Allow exactly one bare notice
+ // for this active session even if the preceding ICE burst ran out of tokens.
+ const switching=op==='fallback'&&bytes<=128&&Object.keys(data).length===0&&
+   r.call?.active&&r.call.id===id&&!r.call.switchRequested;
+ if(op!=='end'&&op!=='decline'&&!switching){
    const cost=Math.ceil(bytes/2048);
    p.signals=Math.min(72,(p.signals??72)+Math.max(0,now-(p.signalAt??now))*.012)-cost;
    p.signalAt=now;
@@ -227,6 +252,7 @@ function signal(p,m,now,bytes){
    if(p.invites<1){emit(p,{t:'call',op:'decline',id,data:{reason:'busy'}});return}
    p.invites--;
    r.call={id,from:p.seat,active:false,camAvc:data.camAvc===true,expires:now+45000};
+   cameraMode(r.call,p,data);
    relay();return
  }
  if(call?.id!==id||!markOnline(other)||!other.call)return;
@@ -234,8 +260,19 @@ function signal(p,m,now,bytes){
  if(!call.active){
    if(p.seat===call.from)return;
    if(op==='decline'){r.call=null;relay()}
-   if(op==='accept'){call.camAvc=call.camAvc&&data.camAvc===true;call.active=true;relay()}
+   if(op==='accept'){call.camAvc=call.camAvc&&data.camAvc===true;cameraMode(call,p,data);call.active=true;relay()}
    return
+ }
+ if(op==='fallback'){
+   if(!call.switchRequested){
+     call.switchRequested=true;call.relay=true;call.notifySeat=other.seat;
+     deliverFallback(r)
+   }
+   return
+ }
+ if(op==='mode'&&p.fastVideo&&typeof data.video==='boolean'){
+   cameraMode(call,p,data);
+   if(call.relay)syncVideo(r,now)
  }
  if(op!=='accept'&&op!=='decline'&&other.ws.bufferedAmount<=maxMedia*2)relay()
 }
@@ -254,7 +291,7 @@ function admit(p,key,rate,dt){
  p[key]--;
  return true
 }
-function callMedia(p,b){
+function callMedia(p,b,main=false){
  if(!p.call){p.ws.close(1008);return}
  const now=Date.now(),dt=Math.max(0,now-(p.callMediaAt??now));
  p.callMediaAt=now;
@@ -269,7 +306,23 @@ function callMedia(p,b){
  const bucket=audio?'audioBytes':'videoBytes';
  const audioLimit=r.cinema?.active?maxPayload+maxMedia+8192:32768;
  const cameraLimit=r.cinema?.active?maxPayload+8192:8192;
- if(p[bucket]<b.length||dst.bufferedAmount>(audio?audioLimit:cameraLimit))return;
+ if(p[bucket]<b.length)return;
+ // Only valid 20 ms speech on this control socket proves its liveness.
+ // Keep the timestamp scoped to the call and separate from input budgets.
+ if(main&&audio&&b.length>18){
+   const hz=b.readUInt16BE(14),samples=b.readUInt16BE(16);
+   if(samples===hz/50&&(hz===16000||hz===(b[1]===2?24000:48000))&&
+      (b[1]===2?b.length===18+samples*2:b.length<=18+1275)){
+     (r.call.voiceAt??=[0,0])[p.seat]=now
+   }
+ }
+ if(!audio){
+   if(r.call.cameraOff?.[p.seat])return;
+   if(!r.call.relay){r.call.relay=true;syncVideo(r,now)}
+   const sent=routeVideo(p,'C',b,now);
+   if(sent!==null){if(sent)p[bucket]-=b.length;return sent}
+ }
+ if(dst.bufferedAmount>(audio?audioLimit:cameraLimit))return;
  p[bucket]-=b.length;
  dst.send(b,{binary:true,compress:false})
 }
@@ -290,11 +343,31 @@ function media(p,b){
  if(!r||!r.p.every(markOnline)||b.length<=8||b.length>maxMedia||b[0]!==0x46||b[1]<1||b[1]>4)return;
  const id=b.readUInt16BE(2),live=r.spectate;
  if(live){
-   if(!live.active||r.phase!=='lobby'||r.cinema||r.p[live.seat]!==p||id!==live.sid)return;
+   if(!live.active||live.paused||r.phase!=='lobby'||r.cinema||r.p[live.seat]!==p||id!==live.sid)return;
  }else if(!p.flash||!flash.has(r.game)||r.phase!=='play'||r.paused||r.p[r.host]!==p||id!==(r.round&65535))return;
  const dst=r.p[1-p.seat].ws;
+ if(b[1]!==2){
+   const sent=routeVideo(p,'G',b,now);
+   if(sent!==null)return sent
+ }
  if(dst.bufferedAmount>maxMedia/2)return;
  dst.send(b,{binary:true,compress:false});
+}
+// A burst can consume a whole input window before the final finger-up
+// reaches us. Only a real transition to neutral from an acknowledged
+// guest pad may pass once. Bit 8 advertises VP8, not a held button.
+function releaseHeldPad(p,m,length,now){
+ const r=p.room,k=m.a?.k;
+ if(length>128||m.t!=='i'||(k!==0&&k!==256)||m.a.sync!==undefined||
+    now-(p.releaseAt??0)<125||!r||!flash.has(r.game)||r.phase!=='play'||r.paused||
+    r.p[p.seat]!==p||p.seat===r.host||r.round!==m.round||!num(m.q,1e9)||m.q<=p.ack)return false;
+ if(Object.keys(m.a).some(k=>k!=='k'&&k!=='slow')||
+    Object.keys(m).some(k=>!['t','round','q','a'].includes(k)))return false;
+ const prior=r.data?.keys?.[p.seat]&255;
+ if(!(prior&(r.game==='blade'?191:r.game==='box'?127:63))||
+    r.game==='ice'&&prior>=129&&prior<=131)return false;
+ p.releaseAt=now;
+ return true
 }
 function clearKeys(r){
  if(!r.data)return;
@@ -327,6 +400,7 @@ export class Hub {
    this.countdown=options.countdown??2250;
    this.stats={started:0,ended:0,saves:0,errors:0,snapshots:0,reconnects:0,input:0};
  }
+ videoPacket(p,b){return b[0]===67?callMedia(p,b):media(p,b)}
  connect(ws,ip='') {
    const peer=newPeer(ws);
    this.clients.add(peer);
@@ -335,7 +409,7 @@ export class Hub {
      if(isBinary){
        if(b[0]===0x57&&peer.cinema)cinemaFrame(peer,b);
        else if(b.length>maxMedia)ws.close(1009);
-       else if(b[0]===0x43)callMedia(peer,b);
+       else if(b[0]===0x43)callMedia(peer,b,true);
        else media(peer,b);
        return
      }
@@ -348,7 +422,11 @@ export class Hub {
        ws.close(b.length>1400?1009:1008);return
      }
      if(!m||typeof m.t!=='string'||m.t.length>12)return;
-     if(m.t==='call'){signal(peer,m,Date.now(),b.length);return}
+     if(m.t==='call'){
+       signal(peer,m,Date.now(),b.length);
+       if(peer.room&&(m.op==='end'||m.op==='fallback'||m.op==='accept'))syncVideo(peer.room);
+       return
+     }
      const now=Date.now(),dt=Math.max(0,now-peer.last);peer.last=now;
      if(m.t==='cinema'){cinema(this,peer,m,now);return}
      // Never throttle stopping the stream, even after a burst of input.
@@ -359,7 +437,16 @@ export class Hub {
      const rate=peer.room?.phase==='play'&&!peer.hidden ? .110 : .060;
      peer.budget=Math.min(80,peer.budget+dt*rate)-1;
      if(peer.budget < -35){ws.close(1008);return}
-     if(peer.budget<0)return;
+     // Keep the absolute flood cutoff. Permit a seated player's small
+     // stop, or a change to the current broadcaster's pause state.
+     // sendPause coalesces updates. No invitations or accepts qualify.
+     const live=peer.room?.spectate;
+     const stop=b.length<=256&&peer.hello&&peer.room?.p[peer.seat]===peer&&
+       (m.t==='leave'||m.t==='hide'&&m.on===true&&!peer.hidden||
+         m.t==='spectate'&&m.op==='pause'&&live?.active&&m.sid===live.sid&&
+           live.seat===peer.seat&&typeof m.on==='boolean'&&live.paused!==m.on||
+         m.t==='returnLobby'&&peer.room.phase!=='lobby'&&m.code===peer.room.code&&m.round===peer.room.round);
+     if(peer.budget<0&&!stop&&!releaseHeldPad(peer,m,b.length,now))return;
      if(m.t==='perf'){
        if(this.diag&&b.length<=1250)try{this.diag.accept(peer,m,now)}catch{}
        return
@@ -373,7 +460,7 @@ export class Hub {
        return
      }
      if(m.t==='spectate'){spectate(this,peer,m,now);return}
-     if(m.t!=='i'&&m.t!=='ping'){
+     if(!stop&&m.t!=='i'&&m.t!=='ping'){
        peer.menu=Math.min(16,peer.menu+(now-(peer.opTime||now))*.004)-1;peer.opTime=now;
        if(peer.menu<0){error(peer,'slow','操作太快，请稍等');return}
      }
@@ -399,6 +486,7 @@ export class Hub {
    each(r.p,(x,i)=>emit(x,{t:'room',code:r.code,seat:i,host:r.host,game:r.game,players,phase:r.phase,round:r.round,
      paused:r.paused,tally:r.tally,wait:r.phase==='count'?Math.max(0,Math.ceil(r.begin-now)):0,
      save:r.saveLabel||null,restore:r.restore}));
+   syncVideo(r,now);
  }
  prepareSave(r) {
    const mod=this.games[r.game];
@@ -438,7 +526,7 @@ export class Hub {
    this.save(r);
    closeCinema(r);
    closeSpectate(r);
-   closeCall(r,'left');
+   closeCall(r,'left');closeVideo(r);
    clearKeys(r);
    r.p[peer.seat]=null;peer.room=null;peer.ready=false;peer.hidden=false;peer.goneAt=0;
    if(explicit)emit(peer,{t:'left'});
@@ -507,14 +595,25 @@ export class Hub {
      if(typeof m.key!=='string'||!(/^[0-9a-f]{32}$/).test(m.key)){p.ws.close(1008);return}
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.xt=p.cinema&&m.xt===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
-     p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;
+     p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;p.fastVideo=m.fastVideo===1;
      p.stream=m.delta===1?new SnapWriter():null;
-     p.hello=true;emit(p,{t:'hello',v:2,delta:p.stream?1:0,...(this.diag?{perf:1}:{})});return;
+     p.hello=true;emit(p,{t:'hello',v:2,returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1}:{})});return;
    }
    if(!p.hello)return;
    if(m.t==='ping'){if(Number.isFinite(m.time))emit(p,{t:'pong',time:m.time,server:Date.now()});return}
    if(m.t==='leave'){this.leave(p);return}
    const r=p.room;
+   // Leaving the activity is not leaving the pair. Keep the same seats,
+   // call and consent. A late or duplicate exit must not reset the next
+   // round or clear either player's readiness in an existing lobby.
+   if(m.t==='returnLobby'){
+     if(!r||r.p[p.seat]!==p||!markOnline(p)||r.code!==m.code||r.round!==m.round||
+        !['count','play','end'].includes(r.phase))return;
+     if(r.phase==='play')this.save(r);
+     clearKeys(r);
+     this.reset(r);this.prepareSave(r);this.info(r);
+     return
+   }
    // Refresh a waiting room without starting a shared session or
    // sending the other seat any information about the host's screen.
    if(m.t==='keepRoom'){
@@ -632,6 +731,7 @@ export class Hub {
    for(const r of this.rooms.values()){
      if(r.paused||extra&&!fast.has(r.game))continue;
      try{
+       if(!extra&&r.call?.notifySeat!=null&&deliverFallback(r))syncVideo(r,now);
        if(!extra&&r.spectate?.active)sendPause(r,r.spectate,now);
        if(r.phase==='count'&&now>=r.begin){r.phase='play';this.info(r,now);this.snapshot(r,true)}
        if(r.phase!=='play')continue;
@@ -656,6 +756,7 @@ export class Hub {
    for(const r of this.rooms.values()){
      if(r.call&&!r.call.active&&now>=r.call.expires)closeCall(r,'timeout');
      if(r.cinema)checkBrowse(r,now);
+     syncVideo(r,now);
      if(r.cinema&&!r.cinema.active&&now>=r.cinema.expires)closeCinema(r);
      if(r.spectate&&!r.spectate.active&&now>=r.spectate.expires)closeSpectate(r);
      each(r.p,p=>{
@@ -665,8 +766,9 @@ export class Hub {
    }
    for(const p of this.clients){
       const watching=p.watch&&!p.hidden&&['play','count'].includes(p.room?.phase);
-      if(now-p.last>(watching?6900:p.hello?36000:8000))p.ws?.terminate();
+      const heard=Math.max(p.last,p.room?.call?.voiceAt?.[p.seat]||0);
+      if(now-heard>(watching?6900:p.hello?36000:8000))p.ws?.terminate();
    }
  }
- shutdown(){for(const r of this.rooms.values()){closeCinema(r);closeSpectate(r);closeCall(r,'shutdown');this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
+ shutdown(){for(const r of this.rooms.values()){closeCinema(r);closeSpectate(r);closeCall(r,'shutdown');closeVideo(r);this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
 }
