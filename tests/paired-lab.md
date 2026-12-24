@@ -10,6 +10,8 @@ export QA_APK_ORIGIN=wss://games.example.invalid
 export QA_OUT=/tmp/paired-qa
 node tests/paired-lab.mjs blade
 node tests/paired-lab.mjs bt
+node tests/paired-lab.mjs bt-recover
+node tests/paired-lab.mjs xt-recover
 node tests/paired-lab.mjs world
 node tests/paired-lab.mjs handoff
 node tests/paired-lab.mjs spectate
@@ -22,6 +24,7 @@ node tests/paired-lab.mjs metrics
 | --- | --- | --- |
 | blade | 视频通话中启动原版双刃战士，客机触摸攻击，房主 Flash 窗口收到按下和松开。仅在客机拦截 5.37 秒游戏画面，再次操作，等候新画面，退出对局后在同一房间确认语音包、视频包和小窗都恢复更新，最后主动挂断 | 触摸到脚本键盘事件的间隔不包含显示扫描。拦截画面会连同该帧的回执一起中断，不能代表运营商实际丢包模式 |
 | bt 或 xt | 模拟安卓浏览界面和播放器交接，发送 1280 × 912 的 AVC 测试视频。两端均请求最高通话档位。输出浏览、通话小窗、分辨率、解码输入输出和刷新请求 | 摄像头由浏览器选取实际尺寸。码流以固定编码样本按请求速率发送，未模拟安卓动态编码码率。解码器等待时间和队列深度数组依次为中位数、P95 与最大值 |
+| bt-recover 或 xt-recover | 在隐私恢复、首次 AVC 退出后，继续提供备用 JPEG，记录每秒的视频请求和压力标志。再次协商后注入 1.6 秒滚动画面，确认客机显示，并再次模拟编码器退出 | 最多检查 16 次。起始为 0 的 Trace 序号表示采样轮数。依次输出视频帧率请求、面板开关、压力标志、协商次数、拒绝次数和画面报告数。不要将拒绝次数或控制请求数当成实际帧率 |
 | world | 主线兼容画面、经典版、存档、观战切换及触控 | 不运行 Unity |
 | handoff | Unity 与网页切换时的观战通道、触控区域和通话 | 原生桥与 Unity 帧由测试代码模拟 |
 | spectate | 在同一房间语音通话中依次观战九款游戏，验证邀请、同意、非空画面、结束及隐私 | 不等价于九款游戏全关卡通关 |

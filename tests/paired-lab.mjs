@@ -17,6 +17,7 @@ const modes={
  world:['--world'],handoff:['--native-sand','--switch-sand'],spectate:['--spectate'],
  metrics:['--diagnostics']
 };
+for (const app of ['bt', 'xt']) modes[app+'-recover']=[...modes[app],'--resume-avc'];
 const mode=process.argv[2];
 if(!Object.hasOwn(modes,mode)||!process.env.APK)
  throw new Error('Set APK, then choose '+Object.keys(modes).join(', '));

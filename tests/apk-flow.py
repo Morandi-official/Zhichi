@@ -1141,6 +1141,30 @@ async def cinema(p,q):
   await inject(p,'fallback',True)
   await q.wait_for_function("()=>br.filter(m=>m.k==='panel').at(-1).v==='0'")
   print('AVC resumed after privacy, fallback to JPEG requested')
+  if '--resume-avc' in sys.argv:
+   # A JPEG-only stub silently swallowing later Android stream commands
+   # can never test renegotiation. Exercise a fresh generation here. The
+   # host stops accepting JPEG by design as soon as it requests AVC.
+   await p.wait_for_function("()=>+br.filter(m=>m.k==='stream').at(-1)?.v===0",timeout=3000)
+   for i in range(16):
+    await asyncio.sleep(1)
+    for a in (p,q):
+     print('Trace', i, ('p' if a==p else 'q'), await a.evaluate('''()=>[
+       br.filter(m=>m.k==='stream').at(-1)?.v,br.filter(m=>m.k==='panel').at(-1)?.v,
+       br.filter(m=>m.k==='pressure').at(-1)?.v,
+       btOut.filter(m=>m.d?.kind==='ready'&&m.d?.avc===1).length,
+       btOut.filter(m=>m.d?.kind==='ready'&&m.d?.avc===0).length,
+       btOut.filter(m=>m.d?.kind==='report'&&m.d?.n>0).length]'''),flush=True)
+    if await p.evaluate("()=>+br.filter(m=>m.k==='stream').at(-1)?.v>0"):break
+    if i%2==0:await inject(p,'jpeg',await p.evaluate("()=>{const c=document.createElement('canvas');c.width=82;c.height=40;return c.toDataURL('image/jpeg').split(',')[1]}"))
+   assert await p.evaluate("()=>+br.filter(m=>m.k==='stream').at(-1)?.v>0")
+   await q.wait_for_function("()=>br.filter(m=>m.k==='panel').at(-1)?.v==='1'",timeout=3000)
+   await p.evaluate('()=>sendScroll(1600)')
+   await screen.wait_for(state='visible',timeout=3000)
+   assert await screen.evaluate('(e)=>e.width===1280&&e.height===912')
+   print('Post-fallback renegotiation displayed live AVC. Testing a second encoder outage.')
+   await inject(p,'fallback',True)
+   await q.wait_for_function("()=>br.filter(m=>m.k==='panel').at(-1)?.v==='0'",timeout=3000)
  # Shared host and browsing guest both retain their own dock preference.
  for j,edge in ((p,'right'),(q,'left')):
   await bt(j,'menu');await bt(j,'fold');await dock(j,edge,j==p)
