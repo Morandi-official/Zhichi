@@ -148,7 +148,9 @@ def collect_report():
                         "Unity:V", "AndroidRuntime:E", "libc:E", "linker:E", "*:S")
             if trace:
                 (OUT / "engine-errors.txt").write_bytes(trace[-200000:])
-    stage("open-local-diagnostics")
+
+def leave():
+    stage("exit-to-lobby")
     if adb("shell", "pidof", PKG).strip():
         adb("shell", "input", "keyevent", "BACK")
         time.sleep(.8)
@@ -158,8 +160,12 @@ def collect_report():
             time.sleep(.65)
             tap(find(ui("exit"), "退出游戏"))
             time.sleep(1.3)
-    adb("shell", "am", "start", "-W", "-n", MAIN, timeout=18)
-    time.sleep(1)
+    if not adb("shell", "pidof", PKG).strip():
+        raise RuntimeError()
+
+
+def diagnostic():
+    stage("open-local-diagnostics")
     nodes = detail()
     for _ in range(3):
         diag = find(nodes, "沙画启动诊断")
@@ -168,6 +174,8 @@ def collect_report():
             time.sleep(1.3)
             screenshot("diagnosis")
             ui("diagnosis")
+            adb("shell", "input", "keyevent", "BACK")
+            time.sleep(.8)
             return
         scroll()
         nodes = ui("find-report")
@@ -188,6 +196,38 @@ def probe():
     adb("shell", "am", "start", "-W", "-n", MAIN, timeout=25)
     time.sleep(3)
     screenshot("initial")
+    return repeat()
+
+
+def ready(nodes):
+    return (find(nodes,"经典 100") and find(nodes,"福利兑换")
+            and not any("正在准备沙画" in p[0] or "兼容模式" in p[0] for p in nodes))
+
+
+def repeat():
+    global OUT
+    base = OUT
+    passed = 0
+    for index in range(1,4):
+        OUT = base / ("trial-%d" % index)
+        OUT.mkdir(mode=0o700)
+        stage("attempt-%d" % index)
+        ok = enter(index)
+        if ok:
+            passed += 1
+        else:
+            collect_report()
+        leave()
+        if not ok:
+            diagnostic()
+        if index < 3:
+            time.sleep(1.2)
+    OUT = base
+    stage("native-attempts-confirmed-%d" % passed)
+    return passed == 3
+
+
+def enter(index):
     nodes = detail()
     stage("sand-detail")
     screenshot("detail")
@@ -200,24 +240,25 @@ def probe():
         screenshot(tag)
         if n in (7, 19, 27):
             nodes = ui(tag)
-            if running and find(nodes, "经典 100") and find(nodes, "福利兑换") and not any("正在准备沙画" in p[0] for p in nodes):
+            if any("兼容模式" in p[0] for p in nodes):
+                stage("compatibility-failure")
+                return False
+            if running and ready(nodes):
                 stage("native-controls-observed")
                 time.sleep(2)
                 screenshot("confirm")
                 if engine("confirm"):
-                    # The APK is unmodified. Inspect the captured state before
-                    # counting any scene or gameplay outcome. Only exercise
-                    # the clean AVD after both real app controls are ready.
-                    adb("shell", "input", "keyevent", "HOME")
-                    time.sleep(5)
-                    adb("shell", "am", "start", "-W", "-n", MAIN, timeout=18)
-                    time.sleep(3)
-                    screenshot("restored")
-                    ui("restored")
-                    engine("restored")
+                    if index == 2:
+                        adb("shell", "input", "keyevent", "HOME")
+                        time.sleep(5)
+                        adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                            "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000",
+                            "-n", MAIN, timeout=18)
+                        time.sleep(3)
+                        screenshot("restored")
+                        return bool(engine("restored") and ready(ui("restored")))
                     return True
     stage("native-start-unconfirmed")
-    collect_report()
     return False
 
 

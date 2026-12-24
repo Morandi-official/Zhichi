@@ -35,7 +35,7 @@ cd "$base"
 
 export AVD_LOG="$base/evidence/emulator.log"
 emulator -avd sand-avd -no-window -no-boot-anim -no-audio -no-snapshot -no-metrics \
-    -gpu swiftshader -accel on -cores 2 -memory 3584 -port 5554 > "$AVD_LOG" 2>&1 &
+    -gpu swiftshader -accel on -cores 4 -memory 4096 -port 5554 > "$AVD_LOG" 2>&1 &
 epid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
 for _ in {1..60}; do
@@ -56,8 +56,11 @@ if ! adb shell getprop ro.product.cpu.abilist | grep -q 'arm64-v8a'; then
     exit 1
 fi
 echo "Android booted with ARM64 translation"
-adb shell wm size 900x2000
-adb shell wm density 380
+case "${AVD_SCREEN:-}" in
+  normal) adb shell wm size 900x2000; adb shell wm density 380 ;;
+  compact) adb shell wm size 540x1200; adb shell wm density 228 ;;
+  *) exit 1 ;;
+esac
 adb shell getprop ro.product.cpu.abilist >evidence/abi.txt
 adb shell settings put global stay_on_while_plugged_in 7
 adb shell settings put secure show_ime_with_hard_keyboard 0
@@ -69,6 +72,6 @@ adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
 echo "Installed disposable copy"
 adb logcat -c
 rc=0
-timeout 220 python3 -IB "$GITHUB_WORKSPACE/ci/sand-probe.py" "$base/evidence" || rc=$?
+timeout 570 python3 -IB "$GITHUB_WORKSPACE/ci/sand-probe.py" "$base/evidence" || rc=$?
 adb logcat -d -b crash -t 300 >evidence/avd-crash.log 2>/dev/null || true
 exit "$rc"

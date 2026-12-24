@@ -167,6 +167,12 @@ jobs:
       github.actor_id == '204281968' && github.triggering_actor == 'Morandi-official'
     runs-on: ubuntu-24.04
     timeout-minutes: 17
+    strategy:
+      fail-fast: false
+      matrix:
+        screen: [normal, compact]
+    env:
+      AVD_SCREEN: ${{ matrix.screen }}
     permissions:
       contents: read
     steps:
@@ -200,7 +206,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: avd-evidence
+          name: avd-evidence-${{ matrix.screen }}
           path: ${{ runner.temp }}/avd.p7m
           if-no-files-found: ignore
           compression-level: 0
