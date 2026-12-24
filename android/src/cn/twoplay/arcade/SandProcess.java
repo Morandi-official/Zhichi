@@ -21,7 +21,7 @@ import java.util.function.Consumer;
 final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHolder.Callback {
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
-        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14,BACK_TARGET=15;
+        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14,BACK_TARGET=15,ABORT_SCENE=16;
     static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31,BOOT_BACK=32,KEY_FOCUS=33;
     private static final int GAME_WINDOW=5815;
     private final MainActivity owner;
@@ -259,6 +259,9 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         run=true;
         if(attached){send(PLAY,focus?1:0,0,null);ensureBackTarget();}
         else sync();
+    }
+    @Override public void abortSceneWait(){
+        if(ready&&opening&&launch!=0)send(ABORT_SCENE,launch,0,null);
     }
     @Override public void pausePlay(){
         ++focusCheck;focusedGame=false;run=false;hideDialog();

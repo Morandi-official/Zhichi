@@ -25,7 +25,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private SandActivity window;
     private LocalPlayer player;
     private Surface surface,pendingRelease;
-    private boolean ready,playing,dead,monitor,settled;
+    private boolean ready,playing,dead,monitor,settled,sceneAborted;
     private boolean appFocus,windowResumed,realFocus,ownDisplayAck,waitingGL;
     private int hz=60,gain=100;
     private long deadline;
@@ -441,6 +441,15 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                 case DETACH:detach();break;
                 case PLAY:play(m.arg1==1);break;
                 case PAUSE:pause();break;
+                case ABORT_SCENE:
+                    // A first valid row only starts the host surface resize.
+                    // The user may still be waiting for the full-size scene.
+                    // Fence this terminal notification to this exact launch.
+                    if(!sceneAborted&&renderReported&&launch!=0&&launch==m.arg1){
+                        sceneAborted=true;
+                        guardFailedExit(session);
+                    }
+                    break;
                 case BACK_TARGET:
                     if(playing&&windowResumed&&renderReported&&surface!=null)backTarget(true);
                     break;
@@ -471,7 +480,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         dead=true;
         main.removeCallbacksAndMessages(null);
         if(waiting==this)waiting=null;
-        if(player!=null&&!settled)guardFailedExit(session);
+        if(player!=null&&!settled&&!sceneAborted)guardFailedExit(session);
         if(first!=null||ownsBack)window.bootFocus(false);
         if(window!=null&&!window.isFinishing()&&!window.isDestroyed())window.finish();
         try{
@@ -482,7 +491,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         // destroy() would still unload the library after its bounded join.
         // Before gameplay, retire only our own failed process without
         // running native destructors against these outstanding callbacks.
-        final boolean unsafe=loaded&&!settled&&session!=null&&LocalPlayer.privateProcess()
+        final boolean unsafe=loaded&&(!settled||sceneAborted)&&session!=null&&LocalPlayer.privateProcess()
                 &&player.duoTakeTimeout();
         try{
             if(loaded&&!unsafe)player.release(window);

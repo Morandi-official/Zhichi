@@ -24,6 +24,7 @@ final class SandHost implements SandFrames.Listener {
         boolean keyFocus();
         void bootSize(int width,int height);
         void retrySurface();
+        void abortSceneWait();
         void focus(boolean value);
         void changed(Configuration config);
         void resumePlay();
@@ -278,6 +279,9 @@ final class SandHost implements SandFrames.Listener {
     int lastFault(){return launch.latest();}
     void engineFailed(Engine source,int reason) {
         if(engine!=source)return;
+        // S32 can follow a positive wallet read at the temporary size.
+        // Notify the private process before PAUSE or DETACH can block.
+        if(reason==32&&source!=null)source.abortSceneWait();
         launch.finish(reason);
         if(active()&&home.trusted(ui)){
             ui.evaluateJavascript("window.duoSandEvent&&window.duoSandEvent('"+token+"','error',"+reason+")",null);

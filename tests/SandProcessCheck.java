@@ -642,6 +642,35 @@ public class SandProcessCheck {
   assert System.exits==(privateApp&&!abandon?1:0);
   assert app.unbound==1&&app.window.isDestroyed();
  }
+ void sceneTimeout(boolean timedOut,boolean rebind,boolean foreign,boolean wrongLaunch) throws Exception {
+  // A valid low-resolution row reaches the engine, but never reaches the
+  // client. The full-resolution resize may outlast the host's scene budget.
+  proc.bootSize(1080,2400);ready=true;renderCount=1;proc.resumePlay();proc.focus(true);
+  holder.change(true,202,448);tick(200);
+  assert flagged(RENDER_ACK);
+  root=1;proc.sync(false,rows::add);tick(0);
+  assert rows.size()==1&&rows.get(0)==null&&holder.restores==1;
+  if(foreign)Messenger.sender=9087;
+  if(wrongLaunch){
+   Messenger mailbox=new Messenger(app.svc.onBind(new Intent()));
+   Message bad=Message.obtain(null,SandProcess.ABORT_SCENE,app.launch.getIntExtra("launch",0)+1,0);
+   mailbox.send(bad);bad.recycle();
+  }else{proc.abortSceneWait();proc.abortSceneWait();}
+  tick(0);Messenger.sender=android.os.Process.myUid();
+  pauseTimeout=timedOut;
+  proc.dispose();tick(0);released();
+  boolean rejected=foreign||wrongLaunch;
+  if(timedOut&&!rejected){
+   assert !events.contains("destroy")&&android.os.Process.kills==1&&System.exits==0;
+   tick(7000);assert android.os.Process.kills==1;
+  }else{
+   assert events.contains("destroy")&&System.exits==1;
+   tick(5999);assert android.os.Process.kills==0;
+   if(rebind)new SandPlayerService().onBind(new Intent());
+   tick(1);assert android.os.Process.kills==(rebind||rejected?0:1);
+  }
+  assert app.unbound==1&&app.window.isDestroyed();
+ }
  void startupSize(){
   proc.bootSize(300,444);
   assert holder.fixedWidth==0 && holder.restores==0;
@@ -668,6 +697,12 @@ public class SandProcessCheck {
  }
  public static void main(String[] args)throws Exception{
   new SandProcessCheck().startupSize();
+  new SandProcessCheck().sceneTimeout(false,false,false,false);
+  new SandProcessCheck().sceneTimeout(true,false,false,false);
+  new SandProcessCheck().sceneTimeout(false,true,false,false);
+  new SandProcessCheck().sceneTimeout(false,false,true,false);
+  new SandProcessCheck().sceneTimeout(false,false,false,true);
+  System.out.println("S32 partial handoff exit, pause timeout, new binding and stale owner guards passed.");
   new SandProcessCheck().noBackTarget(true,false);
   new SandProcessCheck().noBackTarget(false,false);
   new SandProcessCheck().noBackTarget(true,true);
