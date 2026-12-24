@@ -399,6 +399,17 @@ def banana_bucket(raw):
     c = pixels(raw)
     orange = lambda r,g,b: r>205 and 70<g<165 and b<85
     yellow = lambda r,g,b: r>210 and g>170 and b<100
+    # On the native first-run lesson the banana is much smaller and
+    # a pointing hand covers the lavender bucket. Confirm the lesson tag,
+    # artwork, belt and three buckets before tapping that exact bucket.
+    if (c and c(25,73,75,110,lambda r,g,b:b>195 and b-r>14 and b-g>14)>110
+            and c(24,75,78,107,orange)>19 and c(21,75,75,107,yellow)>15
+            and c(8,165,29,187,lambda r,g,b:b>175 and r<55 and g<120)>25
+            and c(15,132,26,138,lambda r,g,b:b>170 and b>r+15 and b>g+15)>12
+            and c(55,132,65,138,yellow)>19
+            and c(71,132,81,138,lambda r,g,b:45<r<136 and g<73 and b<67)>25
+            and c(18,110,82,126,lambda r,g,b:45<r<145 and 55<g<160 and b>g+18 and b>r+28)>300):
+        return WIDTH*22//100, HEIGHT*68//100
     if not c or not (c(10,20,90,94,lambda r,g,b:b>195 and b-r>14 and b-g>14)>1100
                       and c(24,34,78,94,orange)>210 and c(21,34,75,91,yellow)>110):
         return None
@@ -435,9 +446,13 @@ def purple(raw):
 
 
 def leave_by_picture():
-    raw = screenshot("pause-menu")
-    y = purple(raw)
-    if not y or not 127<=y<=143:
+    for tag in ("pause-menu", "pause-menu-retry"):
+        raw = screenshot(tag)
+        y = purple(raw)
+        if y and 127<=y<=143:
+            break
+        time.sleep(1.5)
+    else:
         return False
     c = pixels(raw)
     if c(30,y-35,70,y-24,lambda r,g,b:g-r>20 and b-r>24 and 50<b<98)<145:
@@ -497,7 +512,10 @@ def visual_trial(index, raw, pid):
         time.sleep(5)
         adb("shell","am","start","-W","-a","android.intent.action.MAIN","-c",
             "android.intent.category.LAUNCHER","-f","0x10200000","-n",MAIN,timeout=18)
-        stage("restored-for-review" if snap("visual-return",4) else "restore-unconfirmed")
+        restored = snap("visual-return",4)
+        if not restored:
+            screenshot("return-unconfirmed")
+        stage("restored-for-review" if restored else "restore-unconfirmed")
     return True
 
 
