@@ -90,7 +90,7 @@ def totals():
     return sum(cpu),sum(cpu[3:5])
 a,b = totals()
 stable = 0
-for second in range(1,31):
+for second in range(1,91):
     time.sleep(1)
     c,d = totals()
     occupied = 1 - (d-b) / max(1,c-a)
