@@ -84,6 +84,14 @@ def isolated(src, wanted, present):
     require(not extra, 'foreign Unity data in output')
 
 
+def storage(entry):
+    # Android can load the 10 MB IL2CPP metadata directly from an aligned
+    # asset instead of inflating it into private memory at each cold start.
+    if entry.filename == 'assets/bin/Data/Managed/Metadata/global-metadata.dat':
+        return ZIP_STORED
+    return entry.compress_type
+
+
 def add(source: Path, out: ZipFile, edits=None):
     """Call with the writable, unsigned container, before zipalign and signing."""
     with original(source) as (src, wanted):
@@ -98,7 +106,7 @@ def add(source: Path, out: ZipFile, edits=None):
             # Keep uncompressed asset bundles seekable. Match the source
             # compression on libraries, which Android extracts on install.
             info = ZipInfo(name, date_time=old.date_time)
-            info.compress_type = old.compress_type
+            info.compress_type = storage(old)
             info.external_attr = 0o100644 << 16
             if name in edits:
                 out.writestr(info, edits[name])
@@ -122,7 +130,7 @@ def verify(source: Path, apk: Path, edits=None):
                 require(out.read(name) == edits[name], 'unexpected local game data')
                 continue
             a, b = src.getinfo(name), out.getinfo(name)
-            require((a.file_size, a.compress_type) == (b.file_size, b.compress_type),
+            require((a.file_size, storage(a)) == (b.file_size, b.compress_type),
                     'size or compression changed: ' + name)
             with src.open(a) as before, out.open(b) as after:
                 require(hashlib.file_digest(before, 'sha256').digest() ==

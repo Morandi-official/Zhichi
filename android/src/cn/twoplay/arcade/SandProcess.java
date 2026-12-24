@@ -31,6 +31,29 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     private Messenger channel;
     private boolean bound,closed,fault,ready,draw,run,focus,measure,attached;
     private int launch;
+    private int bufferWidth,bufferHeight;
+    private boolean reduced,restoring;
+    // Constrain only the non-interactive loading animation. Don't make the
+    // compositor fill a 3K tablet twice for Unity's invisible boot window.
+    // Keep the actual View and overlay geometry at their final size.
+    @Override public void bootSize(int w,int h){
+        if(draw||closed||fault||attached||restoring||firstFrame||w<2||h<2)return;
+        int longest=Math.max(w,h);
+        if(longest<=624){
+            if(reduced)target.getHolder().setSizeFromLayout();
+            reduced=false;
+            return;
+        }
+        target.getHolder().setFixedSize(Math.max(2,Math.round(w*608f/longest)),
+                                         Math.max(2,Math.round(h*608f/longest)));
+        reduced=true;
+    }
+    private void restoreSize(){
+        if(!reduced)return;
+        reduced=false;
+        restoring=true;
+        target.getHolder().setSizeFromLayout();
+    }
     private volatile boolean opening;
     private boolean waitingFocus;
     private int ticket,hz=60,gain=100;
@@ -57,7 +80,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         target.setOnTouchListener((v,e)->{
             // Messenger marshals MotionEvent synchronously before returning.
             // Preserve multi-touch history, pointer IDs and event timestamps.
-            if(run&&attached)send(INPUT,0,0,e);
+            if(run&&attached&&!reduced&&!restoring)send(INPUT,0,0,e);
             return true;
         });
     }
@@ -153,7 +176,15 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
             case FAILED:fail(m.arg1);break;
             case RESULT:
                 Consumer<int[]> cb=pending.remove(m.arg1);
-                if(cb!=null)cb.accept(m.getData().getIntArray("row"));
+                if(cb!=null){
+                    int[] row=m.getData().getIntArray("row");
+                    if(reduced&&row!=null&&row.length==6&&row[5]>0){
+                        // The first scene read only triggers a resize. Require
+                        // another real Unity thread reply at the final size.
+                        restoreSize();
+                        cb.accept(null);
+                    }else cb.accept(restoring?null:row);
+                }
                 break;
             case FPS:fps=m.arg1;sampled=SystemClock.uptimeMillis();break;
             case BUZZ:if(run&&(owner.hasWindowFocus()||keyFocus()))target.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);break;
@@ -185,6 +216,8 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     @Override public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
         draw=w>1&&h>1&&holder.getSurface().isValid();
         if(draw){
+            bufferWidth=w;bufferHeight=h;
+            if(restoring&&w==target.getWidth()&&h==target.getHeight())restoring=false;
             // A resize may reuse a Surface object with another buffer queue.
             if(attached)send(ATTACH,w,h,holder.getSurface());
             else sync();
@@ -204,7 +237,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         if(!s.isValid())return;
         attached=true;
         host.progress(this,36);
-        send(ATTACH,target.getWidth(),target.getHeight(),s);
+        send(ATTACH,bufferWidth,bufferHeight,s);
         send(PLAY,focus?1:0,0,null);
         send(QUALITY,hz,gain,null);
         if(measure)send(MEASURE,1,0,null);
@@ -215,7 +248,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         Surface s=target.getHolder().getSurface();
         if(!s.isValid())return;
         // A failed first PLAY cannot be recovered by a focus message alone.
-        send(RETRY,target.getWidth(),target.getHeight(),s);
+        send(RETRY,bufferWidth,bufferHeight,s);
         send(PLAY,owner.hasWindowFocus()?1:0,0,null);
     }
     @Override public View view(){return target;}

@@ -636,7 +636,28 @@ public class SandProcessCheck {
   assert System.exits==(privateApp&&!abandon?1:0);
   assert app.unbound==1&&app.window.isDestroyed();
  }
+ void startupSize(){
+  proc.bootSize(1080,2400);
+  assert holder.fixedWidth==274 && holder.fixedHeight==608;
+  ready=true;proc.resumePlay();proc.focus(true);
+  holder.change(true,274,608);tick(0);
+  proc.sync(false,rows::add);tick(0);
+  assert holder.restores==0 && rows.size()==1;
+  proc.view().touch(0);tick(0);assert !events.contains("touch0");
+  root=1;proc.sync(false,rows::add);tick(0);
+  assert holder.restores==1 && rows.get(1)==null;
+  proc.sync(false,rows::add);tick(0);
+  assert rows.get(2)==null;
+  holder.change(true,1080,2400);tick(0);
+  proc.sync(false,rows::add);tick(0);
+  assert rows.get(3)[5]==1;
+  proc.bootSize(2120,3000);
+  assert holder.fixedWidth==0 && holder.restores==1;
+  proc.pausePlay();proc.resumePlay();tick(0);
+  proc.dispose();tick(0);released();
+ }
  public static void main(String[] args)throws Exception{
+  new SandProcessCheck().startupSize();
   new SandProcessCheck().noBackTarget(true,false);
   new SandProcessCheck().noBackTarget(false,false);
   new SandProcessCheck().noBackTarget(true,true);

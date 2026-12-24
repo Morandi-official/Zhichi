@@ -211,6 +211,9 @@ cls('android.view.SurfaceHolder','''
   void surfaceCreated(SurfaceHolder h);void surfaceDestroyed(SurfaceHolder h);void surfaceChanged(SurfaceHolder h,int f,int w,int y);
  }
  Callback c;Surface s=new Surface();public int format,width,height;
+ public int fixedWidth,fixedHeight,restores;
+ public void setFixedSize(int w,int h){fixedWidth=w;fixedHeight=h;}
+ public void setSizeFromLayout(){fixedWidth=fixedHeight=0;restores++;}
  public void setFormat(int value){format=value;}
  public Surface getSurface(){return s;}
  public void addCallback(Callback cb){c=cb;}public void removeCallback(Callback cb){c=null;}

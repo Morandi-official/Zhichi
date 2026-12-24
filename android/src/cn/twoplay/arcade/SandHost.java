@@ -22,6 +22,7 @@ final class SandHost implements SandFrames.Listener {
         View view();
         boolean windowActive();
         boolean keyFocus();
+        void bootSize(int width,int height);
         void retrySurface();
         void focus(boolean value);
         void changed(Configuration config);
@@ -157,6 +158,7 @@ final class SandHost implements SandFrames.Listener {
         FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(width,height);
         p.leftMargin=ui.getLeft()+left-parent.getPaddingLeft();
         p.topMargin=ui.getTop()+top-parent.getPaddingTop();
+        engine.bootSize(width,height);
         engine.view().setLayoutParams(p);
         engine.view().setVisibility(View.VISIBLE);
     }
