@@ -168,3 +168,25 @@ console.log('Repeated codec failures stop probing and never override JPEG-only c
  assert.equal(frames.length,2);
  console.log('WebGL emergency picture: bounded cost, clean sequence and deadline verified')
 }
+{
+ const {cast,frames,tick,queue}=board();
+ let calling=true;
+ cast.net.pressured=()=>true;
+ cast.net.calling=()=>calling;
+ tick();const old=encoder;old.stuck=true;
+ tick();tick(800);tick();assert(old.closed&&cast.up.failed);
+ const wait=jpeg.shift();assert(wait);
+ for(let i=0;i<90;i++)tick(25);
+ assert.equal(old,encoder,'keep call priority');
+ calling=false;queue(15000);
+ for(let i=0;i<12;i++)tick(25);
+ assert.equal(old,encoder,'require a drained socket');
+ queue(0);tick(400);assert.equal(old,encoder,'game has not recovered');
+ for(let i=0;i<8;i++)tick(22);
+ assert.notEqual(old,encoder,'fast renderer and empty link can escape idle starvation');
+ assert.deepEqual(frames.at(-1),[3,2]);
+ await wait(new Blob(['old']));
+ assert.equal(frames.length,2);
+ cast.close();
+ console.log('Sand viewer: leave a stale pressure flag only after a sustained draw recovery')
+}

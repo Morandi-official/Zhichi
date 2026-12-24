@@ -28,7 +28,8 @@ export class BoardCaster{
  start(canvas,retry=false){
   const previous=this.up,net=this.net;
   previous?.close();
-  this.canvas=canvas;this.retryAt=this.delivered=0;
+  this.canvas=canvas;this.retryAt=this.delivered=this.recovered=0;
+  this.prevDraw=-Infinity;
   if(!retry)this.retries=this.nextStill=this.noStillUntil=0;
   // Invitation during initial load: wait for nonzero dimensions.
   const [w,h]=canvas?.width&&canvas.height?sizeOf(canvas,this.vp,false,this.portrait):[0,0];
@@ -99,7 +100,17 @@ export class BoardCaster{
   // callbacks. Probe only on a fresh board draw with room to send a key.
   if(this.up.failed&&this.vp&&this.retries<boardRetry.length){
    if(!this.retryAt)this.retryAt=time+boardRetry[this.retries];
-   if(time>=this.retryAt&&this.net.pending()<24000&&!this.net.pressured?.()){
+   // A single long task raises the congestion flag for up to eight
+   // seconds. Once the game is drawing steadily again, do not keep
+   // a starving JPEG stream locked there solely on this old signal.
+   // Never bypass voice priority or a congested media socket.
+   this.recovered=time-this.prevDraw<60?Math.min(8,this.recovered+1):0;
+   this.prevDraw=time;
+   const queued=this.net.pending();
+   const fresh=this.net.game==='sand'&&this.recovered===8&&queued<6000&&
+    !this.net.calling?.()&&(time<this.up.slowJpegUntil||
+     this.up.capturing&&time-this.up.jpegAt>350);
+   if(time>=this.retryAt&&queued<24000&&(!this.net.pressured?.()||fresh)){
     this.retries++;this.start(src,true)
    }
   }
