@@ -23,6 +23,30 @@ public final class LocalPlayer extends UnityPlayer {
             throw new IllegalStateException("Missing Android game activity");
         return a;
     }
+    // In this player, displayChanged(0, surface) runs M0.removeView on
+    // the UI thread BEFORE it queues L0.nativeRecreateGfxState on UnityMain.
+    // The first nativeRender return is not a GPU presentation fence. Keep
+    // just that bootstrap child alive until the host observes real pixels.
+    private android.view.View bootstrap;
+    private boolean switchingOutput;
+    boolean showOutput(android.view.Surface next,boolean handoff){
+        switchingOutput=handoff||bootstrap!=null;
+        try{return displayChanged(0,next);}
+        finally{switchingOutput=false;}
+    }
+    @Override public void removeView(android.view.View child){
+        if(switchingOutput&&child!=null&&child.getParent()==this&&
+                (bootstrap==null||bootstrap==child)){
+            bootstrap=child;
+            return;
+        }
+        super.removeView(child);
+    }
+    void releaseBootstrap(){
+        android.view.View previous=bootstrap;
+        bootstrap=null;
+        if(previous!=null&&previous.getParent()==this)super.removeView(previous);
+    }
     void release(SandActivity a){
         try{destroy();}
         finally{

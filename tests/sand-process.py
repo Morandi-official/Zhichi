@@ -301,6 +301,10 @@ cls(pkg+'SandFirstWindow','''
   if(!enabled)return null;
   assert current==null || current.closes==1:"two active bootstrap windows";
   internalDisplay=true;
+  // UnityPlayer.M0 removes its GL container synchronously on the UI
+  // thread. The L0 native display replacement happens asynchronously.
+  if(p.glChild==null)p.glChild=new View();
+  if(p.glChild.getParent()==null)p.addView(p.glChild,new ViewGroup.LayoutParams(width,height));
   current=new SandFirstWindow(ready);
   w.mount(p,width,height);
   return current;
@@ -315,7 +319,7 @@ cls(pkg+'SandFirstWindow','''
   closes++;assert closes==1;
   internalDisplay=false;
  }
-''',imports='import static com.unity3d.player.UnityPlayer.*;')
+''',imports='import android.view.*;import static com.unity3d.player.UnityPlayer.*;')
 # Trap only the private player's call to System.exit in this JVM fixture.
 cls(pkg+'System','''
  public static final java.io.PrintStream out=java.lang.System.out;
@@ -363,7 +367,7 @@ cls(unity+'UnityPlayer','''
  public static boolean ready,failInit,failAttach,failInput,failDestroy;
  public static int displayDelay,renderCount,renderState,renderReads;
  public static boolean rejectDisplayPost,invalidateBeforePlay,internalDisplay;
- public static int root;public static Surface surface;
+ public View glChild; public static int root;public static Surface surface;
  public static android.app.Activity currentActivity;
  public static Context currentContext;
  private final IUnityPlayerLifecycleEvents callbacks;
@@ -386,6 +390,7 @@ cls(unity+'UnityPlayer','''
  public boolean displayChanged(int i,Surface s){
   assert ready&&i==0;
   if(s==null)assert getParent()==null:"Unity's own SurfaceView would reappear before unmount";
+  if(s!=null&&glChild!=null&&glChild.getParent()==this)removeView(glChild);
   surface=s;events.add(s==null?"detach":"attach");return !failAttach;
  }
  public void onStart(){}public void onStop(){}

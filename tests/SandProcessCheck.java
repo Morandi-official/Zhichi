@@ -357,8 +357,18 @@ public class SandProcessCheck {
   assert flagged(RENDER_ACK|WINDOW_HANDOFF);
   assert surface!=holder.getSurface() && surface.isValid();
   assert Collections.frequency(events,"resume")==1 && Collections.frequency(events,"attach")==1:events;
+  LocalPlayer owner=(LocalPlayer)app.window.content.child;
+  View old=owner.glChild;
+  assert old.getParent()==owner:"original queue abandoned before external presentation";
+  if(pause){
+   holder.change(true,990,1830);tick(200);
+   assert old.getParent()==owner:"resize released the pending queue";
+   proc.sync(false,ignored->{});tick(200);
+   assert old.getParent()==null:"confirmed output retained original queue";
+  }
   Surface active=surface;
   proc.dispose();tick(20000);
+  assert old.getParent()==null:"shutdown leaked original display";
   released();assert initial.closes==1 && active.releases==1;
   assert host.errors.isEmpty() && System.exits==1;
  }

@@ -108,6 +108,6 @@ final class SandFirstWindow implements SurfaceHolder.Callback, View.OnLayoutChan
         player.removeOnLayoutChangeListener(this);
         view.removeOnLayoutChangeListener(this);
         view.getHolder().removeCallback(this);
-        // Unity removes its own view during the external display handoff.
+        // LocalPlayer keeps the original view until host presentation or teardown.
     }
 }

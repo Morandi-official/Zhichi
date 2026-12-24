@@ -237,7 +237,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     }
     private void showExternal(Surface prev,boolean handoff){
         try{
-            if(!player.displayChanged(0,surface)){fail(23);return;}
+            if(!player.showOutput(surface,handoff)){fail(23);return;}
             window.mount(player,hostWidth,hostHeight);
             player.game.surfaceChanged();
             mark(MOUNT);
@@ -277,6 +277,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             started=false;
         }
         try{
+            player.releaseBootstrap();
             window.unmount(player);
             if(!local)player.displayChanged(0,null);
         }finally{surface.release();surface=null;}
@@ -361,6 +362,9 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             Bundle b=new Bundle();b.putIntArray("row",row);post(RESULT,n,0,b);
         };
         if(!playing){complete.accept(null);return;}
+        // The host only starts wallet reads after its independent PixelCopy
+        // confirms the game is visible on the replacement output.
+        if(mode==0&&renderReported)player.releaseBootstrap();
         if(mode==0)player.game.sync(-1,-1,-1,-1,-1,complete);
         else if(mode==1&&settled)player.game.sync(520,3,3,3,0,complete);
         else if(mode==2&&settled&&args!=null&&args.length==4)
