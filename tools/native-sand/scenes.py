@@ -107,28 +107,9 @@ def compact(scene):
             t.script_type_index = scripts.index(t.script_type_index)
 
 
-def ui_camera(obj):
-    # This dedicated camera sees only layer 5 (the interface) and the
-    # presentation Surface is RGBA8888. Don't allocate an HDR intermediate
-    # and an extra resolve just to present the ordinary SDR user interface.
-    data = obj.read_typetree()
-    require(obj.type.name == 'Camera' and data['m_CullingMask']['m_Bits'] == 32
-            and data['m_HDR'] and data['m_AllowMSAA'], 'unexpected UI camera')
-    data['m_HDR'] = False
-    out = copy(obj)
-    out.save_typetree(data)
-    before, after = obj.get_raw_data(), out.data
-    require(len(before) == len(after) and
-            [(a, b) for a, b in zip(before, after) if a != b] == [(1, 0)],
-            'other camera parameters changed')
-    return after
-
-
 def make_scene(scene, main):
     require(scene.externals == main.externals, 'source scenes use different shared assets')
     scene.objects = {k: obj for k, obj in scene.objects.items() if k in HOST}
-    camera = scene.objects[25]
-    camera.set_raw_data(ui_camera(camera))
     for key in (59, 66):
         obj = scene.objects[key]
         obj.set_raw_data(local_bootstrap(key, obj.get_raw_data()))
@@ -258,9 +239,7 @@ def verify(original: bytes, result: bytes):
     require(set(scripts) <= {(p['m_FileID'], p['m_PathID']) for p in preload},
             'script binding missing from preload table')
     for i, obj in first.objects.items():
-        if i == 25:
-            require(obj.get_raw_data() == ui_camera(a['level0'].objects[i]), 'UI camera mismatch')
-        elif i in HOST - {21, 27, 38, 44, 59, 66}:
+        if i in HOST - {21, 27, 38, 44, 59, 66}:
             require(obj.get_raw_data() == a['level0'].objects[i].get_raw_data(), 'host changed')
         if obj.type.name == 'MonoBehaviour':
             mono = obj.read(check_read=False)
