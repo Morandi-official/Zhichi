@@ -163,7 +163,7 @@ def burst(pid,target,finish=False,windows=None):
             # two immediate full-screen readbacks on the AVD compositor.
             # The board was already captured. Still collect every original
             # ADB motion sample, with both lanes and the same PID checks.
-            delays=(.45,.68) if SAFE and OBSERVE==1350 else (0,.22)
+            delays=(1.4,1.75) if SAFE and OBSERVE==1350 else (0,.22)
             lanes=[pool.submit(throw_stream,count,d) for d in delays]
             tap(target)
             payloads=[job.result() for job in lanes]
@@ -1607,6 +1607,20 @@ def visual_trial(trial,raw,pid,accessible=False):
         if not board:
             board=snap("level-visual",pid)
         target=first_pail(board)
+        # The animated tutor glove can cover the pail between the
+        # preflight and accessibility snapshots. No tap has happened yet.
+        # Re-observe the same process and apply the identical predicates.
+        for n in range(3):
+            if target:
+                break
+            tag="shelf-check-%d"%n
+            board=snap(tag,pid,.36)
+            if not board:
+                return False
+            target=first_pail(board)
+            if target:
+                board_tag=tag
+                before=metrics(tag,board)
     if not target or not owner("throw",pid):
         return False
     # Capture the burst BEFORE doing any PNG analysis. This is particularly
