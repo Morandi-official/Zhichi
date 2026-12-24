@@ -643,10 +643,14 @@ public class SandProcessCheck {
   assert app.unbound==1&&app.window.isDestroyed();
  }
  void startupSize(){
+  proc.bootSize(300,444);
+  assert holder.fixedWidth==0 && holder.restores==0;
+  proc.bootSize(380,622);
+  assert holder.fixedWidth==274 && holder.fixedHeight==448;
   proc.bootSize(1080,2400);
-  assert holder.fixedWidth==274 && holder.fixedHeight==608;
+  assert holder.fixedWidth==202 && holder.fixedHeight==448;
   ready=true;proc.resumePlay();proc.focus(true);
-  holder.change(true,274,608);tick(0);
+  holder.change(true,202,448);tick(0);
   proc.sync(false,rows::add);tick(0);
   assert holder.restores==0 && rows.size()==1;
   proc.view().touch(0);tick(0);assert !events.contains("touch0");

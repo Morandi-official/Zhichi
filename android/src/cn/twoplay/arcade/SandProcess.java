@@ -33,19 +33,20 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     private int launch;
     private int bufferWidth,bufferHeight;
     private boolean reduced,restoring;
+    private static final int LOADING_EDGE=448;
     // Constrain only the non-interactive loading animation. Don't make the
     // compositor fill a 3K tablet twice for Unity's invisible boot window.
     // Keep the actual View and overlay geometry at their final size.
     @Override public void bootSize(int w,int h){
         if(draw||closed||fault||attached||restoring||firstFrame||w<2||h<2)return;
         int longest=Math.max(w,h);
-        if(longest<=624){
+        if(longest<=LOADING_EDGE+16){
             if(reduced)target.getHolder().setSizeFromLayout();
             reduced=false;
             return;
         }
-        target.getHolder().setFixedSize(Math.max(2,Math.round(w*608f/longest)),
-                                         Math.max(2,Math.round(h*608f/longest)));
+        target.getHolder().setFixedSize(Math.max(2,Math.round(w*(float)LOADING_EDGE/longest)),
+                                         Math.max(2,Math.round(h*(float)LOADING_EDGE/longest)));
         reduced=true;
     }
     private void restoreSize(){
