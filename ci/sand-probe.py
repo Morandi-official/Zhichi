@@ -159,7 +159,12 @@ def burst(pid,target,finish=False,windows=None):
             if SAFE and OBSERVE==1350:
                 pool.submit(movie,pid,"/data/local/tmp/throw-"+os.urandom(12).hex()+".mp4")
                 time.sleep(1.15)
-            lanes=[pool.submit(throw_stream,count,d) for d in (0,.22)]
+            # Let screenrecord observe the first arc without competing with
+            # two immediate full-screen readbacks on the AVD compositor.
+            # The board was already captured. Still collect every original
+            # ADB motion sample, with both lanes and the same PID checks.
+            delays=(.45,.68) if SAFE and OBSERVE==1350 else (0,.22)
+            lanes=[pool.submit(throw_stream,count,d) for d in delays]
             tap(target)
             payloads=[job.result() for job in lanes]
     except subprocess.TimeoutExpired:
@@ -1026,6 +1031,11 @@ def panel_lesson(c):
         return sum(match(*rgb(*point(x,y))) for x in range(x1,x2,2)
                    for y in range(y1,y2,2))
     blue=lambda r,g,b: r<115 and 60<g<153 and b>100 and b-r>65 and b>g+30
+    if getattr(c, 'movie', False):
+        # 4:2:0 averages blue edges with the surrounding white badge.
+        # Match dark luma on the very same coloured strokes, preserving
+        # all positional and opposing-stroke checks. PNG is unchanged.
+        blue=lambda r,g,b: r+2*g+b < 696 and b-r>8 and b>g
     sand=lambda r,g,b: 74<=r<=95 and abs(g-r)<4 and abs(b-r)<4
     lavender=lambda r,g,b: 143<r<205 and abs(r-g)<19 and b>184 and b-r>31
     orange=lambda r,g,b: r>170 and 56<g<155 and b<66 and r-g>81
@@ -1090,13 +1100,16 @@ def absorbed(m):
 
 
 # White "4600" above the belt. One bit per ink pixel, as with the coin
-# numerals. Compact has two known subpixel rasterisations. Do not accept
+# numerals. Compact has three known subpixel rasterisations. Do not accept
 # just the outline or two trailing zeroes in a different quantity.
 CAPACITY={
     540:("3001800c0000 fc07e07f01e0 1fe07f07f81f0 1cf0e782381f0 1c70e3801c1f8 "
          "3871c3801c1f8 3871c383fc1dc 3871c387fc1ce 3871c3873c1ce 3871c38e1c7ff "
          "3870e38e1c7ff 1c70e38e1c3c0 1ee0f707381c0 fe07f07f81c0 7c03e03f01c0",),
-    380:("1001c01c0000 1001c01c0000 fe07f87f81f0 ee0e3803e1f8 ee0e3803e1f8 "
+    380:("3c01f01f01f0 3c01f01f01f0 ff03f83f81f0 e38e3800e1f8 e38e3800e1f8 "
+         "1c38e0800e1ce 1c38e0e3fe1ce 1c38e0e3fe1ce 1c38e0e38e1c7 1c38e0e38e3ff "
+         "1c38e0e38e3ff e38e3838e1c0 ff03f83f81c0 ff03f83f81c0 3c01f01f01c0",
+         "1001c01c0000 1001c01c0000 fe07f87f81f0 ee0e3803e1f8 ee0e3803e1f8 "
          "3838e3800e1f8 3838e381fe1ce 3838e381fe1ce 3838e387fe1c7 3838e3860e3ff "
          "3838e3860e3ff 3820e3860e3ff fe07f87381c0 fe07f87381c0 7c07e01f81c0",
          "7c01e01f81e0 fe07f87fc1f8 fe07f87fc1f8 e38e3801c1f8 838e1c01c1dc "
@@ -1237,6 +1250,7 @@ def decode_throw(executable,clip):
             # Only the header needs the averaged grid. Body, label and
             # HUD still use the unmodified, full-resolution RGB values.
             c=sample([raw[i:i+row] for i in range(0,n,row)],4,21,46)
+            c.movie=True
             samples.append(panel_lesson(c))
         path=trajectory(samples)
         stage("throw-movie-frames-%d"%count)
