@@ -8,6 +8,11 @@ on:
         required: false
         type: boolean
         default: false
+      save_probe:
+        description: Allow in-level observation through a full sand lesson + save check (requires android_probe)
+        required: false
+        type: boolean
+        default: false
       verify_only:
         description: Check source, hosted runner and encrypted download only
         required: false
@@ -166,13 +171,14 @@ jobs:
       needs.compile.result == 'success' && github.ref == 'refs/heads/main' &&
       github.actor_id == '204281968' && github.triggering_actor == 'Morandi-official'
     runs-on: ubuntu-24.04
-    timeout-minutes: 17
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         screen: [normal, compact]
     env:
       AVD_SCREEN: ${{ matrix.screen }}
+      SAND_PROBE_SECONDS: ${{ inputs.save_probe && '1350' || '545' }}
     permissions:
       contents: read
     steps:
