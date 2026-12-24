@@ -122,7 +122,10 @@ export class Uplink{
  constructor(net,W,H){
   this.net=net;this.width=W;this.height=H;this.seq=0;this.audioSeq=0;
   this.rabbit=net.game==='rabbit';
-  this.blade=net.game==='blade';
+  // A spectator can re-negotiate on refresh too. Keep a late Ruffle
+  // draw or one stalled encoder from locking playback into idle-time
+  // JPEGs for the rest of the broadcast. Rabbit has a separate AVC path.
+  this.retryVp=net.game==='blade'||net.spectator===true&&!this.rabbit;
   this.avc=this.canScale=this.rabbit&&!!net.avc;
   this.compactUntil=0;this.slowFrames=0;this.staleFrames=0;
   this.ceiling=this.rabbit?25:net.board?60:net.game==='box'?50:30;
@@ -158,9 +161,9 @@ export class Uplink{
  }
  codec(on){
   if(this.closed)return;
-  if(this.blade)this.peerVP=on;
+  if(this.retryVp)this.peerVP=on;
   if(this.failed){
-   if(!this.blade||!on||!retryDue(this,performance.now())||this.net.pending()>32000)return;
+   if(!this.retryVp||!on||!retryDue(this,performance.now())||this.net.pending()>32000)return;
    this.failed=false
   }
   if(!on){
@@ -189,7 +192,7 @@ export class Uplink{
       // packet and would block fresh video, input and call audio.
       if(elapsed>(this.rabbit?250:180)){
        this.waitKey=this.wantKey=true;
-       if(this.blade){
+       if(this.retryVp){
         // Ruffle can hold the event loop during level loads. Several
         // late callbacks then run back-to-back. Never send their bytes.
         // Give a responsive driver a chance to submit a fresh key.
@@ -199,7 +202,7 @@ export class Uplink{
        }
        // An overloaded software encoder may still be the only path
        // capable of meeting the next deadline. Test JPEG first below.
-       if(++this.staleFrames>=3&&(!this.blade||this.activeHW&&performance.now()-this.staleSince>=600)){
+       if(++this.staleFrames>=3&&(!this.retryVp||this.activeHW&&performance.now()-this.staleSince>=600)){
         this.staleFrames=0;this.stalled()
        }
        return
@@ -229,7 +232,7 @@ export class Uplink{
      if(!this.net.write(out))this.waitKey=this.wantKey=true;
      else{
       if(key)this.waitKey=false;
-      if(this.blade)noteVpSuccess(this);
+      if(this.retryVp)noteVpSuccess(this);
       this.net.perf?.video(this.config.width,this.config.height,this.avc?1:2,this.activeHW,elapsed,out.byteLength)
      }
     },
@@ -276,7 +279,7 @@ export class Uplink{
  fallback(){
   this.failed=true;try{this.vp?.close()}catch{}
   this.vp=null;this.pendingFrames.length=0;
-  if(!this.closed&&this.blade)deferVpRetry(this)
+  if(!this.closed&&this.retryVp)deferVpRetry(this)
  }
  configure(bitrate,framerate){
   this.constant=!!this.net.calling?.()&&!this.compat;
@@ -309,7 +312,7 @@ export class Uplink{
    }
    // Temporarily keep only one frame in flight after a missed
    // deadline. Permit a probe for drivers that require another input.
-   if(this.blade&&now<this.paceUntil&&age<110)return false;
+   if(this.retryVp&&now<this.paceUntil&&age<110)return false;
    if(pending.length===2&&!this.vp.encodeQueueSize&&!this.probed&&age>=180){
     this.probed=true;
     pending.pop()
@@ -344,7 +347,7 @@ export class Uplink{
   // A busy main thread can starve toBlob for seconds. If this
   // session has delivered VP8 before, try it at most once per four
   // seconds while JPEG is also stalling. Do not probe unsupported APIs.
-  if(this.blade&&this.failed&&this.proven&&!this.blankAt&&
+  if(this.retryVp&&this.failed&&this.proven&&!this.blankAt&&
     (now<this.slowJpegUntil||this.capturing&&now-this.jpegAt>250)){
    this.blankAt=this.retryFrom+4000
   }
@@ -357,7 +360,7 @@ export class Uplink{
   // One alternative frame after repeated missed deadlines. Keep VP8
   // alive until the alternative actually arrives in time and is sent.
   // This uses the same single in-flight JPEG slot as normal fallback.
-  const probe=this.blade&&this.vp&&!this.activeHW&&!this.capturing&&
+  const probe=this.retryVp&&this.vp&&!this.activeHW&&!this.capturing&&
    this.staleFrames>=3&&now-this.staleSince>=600&&
    !(now<this.slowJpegUntil)&&!(now<this.nextProbe)?this.vp:null;
   if(this.vp&&!probe){
@@ -382,18 +385,18 @@ export class Uplink{
   }
   if(this.capturing)return;
   this.capturing=true;
-  if(this.blade)this.jpegAt=now;
+  if(this.retryVp)this.jpegAt=now;
   const period=1000/(this.rabbit?25:24);
   // A 30 Hz renderer may deliver the closest 24 Hz slot up to 33 ms late.
   if(probe)this.nextProbe=now+4000;
   else this.due=now>this.due+period?now+period:this.due+period;
   const seq=this.seq;
-  const obsolete=()=>this.closed||this.blade&&this.seq!==seq||
+  const obsolete=()=>this.closed||this.retryVp&&this.seq!==seq||
    (probe?this.vp!==probe||!this.staleFrames:!!this.vp);
   const finish=async blob=>{
    try{
     if(obsolete())return;
-    if(this.blade&&performance.now()-now>180)this.slowJpegUntil=performance.now()+14000;
+    if(this.retryVp&&performance.now()-now>180)this.slowJpegUntil=performance.now()+14000;
     if(!blob)return;
     const budget=busy?190:calling?350:610;
     const target=budget*(busy?83:58);
@@ -410,14 +413,14 @@ export class Uplink{
     if(this.net.write(out)){
      if(probe)this.fallback();
      if(this.blankAt)this.blankAt=performance.now()+blankWindow;
-     if(this.blade)this.slowJpegUntil=0;
+     if(this.retryVp)this.slowJpegUntil=0;
      this.due=Math.max(this.due,now+blob.size/budget);
      this.net.perf?.video(this.width,this.height,3,false,performance.now()-now,out.byteLength)
     }
    }catch{}finally{this.capturing=false}
   };
   try{surface.toBlob(finish,'image/jpeg',this.jpegQuality)}
-  catch(error){this.capturing=false;if(!this.blade)throw error}
+  catch(error){this.capturing=false;if(!this.retryVp)throw error}
  }
  sound(mono,rate){
   if(this.closed||this.net.pending()>46000)return;

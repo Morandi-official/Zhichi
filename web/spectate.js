@@ -238,7 +238,7 @@ export class Spectate{
     if(s.g.flash){
      // Use the original stage before the touch controls and screen scale.
      const mem=s.fx.mem,[w,h]=s.g.stage||[550,m.game==='ice'?550:400];
-     const up=mem.liveUp=new Uplink(net,w,h);
+     const up=mem.liveUp=new Uplink({...net,spectator:true},w,h);
      up.codec(!!m.vp);
      mem.movie?.share((v,r)=>up.sound(v,r));
      this.cast={up,refresh:(vp,avc)=>{if(avc===0)up.disableAvc();up.codec(!!vp);up.refresh(true)},close:()=>{

@@ -157,3 +157,33 @@ for(const queued of [0,1]){
  viewer.close()
 }
 console.log('Silent encoder, delayed key/delta, late JPEG, high-refresh board and burst recovery OK');
+
+// Late software callbacks followed by idle-starved JPEG used to leave
+// the spectator permanently without a picture, even after full recovery.
+{
+ const sent=[];
+ let q=0;
+ const up=new Uplink({game:'ice',round:7,spectator:true,pending:()=>q,write:b=>{
+  sent.push([b[1],new DataView(b.buffer).getUint32(4)]);return true
+ }},550,550);
+ let jpeg;
+ const surface={toBlob(cb){jpeg=cb}};
+ up.codec(true);
+ const first=encoder;
+ for(let i=0;i<5;i++)up.video(surface,now+=50,.05,true);
+ first.hold=true;up.video(surface,now+=50,.05,true);
+ up.video(surface,now+=760,.05,true);up.video(surface,now+=50,.05,true);
+ assert(first.closed&&up.failed&&jpeg);
+ q=Infinity;up.video(surface,now+=3000,.05,true);
+ assert.equal(first,encoder);
+ q=0;up.video(surface,now+=50,.05,true);
+ assert.notEqual(first,encoder);
+ assert.deepEqual(sent.at(-1),[3,6]);
+ await jpeg(new Blob(['late']));
+ assert.equal(sent.length,6);
+ up.codec(false);
+ up.video(surface,now+=5000,.05,true);
+ assert(!up.vp,'do not restart a codec unadvertised by the viewer');
+ up.close();
+ console.log('Movie spectator: recover with fresh key, no old callback or unwanted VP8 restart')
+}
