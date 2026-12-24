@@ -75,6 +75,12 @@ public class SandProcessCheck {
   start();
   View player=app.window.content.child;
   assert player instanceof LocalPlayer && player.getParent()==app.window.content;
+  android.view.WindowInsets display=new android.view.WindowInsets(new Object(),32);
+  android.view.WindowInsets board=player.dispatchApplyWindowInsets(display);
+  assert board.hole==null&&display.hole!=null&&board.navigation==32;
+  assert player.dispatchApplyWindowInsets(board)==board;
+  int api=Build.VERSION.SDK_INT;Build.VERSION.SDK_INT=26;
+  assert player.dispatchApplyWindowInsets(display)==display;Build.VERSION.SDK_INT=api;
   assert player.getWidth()==1080 && player.getHeight()==1920;
   assert player.requests==1 && app.window.installs==1;
   Surface first=surface;

@@ -220,7 +220,15 @@ cls('android.view.SurfaceHolder','''
  public void change(boolean valid,int w,int y){width=w;height=y;s.valid=valid;c.surfaceChanged(this,format,w,y);}
  public void destroy(){s.valid=false;c.surfaceDestroyed(this);}
 ''')
+cls('android.view.WindowInsets','''
+ public final Object hole;
+ public final int navigation;
+ public WindowInsets(Object c,int n){hole=c;navigation=n;}
+ public Object getDisplayCutout(){return hole;}
+ public WindowInsets consumeDisplayCutout(){return new WindowInsets(null,navigation);}
+''')
 cls('android.view.View','''
+ public WindowInsets dispatchApplyWindowInsets(WindowInsets i){return i;}
  public interface Touch{boolean onTouch(View v,MotionEvent e);}
  Touch t;ViewGroup parent;
  public int requests,layoutUpdates;

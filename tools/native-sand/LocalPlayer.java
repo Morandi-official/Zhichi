@@ -15,6 +15,15 @@ public final class LocalPlayer extends UnityPlayer {
         });
         game=new LocalGame(this,host);
     }
+    // MainActivity.fitScreen already excludes the physical cutout before
+    // the WebView places the game. The private Unity window has no input
+    // and its logical surface is local to that safe rectangle. Do not
+    // reserve space for the very same camera hole inside the board again.
+    @Override public android.view.WindowInsets dispatchApplyWindowInsets(android.view.WindowInsets insets){
+        if(android.os.Build.VERSION.SDK_INT>=28&&insets.getDisplayCutout()!=null)
+            insets=insets.consumeDisplayCutout();
+        return super.dispatchApplyWindowInsets(insets);
+    }
     // libunity calls Activity.getPackageCodePath nonvirtually. A window
     // context or a wrapped service has no Activity receiver in native code.
     private static Activity requireActivity(SandActivity a){
