@@ -58,15 +58,23 @@ def lossless_png(source):
     # compress it. Accept only the precise Android 15 panel and pixel layout.
     # Do not resize, draw, interpolate or fabricate missing frames.
     import struct
-    import zlib
     row=WIDTH*4
     if (len(source)!=16+row*HEIGHT
             or struct.unpack_from("<III",source)!=(WIDTH,HEIGHT,1)):
         return None
+    return rgba_png(source[16:])
+
+
+def rgba_png(rgba):
+    import struct
+    import zlib
+    row=WIDTH*4
+    if len(rgba)!=row*HEIGHT:
+        return None
     def chunk(kind,data):
         return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
     ihdr=struct.pack(">IIBBBBB",WIDTH,HEIGHT,8,6,0,0,0)
-    scan=b"".join(b"\0"+source[i:i+row] for i in range(16,len(source),row))
+    scan=b"".join(b"\0"+rgba[i:i+row] for i in range(0,len(rgba),row))
     return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",ihdr)
             +chunk(b"IDAT",zlib.compress(scan,1))+chunk(b"IEND",b""))
 
@@ -139,7 +147,7 @@ def movie(pid,clip):
             pass
 
 
-def burst(pid,target,finish=False):
+def burst(pid,target,finish=False,windows=None):
     # Two short, staggered lanes on the same foreground AVD. Neither
     # waits for the host to compress a frame or query dumpsys before
     # requesting the next. Exactly one tap, no retries on parse failure.
@@ -180,6 +188,8 @@ def burst(pid,target,finish=False):
                 continue
             (OUT/(tag+".png")).write_bytes(image)
             (OUT/("pid-"+tag+".txt")).write_bytes(pid)
+            if windows is not None:
+                windows.append((a,b))
             pictures.append((tag,image))
     return pictures
 
@@ -743,10 +753,10 @@ def decode_rows(raw, size, step):
     return rows
 
 
-def sample(rows, step):
+def sample(rows, step, first=0, last=200):
     data = bytearray()
     xs = [range(x*WIDTH//100,(x+1)*WIDTH//100) for x in range(100)]
-    for y in range(200):
+    for y in range(first,last):
         ys = rows[y*HEIGHT//200:(y+1)*HEIGHT//200]
         for cols in xs:
             r=g=b=0
@@ -759,7 +769,9 @@ def sample(rows, step):
             n=len(cols)*len(ys)
             data.extend((r//n,g//n,b//n))
     def count(x1,y1,x2,y2,match):
-        return sum(match(*data[i:i+3]) for y in range(y1,y2) for x in range(x1,x2)
+        if y1<first or y2>last:
+            raise ValueError("sample outside measured region")
+        return sum(match(*data[i:i+3]) for y in range(y1-first,y2-first) for x in range(x1,x2)
                    for i in [(y*100+x)*3])
     count.rgb = lambda x,y: rows[y][x*step:x*step+3]
     return count
@@ -810,7 +822,10 @@ def banana_bucket(raw):
 
 
 def native_header(raw):
-    c = pixels(raw)
+    return panel_header(pixels(raw))
+
+
+def panel_header(c):
     if not c or (WIDTH,HEIGHT) not in ((540,1200),(380,844)):
         return False
     bright = lambda r,g,b:min(r,g,b)>130
@@ -997,12 +1012,16 @@ def progress_width(rgb,hud):
 
 
 def lesson(raw):
+    return panel_lesson(pixels(raw))
+
+
+def panel_lesson(c):
     # All motion checks use the same native HUD, banana and blue belt.
     # Track the actual lavender pail (not a moving belt arrow), occupancy
     # digit, score ink and exposed grey cells in the painting independently.
-    if not native_header(raw):
+    if not panel_header(c):
         return None
-    rgb=pixels(raw).rgb
+    rgb=c.rgb
     def area(x1,y1,x2,y2,match):
         return sum(match(*rgb(*point(x,y))) for x in range(x1,x2,2)
                    for y in range(y1,y2,2))
@@ -1041,7 +1060,9 @@ def lesson(raw):
     # The first empty triangles appear at the *upper corners*, far
     # outside the old board ROI once Unity uses the corrected safe area.
     holes=(area(116,332,424,462,sand) if hud<315 else area(178,476,361,546,sand))
-    return dict(shelf=shelf, zero=zero, one=one, body=body,
+    found=(air_label(rgb) if one and not zero and body is None and shelf[0]<15
+           and min(shelf[1:])>70 and holes<4 else None)
+    return dict(shelf=shelf, zero=zero, one=one, body=body, airborne=found,
                 score=(max(score)-min(score)+1 if score else 0),
                 hud=hud, progress=progress_width(rgb,hud), holes=holes,
                 art=area(218,550,322,647,orange)>155 and area(218,550,320,647,yellow)>70,
@@ -1068,16 +1089,192 @@ def absorbed(m):
     return bool(on_belt(m) and m["score"]>=20 and m["holes"]>=6)
 
 
-def flight(samples):
-    # Do not count a changed counter, tutorial finger or just a bucket
-    # on the belt. Look for its actual lavender body across the open gap
-    # after leaving the shelf, followed by a separate on-belt reading.
-    for j,m in enumerate(samples):
-        if (m and m["one"] and not m["zero"] and m["art"] and m["lift"]>100
-                and m["shelf"][0]<75 and min(m["shelf"][1:])>70
-                and any(on_belt(n) and n["body"] is not None for n in samples[j+1:])):
+# White "4600" above the belt. One bit per ink pixel, as with the coin
+# numerals. Compact has two known subpixel rasterisations. Do not accept
+# just the outline or two trailing zeroes in a different quantity.
+CAPACITY={
+    540:("3001800c0000 fc07e07f01e0 1fe07f07f81f0 1cf0e782381f0 1c70e3801c1f8 "
+         "3871c3801c1f8 3871c383fc1dc 3871c387fc1ce 3871c3873c1ce 3871c38e1c7ff "
+         "3870e38e1c7ff 1c70e38e1c3c0 1ee0f707381c0 fe07f07f81c0 7c03e03f01c0",),
+    380:("1001c01c0000 1001c01c0000 fe07f87f81f0 ee0e3803e1f8 ee0e3803e1f8 "
+         "3838e3800e1f8 3838e381fe1ce 3838e381fe1ce 3838e387fe1c7 3838e3860e3ff "
+         "3838e3860e3ff 3820e3860e3ff fe07f87381c0 fe07f87381c0 7c07e01f81c0",
+         "7c01e01f81e0 fe07f87fc1f8 fe07f87fc1f8 e38e3801c1f8 838e1c01c1dc "
+         "838e1c01c1dc 1838e1c7fc1c7 1838e1c71c1c7 1838e1c71c1c7 e38e1c71c7ff "
+         "e3873871c1c0 e3873871c1c0 fe07f87f81c0 7c01e00e00c0 7c01e00e00c0")}
+
+
+def capacity(dots):
+    for mask in CAPACITY.get(WIDTH,()):
+        ink={(x,y) for y,line in enumerate(mask.split()) for x in range(50)
+             if int(line,16)&(1<<x)}
+        if (match_ink(ink,dots) or 0)<.87:
+            continue
+        def digit(x):
+            ref={p for p in ink if x<=p[0]<x+13}
+            read={p for p in dots if x<=p[0]<x+13}
+            return (match_ink(ref,read) or 0)>=.82
+        if all(digit(x) for x in (0,13,26,39)):
             return True
     return False
+
+
+def air_label(rgb):
+    # A landed bucket also has a 4600 label, but centred at y~705.
+    # Restrict the search to the visible arc above the conveyor and
+    # locate outlined white ink, not the pale banana frame or glove.
+    def white(x,y):
+        c=rgb(*point(x,y))
+        return min(c)>185 and max(c)-min(c)<31
+    def dark(x,y):
+        return max(rgb(*point(x,y)))<78
+    rim=((2,0),(-2,0),(0,2),(0,-2),(3,0),(-3,0),(0,3),(0,-3))
+    dots={(x,y) for x in range(98,236) for y in range(613,695)
+          if white(x,y) and any(dark(x+i,y+j) for i,j in rim)}
+    if len(dots)<225:
+        return None
+    l,t=map(min,zip(*dots))
+    r,b=map(max,zip(*dots))
+    cx,cy=(l+r)//2,(t+b)//2
+    if not (47<=r-l<=51 and 12<=b-t<=16 and 626<=cy<=686):
+        return None
+    if sum(dark(x,y) for x in range(l-2,r+3) for y in range(t-2,b+3))<154:
+        return None
+    ink={(x-l,y-t) for x in range(l,r+1) for y in range(t,b+1) if white(x,y)}
+    if not capacity(ink):
+        return None
+    # Require the much larger, lavender 3D pail directly above that
+    # numeral. Check both its base and rim, plus the hollow's shadow
+    # between the two lit areas. A flat lavender board cannot qualify.
+    def at(dx,dy):
+        return rgb(*point(cx+dx,cy+dy))
+    def lavender(x,y):
+        r,g,b=at(x,y)
+        return 129<=r<=199 and -3<=r-g<=24 and b>159 and 24<=b-r<=57
+    for xs,ys in ((range(-25,26),range(-53,-28)),(range(-18,19),range(-26,-12))):
+        if sum(lavender(x,y) for x in xs for y in ys)<.89*len(xs)*len(ys):
+            return None
+    def light(lo,hi):
+        return sum(at(x,y)[0] for x in range(lo,hi) for y in range(-50,-31))/((hi-lo)*19)
+    shade=light(13,21)
+    if light(-10,-1)-shade<20 or light(25,29)-shade<13:
+        return None
+    return cx,cy,4600
+
+
+def trajectory(samples,windows=None):
+    # Three distinct, ordered observations in a single source. Never
+    # infer an unobserved throw from score, the occupancy change, the
+    # glove, elapsed time or a 4600 already rolling along the belt.
+    before=None
+    for i,m in enumerate(samples):
+        if not m:
+            continue
+        if (m["zero"] and not m["one"] and m["body"] is None and m["art"]
+                and min(m["shelf"])>70 and 5<=m["score"]<=15 and m["holes"]<4):
+            if before is None:
+                before=i
+        if before is None:
+            continue
+        if on_belt(m) and m["body"] is not None:
+            return None
+        mark=m.get("airborne")
+        if (mark and on_belt(m) and m["body"] is None and mark[2]==4600 and
+                5<=m["score"]<=15 and m["holes"]<4 and m["progress"]==0):
+            if windows and windows[before] and windows[i] and windows[before][1]>windows[i][0]:
+                return None
+            for j in range(i+1,len(samples)):
+                if windows and windows[i] and windows[j] and windows[i][1]>windows[j][0]:
+                    continue
+                n=samples[j]
+                if n and n["zero"]:
+                    return None
+                if on_belt(n) and n["body"] is not None:
+                    return (before,i,j) if n["body"]>mark[0]+7 else None
+    return None
+
+
+def flight(samples):
+    return trajectory(samples) is not None
+
+
+def log_throw(source,tags,readings,path):
+    with (OUT/"flight.txt").open("a") as log:
+        for step,index in zip(("shelf","air","belt"),path):
+            log.write("%s %s %s %s\n"%(source,step,tags[index],readings[index]))
+
+
+def decode_throw(executable,clip):
+    import tempfile
+    # Only the original frames of the short, silent screenrecord clip.
+    # PAM carries the actual raster dimensions, so do not infer the panel
+    # from total bytes. No rescaling, interpolation or invented timebase.
+    header=("P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\n"
+            "TUPLTYPE RGB_ALPHA\nENDHDR\n"%(WIDTH,HEIGHT)).encode()
+    n=WIDTH*HEIGHT*4
+    stride=n+len(header)
+    with tempfile.TemporaryFile(dir=OUT) as frames:
+        cmd=[executable,"-nostdin","-hide_banner","-loglevel","error","-xerror",
+             "-threads","1","-protocol_whitelist","file,pipe","-f","mov","-i",str(clip),
+             "-map","0:v:0","-an","-sn","-dn","-vsync","0","-threads","1",
+             "-c:v","pam","-pix_fmt","rgba","-frames:v","60","-f","image2pipe","pipe:1"]
+        status=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=frames,
+                              stderr=subprocess.DEVNULL,timeout=12,check=False)
+        count,extra=divmod(frames.tell(),stride)
+        if status.returncode or extra or not 3<=count<=60:
+            stage("throw-movie-invalid")
+            return False
+        frames.seek(0)
+        samples=[]
+        for index in range(count):
+            if frames.read(len(header))!=header:
+                stage("throw-movie-panel-mismatch")
+                return False
+            raw=frames.read(n)
+            if len(raw)!=n:
+                return False
+            row=WIDTH*4
+            # Only the header needs the averaged grid. Body, label and
+            # HUD still use the unmodified, full-resolution RGB values.
+            c=sample([raw[i:i+row] for i in range(0,n,row)],4,21,46)
+            samples.append(panel_lesson(c))
+        path=trajectory(samples)
+        stage("throw-movie-frames-%d"%count)
+        if not path:
+            stage("throw-movie-flight-unconfirmed")
+            return False
+        tags=["throw-frame-%03d"%(i+1) for i in range(count)]
+        for i in path:
+            frames.seek(i*stride+len(header))
+            png=rgba_png(frames.read(n))
+            if not png:
+                return False
+            (OUT/(tags[i]+".png")).write_bytes(png)
+        log_throw("movie",tags,samples,path)
+        stage("throw-movie-air-frame-%d"%(path[1]+1))
+        return True
+
+
+def movie_flight(pid):
+    import shutil
+    clip=OUT/"throw.mp4"
+    if not (SAFE and OBSERVE==1350 and SERIAL=="emulator-5554"
+            and re.fullmatch(rb"[0-9]+",pid) and clip.is_file()):
+        return False
+    try:
+        if (not 0<clip.stat().st_size<12_000_000 or any(
+                (OUT/("pid-"+tag+".txt")).read_bytes().strip()!=pid
+                for tag in ("throw","landed"))):
+            stage("throw-movie-provenance-unconfirmed")
+            return False
+        ffmpeg=shutil.which("ffmpeg")
+        if not ffmpeg:
+            stage("throw-movie-ffmpeg-unavailable")
+            return False
+        return decode_throw(ffmpeg,clip)
+    except (OSError,subprocess.TimeoutExpired):
+        stage("throw-movie-unreadable")
+        return False
 
 
 def motion(samples):
@@ -1382,7 +1579,8 @@ def visual_trial(trial,raw,pid,accessible=False):
             return False
         target=first_pail(board)
         if target:
-            metrics("board-%d"%n,board)
+            board_tag="board-%d"%n
+            before=metrics(board_tag,board)
             break
     else:
         stage("banana-tutorial-unconfirmed")
@@ -1400,12 +1598,14 @@ def visual_trial(trial,raw,pid,accessible=False):
     # Capture the burst BEFORE doing any PNG analysis. This is particularly
     # important on ARM translation where decoding can outlast a whole throw.
     stage("banana-bucket-tap")
-    pictures=burst(pid,target,trial.index==3)
+    windows=[None]  # The board was observed strictly before the tap.
+    pictures=burst(pid,target,trial.index==3,windows)
     if not pictures:
         stage("burst-pid-or-image-unconfirmed")
         return False
     if not owner("landed",pid):
         return False
+    tags=[board_tag]+[tag for tag,image in pictures]
     samples=[metrics(tag,image) for tag,image in pictures]
     pictures.clear()
     for i in range(2):
@@ -1413,13 +1613,22 @@ def visual_trial(trial,raw,pid,accessible=False):
             break
         tag="late-%d"%i
         samples.append(metrics(tag,snap(tag,pid,1.5)))
-    trial.airborne=flight(samples)
-    stage("mid-flight-candidate-for-review" if trial.airborne else "mid-flight-not-sampled")
+        tags.append(tag)
+        windows.append(None)  # Sequential, after both streams finished.
+    # Ordering by midpoint is only for review. When exposures overlap,
+    # require a later non-overlapping landing, or use the independent clip.
+    readings=[before]+samples
+    path=trajectory(readings,windows)
+    if path:
+        log_throw("adb",tags,readings,path)
+        stage("throw-adb-air-"+tags[path[1]])
+        trial.airborne=True
     marks=motion(samples)
     for key,ok in marks.items():
         stage(key+("-observed" if ok else "-unconfirmed"))
     trial.movement=all(marks.values())
     if not trial.movement:
+        stage("mid-flight-candidate-for-review" if trial.airborne else "mid-flight-not-sampled")
         return False
     if trial.index in (1,2):
         trial.restored=bool(restore_check(pid))
@@ -1428,6 +1637,12 @@ def visual_trial(trial,raw,pid,accessible=False):
         finish_lesson(trial,samples[-1])
     if trial.controls:
         trial.controls=bool(evidence("restored" if trial.index<3 else "final",pid))
+    # No ffmpeg work during launch, controls, HOME or the live level.
+    # The movie may prove the throw only. It cannot replace ADB input,
+    # travel, absorption, resume, victory, exit or persistence checks.
+    from_movie=movie_flight(pid)
+    trial.airborne=trial.airborne or from_movie
+    stage("mid-flight-candidate-for-review" if trial.airborne else "mid-flight-not-sampled")
     return True
 
 
