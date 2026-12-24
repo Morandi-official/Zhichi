@@ -78,6 +78,27 @@ keytool -genkeypair -keystore scratch.p12 -alias smoke -keyalg RSA -keysize 2048
     -validity 1 -storepass temporary -keypass temporary >/dev/null 2>&1
 "$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26 \
     --v1-signing-enabled false --v4-signing-enabled false --out smoke.apk unsigned.apk
+# A fresh Google APIs emulator is still provisioning at sys.boot_completed.
+# Measure the *runner* scheduler, without polling inside the Android game.
+# Wait for post-boot idle before the APK is installed. Do not pre-launch,
+# precompile or read any app files to warm Unity. A busy host still runs.
+python3 -IB - <<'PYCPU' >evidence/provisioning.txt
+import time
+def totals():
+    with open('/proc/stat') as f:
+        cpu = list(map(int, f.readline().split()[1:9]))
+    return sum(cpu),sum(cpu[3:5])
+a,b = totals()
+stable = 0
+for second in range(1,31):
+    time.sleep(1)
+    c,d = totals()
+    occupied = 1 - (d-b) / max(1,c-a)
+    print(second, round(occupied,3))
+    stable = stable+1 if occupied<.35 else 0
+    if stable==4: break
+    a,b = c,d
+PYCPU
 adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
 echo "Installed disposable copy"
 adb logcat -c
@@ -89,6 +110,16 @@ case "${SAND_PROBE_SECONDS:-545}" in
     1350) budget=1375 ;;
     *) exit 1 ;;
 esac
+(
+    for ((i=0;i<budget;i++)); do
+        read -r cpu </proc/stat
+        printf '%s %s\n' "$i" "$cpu"
+        sleep 1
+    done
+) >evidence/host-cpu.txt &
+sampler=$!
 timeout "$budget" python3 -IB "$GITHUB_WORKSPACE/ci/sand-probe.py" "$base/evidence" || rc=$?
+kill "$sampler" 2>/dev/null || true
+wait "$sampler" 2>/dev/null || true
 adb logcat -d -b crash -t 300 >evidence/avd-crash.log 2>/dev/null || true
 exit "$rc"
