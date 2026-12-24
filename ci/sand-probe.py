@@ -94,12 +94,16 @@ def ui(tag):
         raw = adb("exec-out", "cat", path, timeout=4)
         # The non-touchable Unity Activity can mean that Android has no
         # active accessibility root. Query all visible windows in that case.
-        if b"</hierarchy>" not in raw and tag.startswith(("at-","confirm-","final","level-","bucket-","restored","menu")):
+        during_game = tag.startswith(("at-","confirm-","final","level-","bucket-","restored","menu","exit"))
+        # A transparent, key-only top window sometimes has a valid but empty
+        # accessibility tree. Always inspect the visible lower activity too.
+        if (during_game and b"android:id/aerr_" not in raw
+                and not any(t.encode() in raw for t in ("经典 100","兼容模式","退出游戏","退出"))):
             path = path+".all.xml"
             adb("shell", "uiautomator", "dump", "--windows", path, timeout=10)
-            raw = adb("exec-out", "cat", path, timeout=4)
-            if b"<displays" in raw and b"</displays>" in raw:
-                raw = b"<hierarchy>"+raw[raw.index(b"<displays"):raw.rindex(b"</displays>")+11]+b"</hierarchy>"
+            all_windows = adb("exec-out", "cat", path, timeout=4)
+            if b"<displays" in all_windows and b"</displays>" in all_windows:
+                raw = b"<hierarchy>"+all_windows[all_windows.index(b"<displays"):all_windows.rindex(b"</displays>")+11]+b"</hierarchy>"
         end = raw.rfind(b"</hierarchy>")
         if end < 0:
             return []
