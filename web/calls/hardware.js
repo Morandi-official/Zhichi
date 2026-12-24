@@ -37,7 +37,7 @@ export function codecFromSps(bytes){
 // preview's track owned by Phone, including when canceling the reader.
 // Never enqueue old images behind a busy encoder or keep a camera clone.
 export class CameraFrames{
- constructor(onFrame){this.onFrame=onFrame}
+ constructor(onFrame,canOrient=false){this.onFrame=onFrame;this.canOrient=canOrient}
  attach(track){
   if(track===this.track)return;
   this.close();
@@ -58,7 +58,11 @@ export class CameraFrames{
     if(done){value?.close();break}
     try{
      if(this.reader!==reader)break;
-     if(!value.displayWidth||!value.displayHeight||value.rotation||value.flip)break;
+     if(!value.displayWidth||!value.displayHeight)break;
+     // Android commonly carries the sensor rotation as frame metadata.
+     // A consumer that honours that transform can stay on the one-frame
+     // camera reader even when WebView presents the tiny preview at 15 Hz.
+     if((value.rotation||value.flip)&&!this.canOrient)break;
      this.last=performance.now();
      this.onFrame(this.last,value)
     }finally{value.close()}

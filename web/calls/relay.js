@@ -95,12 +95,12 @@ export class CallRelay{
   this.key=Uint8Array.from(opts.id.match(/../g),s=>parseInt(s,16));
   this.seq=0;this.audio=0;this.time=0;this.due=0;this.nextKey=0;this.last=0;this.need=true;
   this.blockDeltas=true;this.slowUntil=0;this.jobs=[];
-  this.paths=new Map();this.failedDecoders=new Map();
+  this.paths=new Map();this.failedDecoders=new Map();this.decodeJobs=[];
   this.sheet=document.createElement('canvas');
   this.g=this.sheet.getContext('2d',{alpha:false});
   this.paint=opts.remote.getContext('2d',{alpha:false,desynchronized:true});
   this.tx=new FrameMeter();this.rx=new FrameMeter();
-  this.capture=new CameraFrames((now,f)=>this.draw(now,f));
+  this.capture=new CameraFrames((now,f)=>this.draw(now,f),true);
   this.up=new VoiceConverter();this.down=new VoiceConverter();this.started=false;
  }
  start(){
@@ -117,7 +117,8 @@ export class CallRelay{
   },this.o.local.requestVideoFrameCallback?50:16)
  }
  checkDecode(t){
-  if(this.vd&&this.decodeAt&&t-this.decodeAt>800){
+  const since=this.recoveryAt??this.decodeAt;
+  if(this.vd&&since!=null&&t-since>800){
    // A codec may keep consuming frames after being preempted without
    // reporting an error. Also guard the second, automatic attempt.
    const spec=this.rxCodec+'-'+this.decodeWidth+'x'+this.decodeHeight;
@@ -155,7 +156,7 @@ export class CallRelay{
   if(v.requestVideoFrameCallback)this.callback=v.requestVideoFrameCallback(next)
  }
  summary(){
-  return [this.o.camera()&&this.tx.read('发'),this.o.cap.video&&this.rx.read('收')].filter(Boolean).join('\n')
+  return [this.o.camera()&&this.tx.read('发'),this.o.cap.video&&this.rx.read('收'),this.o.camera()&&this.perf?.captureSummary?.()].filter(Boolean).join('\n')
  }
  // Cache successful and rejected configurations for this resolution. A
  // device losing its second codec during BT launch can retry after the
@@ -353,6 +354,7 @@ export class CallRelay{
  }
  writePicture(data,key,config,at){
   if(!this.o.send(data))return this.lost();
+  this.busyAt=undefined;
   const {width:w,height:h,hardwareAcceleration:hw}=config;
   const avc=config.codec!==VP;
   this.perf?.sent(w,h,avc?1:2,hw,data.length-HEADER,at);
@@ -361,7 +363,10 @@ export class CallRelay{
  }
  draw(now,source,mediaTime){
   const v=this.o.local;
-  if(this.done||!this.o.camera()||this.wait)return;
+  if(this.done||!this.o.camera())return;
+  const measure=this.perf?.capture;
+  if(source||mediaTime!=null)measure?.input(now,source?'相机':'预览');
+  if(this.wait){measure?.skip('busy');return}
   // A busy UI thread may deliver one camera callback 16 ms late and
   // the next on time. Pace by the sensor timeline instead of mistaking
   // that pair for a 60 Hz source. A camera change, discontinuity or
@@ -370,7 +375,9 @@ export class CallRelay{
   const pts=source?source.timestamp/1000:mediaTime*1000;
   const elapsed=now-this.captureAt,delta=pts-this.capturePTS;
   const timed=this.ve&&delta>0&&delta<250&&Math.abs(elapsed-delta)<75;
-  if(timed?(elapsed<9||pts+3<this.captureDue):now+(source&&this.plan?.fps===30?8:2)<this.due)return;
+  if(timed?(elapsed<9||pts+3<this.captureDue):now+(source&&this.plan?.fps===30?8:2)<this.due){
+   measure?.skip('pace');return
+  }
   const vw=source?.displayWidth||v.videoWidth,vh=source?.displayHeight||v.videoHeight;
   if(!vw||!vh)return;
   const media=source?source.timestamp:(mediaTime??v.currentTime);
@@ -379,15 +386,22 @@ export class CallRelay{
   // the reference chain or warrant another large key frame.
   const playing=this.o.playing?.();
   const queued=this.o.queued();
-  if(queued>(playing?5200:32768)){
+  // One already-configured hardware encode may overlap an isolated
+  // game write. The transport still rechecks the queue before sending
+  // (sendPicture), so controller events and speech never wait on this.
+  const overlapWrite=playing&&queued>5200&&queued<=16384&&this.txConfig?.hardwareAcceleration&&
+   this.ve&&!this.jobs.length&&!this.ve.encodeQueueSize&&!this.blockDeltas&&
+   !this.o.pressured?.()&&this.busyAt==null;
+  if(queued>(playing?5200:32768)&&!overlapWrite){
    // Skip this sensor frame on an isolated game burst. A 70 ms backoff
    // would also discard the next two healthy 30 Hz camera frames.
    const burst=playing&&queued<=32768&&!this.o.pressured?.()&&this.busyAt==null;
    this.busyAt??=now;
    if(!burst)this.pressure(now);
+   measure?.skip('queue');
    this.capturePTS=undefined;this.due=now+(burst?12:70);return
   }
-  this.busyAt=undefined;
+  this.busyAt=overlapWrite?now:undefined;
   const vp=!this.noVP&&this.o.cap.vp&&globalThis.VideoEncoder&&globalThis.VideoFrame;
   const short=Math.min(vw,vh);
   const q=this.o.quality();
@@ -429,6 +443,7 @@ export class CallRelay{
   // here, but never build an unbounded queue or relax software limits.
   const overlap=config?.hardwareAcceleration&&this.jobs.length===1&&age<50&&queued<4096&&!this.o.pressured?.();
   if(this.ve&&(this.ve.encodeQueueSize>(overlap?1:0)||this.jobs.length>=limit||age>=deadline)){
+   measure?.skip('busy');
    this.easeUntil=now+2000;
    this.pressure(now);
    if(age<deadline){this.capturePTS=undefined;this.due=now+4;return}
@@ -495,7 +510,7 @@ export class CallRelay{
     // Preserve the camera's YUV frame and let the encoder scale it.
     // Avoid a full canvas conversion on every frame. Keep the canvas
     // path for rotation, different aspect ratios and older WebViews.
-    if(Math.abs(w*vh-h*vw)<=vw*2){
+    if(!source?.rotation&&!source?.flip&&Math.abs(w*vh-h*vw)<=vw*2){
      try{
       frame=new VideoFrame(source||v,{timestamp});
       if(frame.rotation||frame.flip||frame.displayWidth!==vw||frame.displayHeight!==vh){
@@ -504,14 +519,14 @@ export class CallRelay{
      }catch{safeClose(frame);frame=null}
     }
     if(!frame){
-     this.g.drawImage(source||v,0,0,w,h);
+     if(!this.orient(source,v,w,h))return;
      frame=new VideoFrame(this.sheet,{timestamp})
     }
     this.jobs.push(timestamp);
     this.ve.encode(frame,{keyFrame:key});return
    }catch{this.videoError(full);return}finally{frame?.close()}
   }
-  this.g.drawImage(source||v,0,0,w,h);
+  if(!this.orient(source,v,w,h))return;
   const job=this.wait={};
   const stale=()=>this.wait!==job||this.done||!this.o.camera();
   this.sheet.toBlob(async blob=>{
@@ -534,6 +549,19 @@ export class CallRelay{
     }
    }catch{}finally{if(this.wait===job)this.wait=null}
   },'image/jpeg',this.jpeg??.68)
+ }
+ // drawImage honours a VideoFrame's presentation rotation and flip.
+ // The encoded Annex B payload has no orientation field, so never pass
+ // an untransformed rotated sensor buffer directly to VideoEncoder.
+ orient(frame,preview,w,h){
+  try{this.g.drawImage(frame||preview,0,0,w,h);return true}
+  catch{
+   if(!frame)return false;
+   // A WebView may expose the processor but reject a GPU-backed frame
+   // in drawImage. Resume preview capture without banning the encoder.
+   this.capture.close();this.capturePTS=this.sampled=undefined;this.due=0;
+   return false
+  }
  }
  play(float,hz,seq){
   const c=this.o.ctx;
@@ -617,7 +645,7 @@ export class CallRelay{
  resetPicture(keepTrack=false){
   if(!keepTrack)this.closeInset();
   const vd=this.vd;
-  this.vd=null;this.decoding=null;this.need=true;this.decodeAt=0;
+  this.vd=null;this.decoding=null;this.need=true;this.recoveryAt=this.decodeAt=null;this.decodeJobs.length=0;
   safeClose(vd)
  }
  missing(){
@@ -707,16 +735,27 @@ export class CallRelay{
    return
   }
   const key=kind===3||kind===6;
+  // decodeQueueSize stops counting as soon as a chunk reaches the
+  // platform codec. Bound those outstanding pictures as well. Do not
+  // submit a whole TCP burst to a codec which has not presented yet.
+  const fullQueue=this.decodeJobs.length>=5;
   const codec=avc?(key?codecFromSps(data):this.rxCodec):VP;
   if(!codec)return this.missing();
   if(key){
    if(!avc&&(data.length<10||(v.getUint16(HEADER+6,true)&16383)!==w||(v.getUint16(HEADER+8,true)&16383)!==h))return this.missing();
-   if(this.vd?.decodeQueueSize>2||this.vd&&(this.rxCodec!==codec||this.decodeAvc!==avc||this.decodeWidth!==w||this.decodeHeight!==h))this.resetPicture(true);
+   const changed=this.rxCodec!==codec||this.decodeAvc!==avc||this.decodeWidth!==w||this.decodeHeight!==h;
+   if(this.vd&&(fullQueue||this.vd.decodeQueueSize>2||changed)){
+    // Repeated replacement keys must not reset the watchdog if the
+    // same underlying hardware mode has never emitted a frame.
+    const since=this.recoveryAt??this.decodeAt;
+    this.resetPicture(true);
+    if(!changed)this.recoveryAt=since
+   }
    this.rxCodec=codec;this.decodeAvc=avc;this.decodeWidth=w;this.decodeHeight=h;
    this.decoding=null;
    if(this.need||this.last+1!==seq)this.minPTS=seq*40000;
    this.need=false
-  }else if(this.need||this.last+1!==seq||this.vd?.decodeQueueSize>2||this.decodeAvc!==avc||this.decodeWidth!==w||this.decodeHeight!==h)return this.missing();
+  }else if(this.need||this.last+1!==seq||fullQueue||this.vd?.decodeQueueSize>2||this.decodeAvc!==avc||this.decodeWidth!==w||this.decodeHeight!==h)return this.missing();
   this.last=seq;
   const spec=codec+'-'+w+'x'+h;
   const fail=()=>{
@@ -736,14 +775,22 @@ export class CallRelay{
     this.hwDecode=!!VideoDecoder.isConfigSupported&&!(performance.now()<this.failedDecoders.get(spec));
     const vd=this.vd=new VideoDecoder({output:frame=>{
      if(this.done||this.vd!==vd){frame.close();return}
-     this.decodeAt=0;
-     if(this.need||frame.timestamp<this.minPTS)frame.close();
-     else this.show(frame,frame.timestamp/40000)
+     const seq=frame.timestamp/40000,now=performance.now();
+     const i=this.decodeJobs.findIndex(j=>j.seq===seq);
+     const started=this.decodeJobs[i]?.at;
+     if(i>=0)this.decodeJobs.splice(0,i+1);
+     this.recoveryAt=null;this.decodeAt=this.decodeJobs[0]?.at;
+     // Let the decoder consume reference frames. After a UI stall, skip
+     // expensive draws of old intermediate pictures in the same refresh.
+     const stale=this.decodeJobs.length&&now-started>50&&now-this.lastPaint<9;
+     if(this.need||frame.timestamp<this.minPTS||stale)frame.close();
+     else {this.lastPaint=now;this.show(frame,seq)}
     },error:()=>{if(!this.done&&this.vd===vd)fail()}});
     vd.configure({codec,codedWidth:w,codedHeight:h,optimizeForLatency:true,
      ...(this.hwDecode?{hardwareAcceleration:hardware}:{})})
    }
-   if(!this.decodeAt)this.decodeAt=performance.now();
+   this.decodeJobs.push({seq,at:performance.now()});
+   this.decodeAt=this.decodeJobs[0].at;
    this.perf?.queued(seq,data.length);
    this.vd.decode(new EncodedVideoChunk({type:kind===3||kind===6?'key':'delta',timestamp:seq*40000,data}))
   }catch{fail()}

@@ -41,6 +41,29 @@ function units(){
   assert(publish(initial,{...initial,ms:10300,...x},300));
  assert(publish(initial,{...initial,ms:11500},1100));
 
+ // In a live session the player reports no relative position. A real
+ // program-clock jump should cross the wire on the next native sample.
+ const program={...live,epoch,at:0};
+ assert(!publish(program,{...program,epoch:epoch+115},115));
+ assert(publish(program,{...program,epoch:epoch+650},115));
+ assert(publish(program,live,115));
+ assert(!publish({...live,at:0},live,115));
+ const paused={...vod,running:false,play:false};
+ assert(publish({...paused,at:0},{...paused,ms:paused.ms+150},115));
+ assert(!publish({...paused,at:0},{...paused,ms:paused.ms+50},115));
+ const scrub=new Follower();
+ for(const [time,position] of [[100,22000],[215,22150]]){
+  scrub.receive({...paused,ms:position},time,null,0);
+  assert.equal(scrub.adjust({...paused,ms:position-150},time).ms,position)
+ }
+ const trim=new Follower();
+ trim.receive(vod,0,null,0);
+ assert.equal(trim.adjust({...vod,ms:9600},0).ms,10000);
+ assert.equal(trim.adjust({...vod,ms:10320},400),null,'let the seek complete');
+ assert.deepEqual(trim.adjust({...vod,ms:10620},700),{id:vod.id,ms:-1,play:true,speed:1.032});
+ assert.equal(trim.adjust({...vod,ms:10980,speed:1.032},1000).speed,1);
+ trim.receive({...vod,ms:14000},4000,null,0);
+ assert.equal(trim.adjust({...vod,ms:13920},4000),null,'normal thresholds after settling');
  const cached={...vod,cached:true};
  assert(publish({...vod,at:0},{...cached,ms:10340},340));
  assert(!publish({...vod,at:0},{...vod,ms:10340},340));
@@ -247,7 +270,11 @@ const cached=profiles.map(p=>simulate(p,50*60000,true,true));
 console.log('Simulated two cached copies with the same forced stalls and decoder timings');
 console.table(cached);
 for(const [i,trial] of cached.entries()){
- assert(trial.steadyP95<results[i].steadyP95 && trial.allP95<results[i].allP95);
+ // Both runs include the exact same forced 82 ms decoder recovery and
+ // 950/470 ms stalls. Enforce tight absolute bounds on both controllers.
+ assert(results[i].steadyP95<=65 && results[i].allP95<=150);
+ assert(trial.steadyP95<=45 && trial.steadyP95<results[i].steadyP95);
+ assert(trial.allP95<=results[i].allP95 && trial.allP95<=140);
  assert.equal(trial.controlP95,results[i].controlP95);
 }
 

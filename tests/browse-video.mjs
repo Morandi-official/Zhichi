@@ -87,3 +87,39 @@ host.c.pipe.bufferedAmount=56000;submit(false);assert(host.waitKey);
 guest.fail();host.accept(reports.at(-1));assert.equal(host.epoch,0);
 assert(commands.some(([op,v])=>op==='stream'&&v==='0'));
 console.log('Browse adaptation, call priority, bounded decoding, loss, privacy generations and fallback OK');
+// A 96 KiB IDR takes several frames to leave an uplink. A small delta
+// should not break its reference chain when the socket is draining fast.
+function idrTail(pressure=false){
+ const keys=[],writes=[];
+ const ws={readyState:1,bufferedAmount:0,send:b=>writes.push(b.byteLength)};
+ const endpoint={...common,host:true,phone:{urgent:false},refreshHost(){},pipe:ws,
+  call(op){if(op==='keyFrame')keys.push(now)}};
+ const h=new BrowseVideo(endpoint,120);
+ h.accept({kind:'ready',avc:1,hz:120});
+ function frame(bytes,key,backlog,delta=0){
+  now+=delta;ws.bufferedAmount=backlog;
+  h.send([Buffer.alloc(bytes).toString('base64'),key,1280,912,60,5,Date.now()])
+ }
+ frame(96*1024,true,0);
+ endpoint.phone.urgent=pressure;
+ return {h,keys,writes,frame}
+}
+{
+ const {h,keys,writes,frame}=idrTail();
+ frame(8192,false,64*1024,16);
+ frame(8192,false,52*1024,15);
+ frame(8192,false,22*1024,16);
+ assert.equal(writes.length,4);
+ assert.equal(keys.length,0);
+ assert.equal(h.actual,60);
+ h.close()
+}
+for(const [voice,size,queued,ms] of [[true,8192,64,16],[false,8192,94,16],[false,8192,64,55],[false,26*1024,52,12],[false,8192,78,24]]){
+ const {h,keys,writes,frame}=idrTail(voice);
+ frame(size,false,queued*1024,ms);
+ assert.equal(writes.length,1);
+ assert.equal(keys.length,1);
+ assert(h.waitKey);
+ h.close()
+}
+console.log('BT/XT bounded IDR drain, voice priority and slow-link pressure passed');
