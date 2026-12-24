@@ -14,6 +14,39 @@ import android.view.WindowManager.LayoutParams;
 public final class SandActivity extends Activity {
     private SandPlayerService service;
     private boolean bootFocus;
+    // Unity validates the parent before using the directory returned by Android.
+    // The parent of an app directory may be inaccessible under scoped storage.
+    // files/. names the same directory with an app-owned immediate parent.
+    private final java.util.concurrent.atomic.AtomicInteger storage=new java.util.concurrent.atomic.AtomicInteger();
+    int storageStatus(){return storage.get();}
+    private void observed(int value){storage.getAndUpdate(bits->bits|value);}
+    private final class GameDirectory extends java.io.File {
+        private final int accessed;
+        GameDirectory(java.io.File root,int accessed){super(root,".");this.accessed=accessed;}
+        @Override public String getPath(){
+            observed(accessed);
+            return super.getPath();
+        }
+    }
+    java.io.File engineDirectory(java.io.File dir,boolean external){
+        int shift=external?0:3;
+        observed(1<<shift);
+        if(dir==null||!dir.isAbsolute())return dir;
+        try{
+            if(!dir.isDirectory()&&!dir.mkdirs()&&!dir.isDirectory())return dir;
+            if(!dir.canWrite())return dir;
+            observed(2<<shift);
+            return new GameDirectory(dir,4<<shift);
+        }catch(SecurityException denied){return dir;}
+    }
+    @Override public java.io.File getFilesDir(){
+        java.io.File dir=super.getFilesDir();
+        return "UnityMain".equals(Thread.currentThread().getName())?engineDirectory(dir,false):dir;
+    }
+    @Override public java.io.File getExternalFilesDir(String type){
+        java.io.File dir=super.getExternalFilesDir(type);
+        return type==null&&"UnityMain".equals(Thread.currentThread().getName())?engineDirectory(dir,true):dir;
+    }
     void bootFocus(boolean enable){
         if(bootFocus==enable)return;
         bootFocus=enable;

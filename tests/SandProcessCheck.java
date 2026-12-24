@@ -210,6 +210,15 @@ public class SandProcessCheck {
  }
  static void runtimeFlags(){
   try{
+   SandActivity activity=new SandActivity();
+   java.io.File dir=new java.io.File(".").getCanonicalFile();
+   java.io.File external=activity.engineDirectory(dir,true);
+   assert dir.equals(external.getParentFile()) && dir.equals(external.getCanonicalFile());
+   assert external.getPath().endsWith(java.io.File.separator+".");
+   java.io.File internal=activity.engineDirectory(dir,false);
+   assert dir.equals(internal.getParentFile()) && dir.equals(internal.getCanonicalFile());
+   assert internal.getPath().endsWith(java.io.File.separator+".");
+   assert activity.engineDirectory(null,true)==null && activity.storageStatus()==63;
    String input="/lib/libil2cpp.so.bak\n/other/not-global-metadata.dat\n";
    assert SandPlayerService.mappedRuntime(new java.io.BufferedReader(
        new java.io.StringReader(input)))==4096;

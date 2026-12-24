@@ -35,7 +35,7 @@ final class SandLaunch {
     static void requestDirect(){directOnce=true;}
     static boolean consumeDirect(){boolean v=directOnce;directOnce=false;return v;}
     void detail(int bits,int state){
-        if(stage==0||bits<0||bits>32767||state<0||state>70||(state&7)>6)return;
+        if(stage==0||bits<0||bits>0x7fffff||state<0||state>70||(state&7)>6)return;
         prefs().edit().putInt("local",(bits<<8)|state).apply();
     }
     static int local(Context ctx){
@@ -44,7 +44,7 @@ final class SandLaunch {
         return p.getInt("code",0)==0?0:p.getInt("local",0);
     }
     static String describe(int detail){
-        if(detail<=0||detail>0x7fff46)return "";
+        if(detail<=0||detail>0x7fffff46)return "";
         int flags=detail>>>8,step=detail&7,thread=(detail&255)>>>3;
         String[] render={"尚未调用","已进入，未返回","返回失败","已返回成功","运行条件未就绪","窗口未就绪","引擎结束中"};
         String[] where={"无采样","原生渲染","重建画面","恢复引擎","更新焦点","更新尺寸","等待消息","权限回调","其他"};

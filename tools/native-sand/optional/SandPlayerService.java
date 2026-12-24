@@ -128,6 +128,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private void mark(int flags){
         if(dead||player==null)return;
         bits|=flags;
+        if(window!=null)bits|=window.storageStatus()<<15;
         int state=(renderReported?3:player.duoRenderState())|(spot<<3);
         if(bits==lastBits&&state==lastState)return;
         lastBits=bits;lastState=state;

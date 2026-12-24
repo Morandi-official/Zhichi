@@ -92,6 +92,8 @@ cls('android.content.res.Configuration','public Configuration(){}public Configur
 cls('android.content.pm.ServiceInfo','public boolean enabled=true,exported;public String processName="cn.twoplay.arcade.unity:sand";')
 cls('android.content.pm.PackageManager','public ServiceInfo info=new ServiceInfo();public ServiceInfo getServiceInfo(android.content.ComponentName c,int f){return info;}')
 cls('android.content.Context','''
+ public java.io.File getFilesDir(){return null;}
+ public java.io.File getExternalFilesDir(String type){return null;}
  public static final int BIND_AUTO_CREATE=1;
  final android.content.pm.PackageManager pm=new android.content.pm.PackageManager();
  public String getPackageName(){return "cn.twoplay.arcade.unity";}
