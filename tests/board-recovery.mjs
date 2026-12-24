@@ -137,3 +137,34 @@ console.log('Spectator VP8/AVC: preserve first key after idle, detect silent dec
  cast.close();for(const cb of jpeg.splice(0))await cb(null)
 }
 console.log('Repeated codec failures stop probing and never override JPEG-only consent');
+
+// Under severe software rendering load even toBlob may get no idle time.
+// Preserve the sequence, skip over-age output, and never fall back to a
+// synchronous capture for a healthy encoder, an unready canvas or a call.
+{
+ const {cast,tick,frames,queue,session}=board();
+ session.canvas=canvas(393,754);
+ tick();
+ assert.deepEqual(frames,[[3,1]]);
+ cast.up.fallback();tick();
+ const stale=jpeg.shift();assert(stale);
+ let shots=0,work=2;
+ cast.scaled.toDataURL=type=>{
+  assert.equal(type,'image/jpeg');assert(cast.scaled.height<=520);
+  shots++;t+=work;return 'data:image/jpeg;base64,/9j/2Q=='
+ };
+ tick(210);assert.equal(shots,0);
+ queue(Infinity);tick(200);assert.equal(shots,0);
+ queue(0);tick(10);assert.equal(shots,1);
+ assert.deepEqual(frames.at(-1),[1,2]);
+ cast.refresh();tick(210);assert.equal(shots,1);
+ await stale(new Blob(['too late']));
+ assert.equal(frames.length,2);
+ work=181;tick(150);assert.equal(shots,2);
+ assert.equal(frames.length,2,'stale capture must not reach the wire');
+ cast.refresh();tick(380);assert.equal(shots,2,'back off if the synchronous step is expensive');
+ cast.close();
+ while(jpeg.length)await jpeg.shift()(null);
+ assert.equal(frames.length,2);
+ console.log('WebGL emergency picture: bounded cost, clean sequence and deadline verified')
+}

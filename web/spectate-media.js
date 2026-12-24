@@ -29,7 +29,7 @@ export class BoardCaster{
   const previous=this.up,net=this.net;
   previous?.close();
   this.canvas=canvas;this.retryAt=this.delivered=0;
-  if(!retry)this.retries=0;
+  if(!retry)this.retries=this.nextStill=this.noStillUntil=0;
   // Invitation during initial load: wait for nonzero dimensions.
   const [w,h]=canvas?.width&&canvas.height?sizeOf(canvas,this.vp,false,this.portrait):[0,0];
   this.up=new Uplink({
@@ -55,6 +55,33 @@ export class BoardCaster{
   this.up.refresh(true);
   this.up.due=0
  }
+ // Last resort for an overloaded WebGL board: if VP8 has stopped AND
+ // toBlob is stuck waiting for idle time, send a small current image.
+ // Limit main-thread work separately from the frame freshness deadline.
+ // A slow readback must not turn into a loop blocking the call or input.
+ still(surface,time){
+  const up=this.up,net=up.net,prefix='data:image/jpeg;base64,';
+  this.nextStill=time+340;
+  const start=performance.now();
+  if(start-time>175||net.pending()>14000)return;
+  try{
+   const data=surface.toDataURL('image/jpeg',.67);
+   if(!data.startsWith(prefix)||data.length>64000)return;
+   const raw=atob(data.slice(prefix.length));
+   if(!raw.length)return;
+   const out=new Uint8Array(raw.length+8),view=new DataView(out.buffer);
+   out[0]=70;out[1]=1;view.setUint16(2,net.round);
+   for(let i=0;i<raw.length;i++)out[i+8]=raw.charCodeAt(i);
+   const elapsed=performance.now()-time;
+   if(elapsed>180||net.pending()>14000)return;
+   view.setUint32(4,++up.seq);
+   if(net.write(out))net.perf?.video(up.width,up.height,3,false,elapsed,out.byteLength)
+  }catch{this.noStillUntil=Infinity}
+  finally{
+   const cost=performance.now()-start;
+   if(cost>10)this.noStillUntil=Math.max(this.noStillUntil,time+(cost>20?5000:1200))
+  }
+ }
  // Called by the running game immediately after a complete board draw.
  // Avoid both a second animation loop and GPU copies for frames we'd drop.
  afterDraw(time){
@@ -64,7 +91,10 @@ export class BoardCaster{
   // The RAF timestamp predates drawing. Measure the actual completed
   // surface, still including every copy and encode in its freshness limit.
   time=Math.max(time,performance.now());
-  if(src!==this.canvas)this.start(src);
+  if(src!==this.canvas){
+   if(!this.canvas&&!this.up.width)this.canvas=src;
+   else this.start(src)
+  }
   // A busy browser may starve both a software codec and idle-time JPEG
   // callbacks. Probe only on a fresh board draw with room to send a key.
   if(this.up.failed&&this.vp&&this.retries<boardRetry.length){
@@ -75,15 +105,18 @@ export class BoardCaster{
   }
   const up=this.up;
   up.net.perf?.paint(time);
-  if(!up.dueNow(time,!!up.vp)||(!up.vp&&up.capturing))return;
+  if(!up.dueNow(time,!!up.vp))return;
+  const still=this.net.game==='sand'&&up.failed&&!up.vp&&time>=this.noStillUntil&&
+   (time<up.slowJpegUntil||up.capturing&&time-up.jpegAt>350);
+  if(still?time<this.nextStill:!up.vp&&up.capturing)return;
   if(!up.width){
    [up.width,up.height]=sizeOf(src,this.vp,false,this.portrait);
    up.codec(this.vp)
   }
   const q=this.net.pending();
   if(q>24000||this.net.pressured?.())up.busyUntil=Math.max(up.busyUntil,time+4000);
-  if(q>32000||up.vp&&!up.canEncode(time))return;
-  const busy=time<up.busyUntil;
+  if(q>(still?14000:32000)||up.vp&&!up.canEncode(time))return;
+  const busy=still||time<up.busyUntil;
   const [w,h]=sizeOf(src,!!up.vp,busy,this.portrait);
   if(w!==up.width||h!==up.height){
    // Keep the audio path, sequence numbers and stream ID across resizes.
@@ -94,7 +127,11 @@ export class BoardCaster{
    up.refresh()
   }
   let surface=src;
-  if(src.width!==w||src.height!==h){
+  // Let the encoder handle small adjustments to a nearly exact WebGL
+  // stage. Large downscales and letterboxing still use the small canvas.
+  const direct=up.vp&&this.net.game==='sand'&&src.height<=h*1.15&&
+   Math.abs(src.width/src.height-w/h)<.006;
+  if((src.width!==w||src.height!==h)&&!direct){
    const c=this.scaled??=document.createElement('canvas');
    if(c.width!==w||c.height!==h){c.width=w;c.height=h}
    const ctx=this.ctx??=c.getContext('2d',{alpha:false});
@@ -109,6 +146,9 @@ export class BoardCaster{
    ctx.imageSmoothingEnabled=true;
    ctx.drawImage(src,pad?Math.floor((w-dw)/2):0,pad?Math.floor((h-dh)/2):0,pad?dw:w,pad?dh:h);
    surface=c
+  }
+  if(still&&surface===this.scaled&&w*h<=205000&&surface.toDataURL){
+   this.still(surface,time);return
   }
   up.video(surface,time,0,!!up.vp)
  }

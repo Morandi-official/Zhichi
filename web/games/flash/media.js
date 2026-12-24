@@ -385,7 +385,7 @@ export class Uplink{
   }
   if(this.capturing)return;
   this.capturing=true;
-  if(this.retryVp)this.jpegAt=now;
+  if(this.retryVp||this.net.board)this.jpegAt=now;
   const period=1000/(this.rabbit?25:24);
   // A 30 Hz renderer may deliver the closest 24 Hz slot up to 33 ms late.
   if(probe)this.nextProbe=now+4000;
@@ -396,7 +396,9 @@ export class Uplink{
   const finish=async blob=>{
    try{
     if(obsolete())return;
-    if(this.retryVp&&performance.now()-now>180)this.slowJpegUntil=performance.now()+14000;
+    if((this.retryVp||this.net.board)&&performance.now()-now>180){
+     this.slowJpegUntil=performance.now()+(this.net.board?4000:14000)
+    }
     if(!blob)return;
     const budget=busy?190:calling?350:610;
     const target=budget*(busy?83:58);
