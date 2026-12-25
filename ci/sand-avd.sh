@@ -36,7 +36,7 @@ install_image() {
     case "${AVD_SCREEN:-}" in
       normal) panel_w=540; panel_h=1200; panel_dpi=228 ;;
       compact)
-        if [[ "${SAND_FULLSCREEN:-}" == 1 ]]; then
+        if [[ "${SAND_FULLSCREEN:-}" == 1 || "${HOLIDAY_PROBE:-}" == 1 ]]; then
           panel_w=530; panel_h=750; panel_dpi=160
         else
           panel_w=380; panel_h=844; panel_dpi=160

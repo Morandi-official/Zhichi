@@ -566,6 +566,28 @@ def home_and_back(pid):
     return background and task("game") and task("game")==task("return")
 
 
+def lobby_tile_error(raw):
+    # Android WebView can repeat a tile under the carousel on return from
+    # WebGL. Detect both observed tile strides using lossless RGB. Ignore
+    # flat backgrounds, shadows and identical solid fills in controls.
+    screen = pixels(raw)
+    if not screen:
+        return "winter-return-unreadable"
+    rgb = screen.rgb
+    for stride in (254, 286):
+        streak = 0
+        for y in range(min(HEIGHT - stride, HEIGHT * 3 // 5)):
+            colors = set()
+            for x in range(WIDTH):
+                color = rgb(x, y)
+                if max(color) > 96 and color == rgb(x, y + stride):
+                    colors.add(bytes(color))
+            streak = streak + 1 if len(colors) >= 16 else 0
+            if streak >= 2:
+                return "winter-repeated-tile-" + str(stride)
+    return None
+
+
 def holiday_check():
     # Disposable API 35 emulator only. No camera grants, photos or live rooms.
     def target(label, timeout=48):
@@ -604,7 +626,10 @@ def holiday_check():
     time.sleep(1.4)
     target('打开星愿圣诞')
     if any(text=='返回智齿' for text, *_ in ui('catalog')):raise RuntimeError('still in scene')
-    screenshot('winter-return')
+    issue = lobby_tile_error(screenshot('winter-return'))
+    if issue:
+        stage(issue)
+        return False
     stage('winter-roundtrip-ok')
     return True
 
@@ -625,7 +650,7 @@ def probe():
     launcher()
     time.sleep(3)
     screenshot("initial")
-    if os.getenv("GITHUB_RUN_NUMBER")=="64":
+    if os.getenv("HOLIDAY_PROBE")=="1":
         return holiday_check()
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)

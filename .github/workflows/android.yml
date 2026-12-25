@@ -8,6 +8,11 @@ on:
         required: false
         type: boolean
         default: false
+      holiday_probe:
+        description: Test Christmas scenes and lobby rendering instead of sand (requires android_probe, excludes save_probe)
+        required: false
+        type: boolean
+        default: false
       save_probe:
         description: Allow in-level observation through a full sand lesson + save check (requires android_probe)
         required: false
@@ -61,6 +66,11 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: ci
+      - name: Check Christmas probe options
+        if: ${{ inputs.holiday_probe && (!inputs.android_probe || inputs.save_probe || inputs.verify_only) }}
+        run: |
+          echo '::error::holiday_probe requires android_probe and cannot run with save_probe or verify_only.'
+          exit 1
       - name: Verify owner-controlled source and recipient
         run: python3 -IB ci/verify.py
       - name: Check hosted toolchain
@@ -179,6 +189,7 @@ jobs:
         screen: [normal, compact]
     env:
       AVD_SCREEN: ${{ matrix.screen }}
+      HOLIDAY_PROBE: ${{ inputs.holiday_probe && '1' || '0' }}
       SAND_PROBE_SECONDS: ${{ inputs.save_probe && '1350' || '545' }}
     permissions:
       contents: read
