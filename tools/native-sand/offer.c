@@ -1,6 +1,6 @@
 // Read-only local offer lookup for the supplied SandArt 1.0.2 player.
 // Call on UnityMain at request and confirmation, never poll per frame.
-// Only public UI/session getters and public fields. No managed object survives
+// Offer checks only read public getters and fields. No managed object survives
 // this call. A stale view, an ambiguous popup or a missing method fails closed.
 typedef unsigned long usize;
 extern void *il2cpp_get_corlib(void);
@@ -143,6 +143,8 @@ int Java_com_unity3d_player_LocalGame_sceneStage(void *env, void *klass) {
     return status;
 }
 
+#include "home.h"
+
 static int inspect_ui(int readiness) {
     if (readiness) status = 11;
     // No TLS/domain access until managed startup has published corlib.
@@ -152,7 +154,7 @@ static int inspect_ui(int readiness) {
     usize n = 0;
     void **list = il2cpp_domain_get_assemblies(domain, &n);
     if (!list || n > 4096) return -1;
-    void *assembly = 0, *system = 0, *tmp = 0;
+    void *assembly = 0, *system = 0, *tmp = 0, *core = 0;
     for (usize i = 0; i < n; ++i) {
         void *image = il2cpp_assembly_get_image(list[i]);
         if (!image) continue;
@@ -160,6 +162,7 @@ static int inspect_ui(int readiness) {
         if (equal(s, "Assembly-CSharp.dll")) assembly = image;
         else if (equal(s, "mscorlib.dll")) system = image;
         else if (equal(s, "Unity.TextMeshPro.dll")) tmp = image;
+        else if (equal(s, "UnityEngine.CoreModule.dll")) core = image;
     }
     if (!assembly || !system) return -1;
     if (readiness) status = 12;
@@ -200,7 +203,10 @@ static int inspect_ui(int readiness) {
                 if (klass == il2cpp_class_from_name(assembly, UI, "PortElsshUI")
                         && read_property(view, "get_Simulation")) return 2;
             } else if (klass == il2cpp_class_from_name(assembly, UI, "PortMainUI")
-                       && home_ready(assembly, view, boolean)) return 1;
+                       && home_ready(assembly, view, boolean)) {
+                home_style(assembly,view,boolean,core);
+                return 1;
+            }
         }
         return 0;
     }

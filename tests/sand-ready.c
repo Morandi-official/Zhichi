@@ -94,6 +94,12 @@ int il2cpp_string_length(void *p) { (void)p; assert(0); return 0; }
 const unsigned short *il2cpp_string_chars(void *p) { (void)p; assert(0); return NULL; }
 
 int main(void) {
+    // Reject unrecognised and already repositioned status bars.
+    Point3 gear={312,0,0},life={-233,0,0},cash={22,0,0};
+    assert(portrait_slots(gear,life,cash));
+    assert(!portrait_slots((Point3){-313,0,0},life,cash));
+    assert(!portrait_slots(gear,(Point3){-196,0,0},(Point3){-12,0,0}));
+    assert(!portrait_slots(gear,life,(Point3){22,96,0}));
     ui.cold = 1; assert(!sand_ready() && sand_offer()<0); ui.cold = 0;
     ui.detached = 1; assert(!sand_ready() && sand_offer()<0); ui.detached = 0;
     ui.no_manager = 1; assert(!sand_ready() && status==12); ui.no_manager = 0;
