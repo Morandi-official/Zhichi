@@ -78,7 +78,7 @@ assert open_editor()==b
 print('Edited nickname retained on old application restart',flush=True)
 restart()
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(100)
+assert uid==version(101)
 assert open_editor()==b
 print('In-place update retained application UID and edited nickname',flush=True)
 restart()
