@@ -47,9 +47,9 @@ final class SandAlbum {
     private float offset,downX,downY,startOffset;
     private long releaseAt,previewUntil,opening;
     // A cold GPU path for the first clip, shaders and typefaces can take
-    // longer than a native menu transition. Submit one immutable texture for
-    // the static index. Never rasterise a frame of the game or the host app.
-    private Bitmap index;
+    // longer than a native menu transition. Reuse the same drawing path
+    // through selection, scrolling and return. Never rasterise a game frame.
+    private Bitmap index,spare;
     private int cachedW,cachedH;
     private boolean interactive;
     private final Paint sampler=new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -161,7 +161,7 @@ final class SandAlbum {
         owner.invalidate();
     }
     void hide(){
-        index=null;interactive=false;
+        index=spare=null;interactive=false;
         if(!shown&&previewUntil==0)return;
         shown=false;waitingChapter=-1;committed=false;
         previewUntil=opening=0;
@@ -245,7 +245,7 @@ final class SandAlbum {
             float x=e.getX()/s-g,y=e.getY()/s;
             if(y<HEADER||y>=bottom(x,h))return false;
             if(selected!=0&&y>=235&&x+g>=(W+2*g)*covered(SystemClock.uptimeMillis()))return false;
-            interactive=true;index=null;
+            interactive=true;
             handling=true;
             dragged=false;
             scroll.forceFinished(true);
@@ -431,21 +431,30 @@ final class SandAlbum {
     }
     void draw(Canvas c){
         if((!shown&&!previewing())||owner.getWidth()==0||owner.getHeight()==0)return;
-        if(!interactive&&selected==0&&offset==0&&c.isHardwareAccelerated()){
+        if(c.isHardwareAccelerated()){
             int w=owner.getWidth(),h=owner.getHeight();
-            if(index==null||cachedW!=w||cachedH!=h){
-                // At most 8 MiB, preserving aspect ratio. The surface itself
-                // and subsequent scrolling/detail artwork remain native size.
+            if(cachedW!=w||cachedH!=h){
+                index=spare=null;
+                cachedW=w;cachedH=h;
+            }
+            // A single texture at rest. During motion alternate buffers;
+            // never rewrite the one submitted on the preceding frame.
+            boolean update=interactive||selected!=0||offset!=0;
+            if(index==null||update){
                 float ratio=Math.min(1f,(float)Math.sqrt(2097152d/((double)w*h)));
                 int bw=Math.max(1,(int)(w*ratio)),bh=Math.max(1,(int)(h*ratio));
-                index=null;
                 try{
-                    Bitmap next=Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888);
+                    Bitmap next=spare;
+                    spare=null;
+                    if(next==null)next=Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888);
+                    else next.eraseColor(0);
                     Canvas layer=new Canvas(next);
                     layer.scale((float)bw/w,(float)bh/h);
                     paintCards(layer);
-                    cachedW=w;cachedH=h;index=next;
-                }catch(OutOfMemoryError noCache){interactive=true;}
+                    spare=index;index=next;
+                }catch(OutOfMemoryError noCache){
+                    index=spare=null;
+                }
             }
             if(index!=null){
                 bounds.set(0,0,w,h);

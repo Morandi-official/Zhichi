@@ -232,6 +232,12 @@ public class Check{
    assert down(x,y);
    assert menu.touch(new MotionEvent(x,y,MotionEvent.ACTION_UP));
    assert frame(250).texts.contains("收藏进度:500/500");
+   Canvas gpu=new Canvas();gpu.gpu=true;
+   menu.onDraw(gpu);assert gpu.cached!=null&&!gpu.cached.covered:"detail hidden";
+   Bitmap first=gpu.cached;
+   menu.onDraw(gpu);assert gpu.cached!=first&&!gpu.cached.covered;
+   menu.onDraw(gpu);assert gpu.cached==first&&!gpu.cached.covered;
+
   }
   void check(){
    // A frame of the native home may already be visible after the gear
