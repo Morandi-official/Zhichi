@@ -77,20 +77,24 @@ manifest.write_text(text)
 if Path('android/src/cn/twoplay/arcade/SandMenu.java').is_file():
     import hashlib,zipfile
     sprites=archive.with_name('sand-ui.zip')
-    if hashlib.sha256(sprites.read_bytes()).hexdigest()!='810ea2d6a0b4f215dc14861c259d08998c29c9185562ba841773ccd2791e56ca':
+    if hashlib.sha256(sprites.read_bytes()).hexdigest()!='a73348e8f1dd1b7ae7b990ef0d4d2a99c1dc072a09b5f3dcb029faadc4ca49bb':
         raise SystemExit('Invalid sand UI pack digest')
     expected={'sand_set_'+n+'.png' for n in (
         'bg close music_off music_on sfx_off sfx_on vibrate_off vibrate_on exit continue line list arrow').split()}
     expected.update(f'sand_{n}{i}.webp' for i in range(1,6) for n in ('side','chapter'))
     res=Path('android/res/drawable-nodpi')
     res.mkdir(exist_ok=True)
+    story=Path('private/story')
+    story.mkdir()
+    clips=set(['combo1.png', 'di1.png', 'di2.png', 'di3.png', 'di4.png', 'di5.png', 'dian.png', 'ding1.png', 'ding2.png', 'ding3.png', 'ding4.png', 'ding5.png', 'sand_end_bar.png', 'sand_end_bg.png', 'sand_end_box.png', 'sand_end_coins.png', 'sand_end_cross.png', 'sand_end_cry.png', 'sand_end_fill.png', 'sand_end_green.png', 'sand_end_home.png', 'sand_end_orange.png', 'sand_end_over.png', 'sand_end_padlock.png', 'sand_end_pile.png', 'sand_loading.png', 'sand_motion.bin', 'sand_ydaot.png', 'text_combo1.png', 'titou.png', 'titou2_prefab.png', 'wenbk.png', 'xin101.png'])
+    expected.update(clips)
     with zipfile.ZipFile(sprites) as bundle:
         if sorted(expected)!=sorted(bundle.namelist()):
             raise SystemExit('Invalid sand UI names')
         for name in sorted(expected):
             if bundle.getinfo(name).file_size>1048576:
                 raise SystemExit('Invalid sprite size')
-            with (res/name).open('xb') as dst:
+            with ((story if name in clips else res)/name).open('xb') as dst:
                 dst.write(bundle.read(name))
 assets=Path('lab/assets')
 # Replace every editable resource from today's checkout. Preserve frozen
