@@ -275,8 +275,8 @@ function pageState(d,s){
  const own=s.room,room=own&&!own.solo&&Array.isArray(own.players)?{...own,seat:own.host,game:game(d.r)||own.game}:null
  if(d.p==='lobby'&&(!room||!game(room.game)))return null
  const self={name:str(d.u,15),avatar:bounded(d.a,19)}
- const focus=game(d.f)||ids[0]
- return {page:d.p,cat:filters[bounded(d.c,4)],detail:game(d.g)||focus,focus,
+ const focus=d.f==='tree'?'tree':game(d.f)||ids[0]
+ return {page:d.p,cat:filters[bounded(d.c,4)],detail:game(d.g)||game(focus)||ids[0],focus,
    self,room,follow:true,fav:ids.filter((_,i)=>marked(d.b,i)),prefs:{},
    net:'online',ping:d.n===null?null:bounded(d.n,9999),code:room?.code||''}
 }

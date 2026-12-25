@@ -43,14 +43,18 @@ function nav(s){
    return button(k,(k==='me'?portrait(s.self.avatar,24):I(ic,24))+'<span>'+name+'</span>',(current?'current ':'')+(a&&k==='friends'?'present':''),current?'aria-current="page"':'')
  }).join('')+'</nav>'
 }
-export const featureChoices=()=>Object.keys(highlights).filter(k=>games[k]);
+export const featureChoices=()=>['tree',...Object.keys(highlights).filter(k=>games[k])];
 function spotlight(s){
  const matches=featureChoices(),slot=Math.max(0,matches.indexOf(s.focus)),k=matches[slot],g=games[k];
- const [label,subtitle]=highlights[k];
- const art=img(k)+'<div class="shading"></div>';
- const intro='<div class="caption"><b>'+I('star',14,true)+label+'</b><h2>'+g.name+I('right',19)+'</h2><p>'+subtitle+'</p></div>';
- const pips=matches.map((i,j)=>button('focus/'+i,'<i></i>',slot===j?'lit':'','aria-label="'+games[i].name+'" aria-pressed="'+(slot===j)+'"')).join('');
- return '<section class="spot spot-'+k+'" id="spot">'+button('detail/'+k,art+intro,'spotbtn')+'<div class="pips">'+pips+'</div></section>'
+ const pips=matches.map((i,j)=>button('focus/'+i,'<i></i>',slot===j?'lit':'','aria-label="'+(i==='tree'?'星愿圣诞':games[i].name)+'" aria-pressed="'+(slot===j)+'"')).join('');
+ let card;
+ if(k==='tree')card=winter();
+ else{
+  const [label,subtitle]=highlights[k],art=img(k)+'<div class="shading"></div>';
+  const intro='<div class="caption"><b>'+I('star',14,true)+label+'</b><h2>'+g.name+I('right',19)+'</h2><p>'+subtitle+'</p></div>';
+  card=button('detail/'+k,art+intro,'spotbtn')
+ }
+ return '<section class="spot spot-'+k+'" id="spot" aria-label="今日推荐">'+card+'<div class="pips">'+pips+'</div></section>'
 }
 // A miniature outdoor theatre shared by the hall and room. The left edge of
 // the scene dissolves into the title area as the screen gets narrower.
@@ -127,10 +131,11 @@ function cinemaEntry(s,location){
  const r=s.room,room=location==='room';
  const alone=room&&r.seat===r.host&&!r.players[1-r.seat]?.online;
  const entry=(xt,art,name)=>button(xt?'cinema/xt':'cinema',art+'<span class="cinema-caption"><b><em>'+(xt?'XT':'BT')+'</em>'+name+'</b><small>'+(alone?'先自己看':'一起看')+I('right',13)+'</small></span>','cinema-pick'+(xt?' xt-pick':''));
- return '<div class="cinema-entry cinema-'+location+'">'+entry(false,theatre,'B 站')+entry(true,balloon,'小红书')+'</div>'
+ const star=room?'':button('tree','<span class="cinema-caption"><b>星愿圣诞</b><small>一起赏星'+I('right',13)+'</small></span>','cinema-pick star-pick','aria-label="打开星愿圣诞"');
+ return '<div class="cinema-entry cinema-'+location+'">'+star+entry(false,theatre,'B 站')+entry(true,balloon,'小红书')+'</div>'
 }
 export const arrivalCheck=()=>'<label class="arrival-check"><input type="checkbox" data-arrival checked>两人到齐时开启视频通话</label>';
-const winter=()=>button('tree','<span><small>今日　✦　特别放映</small><strong>星愿圣诞</strong><i>轻触圣诞树，飞入银河 '+I('right',15)+'</i></span>','winter','aria-label="星愿圣诞"');
+const winter=()=>button('tree','<span><small>今日　✦　特别放映</small><strong>星愿圣诞</strong><i>轻触圣诞树，飞入银河 '+I('right',15)+'</i></span>','spotbtn winter','aria-label="星愿圣诞"');
 function syncKey(s){
  const r=s.room;
  if(!r||r.solo||r.seat!==r.host||!r.players[1-r.seat]?.online)return '';
@@ -141,7 +146,7 @@ export function home(s){
  const actions=s.room?syncKey(s):button('join',I('join',18)+'加入房间','button mini');
  const title=top(s,'智齿组合',null,actions);
  const tabs='<div class="tabs">'+categories.map(([a,b])=>button('cat/'+a,b,s.cat===a?'on':'','aria-pressed="'+(s.cat===a)+'"')).join('')+'</div>';
- return '<main class="scroll library">'+title+winter()+cinemaEntry(s,'home')+'<div class="collection"><h2>游戏</h2><div class="signal" data-net>'+linkText(s)+'</div></div>'+spotlight(s)+tabs+
+ return '<main class="scroll library">'+title+'<section class="apps"><h2>应用</h2>'+cinemaEntry(s,'home')+'</section>'+spotlight(s)+'<div class="collection"><h2>游戏</h2><div class="signal" data-net>'+linkText(s)+'</div></div>'+tabs+
  (filtered.length?'<div class="grid">'+filtered.map(k=>{
    const g=games[k],summary=g.duration.replace(/^原版 · |^约 /,'');
    return '<article>'+button('detail/'+k,img(k)+'<span class="cardmode '+(g.coop?'co':'vs')+'">'+kind(g)+'</span><div class="meta"><h3>'+g.name+'</h3><small>'+g.genre+'<em></em>'+summary+'</small></div>','tile')+fav(s,k)+'</article>'
@@ -284,7 +289,7 @@ function prizeText(p){
  (ids.length?'<div class="earned buddies">'+ids.map(j=>portrait(j,31)).join('')+'<span>新伙伴 · '+ids.map(j=>masks[j-8].name).join('、')+'</span></div>':'')
 }
 export function dialog(s,kind,arg,calling=false){
- const r=s.room,g=games[r?.game||s.detail||s.focus];
+ const r=s.room,g=games[r?.game||s.detail||s.focus]||games.air;
  let body='',title='',cls='',wide=s.page==='play'&&g?.landscape;
  const submit=(k,t)=>button(k,t,'button primary full');
  switch(kind){
