@@ -136,7 +136,7 @@ export function draw(id,c,s,fx){
  const W=fx.width||1280,H=fx.height||720,safe=fx.safe,keys=fx.net.prefs[id+'Keys'];
  const panel=shellFor(id);
  const prev=m.geom,tablet=isTablet();
- if(!prev||tablet!==prev.tablet||W!==prev.W||H!==prev.H||keys!==prev.keys||safe?.left!==prev.left||
+ if(!prev||tablet!==!!prev.tablet||W!==prev.W||H!==prev.H||keys!==prev.keys||safe?.left!==prev.left||
     safe?.cutout!==prev.cutout||safe?.right!==prev.right||safe?.top!==prev.top||safe?.bottom!==prev.bottom){
   m.layout=panel?panel.fit(W,H,safe,keys):layout(id,W,H,safe,keys);
   m.geom={W,H,keys,tablet,...safe};
