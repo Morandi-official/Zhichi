@@ -32,6 +32,7 @@ if unzip -p "$base/unsigned.apk" classes.dex | LC_ALL=C grep -aF 'cn/twoplay/arc
     version=$("$sdk/aapt2" dump badging "$base/unsigned.apk" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
     [[ "$version" =~ ^[0-9]+$ ]]
     if ((version>=115)); then export SAND_FIXED_COINS=1; fi
+    if ((version>=116)); then export SAND_SIGN_EDGES=1; fi
 fi
 install_image() {
     image="system-images;android-$1;google_apis;x86_64"

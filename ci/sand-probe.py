@@ -25,6 +25,7 @@ COUNT = 0
 START = time.monotonic()
 # Optional, explicitly bounded observation time for an already interactive
 # first level on slow hosted ARM translation. Never extends Unity startup.
+SIGN_EDGES=os.getenv("SAND_SIGN_EDGES")=="1"
 FIXED_COINS=os.getenv("SAND_FIXED_COINS")=="1"
 OPENING,PRIZE=(5200,100) if FIXED_COINS else (520,25)
 AFTER_WIN=OPENING+PRIZE
@@ -2200,7 +2201,8 @@ def full_panels(pid):
             return False
     if CARDS:
         daily=press("daily",W/2+290*k,H/2+104*k,4)
-        if full_home(daily) or not full_home(press("daily-close",W/2+271*k,H/2-463*k)):
+        # Hit the right rim of the cross, outside Unity's former 62-unit box.
+        if full_home(daily) or not full_home(press("daily-close",W/2+(307 if SIGN_EDGES else 271)*k,H/2-463*k)):
             stage("daily-unconfirmed")
             return False
     for source in ("home","shop"):
@@ -2445,11 +2447,15 @@ class _Lesson:
                 return '0'
             # 3 has two right-hand curves and a short middle stroke.
             # A 2 descends left, a 5 has an upper-left stem.
-            waist=row(.48)
-            if (caps
-                    and all(min(row(f),default=0)>.5 for f in (.29,.70))
-                    and waist and .15<min(waist)<.48 and max(waist)>.62
-                    and len(waist)>=.35*(r-l)):
+            # On the tablet the middle stroke can be six physical pixels
+            # wide. Require a connected centre in the band and the two
+            # distinct right-side stems instead of one exact endpoint.
+            def middle(xs):
+                return (xs and .10<=min(xs)<.48 and max(xs)>=.57
+                        and len(xs)>=.35*(r-l)
+                        and all(v-u<.21 for u,v in zip(xs,xs[1:])))
+            if (caps and all(min(row(f),default=0)>.49 for f in (.29,.70))
+                    and any(middle(row(f)) for f in (.44,.48,.52,.56))):
                 return '3'
             return '?'
         digits=''.join(read(i,l,r) for i,(l,r) in enumerate(glyphs))
@@ -2794,7 +2800,7 @@ def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
             if not paused or _Lesson(*_lesson_pixels(paused)).area(h//2,33,138,173,200,
                     lambda r,g,b:g>125 and g-r>34 and g-b>49)<175:
                 return stop("board-settings-unconfirmed")
-            tap((round(w/2+143*k),round(h/2+238*k)))
+            tap((round(w/2+143*k),round(h/2+(198 if SIGN_EDGES else 238)*k)))
             m,_,_=capture("continue-board",4)
             target=hit(0,m)
             if not target:return stop("resume-unconfirmed")
@@ -3036,7 +3042,8 @@ def card_round(pid,initial):
 
     daily=press("daily",w/2+290*k,h/2+104*k,4)
     check(daily and not full_home(daily) and tile(daily,w/2,h/2+350*k,green,90)>60,"sign-can-claim")
-    claimed=press("claimed",w/2,h/2+350*k,5)
+    # The lower edge of the visible action lies beyond the stock hit region.
+    claimed=press("claimed",w/2,h/2+(408 if SIGN_EDGES else 350)*k,5)
     def claimed_state(frame):
         slate=lambda r,g,b:8<b-g<28 and 14<g-r<40 and 115<g<222
         return (frame and not full_home(frame)
