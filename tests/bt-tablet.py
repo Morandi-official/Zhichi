@@ -141,11 +141,23 @@ if len(sys.argv)>1:
                     resources)
     assert value, "Missing linked portrait/landscape orientation table"
     seen=set()
-    for block in dump('xmltree','--file','AndroidManifest.xml').split('E: activity '):
+    manifest=dump('xmltree','--file','AndroidManifest.xml')
+    for block in manifest.split('E: activity '):
         page=re.search(r'android:name\(0x\w+\)="(com\.chinasoul\.(?:bt|xt)\.\w+Activity)"',block)
         if not page: continue
         policy=re.search(r'android:screenOrientation\(0x\w+\)=@(0x\w+)',block)
         assert policy and policy[1]==value[1],page[1]
+        affinity=re.search(r'android:taskAffinity\(0x\w+\)="([^"]+)"',block)
+        if '.bt.' in page[1]:
+            # A refusal must close BT alone. Reuse the caller task, never
+            # expose the activity or switch to a second Android process.
+            assert affinity and re.fullmatch(r'cn\.twoplay\.arcade\.(unity|watch)\.cinema\.bt',affinity[1])
+            assert re.search(r'android:exported\(0x\w+\)=false',block)
+            assert 'android:process(' not in block
+            assert not re.search(r'android:launchMode\(0x\w+\)=[2-9]',block)
+        else:
+            assert not affinity,page[1]
         seen.add(page[1])
     assert len(seen)==15 and sum('.xt.' in name for name in seen)==6
-    print('All 15 BT/XT activities point to the relocated sw600dp orientation resource.')
+    assert manifest.count('android:taskAffinity(')==9
+    print('All 15 activities use sw600dp. Only the 9 internal BT pages isolate finishAffinity().')
