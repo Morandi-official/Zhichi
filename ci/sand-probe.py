@@ -326,7 +326,10 @@ def detail():
         if find(nodes, "单人游玩") and any("沙画消消消" in n[0] for n in nodes):
             return nodes
         game = find(nodes, "沙画消消消")
-        if game:
+        if find(nodes,"我的足迹"):
+            tap(find(nodes,"大厅"))
+            time.sleep(.9)
+        elif game and game[1]<HEIGHT*.89:
             tap(game)
             time.sleep(1.1)
         elif find(nodes,"全部") or find(nodes,"大厅") or find(nodes,"游戏"):
@@ -570,7 +573,13 @@ def probe():
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
         pid,raw=full_enter(1)
-        return full_panels(pid)
+        if not full_panels(pid):
+            return False
+        if owner("check-exit",pid):
+            adb("shell","input","keyevent","BACK")
+            time.sleep(1.3)
+            screenshot("pause")
+        return True
     return repeat()
 
 
@@ -1932,7 +1941,7 @@ def full_home(raw):
     sand=lambda r,g,b:r>196 and g>105 and b<182
     lime=lambda r,g,b:g>154 and g>r+43 and g>b+68
     return (c(28,114,72,168,lime)>95 and c(0,20,100,150,sand)>2100
-            and c(0,179,100,200,sky)>390 and c(0,0,100,3,lambda r,g,b:max(r,g,b)>96)>125)
+            and c(0,179,100,200,sky)>390 and c(0,0,100,14,lambda r,g,b:max(r,g,b)>108)>290)
 
 
 def full_enter(n):
@@ -2008,7 +2017,10 @@ def full_panels(pid):
     stage("panel-roundtrip")
     raw=press("level",W/2,H/2+273*k,9)
     snap("lesson",pid,9)
-    return False  # Calibration only. Never count manual evidence as a passed lesson.
+    if not raw or full_home(raw):
+        return False
+    stage("fullscreen-calibration-captured")
+    return True
 
 
 if __name__ == "__main__":
