@@ -2629,9 +2629,24 @@ def disposable_menu_test():
         if n==1:
             store=press("shop",w*.84,h-80*k,5)
             check(store and not full_home(store) and tile(store,w/2-239*k,523*k,green,67)>46,"daily-coin-control")
-            # The first slot is a rotating offer. Check its price, reward
-            # and final balance on both saved screens during review.
-            paid=press("spend",w/2-239*k,523*k,5)
+            # A daily draw can put a 950-coin bundle in the first slot.
+            # Choose an affordable item by its observed icon, not a fixed
+            # slot: lime scoop (160/400) or cyan shuffle (200/500).
+            candidates=[]
+            for row in (0,1):
+                for column in (-1,0,1):
+                    x=w/2+column*239*k
+                    y=(370+350*row)*k
+                    price=(523+350*row)*k
+                    cyan=lambda r,g,b:g>164 and b>169 and r<98 and abs(b-g)<50
+                    lime=lambda r,g,b:g>154 and r<174 and b<76 and g>r+34
+                    score=tile(store,x,y,cyan,71)+tile(store,x,y,lime,71)
+                    if score>36 and tile(store,x,price,green,67)>46:
+                        candidates.append((score,column,row,x,price))
+            check(candidates,"affordable-item")
+            _,col,row,x,price=max(candidates)
+            stage("slot-"+str(1+col+3*row))
+            paid=press("spend",x,price,5)
             def reward(r,g,b):return r>241 and g>225 and b>181
             check(paid and pixels(paid)(15,14,85,166,reward)>5800,"daily-reward")
             store=press("continue",w/2,h/2+465*k,4)
