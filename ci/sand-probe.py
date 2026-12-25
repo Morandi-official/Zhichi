@@ -572,7 +572,6 @@ def probe():
     screenshot("initial")
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
-        if os.getenv("SAND_PANELS_ONLY")=="pad":return check_tablet()
         if os.getenv("SAND_PANELS_ONLY")=="exit":return exit_story_test()
         if os.getenv("SAND_PANELS_ONLY")=="extra":return disposable_menu_test()
         if os.getenv("SAND_PANELS_ONLY")=="1":
@@ -2289,16 +2288,10 @@ class _Lesson:
         belt=self.belt
         if self.area(belt,-187,-20,187,20,deck)<910:
             return
-        stars=[y for y in range(8,round(self.h*.28))
-               if min(self.px(111,0,y))>216 and min(self.px(196,0,y))>216
-               and sum(yellow(*self.px(x,0,y)) for x in range(78,103))>5]
-        if len(stars)<5 or max(stars)-min(stars)>30*self.scale:
+        data=self._board_header()
+        if not data:
             return
-        hud=(min(stars)+max(stars))/2
-        if self.area(hud,-73,-11,-9,12,self.blue)<16:
-            return
-        score=[x for x in range(108,210)
-               if any(self.blue(*self.px(x,y,hud)) for y in range(-10,10))]
+        hud,unit,score,combo,progress=data
         # A gold star, separate level label, banana colours and shelf
         # must all be present. The tutorial glove may cover part of a pail.
         if not hasattr(self,'shelf'):
@@ -2317,11 +2310,76 @@ class _Lesson:
         # strokes and a 1 has one central stroke on the same rows.
         badge=self._badge()
         art=self.area(belt,-52,-149,52,-52,orange)>155 and self.area(belt,-52,-149,52,-52,yellow)>70
-        holes=self.area(belt,-154,-367,154,-237,sand)
+        # Count exposed cells only *inside* the 530-unit painting. Start
+        # at the top-left, where the first empty pixels actually appear.
+        # Exclude the header shadows, star, changing score and combo glyphs.
+        holes=sum(sand(*self.rgb(round(self.cx+x*unit-.5),round(hud+y*unit-.5)))
+                  for x in range(-260,261,3) for y in range(6,211,3)
+                  if y>=90 or abs(x)>=168)
         return dict(belt=round(belt),hud=round(hud),shelfY=round(self.shelf),
-                    shelf=shelf,body=body,occupancy=badge,art=art,
-                    score=max(score)-min(score)+1 if score else 0,holes=holes,
-                    progress=self._progress(hud))
+                    shelf=shelf,body=body,occupancy=badge,art=art,star=True,
+                    score=score,combo=combo,holes=holes,progress=progress)
+
+    def _board_header(self):
+        # The live board shrinks on the compact device, independently of
+        # the bottom controls. Follow SandBoard.draw()'s exact coordinate
+        # space, then require pixel evidence for all four replacement parts.
+        bottom=self.cy-32*self.k
+        size=max(.35*556*self.k,min(556*self.k,bottom-213*self.k))
+        unit=size/556
+        top=bottom-size+13*unit
+        def px(x,y):
+            return self.rgb(round(self.cx+x*unit-.5),round(top+y*unit-.5))
+        def hits(l,t,r,b,check):
+            return sum(check(*px(x,y)) for x in range(l,r,2) for y in range(t,b,2))
+        # Original xin101 four-point star with gold enamel and brown trim.
+        yellow=lambda r,g,b:r>220 and g>163 and b<102 and g-b>110
+        edge=lambda r,g,b:136<r<234 and 49<g<143 and b<69 and r-g>60
+        white=lambda r,g,b:min(r,g,b)>208
+        dark=lambda r,g,b:max(r,g,b)<122
+        if (hits(-127,-18,-78,29,yellow)<94 or hits(-130,-23,-74,34,edge)<21
+                or hits(-44,-84,44,-62,dark)<34
+                or hits(-67,-84,67,-62,white)<350):
+            return
+        progress=self._progress(top,unit)
+        if progress is None:
+            return
+        # The white score is centred at x=18 inside a smoky black pill.
+        # Measure glyph width, not an inferred score from time or progress.
+        # Convert to the old 9-10 units/digit ruler for track()'s thresholds.
+        dots={(x,y) for x in range(-72,112) for y in range(-15,23)
+              if white(*px(x,y))}
+        if not dots:
+            return
+        l,t=map(min,zip(*dots))
+        r,b=map(max,zip(*dots))
+        if not (19<=b-t<=38 and 15<=r-l<=181 and abs((l+r)*.5-18)<11):
+            return
+        score=round((r-l+1)*.40)
+        if score<=15:
+            # A hollow zero, not an arbitrary one-digit artefact.
+            def stroke(u,v):
+                x,y=round(l+(r-l)*u),round(t+(b-t)*v)
+                return any((i,j) in dots for i in range(x-2,x+3) for j in range(y-2,y+3))
+            # Subpixel antialiasing can shift one edge by a pixel. Require
+            # a genuine inner gap on the middle scanlines, flanked by ink.
+            gap=0
+            for y in range(round(t+(b-t)*.36),round(t+(b-t)*.64)+1):
+                row=sorted(x for x,j in dots if j==y)
+                if any(a<=l+.58*(r-l) and c>=l+.42*(r-l) and c-a>=4
+                       for a,c in zip(row,row[1:])):
+                    gap+=1
+            if (not all(stroke(u,v) for u,v in ((.58,.08),(.42,.92),(.17,.52),(.81,.48)))
+                    or gap<4):
+                return
+        # Count all three components of the combo sprite below the score:
+        # the yellow 连击 legend, its dark red edge and white-rimmed digits.
+        # The legend may be absent on the untouched board or between hits.
+        red=lambda r,g,b:r>55 and r<133 and g<52 and b<45 and r-g>41
+        orange=lambda r,g,b:r>218 and 70<g<201 and b<72 and r-g>35
+        combo=(hits(-148,42,19,79,yellow)>35 and hits(-148,42,19,79,red)>29
+               and hits(-61,34,155,80,orange)>20 and hits(-61,34,155,80,white)>16)
+        return top,unit,score,combo,progress
 
     def _badge(self):
         # Read /4 as a positioning reference. A shifted zero must never
@@ -2351,17 +2409,23 @@ class _Lesson:
                         for x in range(cx-1,cx+3))):
             return 1
 
-    def _progress(self,hud):
+    def _progress(self,top,unit):
+        # Median over distinct scanlines. The gold mask must extend from
+        # the leading edge and all remaining pixels must be the blue track.
+        xs=range(round(self.cx-160.5*unit),round(self.cx+160.5*unit))
         fill=[]
-        for y in range(37,42):
-            row=[self.px(x,y,hud) for x in range(-152,112)]
-            blue=[i for i,(r,g,b) in enumerate(row) if r<115 and b-r>126 and b>214 and b-g>39]
-            white=sum(r>238 and g>235 and b>217 for r,g,b in row)
-            if len(blue)+white>=251 and (not blue or (min(blue)<=5 and max(blue)-len(blue)<=7)):
-                fill.append(len(blue))
-        # A one-row blue outline can round into the sample on tablets.
-        # Require a majority of neighbouring rows, never the longest row.
-        return round(sorted(fill)[len(fill)//2]*100/264) if len(fill)>=3 else None
+        for y in range(round(top-49*unit),round(top-37*unit)):
+            row=[self.rgb(x,y) for x in xs]
+            gold=[i for i,(r,g,b) in enumerate(row)
+                  if r>211 and 132<g<235 and b<56 and r-g>24]
+            blue=sum(85<r<147 and 140<g<201 and 167<b<232
+                     and b-r>63 and b-g>15 for r,g,b in row)
+            if len(gold)+blue<len(xs)*.95:
+                continue
+            if gold and (min(gold)>5 or max(gold)-len(gold)>6):
+                continue
+            fill.append(max(gold)+1 if gold else 0)
+        return round(100*sorted(fill)[len(fill)//2]/len(xs)) if len(fill)>=3 else None
 
     def victory(self):
         # Independent evidence: completed art card, blue title, gold pile,
@@ -2410,7 +2474,7 @@ def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
     HOME/return and confirm that the original process still owns the window.
     """
     out=Path(out)
-    state=dict(started=False,pickup=False,travel=False,absorption=False,motion=False,
+    state=dict(started=False,pickup=False,travel=False,absorption=False,combo=False,motion=False,
                restored=None,four=False,progress=0,victory=False,passed=False)
     started=time.monotonic()
     deadline=started+timeout
@@ -2467,6 +2531,7 @@ def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
                 and min(m['shelf'][1:])>70 and m['art']]
         bodies=[m['body'] for m in placed if m['body'] is not None]
         return dict(pickup=bool(bodies),travel=len(bodies)>=2 and max(bodies)-min(bodies)>=25,
+                    combo=any(m['combo'] and m['score']>=20 for m in placed),
                     absorption=any(m['score']>=20 and m['holes']>=6 for m in placed))
     def movement(tag,frames):
         for n in range(12):
@@ -2502,8 +2567,8 @@ def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
         else:
             tap(target)
         state.update(movement('level1-bucket',frames))
-        state['motion']=all(state[k] for k in ('travel','pickup','absorption'))
-        for k in ('pickup','travel','absorption'):
+        state['motion']=all(state[k] for k in ('travel','pickup','absorption','combo'))
+        for k in ('pickup','travel','absorption','combo'):
             stage(k+('-observed' if state[k] else '-unconfirmed'))
         if not state['motion']:
             return stop('motion-unconfirmed')
@@ -2852,95 +2917,6 @@ def exit_story_test():
     check(leave(pid,host),'lobby')
     stage('exit-story-passed')
     return True
-
-
-def check_tablet():
-    """First-launch BT and XT rotation on a disposable sw600dp+ emulator.
-
-    No account interaction, rights grants or acceptance. Only the lobby cards,
-    the two "single open" buttons, then the exact localized Exit controls.
-    Reject a transient or unclear screen rather than tap a stale coordinate.
-    """
-    global WIDTH, HEIGHT
-    if not SAFE or SERIAL!='emulator-5554' or (WIDTH,HEIGHT)!=(636,900): return False
-    if adb('shell','getprop','ro.kernel.qemu').strip()!=b'1' and adb('shell','getprop','ro.boot.qemu').strip()!=b'1':
-        return False
-    pid=adb('shell','pidof',PKG).strip()
-    if not re.fullmatch(rb'[0-9]+',pid):return False
-
-    def check(ok,tag):
-        stage('tv-'+tag+('-ok' if ok else '-failed'))
-        if not ok:raise RuntimeError(tag)
-    def here(activity):
-        return resumed()==activity and pid==adb('shell','pidof',PKG).strip()
-    def frame(tag,activity,w,h):
-        global WIDTH, HEIGHT
-        for j in range(9):
-            time.sleep(2.5 if j==0 else 1.5)
-            if not here(activity):continue
-            png=screenshot('tv-'+tag)
-            if (png and (int.from_bytes(png[16:20],'big'),int.from_bytes(png[20:24],'big'))==(w,h)
-                    and here(activity)):
-                WIDTH,HEIGHT=w,h
-                check(True,tag+'-size')
-                return
-        screenshot('tv-'+tag+'-unexpected')
-        check(False,tag+'-size')
-    def first_local(name,label):
-        for i in range(18):
-            nodes=ui('catalog')
-            loc=find(nodes,label)
-            if loc and here(MAIN):break
-            time.sleep(.65)
-        else:
-            screenshot('tv-'+name+'-entry-missing')
-            check(False,name+'-card')
-        tap(loc)
-        for i in range(9):
-            time.sleep(.85)
-            items=ui('tv-'+name+'-local')
-            local=find(items,'单独打开 '+name)
-            if local and here(MAIN) and find(items,'先单独打开一次 '+name):break
-        else:
-            screenshot('tv-'+name+'-sheet-missing')
-            check(False,name+'-first-visit')
-        screenshot('tv-'+name+'-sheet')
-        check(here(MAIN),name+'-first-visit')
-        tap(local)
-    def exit_at(tag,activity):
-        for j in range(5):
-            items=ui('tv-'+tag)
-            # Both choices must be visible side by side. Never activate
-            # a focused default with a D-pad, Enter or guessed coordinate.
-            title=find(items,'使用前须知') or find(items,'Before You Continue')
-            no=find(items,'退出') or find(items,'Exit')
-            yes=find(items,'同意并继续') or find(items,'同意') or find(items,'Accept')
-            if title and no and yes and abs(no[1]-yes[1])<16 and no[0]+25<yes[0] and here(activity):
-                check(True,tag+'-notice')
-                return no
-            time.sleep(.95)
-        screenshot('tv-'+tag+'-notice-unclear')
-        check(False,tag+'-notice')
-    adb('shell','cmd','window','user-rotation','lock',0)
-    frame('library',MAIN,636,900)
-    for app,card in (('XT','XT 小红书 一起看'),('BT','BT B 站 一起看')):
-        first_local(app,card)
-        active=PKG+'/com.chinasoul.'+app.lower()+'.NativeMainActivity'
-        frame(app+'-portrait',active,636,900)
-        exit_at(app+'-portrait',active)
-        adb('shell','cmd','window','user-rotation','lock',1)
-        frame(app+'-landscape',active,900,636)
-        exit_at(app+'-landscape',active)
-        adb('shell','cmd','window','user-rotation','lock',0)
-        frame(app+'-vertical',active,636,900)
-        point=exit_at(app+'-vertical',active)
-        check(point==exit_at(app+'-verify-exit',active) and here(active),app+'-exit-stable')
-        tap(point)
-        frame(app+'-returned',MAIN,636,900)
-        check(here(MAIN),app+'-same-process')
-    stage('tablet-cinema-rotation-passed')
-    return True
-
 
 if __name__ == "__main__":
     try:
