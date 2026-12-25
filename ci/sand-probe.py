@@ -576,6 +576,16 @@ def lobby_tile_error(raw):
     rgb = screen.rgb
     for stride in (254, 286):
         streak = 0
+        for y in range(HEIGHT * 3 // 5):
+            colors = set()
+            for x in range(WIDTH - stride):
+                color = rgb(x, y)
+                if max(color) > 96 and color == rgb(x + stride, y):
+                    colors.add(bytes(color))
+            streak = streak + 1 if len(colors) >= 16 else 0
+            if streak >= 2:
+                return "winter-repeated-horizontal-tile"
+        streak = 0
         for y in range(min(HEIGHT - stride, HEIGHT * 3 // 5)):
             colors = set()
             for x in range(WIDTH):
