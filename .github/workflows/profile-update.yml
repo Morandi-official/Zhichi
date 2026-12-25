@@ -42,7 +42,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin 5bd5f23cd7e8384d741c5ad54d8937228e5db995 79a28b38cd63f5dcde66c44347a7ae00fddd736d
+          git -C source fetch --quiet --no-tags --filter=blob:none origin 8aa4680856b0d73f73e856c282e31aa50541b627 79a28b38cd63f5dcde66c44347a7ae00fddd736d
           git -C source show 79a28b38cd63f5dcde66c44347a7ae00fddd736d:ci/build.sh > "$RUNNER_TEMP/previous.sh"
           cd source
           compile() {
@@ -54,8 +54,8 @@ jobs:
             echo "Built version code $2"
           }
           compile 8c63329be33a49d52477f0b079cc611e56d4df53 98 "$RUNNER_TEMP/previous.sh"
-          compile 5bd5f23cd7e8384d741c5ad54d8937228e5db995 103 "$GITHUB_WORKSPACE/ci/build.sh"
+          compile 8aa4680856b0d73f73e856c282e31aa50541b627 104 "$GITHUB_WORKSPACE/ci/build.sh"
           mv "$RUNNER_TEMP/out98/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
-          mv "$RUNNER_TEMP/out103/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
+          mv "$RUNNER_TEMP/out104/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
       - name: Check UI through an Android package replacement
         run: PROFILE_UPGRADE_ONLY=1 AVD_SCREEN=normal bash ci/sand-avd.sh
