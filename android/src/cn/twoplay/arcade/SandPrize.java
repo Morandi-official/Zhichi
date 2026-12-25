@@ -10,6 +10,8 @@ import android.view.View;
 final class SandPrize {
     private final View host;
     private final SandSettings skin;
+    private final ColorMatrixColorFilter disabled=new ColorMatrixColorFilter(new float[]{
+        .16f,.48f,.06f,0,13, .18f,.52f,.06f,0,23, .19f,.55f,.07f,0,27, 0,0,0,1,0});
     private final Paint sprite=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final Rect source=new Rect();
@@ -94,6 +96,14 @@ final class SandPrize {
         if(mode<4)return;
         for(int i=0;i<7;i++)day(c,i);
         if(action!=null)button(c,action,353,467,135,37);
+        else if(mode==4){
+            // Unity confirmed both a claimed tile and a disabled button.
+            // Keep its silhouette and use slate instead of an active green.
+            sprite.setColorFilter(disabled);
+            image(c,skin.green(),0,353,467,135);
+            sprite.setColorFilter(null);
+            text(c,"今日已领取",0,349,37,Color.WHITE,0xff435972);
+        }
     }
     private void sparkle(Canvas c,float x,float y,float size){
         c.save();c.translate(x,y);c.scale(size,size);
