@@ -1017,3 +1017,9 @@ header .syncKey{min-height:39px;font-size:13px;border-radius:14px}
 #starPair>div{width:min(350px,96%);text-align:center;padding:22px 20px;border:1px solid #fff2;background:linear-gradient(155deg,#262a4b,#14142f);border-radius:26px}
 #starPair .button{width:100%;margin:9px 0 0}
 #starPair h2{margin:0 0 7px}
+
+/* Keep the three short lobby rows on separate compositor surfaces. Android
+   WebView can reuse the preceding scroll tile under a masked carousel on
+   return from a WebGL document. Avoid promoting the long scrolling grid. */
+.library>header,.library>.apps,.library>.spot{isolation:isolate;transform:translateZ(0)}
+.library>.apps{contain:layout}
