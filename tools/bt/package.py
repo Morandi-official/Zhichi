@@ -177,6 +177,9 @@ def prepare(tmp, old):
         theme = 'NativePlayerTheme' if name in ('NativePlayer', 'LivePlayer', 'UpSpace', 'DynamicDetail') else 'AppTheme'
         activity = ET.SubElement(app, 'activity', {
             a+'name': TV+'.'+name+'Activity', a+'exported': 'false',
+            # BT's first-run Exit calls finishAffinity(). Give it a boundary
+            # above the lobby, without a new task, process or Recents entry.
+            a+'taskAffinity': APPLICATION_ID+'.cinema.bt',
             # BT uses Activity.onBackPressed for its TV navigation. Keep
             # predictive back enabled on our own activity only.
             a+'enableOnBackInvokedCallback': 'false',

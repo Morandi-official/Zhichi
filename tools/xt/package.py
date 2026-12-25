@@ -43,6 +43,7 @@ def prepare(tmp, base):
     main = next(t for t in app.findall('activity') if t.get(a+'name')==bt.TV+'.NativeMainActivity')
     for name in THEMES:
         attrs = dict(main.attrib)
+        attrs.pop(a+'taskAffinity', None)  # Exit isolation belongs to BT alone.
         attrs[a+'name'] = name
         if name != XT+'NativeMainActivity':
             attrs.pop(a+'launchMode')
