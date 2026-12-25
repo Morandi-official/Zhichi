@@ -1,6 +1,8 @@
 # 沙画消消消 · 安卓实机测试
 
 [云端打包、安卓回归、私人网盘交付与加密 Release 草稿](SHIP.md)
+[星愿圣诞、双人同步与测试记录](CHRISTMAS.md)
+
 
 [构建记录](https://github.com/Morandi-official/Zhichi/actions/workflows/android.yml) · [游戏基线](https://github.com/Morandi-official/Zhichi/tree/zhichi-184) · [实机检查](https://github.com/Morandi-official/Zhichi/blob/zhichi-184/DEVICE-CHECK.md) · [启动诊断](https://github.com/Morandi-official/Zhichi/blob/zhichi-184/DIAGNOSTICS.md)
 
