@@ -1,4 +1,4 @@
-"""Exercise the production SandAlbum and SandMenu with a virtual Android clock.
+"""Exercise SandAlbum, SandMenu and SandPrize with a virtual Android clock.
 
 Run with python3 -IB tests/sand-album.py and a JDK plus tools/ecj.jar.
 Fixtures record text, clipping geometry and gesture routing. No Android, GPU,
@@ -63,13 +63,14 @@ public void drawPath(Path p,Paint a){}
  public void drawRoundRect(float x,float y,float w,float h,float r,float t,Paint p){assert x<w&&y<h;}
 public java.awt.geom.Path2D clip;
  public void clipPath(Path p){if(clip==null)clip=(java.awt.geom.Path2D)p.line.clone();}
+ public void clipOutPath(Path p){}
  public void scale(float a,float b,float x,float y){}
  public void scale(float a,float b){}
  public void translate(float a,float b){}
 }
 """,
     "android.graphics.Paint": """
-public class Paint{public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=2;
+public class Paint{public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=2,SUBPIXEL_TEXT_FLAG=4;
  public enum Align{CENTER}
  public enum Join{ROUND}
  public enum Style{FILL,STROKE}
@@ -77,6 +78,9 @@ public class Paint{public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=
  public Paint(int flags){}
  public void setStyle(Style s){}
  public void setColor(int c){}
+ public void setColorFilter(ColorMatrixColorFilter filter){}
+ public float ascent(){return 0;}
+ public float descent(){return 0;}
  public void setShader(Shader s){}
  public void setTypeface(Typeface t){}
  public void setTextAlign(Align a){}
@@ -85,6 +89,10 @@ public class Paint{public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=
  public void setTextSize(float x){}
  public void getFontMetrics(FontMetrics fm){}}
 """,
+    "android.graphics.Color": "public class Color{public static final int WHITE=-1;}",
+    "android.graphics.ColorMatrixColorFilter":
+        "public class ColorMatrixColorFilter{public ColorMatrixColorFilter(float[] m){}}",
+    "android.graphics.Rect": "public class Rect{public void set(int l,int t,int r,int b){}}",
     "android.graphics.RectF": """
 public class RectF{public void set(float a,float b,float c,float d){}}
 """,
@@ -95,6 +103,7 @@ public class Typeface{public static final Typeface DEFAULT_BOLD=new Typeface();}
 public class Path{final java.awt.geom.Path2D.Float line=new java.awt.geom.Path2D.Float();
  public enum Direction{CW}
  public void addRoundRect(RectF a,float b,float c,Direction d){}
+ public void addRoundRect(float l,float t,float r,float b,float x,float y,Direction d){}
  public void moveTo(float a,float b){line.moveTo(a,b);}
  public void lineTo(float a,float b){line.lineTo(a,b);}
  public void rewind(){line.reset();}
@@ -211,7 +220,12 @@ public class Check{
    menu.display(true,true);
   }
   public void chapter(int n){chapters.add(n);}
-  public void press(float x,float y){throw new AssertionError("unexpected native press");}
+  int signPress;
+  float deliveredX,deliveredY;
+  public void press(float x,float y){
+   signPress++;
+   deliveredX=(x-.5f)*menu.w/s;deliveredY=(y-.5f)*menu.h/s;
+  }
   public void social(int n){throw new AssertionError("unexpected social control");}
   public void rank(boolean close){throw new AssertionError("unexpected ranking control");}
   public void layer(Bitmap b){layer=b;}
@@ -227,6 +241,43 @@ public class Check{
    return c;
   }
   boolean index(int ms){return frame(ms).texts.contains("总收藏进度:500/2500");}
+  boolean sign(float x,float y,int action){
+   return menu.touch(new MotionEvent(menu.w*.5f+x*s,menu.h*.5f+y*s,action));
+  }
+  void checkSign(){
+   for(int mode:new int[]{3,4}){
+    menu.scene(0,0,mode);
+    assert sign(0,353,0)&&sign(0,353,1)&&signPress==0;
+   }
+   menu.scene(0,0,5);
+   assert !sign(236,353,0)&&!sign(271,-419,0);
+   for(int stop:new int[]{MotionEvent.ACTION_MOVE,MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN}){
+    assert sign(0,353,0)&&sign(0,100,stop)&&sign(0,353,1)&&signPress==0;
+   }
+   assert sign(0,353,0);
+   menu.display(false,true);menu.display(true,true);
+   assert sign(0,353,1)&&signPress==0;
+   for(int mode:new int[]{6,3,4,2,16,0}){
+    assert sign(0,353,0);
+    menu.scene(0,0,mode);
+    menu.scene(0,0,5);
+    assert sign(0,353,1)&&signPress==0:"stale claim";
+   }
+   for(int day=1;day<=7;day++){
+    menu.scene(0,0,day+4);
+    assert frame(20).texts.contains("领取第 "+day+" 天奖励");
+    assert sign(-232,353,0)&&sign(232,353,1);
+    assert signPress==day&&Math.abs(deliveredX)<.01&&Math.abs(deliveredY-350)<.01;
+    assert sign(0,353,0)&&sign(0,353,1);
+    frame(500);
+    assert sign(0,353,0)&&sign(0,353,1)&&signPress==day:"duplicate claim";
+   }
+   assert sign(271,-505,0)&&sign(271,-505,1);
+   assert signPress==8&&Math.abs(deliveredX-271)<.01&&Math.abs(deliveredY+463)<.01;
+   menu.scene(0,0,2);
+   assert !sign(0,353,0)&&!sign(271,-463,0):"preserve native reward taps";
+   signPress=0;
+  }
   void pickFirst(){
    float x=(g+320)*s,y=320*s;
    assert down(x,y);
@@ -240,10 +291,11 @@ public class Check{
 
   }
   void check(){
+   checkSign();
    float x=menu.w*.5f,y=menu.h*.5f+273*s;
    for(int modal:new int[]{16,23,24,31,3,5,11,4,2}){
     menu.scene(0,0,modal);
-    assert frame(20).texts.contains((modal>=16?"settings":"prize")+modal);
+    assert frame(20).texts.contains(modal>=16?"settings"+modal:modal==2?"点击继续":"每日签到");
     assert down(x,y)==(modal>=16);
     assert !menu.hud(1,0,0,0,1,0,0,-1,-1,false);
     assert !menu.enteringAlbum();
@@ -357,6 +409,7 @@ public class Check{
    assert index(40);
    menu.close();
    assert !index(0)&&layer==null;
+   assert signPress==0:"unexpected native press";
   }
  }
  static final Set<String> fail=new LinkedHashSet<>();
@@ -423,7 +476,7 @@ public class Check{
  }
  assert fail.isEmpty():fail;
  System.out.println("Sand album: 12 phone/tablet viewports, 5 chapter boundaries, late Unity confirmation,"
-  +" observer cover, cancel/back, scroll, double tap and native tab routing passed.");
+  +" sign-in edges, cancellation, stale claims, observer cover, cancel/back, scroll and tab routing passed.");
 }
 }
 """,
@@ -447,12 +500,9 @@ class SandSettings{
  boolean back(){return mask!=0;}
  boolean touch(android.view.MotionEvent e){return mask!=0;}
  void draw(Canvas c){c.texts.add("settings"+mask);}
-}
-class SandPrize{
- int mask;
- SandPrize(View v,SandSettings s){}
- void show(int bits){mask=bits;}
- void draw(Canvas c){c.texts.add("prize"+mask);}
+ android.graphics.Bitmap frame(){return new android.graphics.Bitmap();}
+ android.graphics.Bitmap cross(){return frame();}
+ android.graphics.Bitmap green(){return frame();}
 }
 class SandStory{
  SandStory(View v){}
@@ -501,5 +551,6 @@ with TemporaryDirectory(prefix="sand-album-") as folder:
         files.append(src)
     run(["java", "-Xmx128m", "-Djava.io.tmpdir=" + str(temp), "-jar", root / "tools/ecj.jar",
          "-source", "8", "-target", "8", "-warn:none", "-proc:none", "-encoding", "UTF-8",
-         "-d", out, android / "SandAlbum.java", android / "SandMenu.java", *files], check=True)
+         "-d", out, android / "SandAlbum.java", android / "SandMenu.java", android / "SandPrize.java",
+         *files], check=True)
     run(["java", "-ea", "-Djava.awt.headless=true", "-cp", out, "cn.twoplay.arcade.Check"], check=True)

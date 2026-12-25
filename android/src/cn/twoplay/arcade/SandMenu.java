@@ -53,7 +53,7 @@ final class SandMenu extends View {
         story=new SandStory(this);
         ending=new SandEnd(this);
         settings=new SandSettings(this,actions);
-        prize=new SandPrize(this,settings);
+        prize=new SandPrize(this,settings,actions);
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -142,6 +142,7 @@ final class SandMenu extends View {
     private boolean hasBoardLayer(){return card||boardVisible||ending.visible()||transition>=0;}
     void display(boolean on,boolean cast){
         active=on;
+        if(!on)prize.cancel();
         if(!on){transition=-1;launchDown=false;tabDown=false;pendingAlbumUntil=0;if(album.previewing())album.hide();}
         if(stream!=cast){stream=cast;lastMirror=0;}
         present();
@@ -161,15 +162,7 @@ final class SandMenu extends View {
     }
     boolean back(){
         if(!active)return false;
-        if(card){
-            if(mask>=16)return settings.back();
-            float k=Math.min(getWidth()/750f,getHeight()/1334f);
-            if(k>0){
-                if(mask==2)actions.press(.5f,.5f+467*k/getHeight());
-                else actions.press(.5f+271*k/getWidth(),.5f-463*k/getHeight());
-            }
-            return true;
-        }
+        if(card)return mask>=16?settings.back():prize.back();
         if(page==0&&mask==1){actions.rank(true);return true;}
         return page==2&&album.back();
     }
@@ -193,9 +186,9 @@ final class SandMenu extends View {
     }
     boolean touch(MotionEvent event){
         if(!active||getWidth()<=0||getHeight()<=0)return false;
-        // Native sign and reward handles keep the original DOWN through UP.
-        // A modal tap must never preview the album or animate a new round.
-        if(card)return mask>=16&&settings.touch(event);
+        // Keep the reward sheet's whole-screen listener and any unrelated
+        // Unity gestures intact. Never dispatch both a raw and a mapped tap.
+        if(card)return mask>=16?settings.touch(event):prize.touch(event);
         if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
             pendingAlbumUntil=0;
             // A real touch on the new board can always dismiss a trailing

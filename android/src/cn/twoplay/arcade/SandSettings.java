@@ -15,9 +15,9 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /** Skin for the live Unity settings card. Only Unity reads and changes each
- * setting and opens its own account, personalization and surrender dialogs. */
+ * setting and opens its own clear confirmation and surrender dialogs. */
 final class SandSettings {
-    private static final int CLOSE=3, CLOUD=4, CLEAR=5, PERSONAL=6, EXIT=7, CONTINUE=8;
+    private static final int CLOSE=3, CLEAR=4, EXIT=5, CONTINUE=6;
     private static final String[] LABELS={"音乐","音效","振动"};
     private static final String[] NAMES={"bg","close","music_off","music_on","sfx_off","sfx_on",
         "vibrate_off","vibrate_on","exit","continue","line","list","arrow"};
@@ -102,8 +102,10 @@ final class SandSettings {
         dst.set(42,top,708,bottom);
         c.drawBitmap(tiles[0],src,dst,slice);
     }
-    private void row(Canvas c,float radius){
-        // Preserve both end caps even in the shorter, paired account controls.
+    private void row(Canvas c){
+        // One local action. Never advertise the original cloud or ad
+        // preferences, which do not exist in this offline edition.
+        float radius=119;
         src.set(0,0,40,70);dst.set(-radius,-40,46-radius,40);
         c.drawBitmap(tiles[11],src,dst,slice);
         src.set(40,0,440,70);dst.set(46-radius,-40,radius-46,40);
@@ -140,11 +142,9 @@ final class SandSettings {
             text(c,exit?"认输":playing()?"继续游戏":"返回沙滩",0,-6,41,
                 0xffffffff,exit?0xffc56600:0xff328508);
         }else{
-            boolean wide=id==PERSONAL;
-            row(c,wide?246:119);
-            image(c,12,wide?210:88,0,15,26);
-            text(c,wide?"个性化设置":id==CLOUD?"同步云存档":"清除数据",-10,0,30,
-                id==CLEAR?0xffab4328:0xff814023,0);
+            row(c);
+            image(c,12,88,0,15,26);
+            text(c,"清除数据",-10,0,30,0xffab4328,0);
         }
         c.restoreToCount(layer);
     }
@@ -165,17 +165,15 @@ final class SandSettings {
         text(c,"设置",375,top+53,51,0xffffffff,0xffb66003);
         float t=Math.min(1f,(SystemClock.uptimeMillis()-released)/200f);
         button(c,CLOSE,638,195+offset,t);
-        for(int i=0;i<3;i++)button(c,i,191+184*i,396+offset,t);
-        image(c,10,375,578+offset,494,4);
+        for(int i=0;i<3;i++)button(c,i,191+184*i,board?479:396,t);
+        image(c,10,375,board?690:586,494,4);
         if(board){
-            button(c,PERSONAL,375,712,t);
-            button(c,EXIT,232,905,t);
-            button(c,CONTINUE,518,905,t);
+            button(c,EXIT,232,865,t);
+            button(c,CONTINUE,518,865,t);
         }else{
-            button(c,CLOUD,248,667,t);
-            button(c,CLEAR,502,667,t);
-            button(c,PERSONAL,375,771,t);
-            button(c,CONTINUE,375,954,t);
+            text(c,"存档保存在本机",244,712,30,0xff936342,0);
+            button(c,CLEAR,502,712,t);
+            button(c,CONTINUE,375,925,t);
         }
         if(version!=null)text(c,version,375,bottom-79,21,0xff936342,0);
         c.restoreToCount(layer);
@@ -192,16 +190,12 @@ final class SandSettings {
         boolean board=playing();
         float dy=y-(board?48:0);
         if(Math.abs(x-638)<53&&Math.abs(dy-195)<53)return CLOSE;
-        if(dy>317&&dy<529){
+        if(Math.abs(y-(board?506:423))<106){
             for(int i=0;i<3;i++)if(Math.abs(x-(191+184*i))<79)return i;
         }
-        // Leave gutters between adjacent actions, especially Clear Data.
-        if(!board&&Math.abs(y-667)<37){
-            if(Math.abs(x-248)<111)return CLOUD;
-            if(Math.abs(x-502)<106)return CLEAR;
-        }
-        if(Math.abs(x-375)<234&&Math.abs(y-(board?712:771))<40)return PERSONAL;
-        if(Math.abs(y-(board?905:954))<70){
+        // Never forward the storage note or space around the clear button.
+        if(!board&&Math.abs(y-712)<37&&Math.abs(x-502)<106)return CLEAR;
+        if(Math.abs(y-(board?865:925))<70){
             if(board&&Math.abs(x-232)<130)return EXIT;
             if(Math.abs(x-(board?518:375))<130)return CONTINUE;
         }
@@ -215,8 +209,7 @@ final class SandSettings {
         switch(id){
             case 0:case 1:case 2:x=562;y=(board?411:363)+110*id;break;
             case CLOSE:x=638;y=board?279:231;break;
-            case CLOUD:case CLEAR:if(board)return;x=id==CLOUD?235:515;y=695;break;
-            case PERSONAL:x=375;y=board?743:789;break;
+            case CLEAR:if(board)return;x=515;y=695;break;
             case EXIT:if(!board)return;x=227;y=883;break;
             case CONTINUE:x=board?490:375;y=board?883:927;break;
             default:return;
