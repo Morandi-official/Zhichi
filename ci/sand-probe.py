@@ -893,19 +893,38 @@ def wallet_mark(raw):
     if not home_level(raw):
         return None
     rgb=pixels(raw).rgb
+    # Check the old badge and a small neighbourhood of the new one
+    # (gear at left, +94 of 750 design units). Move all three features
+    # together. Never accept merely the correct number on some other UI.
+    width=528 if WIDTH==540 else 350
+    shift=round(width*94/750)
+    for dx in (0,shift,shift-2,shift+2,shift-4,shift+4):
+        mark=badge_ink(rgb,dx)
+        if balance(mark) is not None:
+            return mark
+    return None
+
+
+def badge_ink(rgb,dx):
+    # Shift in physical pixels *after* mapping reference coordinates. The
+    # compact panel repeats columns, so changing the input to point() would
+    # change the digit strokes and invalidate the strict per-digit matcher.
+    def badge(x,y):
+        px,py=point(x,y)
+        return rgb(px+dx,py)
     def cream(x,y):
-        r,g,b=rgb(*point(x,y))
+        r,g,b=badge(x,y)
         return r>236 and g>229 and b>203 and r-b<38
     lines=[y for y in range(220,522) if cream(267,y) and cream(341,y)]
     if not lines or not 30<=max(lines)-min(lines)<=48 or len(lines)<29:
         return None
     mid=(max(lines)+min(lines))//2
     coin=sum(r>215 and g>109 and b<90 for y in range(mid-13,mid+14,2)
-             for x in range(230,255,2) for r,g,b in [rgb(*point(x,y))])
+             for x in range(230,255,2) for r,g,b in [badge(x,y)])
     if coin<95:
         return None
     dots=[(x,y) for y in range(mid-13,mid+14) for x in range(270,340)
-          for r,g,b in [rgb(*point(x,y))] if r<133 and b-r>45 and b-g>19 and b>100]
+          for r,g,b in [badge(x,y)] if r<133 and b-r>45 and b-g>19 and b>100]
     if len(dots)<70:
         return None
     left,top=map(min,zip(*dots))
@@ -1552,6 +1571,63 @@ def restore_check(pid):
     return False
 
 
+TAB_X=(110,270,430)
+
+
+def selected_tab(raw):
+    # Inside the native surface only. Require the whole three-button strip,
+    # not an isolated gold rectangle elsewhere in the scene.
+    if not raw or not native_header(raw):
+        return None
+    rgb=pixels(raw).rgb
+    current=[]
+    for i,cx in enumerate(TAB_X):
+        blue=gold=0
+        for y in range(1050,1130,2):
+            for x in range(cx-60,cx+61,2):
+                r,g,b=rgb(*point(x,y))
+                blue+=b>145 and b-r>60 and b-g>10
+                gold+=r>213 and g>126 and b<112
+        if gold>850 and gold>blue*2:
+            current.append(i)
+        elif not (blue>850 and blue>gold*2):
+            return None
+    return current[0] if len(current)==1 else None
+
+
+def visit_tabs(pid,home,wallet):
+    # One visit per tab on the first fresh profile only. Re-sample a
+    # transition once if necessary, never re-tap or touch a shop item.
+    if selected_tab(home)!=1:
+        stage("nav-strip-unconfirmed")
+        return None
+    for index,name in ((0,"collection"),(2,"shop"),(1,"home")):
+        tag="nav-"+name
+        if not owner(tag+"-before",pid):
+            return None
+        tap(point(TAB_X[index],1090))
+        for attempt in range(2):
+            raw=snap(tag+("-retry" if attempt else ""),pid,1.35)
+            if not raw:
+                return None
+            if selected_tab(raw)!=index:
+                continue
+            if index==1:
+                if home_level(raw)!=1 or not green_start(raw):
+                    continue
+                current=wallet_mark(raw)
+                if balance(current)!=520 or (match_ink(current,wallet) or 0)<.96:
+                    continue
+            elif green_start(raw):
+                continue
+            stage(tag+"-observed")
+            break
+        else:
+            stage(tag+"-unconfirmed")
+            return None
+    return raw
+
+
 def visual_trial(trial,raw,pid,accessible=False):
     # The transparent activity can hide the WebView's accessibility tree.
     # Visual milestones have their own evidence, but can never stand in
@@ -1585,6 +1661,16 @@ def visual_trial(trial,raw,pid,accessible=False):
     if home_level(check)!=1 or home_level(raw)!=1:
         stage("fresh-stage-unconfirmed")
         return False
+    if trial.index==1:
+        if amount==520 and time.monotonic()-START<130:
+            returned=visit_tabs(pid,check,trial.wallet)
+            # Never reuse a pre-navigation button or an obsolete PID.
+            button=green_start(returned) if returned else None
+            if not button or not owner("nav-return",pid):
+                stage("nav-return-unconfirmed")
+                return False
+        else:
+            stage("nav-skipped-wallet-or-budget")
     tap(button)
     stage("green-start-tap")
     for n in range(1,5):
