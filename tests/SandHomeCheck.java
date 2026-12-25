@@ -10,6 +10,13 @@ final class UnityPlayer {
     final ArrayDeque<Runnable> jobs=new ArrayDeque<>();
     static boolean draining;
     static int state,root,calls,selected=-1,scrollOK;
+    static int ranks;
+    static int rank(int close){
+        assert draining:"ranking action escaped UnityMain";
+        assert close==(ranks&1);
+        ranks++;
+        return 1;
+    }
     static int scroll(int chapter){
         assert draining;
         selected=chapter;
@@ -106,27 +113,39 @@ public class SandHomeCheck {
         player.drain();tick(0);
         assert tab==1&&mask==31&&passed==500;
         int seen=updates;probe(150,UnityPlayer.state);assert updates==seen;
-        fresh.homeMayChange();probe(32,500<<4|9);
+        fresh.homeMayChange();probe(16,500<<4|9);
         assert tab==2&&mask==0&&passed==500;
         fresh.album(-1);fresh.album(2);fresh.album(5);idle(0);
         fresh.album(1);player.drain();tick(0);
         assert UnityPlayer.selected==1;
         UnityPlayer.selected=-1;
-        fresh.homeMayChange();probe(32,2);
+        fresh.homeMayChange();probe(16,2);
         assert tab==0;
-        fresh.album(1);idle(129);
+        fresh.album(1);idle(27);
         assert UnityPlayer.selected==-1;
         probe(21,2500<<4|9);assert tab==2&&passed==2500;
         UnityPlayer.scrollOK=1;fresh.album(4);player.drain();tick(0);
         assert UnityPlayer.selected==4;
-        fresh.homeMayChange();probe(32,2500<<4|13);
+        fresh.homeMayChange();probe(16,2500<<4|13);
         assert tab==3&&mask==0;
-        fresh.homeMayChange();probe(32,2501<<4|9);assert tab==0;
+        fresh.homeMayChange();probe(16,2501<<4|9);assert tab==0;
+        // Settings and unrelated popups must leave the Unity UI uncovered.
         fresh.homeMayChange();probe(96,23<<16|2);
-        assert tab==0&&passed==0&&mask==23;
-        fresh.homeMayChange();probe(32,26<<16|2);
-        assert tab==0&&passed==0&&mask==26;
-        fresh.homeMayChange();probe(32,2);assert mask==0;
+        assert tab==0&&passed==0&&mask==0;
+        fresh.rank(true);fresh.rank(false);idle(1);
+        fresh.homeMayChange();probe(96,5);
+        for(int n=0;n<3;n++){
+            fresh.rank(false);fresh.rank(false);player.drain();tick(0);
+            probe(16,5); // the native popup is still opening
+            fresh.rank(false);idle(1);
+            probe(47,1<<16|2);assert tab==0&&mask==1;
+            fresh.rank(false);idle(1);
+            fresh.rank(true);fresh.rank(true);player.drain();tick(0);
+            probe(16,5);assert tab==1&&mask==0;
+        }
+        assert UnityPlayer.ranks==6;
+        fresh.rank(false);fresh.active(false);fresh.active(true);
+        player.drain();assert UnityPlayer.ranks==6;
         fresh.active(false);idle(60000);
         System.out.println("Home refresh: wallet gate, Unity queue, debounce, bounded retries, tail, pause and stale jobs passed.");
     }

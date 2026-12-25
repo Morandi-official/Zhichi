@@ -66,8 +66,8 @@ final class SandBeach {
         long age=SystemClock.uptimeMillis()-upTime;
         float t=Math.min(1f,Math.max(0f,age/230f));
         int saved=canvas.save();
-        float scale=owner.getWidth()/750f;
-        canvas.translate(0,owner.getHeight()*.5f-667f*scale);
+        float scale=Math.min(owner.getWidth()/750f,owner.getHeight()/1334f);
+        canvas.translate(owner.getWidth()*.5f-375f*scale,owner.getHeight()*.5f-667f*scale);
         canvas.scale(scale,scale);
         for(int id=1;id<=5;id++){
             boolean nativeFace=(mask&(1<<(id-1)))!=0;
@@ -100,9 +100,10 @@ final class SandBeach {
     private int pick(float px,float py){
         float w=owner.getWidth(),h=owner.getHeight();
         if(w<1||h<1)return 0;
+        float scale=Math.min(w/750f,h/1334f);
         for(int i=1;i<=5;i++){
             if(frames[i-1]==null&&(mask&(1<<(i-1)))==0)continue;
-            if(Math.abs(px/w-x(i))<75f/750f&&Math.abs((py-.5f*h)*750f/w+667f-1334f*y(i))<78f)return i;
+            if(Math.abs((px-.5f*w)/scale+375f-750f*x(i))<75f&&Math.abs((py-.5f*h)/scale+667f-1334f*y(i))<78f)return i;
         }
         return 0;
     }

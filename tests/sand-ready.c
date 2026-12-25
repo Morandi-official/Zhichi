@@ -10,17 +10,20 @@
 static struct {
     int id, busy, inactive, hidden, prefab, beach, header, title, gold;
     int session, level, simulation, failed, wrong, cold, detached, no_manager;
+    int rank, disabled, clicks, other;
 } ui;
 static char manager, view, root, button, header, title, coin, session, level;
+static char social, popup, close_button, clicked, cls_button;
 static unsigned char yes = 1, no;
 static void *truth(int v) { return v ? &yes : &no; }
 void *il2cpp_get_corlib(void) { return ui.cold ? NULL : &ui; }
 void *il2cpp_thread_current(void) { assert(!ui.cold); return ui.detached ? NULL : &ui; }
 void *il2cpp_domain_get(void) { assert(!ui.detached); return &ui; }
 void **il2cpp_domain_get_assemblies(void *domain, usize *n) {
-    static void *images[] = {"Assembly-CSharp.dll","mscorlib.dll"};
+    static void *images[] = {"Assembly-CSharp.dll","mscorlib.dll",
+                             "UnityEngine.CoreModule.dll","UnityEngine.UI.dll"};
     assert(domain == &ui);
-    *n = 2;
+    *n = ui.rank ? 4 : 2;
     return images;
 }
 void *il2cpp_assembly_get_image(void *assembly) { return assembly; }
@@ -29,10 +32,12 @@ const char *il2cpp_image_get_name(void *image) { return image; }
 static char mgr, loading, binding, main_ui, game_ui, other_ui, boolean, uid, component;
 void *il2cpp_class_from_name(void *image, const char *ns, const char *name) {
     if (equal(image,"mscorlib.dll")) return equal(ns,"System") && equal(name,"Boolean") ? &boolean : NULL;
+    if (equal(ns,"UnityEngine.UI") && equal(name,"Button")) return &cls_button;
     if (equal(ns,"Core.Mgr") && equal(name,"UIMgr")) return &mgr;
     if (equal(ns,"SandArtMatch.Port") && equal(name,"PortLoading")) return &loading;
     if (equal(ns,"") && equal(name,"UIID")) return &uid;
     if (!equal(ns,"SandArtMatch.Port.UI")) return NULL;
+    if (equal(name,"BeachSocialUI")) return &social;
     if (equal(name,"PortUIBinding")) return &binding;
     if (equal(name,"PortMainUI")) return &main_ui;
     if (equal(name,"PortGameUI")) return &game_ui;
@@ -40,6 +45,7 @@ void *il2cpp_class_from_name(void *image, const char *ns, const char *name) {
     return NULL;
 }
 void *il2cpp_object_get_class(void *obj) {
+    if (obj == &popup) return &social;
     if (obj == &manager) return &mgr;
     if (obj == &view && !ui.wrong) return ui.id == 0 ? &main_ui : ui.id == 2 ? &game_ui : &other_ui;
     return obj == &yes || obj == &no ? &boolean : &component;
@@ -55,6 +61,7 @@ void *il2cpp_field_get_value_object(void *f, void *obj) {
 void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
     if (equal(name,"get_IsTransitioning")) assert(cls == &loading && !argc);
     else if (equal(name,"GetViewById")) assert(cls == &mgr && argc == 1);
+    else if (equal(name,"GetComponent")) assert(cls == &component && argc==1);
     else if (equal(name,"Find")) assert(cls == &binding && argc == 2);
     else assert(!argc);
     return (void *)name;
@@ -69,7 +76,22 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
         if (ui.failed) *error = &ui;
         return truth(ui.busy);
     }
-    if (equal(m,"GetViewById")) return *(int *)args[0] == ui.id ? &view : NULL;
+    if (equal(m,"GetViewById")) {
+        int id=*(int *)args[0];
+        if (id==ui.id) return &view;
+        return ui.rank && (id==5 || id==ui.other) ? &popup : NULL;
+    }
+    if (equal(m,"GetComponent")) {
+        assert(obj==&close_button && args[0]==&cls_button);
+        return &close_button;
+    }
+    if (equal(m,"IsInteractable")) return truth(!ui.disabled);
+    if (equal(m,"get_onClick")) { assert(obj==&close_button); return &clicked; }
+    if (equal(m,"Invoke")) {
+        assert(obj==&clicked && ui.rank && !ui.disabled && !ui.other);
+        ui.clicks++; ui.rank=0;
+        return NULL;
+    }
     if (equal(m,"get_isActiveAndEnabled")) return truth(!ui.inactive);
     if (equal(m,"get_transform")) return obj == &view ? &root : obj;
     if (equal(m,"get_gameObject")) return obj;
@@ -78,6 +100,7 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
     if (equal(m,"get_Level")) return obj == &session && ui.level ? &level : NULL;
     if (equal(m,"get_Simulation")) return ui.simulation ? &session : NULL;
     assert(equal(m,"Find"));
+    if (args[0] == &popup && equal(args[1],"SocialCloseButton")) return &close_button;
     if (args[0] == &header) return ui.title && equal(args[1],"PageTitle") ? &title : NULL;
     assert(args[0] == &root);
     if (ui.beach && equal(args[1],"BeachStartButton")) return &button;
@@ -88,8 +111,8 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
 }
 void *il2cpp_object_unbox(void *box) { return box; }
 void *il2cpp_string_new(const char *s) { return (void *)s; }
-void *il2cpp_class_get_type(void *p) { (void)p; assert(0); return NULL; }
-void *il2cpp_type_get_object(void *p) { (void)p; assert(0); return NULL; }
+void *il2cpp_class_get_type(void *p) { assert(p==&cls_button); return p; }
+void *il2cpp_type_get_object(void *p) { assert(p==&cls_button); return p; }
 int il2cpp_string_length(void *p) { (void)p; assert(0); return 0; }
 const unsigned short *il2cpp_string_chars(void *p) { (void)p; assert(0); return NULL; }
 
@@ -123,6 +146,15 @@ int main(void) {
     ui.id=2; assert(refresh(NULL,NULL)==0 && status==42);
     ui.id=8; assert(refresh(NULL,NULL)==0 && status==42);
     ui.id=0; assert(refresh(NULL,NULL)==1 && status==42);
+    int (*rank)(void *,void *,int)=Java_com_unity3d_player_LocalGame_pressRank;
+    for (int n=0;n<3;n++) {
+        ui.rank=1;
+        assert(refresh(NULL,NULL)==RANK_SHOWN && !rank(NULL,NULL,0));
+        ui.disabled=1; assert(!rank(NULL,NULL,1)); ui.disabled=0;
+        ui.other=22; assert(refresh(NULL,NULL)==2 && !rank(NULL,NULL,1)); ui.other=0;
+        assert(rank(NULL,NULL,1) && ui.clicks==n+1);
+        assert(!rank(NULL,NULL,1) && !rank(NULL,NULL,2) && refresh(NULL,NULL)==1);
+    }
     ui.id = 2; ui.session = 1; assert(!sand_ready());
     ui.level = 1; ui.busy = 1; assert(!sand_ready() && status==14);
     ui.busy = 0; assert(sand_ready() == 2 && status==17);

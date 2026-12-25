@@ -15,13 +15,19 @@ static void *il2cpp_class_from_name(void *, const char *, const char *);
 static void *read_property(void *, const char *);
 static void *visible_child(void *, void *, const char *, void *);
 static int active(void *, const char *, void *);
+static void *component_of(void *, void *);
+static void *il2cpp_class_get_field_from_name(void *, const char *);
+static void *il2cpp_class_get_method_from_name(void *, const char *, int);
+static unsigned il2cpp_field_get_flags(void *);
+static unsigned il2cpp_method_get_flags(void *, unsigned *);
+static void *il2cpp_field_get_value_object(void *, void *);
 #include "../tools/native-sand/home.h"
 
 enum { ROOT, VIEW, HOME, BAR, GEAR, LIFE, COINS, ACTIONS, START, SOURCE, ANN,
        NAV, STRIP, BACK, LOCATOR, BOOK, HOUSE, STORE,
        PATH, HERO, TONZI, BLUE, CRAB, POINTS, SPINE, RANK, SIGN, MORE,
        CLUB_SRC, CLUB_ICON, CLUB_TEXT, DOT, RANK_SRC, RANK_ICON, RANK_TEXT,
-       SIGN_SRC, SIGN_ICON, SIGN_TEXT, MORE_SRC, MORE_ICON, MORE_TEXT, COUNT };
+       SIGN_SRC, SIGN_ICON, SIGN_TEXT, MORE_SRC, MORE_ICON, MORE_TEXT, SIGN_DOT, FEED, FEED_DOT, CAPTION, BONE, OUTLINED, TOP, INFO, INFO_STAMINA, INFO_CLOCK, INFO_COIN, COUNT };
 typedef struct {
     const char *name;
     int parent, enabled, order;
@@ -31,7 +37,9 @@ typedef struct {
 static Node nodes[COUNT], *fail;
 static const char *failure;
 static int writes;
-static char vector, boolean;
+static char vector, boolean, rect, page, tween, updater;
+static int animation, has_cycle, cycle_calls;
+static float bounds[4];
 #define EQ(a,b) (strcmp(a,b)==0)
 
 static void reset(void) {
@@ -47,7 +55,7 @@ static void reset(void) {
         {"layout/main/zhuye",STRIP,1}, {"layout/shop/shandian",STRIP,1},
         {"levelItemRoot", VIEW, 1,0,{2,305,0}},
         {"levelItem", PATH,1,0,{0,-383,0}}, {"tonzi",HERO,1}, {"levelItem-004/tzi",PATH,1},
-        {"crab",VIEW,0}, {"pointRoot",CRAB,1}, {"spine",CRAB,0},
+        {"crab",VIEW,0}, {"pointRoot",CRAB,1}, {"spine",CRAB,1,0,{233,267,0}},
         {"BeachRankButton", HOME,1,0,{-280,356,0}},
         {"BeachSignButton", HOME,1,0,{280,356,0}},
         {"BeachMoreGamesButton",HOME,1,0,{280,200,0}},
@@ -55,18 +63,49 @@ static void reset(void) {
         {"label",CLUB_SRC,1}, {"redDot",CLUB_SRC,1},
         {"centerAlignment/leftLayout/rankBtn",VIEW,0}, {"wwann",RANK_SRC,1}, {"label",RANK_SRC,1},
         {"centerAlignment/rightLayout/wxSubscribeBtn",VIEW,0}, {"wwann",SIGN_SRC,1}, {"label",SIGN_SRC,1},
-        {"centerAlignment/rightLayout/subGameEntryBtn",VIEW,0}, {"wwann",MORE_SRC,1}, {"label",MORE_SRC,1}
+        {"centerAlignment/rightLayout/subGameEntryBtn",VIEW,0}, {"wwann",MORE_SRC,1}, {"label",MORE_SRC,1},
+        {"redDot",SIGN_SRC,1},{"centerAlignment/rightLayout/feedSubscribeBtn",VIEW,0},
+        {"redDot",FEED,1},{"Caption",START,1},{"bone",SOURCE,1},{"levelLabel",BONE,1},
+        {"top",VIEW,0},{"infoBar",TOP,1},{"layout/tli/staminaLabel",INFO,1},
+        {"layout/tli/staminaTimeLabel",INFO,1},{"layout/jbi/goldLabel",INFO,1}
     };
     memcpy(nodes,original,sizeof nodes);
+    bounds[2]=750; bounds[3]=1334;
+    animation=cycle_calls=0; has_cycle=1;
     writes=0;
     fail=NULL;
 }
 
 static void *il2cpp_class_from_name(void *core,const char *ns,const char *name) {
+    if (EQ(ns,"SandArtMatch.Port.UI") && EQ(name,"PortInfoBar")) return &updater;
+    if (EQ(ns,"SandArtMatch.Port.UI") && EQ(name,"PortHomeView")) return &page;
+    if (EQ(ns,"UnityEngine") && EQ(name,"Rect")) return &rect;
     assert(core && EQ(ns,"UnityEngine") && EQ(name,"Vector3"));
     return &vector;
 }
+static void *component_of(void *p, void *cls) {
+    if(p==&nodes[INFO] && cls==&updater)return &updater;
+    assert(p==&nodes[VIEW] && cls==&page);
+    return &page;
+}
+static void *il2cpp_class_get_field_from_name(void *cls,const char *n) {
+    assert(cls==&page && EQ(n,"crabTween"));
+    return &tween;
+}
+static void *il2cpp_class_get_method_from_name(void *cls,const char *n,int count) {
+    assert(cls==&page && EQ(n,"RunCrabCycle") && count==0);
+    return has_cycle ? (void *)"RunCrabCycle" : NULL;
+}
+static unsigned il2cpp_field_get_flags(void *f){assert(f==&tween);return 1;}
+static unsigned il2cpp_method_get_flags(void *m,unsigned *impl){
+    assert(EQ(m,"RunCrabCycle") && impl);return 129;
+}
+static void *il2cpp_field_get_value_object(void *f,void *p){
+    assert(p==&page && f==&tween);
+    return animation?&tween:NULL;
+}
 static void *il2cpp_object_get_class(void *p) {
+    if(p==bounds)return &rect;
     for(int i=0;i<COUNT;i++) if(p==&nodes[i].position) return &vector;
     return p;
 }
@@ -78,6 +117,7 @@ static void *method(void *cls,const char *name,int count,unsigned is_static) {
 static void *read_property(void *p,const char *key) {
     Node *n=p;
     if(!n) return NULL;
+    if(EQ(key,"get_rect")) return bounds;
     if(EQ(key,"get_localPosition")) return &n->position;
     if(EQ(key,"get_parent")) return n->parent<0?NULL:&nodes[n->parent];
     assert(EQ(key,"get_transform") || EQ(key,"get_gameObject"));
@@ -85,6 +125,8 @@ static void *read_property(void *p,const char *key) {
 }
 static int active(void *p,const char *key,void *type) {
     assert(type==&boolean);
+    if(p==&page && EQ(key,"get_isActiveAndEnabled"))return 1;
+    if(p==&updater)return EQ(key,"get_enabled") || (EQ(key,"get_isActiveAndEnabled") && nodes[INFO].parent==BAR);
     Node *n=p;
     if(EQ(key,"get_activeSelf")) return n && n->enabled;
     assert(EQ(key,"get_activeInHierarchy"));
@@ -99,6 +141,11 @@ static void *visible_child(void *assembly,void *view,const char *key,void *type)
 }
 static void *il2cpp_runtime_invoke(void *m,void *p,void **args,void **error) {
     Node *n=p;
+    if(p==&page){
+        assert(EQ(m,"RunCrabCycle") && !args);
+        cycle_calls++; animation=1;
+        return NULL;
+    }
     if(n==fail && EQ(m,failure)) { *error=n; return NULL; }
     if(EQ(m,"Find")) {
         for(int i=0;i<COUNT;i++)
@@ -149,7 +196,11 @@ int main(void) {
     assert(nodes[ACTIONS].position.y==-273 && nodes[START].width==354 && nodes[START].height==152);
     float anchor=nodes[PATH].position.y+nodes[PATH].scale.y*nodes[HERO].position.y;
     assert(anchor < -77.999f && anchor > -78.001f && nodes[PATH].scale.x==.84f);
-    assert(nodes[CRAB].enabled && !nodes[SPINE].enabled);
+    assert(nodes[CRAB].enabled && nodes[SPINE].enabled && cycle_calls==1);
+    assert(nodes[INFO].parent==BAR && !nodes[LIFE].enabled && !nodes[COINS].enabled);
+    assert(nodes[OUTLINED].parent==START && !nodes[CAPTION].enabled);
+    assert(nodes[SIGN_DOT].parent==HOME && nodes[SIGN_DOT].scale.x==1 && nodes[SIGN_DOT].position.x==342);
+    assert(nodes[FEED_DOT].parent==HOME && nodes[FEED_DOT].scale.y==1 && nodes[FEED_DOT].position.y==-228);
     assert(home_icons(nodes,nodes,&boolean)==(1|4|8|16));
     assert(nodes[CLUB_ICON].parent==HOME && nodes[DOT].parent==HOME && nodes[CLUB_TEXT].parent==HOME);
     assert(nodes[RANK_ICON].parent==RANK && nodes[SIGN_ICON].parent==SIGN && nodes[MORE_ICON].parent==MORE);
@@ -157,8 +208,25 @@ int main(void) {
     assert(nodes[RANK].position.y==-267 && nodes[SIGN].position.y==-104 && nodes[MORE].position.x==290);
     writes=0;
     style();
-    assert(!writes);
-
+    assert(!writes && cycle_calls==1);
+    // A cached tab reuses its sequence, a rebuilt page starts a fresh one.
+    nodes[HOME].enabled=0;
+    style();
+    nodes[HOME].enabled=1;
+    style();
+    assert(cycle_calls==1);
+    reset();
+    bounds[3]=1695; nodes[ACTIONS].position.y=-520;
+    style();
+    assert(nodes[PATH].position.y==305 && nodes[ACTIONS].position.y==-273 && cycle_calls==1);
+    reset();
+    fail=&nodes[COINS];failure="SetActive";
+    style();
+    assert(nodes[INFO].parent==TOP && nodes[LIFE].enabled && nodes[COINS].enabled);
+    reset(); bounds[3]=1422; has_cycle=0; fail=&nodes[OUTLINED];failure="SetParent";
+    style();
+    assert(nodes[PATH].scale.y>.91f && nodes[PATH].scale.y<.93f);
+    assert(nodes[SPINE].scale.x==.50f && cycle_calls==0 && nodes[CAPTION].enabled);
     reset();
     fail=&nodes[RANK_TEXT];failure="SetParent";
     style();

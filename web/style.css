@@ -926,3 +926,15 @@ html.sand-unity .playhead{position:relative;z-index:1}
 .sand-gifts button{flex:1;border:0;border-radius:24px;background:#d8ebff;color:#19355d;padding:12px;font-size:17px;font-weight:700}
 .sand-gifts button[type=submit]{background:#206fd5;color:#fff}
 .sand-gifts button:disabled{opacity:.6}
+
+/* The Unity surface owns the whole viewport. Only the menu hit area is
+   reserved in the input bridge, never a header-sized strip. */
+#stage.sand-stage #arena{border-radius:0;box-shadow:none}
+#stage.sand-stage .playhead{
+ position:absolute;z-index:4;top:max(10%,var(--play-top,0px));right:max(6px,var(--play-right,0px));
+ width:auto;padding:0;gap:0
+}
+#stage.sand-stage .playhead>:not([data-action="menu"]){display:none}
+#stage.sand-stage .playhead .round{background:#12213d87;color:white;border:1px solid #fff6;box-shadow:0 1px 4px #11203624}
+#stage.port:not(.sand-stage) .footerhint{display:none}
+#stage.port:not(.sand-stage) .playhead{padding-top:max(6px,var(--play-top,0px))}

@@ -80,35 +80,15 @@ static int inspect_menu(void *view, void *assembly, void *system, void *core,
     return (mask<<16) | (passed<<4) | (tab<<2) | 1;
 }
 
-// BeachPopupSkin.Settings binds each row to a live Thumb. Its two settled
-// anchored positions are +/-26. Fail closed during construction, while
-// another popup is open or if the layout differs. No preference access.
-static int inspect_settings(void *assembly, void *core, void *boolean, void *panel,
-                            void *instance, void *get) {
-    if (il2cpp_object_get_class(panel)!=il2cpp_class_from_name(assembly,UI,"PortPopupUI") ||
-        !active(panel,"get_isActiveAndEnabled",boolean)) return 2;
-    void *card=visible_child(assembly,panel,"BeachSettingsCard",boolean);
-    if (!card || !visible_child(assembly,card,"BeachContinueButton",boolean) ||
-        !visible_child(assembly,card,"BeachSettingsClose",boolean)) return 2;
-    int board=visible_child(assembly,card,"BeachExitButton",boolean)!=0;
-    for (int id=3; id<=24; id++) {
-        if (id==4 || id==17) continue;
-        void *error=0;
-        if (il2cpp_runtime_invoke(get,instance,(void *[]){&id},&error) || error) return 2;
-    }
-    void *vector=il2cpp_class_from_name(core,"UnityEngine","Vector2");
-    if (!vector) return 2;
-    static const char *const rows[]={"SettingRow0","SettingRow1","SettingRow2"};
-    int mask=board ? 24 : 16;
-    for (int i=0; i<3; i++) {
-        void *row=visible_child(assembly,card,rows[i],boolean);
-        void *thumb=visible_child(assembly,row,"Thumb",boolean);
-        void *box=read_property(thumb,"get_anchoredPosition");
-        if (!box || il2cpp_object_get_class(box)!=vector) return 2;
-        const float *xy=il2cpp_object_unbox(box);
-        if (!xy || !(xy[1]>-.5f && xy[1]<.5f)) return 2;
-        if (xy[0]>25.5f && xy[0]<26.5f) mask|=1<<i;
-        else if (!(xy[0]<-25.5f && xy[0]>-26.5f)) return 2;
-    }
-    return (mask<<16)|2;
+// Resolve the original live buttons on each gesture. A close destroys
+// RankPanel (autoCache=false); holding its previous listener across an open
+// would target a dead panel. Don't invoke an inactive/disabled control or
+// infer a purchase action from screen coordinates.
+static int rank_button(void *node, void *ui, void *boolean) {
+    if (!ui || !node ||
+        !active(read_property(node,"get_gameObject"),"get_activeInHierarchy",boolean)) return 0;
+    void *button=component_of(node,il2cpp_class_from_name(ui,"UnityEngine.UI","Button"));
+    if (!active(button,"get_isActiveAndEnabled",boolean) ||
+        !active(button,"IsInteractable",boolean)) return 0;
+    return home_call(read_property(button,"get_onClick"),"Invoke",0,0);
 }

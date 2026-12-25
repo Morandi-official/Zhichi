@@ -334,7 +334,7 @@ export function dialog(s,kind,arg,calling=false){
  case 'menu':
    title=g.name;
    body='<div class="menurow"><span>'+(r.solo?(g.id==='sand'?'游戏已暂停':'练习已暂停'):'房间 '+r.code+' · 联机仍在进行')+'</span>'+(r.solo?'':'<span data-net>'+linkText(s)+'</span>')+'</div>'+
-    (r.solo?button('emotes',I('cast',19)+'好友观战与通话','button full live-practice'):phoneKey())+bladeTools(g,r.solo||r.host===r.seat)+'<div class="menuactions">'+button('how',I('help',19)+'玩法','button')+button('settings',I('settings',19)+'设置','button')+button('quit',I('leave',19)+'退出','button')+'</div>'+submit('close','继续游戏');break;
+    (r.solo?button('emotes',I('cast',19)+'好友观战与通话','button full live-practice'):phoneKey())+bladeTools(g,r.solo||r.host===r.seat)+'<div class="menuactions">'+button('how',I('help',19)+'玩法','button')+(g.id==='sand'?'':button('settings',I('settings',19)+'设置','button'))+button('quit',I('leave',19)+'退出','button')+'</div>'+submit('close','继续游戏');break;
  case 'emotes':title='快捷语';body='<div class="chatgrid">'+emotions.map((a,i)=>button('say/'+i,a,'button')).join('')+'</div>';break;
  case 'resume':title='回到上次的房间';body='<p class="muted">房间码 '+E(s.code)+'</p>'+submit('resume','重新连接')+button('escape','放弃重连','button full');break;
  case 'error':title='本局已中断';body='<p>画面加载失败，请重新进入。</p>'+submit('returnLobby',r&&!r.solo&&s.returnLobby?'回到房间':'退出游戏');break;

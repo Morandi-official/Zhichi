@@ -24,6 +24,7 @@ export function mountNativeSand(board,fx,opt){
  const host=window.Duo,arena=board.parentElement;
  const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
  const call=document.getElementById('duocall'),shell=call?.querySelector('.cw-shell');
+ const dock=arena.parentElement?.querySelector?.('.playhead');
  const status=document.createElement('div');
  status.className='sand-unity-load';
  status.setAttribute('role','status');
@@ -76,7 +77,7 @@ export function mountNativeSand(board,fx,opt){
   // Expanded call controls and their scrim take the entire viewport. In
   // mini mode only the moving call card should intercept game gestures.
   const panel=call&&!call.hidden&&call.classList.contains('cw-mini')?shell:call;
-  const bounds=JSON.stringify([...normalized(arena),...normalized(panel)]);
+  const bounds=JSON.stringify([...normalized(arena),...normalized(panel),...(dock?normalized(dock):[])]);
   if(bounds!==lastBounds){
    lastBounds=bounds;
    try{host.sandRect(token,bounds)}catch{failure()}
@@ -151,7 +152,7 @@ export function mountNativeSand(board,fx,opt){
  window.duoSandFrame=frame;
  arena.dataset.sandToken=token;
  document.documentElement.classList.add('sand-unity');
- for(const el of [arena,arena.parentElement,call,shell])if(el)resize?.observe(el);
+ for(const el of [arena,arena.parentElement,call,shell,dock])if(el)resize?.observe(el);
  if(call)motion.observe(call,{attributes:true,attributeFilter:['class','hidden']});
  // Dragging the miniature card updates left/top without resizing it.
  if(shell)motion.observe(shell,{attributes:true,attributeFilter:['style']});

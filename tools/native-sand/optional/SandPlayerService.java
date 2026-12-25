@@ -491,6 +491,9 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                 case TRIM:if(playing)player.lowMemory();break;
                 case MEASURE:measure(m.arg1==1);break;
                 case WALLET:wallet(m.arg1,m.arg2,m.getData().getIntArray("args"));break;
+                case RANK:
+                    if(playing&&settled&&(m.arg1==0||m.arg1==1))player.game.rank(m.arg1==1);
+                    break;
                 case ALBUM:
                     if(playing&&settled&&m.arg1>=0&&m.arg1<5)player.game.album(m.arg1);
                     break;

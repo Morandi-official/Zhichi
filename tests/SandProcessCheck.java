@@ -484,6 +484,19 @@ public class SandProcessCheck {
   assert app.window.content.child.getWidth()==1080 && app.window.content.child.getHeight()==1746;
   proc.dispose();tick(20000);released();assert host.errors.isEmpty();
  }
+ void rankMessages(){
+  start();proc.rank(false);tick(0);assert !events.contains("rank-open");
+  root=1;proc.sync(false,rows::add);tick(0);
+  Messenger.sender=android.os.Process.myUid()+1;
+  proc.rank(false);proc.rank(true);tick(0);
+  assert !events.contains("rank-open")&&!events.contains("rank-close");
+  Messenger.sender=android.os.Process.myUid();
+  for(int i=0;i<3;i++){proc.rank(false);proc.rank(true);tick(0);}
+  proc.pausePlay();proc.rank(false);proc.rank(true);tick(0);
+  assert Collections.frequency(events,"rank-open")==3;
+  assert Collections.frequency(events,"rank-close")==3;
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
  void homeRefreshEvents(){
   LocalGame.homeChanges=0;
   start();proc.view().touch(7,MotionEvent.ACTION_UP);tick(0);
@@ -758,6 +771,7 @@ public class SandProcessCheck {
  }
  public static void main(String[] args)throws Exception{
   new SandProcessCheck().homeRefreshEvents();
+  new SandProcessCheck().rankMessages();
   new SandProcessCheck().startupSize();
   new SandProcessCheck().hdWindowBoot(350,624,251);
   new SandProcessCheck().hdWindowBoot(528,940,252);

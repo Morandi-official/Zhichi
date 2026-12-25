@@ -44,7 +44,35 @@ public final class LocalGame {
     // wallet request. Never traverse Unity objects on the Android thread.
     private static native int refreshHome();
     private static native int scrollAlbum(int chapter);
+    private static native int pressRank(int close);
     private int lastTab=-1,lastCleared,lastMask;
+    private int rankPending,rankTicket;
+    private boolean quickMenu;
+    // Unity owns both buttons. Never re-send a stale tap or a double-click
+    // during an asynchronous open. The native check revalidates the scene.
+    public void rank(boolean close){
+        if(!sceneReady||!live()||rankPending!=0||buying||
+            (close ? lastTab!=0||lastMask!=1 : lastTab!=1))return;
+        rankPending=close?2:1;
+        int epoch=walletEpoch,ticket=++rankTicket;
+        player.queueGLThreadEvent(()->{
+            if(epoch!=walletEpoch||!live())return;
+            int result;
+            try{result=pressRank(close?1:0);}
+            catch(LinkageError missing){result=0;}
+            final int applied=result;
+            main.post(()->{
+                if(epoch!=walletEpoch||!live()||ticket!=rankTicket)return;
+                if(applied==0)rankPending=0;
+                homeMayChange();
+                // The next confirmed scene unlocks the opposite action
+                // immediately. If loading failed, allow another user tap.
+                if(rankPending!=0)main.postDelayed(()->{
+                    if(epoch==walletEpoch&&ticket==rankTicket)rankPending=0;
+                },1450);
+            });
+        });
+    }
     private volatile int selection;
     public void album(int chapter){
         if(!sceneReady||!live()||lastTab!=2||chapter<0||chapter>=5||chapter*500>lastCleared)return;
@@ -71,7 +99,8 @@ public final class LocalGame {
         main.removeCallbacks(checkHome);
         homeRetries=0;
         homeTail=false;
-        main.postDelayed(checkHome,lastTab>0||lastMask>0?32:96);
+        quickMenu=lastTab>0||lastMask>0;
+        main.postDelayed(checkHome,quickMenu?16:96);
     }
     private void queueHome(){
         if(!live()||homeBusy)return;
@@ -97,8 +126,9 @@ public final class LocalGame {
         int tab=state>0&&(state&3)==1 ? (state>>>2)&3 : 0;
         int passed=tab==0 ? 0 : (state>>>4)&4095;
         int mask=state>0 ? (state>>>16)&31 : 0;
-        if(tab!=1 && !(tab==0 && (state&3)==2 && (mask&16)!=0))mask=0;
+        if(tab!=1 && !(tab==0 && (state&3)==2 && mask==1))mask=0;
         if(passed>2500){tab=0;passed=mask=0;}
+        if((rankPending==1&&tab==0&&mask==1)||(rankPending==2&&tab==1))rankPending=0;
         if(lastTab!=tab||lastCleared!=passed||lastMask!=mask){
             lastTab=tab;
             lastCleared=passed;
@@ -107,7 +137,10 @@ public final class LocalGame {
             home.menu(tab,passed,mask);
         }
         if(state>=0)state&=3;
-        if((state==1||state==2)&&homeRetries<5){
+        if(quickMenu&&(state==1||state==2)){
+            quickMenu=false;
+            main.postDelayed(checkHome,48);
+        }else if((state==1||state==2)&&homeRetries<5){
             // A cached home remains live while a newly selected tab loads its
             // Addressables. Its presence alone cannot confirm that the new
             // tab has been constructed. Cover late creation without polling
@@ -198,7 +231,7 @@ public final class LocalGame {
         current=null;
         walletEpoch++;
         ++selection;
-        lastTab=-1;
+        lastTab=-1;rankPending=0;
         main.removeCallbacks(checkHome);
         homeBusy=homeAgain=false;
         generation++;

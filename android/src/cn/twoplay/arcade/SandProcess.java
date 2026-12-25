@@ -21,7 +21,7 @@ import java.util.function.Consumer;
 final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHolder.Callback {
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
-        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14,BACK_TARGET=15,ABORT_SCENE=16,ALBUM=17;
+        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14,BACK_TARGET=15,ABORT_SCENE=16,ALBUM=17,RANK=18;
     static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31,BOOT_BACK=32,KEY_FOCUS=33,MENU=34;
     private static final int GAME_WINDOW=5815;
     private final MainActivity owner;
@@ -299,6 +299,10 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         if(targetHz>0)hz=targetHz;
         gain=volume;
         if(ready&&run)send(QUALITY,hz,gain,null);
+    }
+    void rank(boolean close){
+        if(run&&ready&&attached&&!reduced&&!restoring&&dialog==null)
+            send(RANK,close?1:0,0,null);
     }
     void album(int chapter){
         if(run&&ready&&attached&&chapter>=0&&chapter<5)send(ALBUM,chapter,0,null);

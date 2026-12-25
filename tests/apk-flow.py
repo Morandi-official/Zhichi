@@ -212,7 +212,7 @@ async def create(b,slot,storage=None):
     },
     sandRect(t,r){
      check(t,'rect');a.rect=JSON.parse(r);a.updates++;
-     if(a.rect.length!==8||a.rect.some(x=>!Number.isFinite(x)||x<0||x>1))a.faults.push('bounds');
+     if(a.rect.length!==12||a.rect.some(x=>!Number.isFinite(x)||x<0||x>1))a.faults.push('bounds');
     },
     sandState(t,held,sharing){
      check(t,'state');a.held=held;a.sharing=sharing;
@@ -1186,10 +1186,10 @@ async def native_sand(p,q):
     return [b.left/innerWidth,b.top/innerHeight,b.width/innerWidth,b.height/innerHeight]
    }
    const arena=document.querySelector('#arena'),call=document.querySelector('#duocall');
-   if(!arena||a.length!==8||a[2]<=0||a[3]<=0)return false;
+   if(!arena||a.length!==12||a[2]<=0||a[3]<=0)return false;
    const panel=mode==='none'?[0,0,0,0]:rect(mode==='mini'?call.querySelector('.cw-shell'):call);
    if(mode!=='none'&&(!panel[2]||!panel[3]))return false;
-   return [...rect(arena),...panel].every((v,i)=>Math.abs(v-a[i])<.0001);
+   return rect(arena).every((v,i)=>Math.abs(v-(i<2?0:1))<.002)&&[...rect(arena),...panel,...rect(document.querySelector('.playhead'))].every((v,i)=>Math.abs(v-a[i])<.0001);
   }""",arg=panel,timeout=5000)
  async def decoded(count):
   await q.wait_for_function("""n=>{
@@ -1232,7 +1232,7 @@ async def native_sand(p,q):
  await tap(p,'close')
  await p.wait_for_function("()=>sandTest.held===false")
  # Consent and guest participation. No native bridge is present on the guest.
- await tap(p,'emotes');await live(p,'create')
+ await tap(p,'menu');await tap(p,'emotes');await live(p,'create')
  code=await p.locator('[data-live=copy] b').inner_text()
  await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
  await live(p,'invite');await q.locator('[data-live=accept]').wait_for()
@@ -1256,7 +1256,7 @@ async def native_sand(p,q):
  await p.wait_for_function('()=>sandTest.sharing')
  # Real app call with synthetic browser camera/mic. Expanded controls block
  # the game, while the draggable card should claim only its own rectangle.
- await tap(p,'emotes');await live(p,'call')
+ await tap(p,'menu');await tap(p,'emotes');await live(p,'call')
  await p.locator('#duocall').wait_for()
  await bounds('expanded')
  for j in (p,q):await j.locator('[data-cmd=video]:visible').first.tap()
@@ -1284,8 +1284,7 @@ async def native_sand(p,q):
  # must survive both renderer switches without another invitation.
  classic=0
  if '--switch-sand' in sys.argv:
-  toggle=p.locator('.sand-options button').first
-  await toggle.tap()
+  await tap(p,'menu');await tap(p,'sandShortcut/0')
   await p.locator('.playhead[data-engine=classic]').wait_for(timeout=48000)
   await p.wait_for_function("""()=>{
    const f=document.querySelector('.sand-wrap iframe[data-active]')?.contentWindow;
@@ -1299,14 +1298,14 @@ async def native_sand(p,q):
    return liveFrames>=4&&c?.dataset.ready==='1'&&c.width>0&&c.height>0&&
     (c.width!==360||c.height!==720)
   }""",timeout=18000)
-  await toggle.tap()
+  await tap(p,'menu');await tap(p,'sandShortcut/0')
   await p.wait_for_function("()=>sandTest.sharing&&!sandTest.held&&!sandTest.blocked")
   assert await p.evaluate("!JSON.parse(JSON.parse(localStorage.duo_sand_unity).album).base")
   await asyncio.sleep(.25)
   classic=await q.evaluate('liveFrames-2')
   await p.evaluate('sandJpeg(40)')
   await decoded(classic+3)
- await tap(p,'emotes');await live(p,'stop')
+ await tap(p,'menu');await tap(p,'emotes');await live(p,'stop')
  await q.locator('#live-board').wait_for(state='hidden')
  assert not await p.evaluate('sandTest.sharing')
  await p.evaluate('sandJpeg(5)')

@@ -39,7 +39,7 @@ final class SandHost implements SandFrames.Listener {
     }
 
     private final MainActivity home;
-    private final RectF call = new RectF();
+    private final RectF call = new RectF(), dock=new RectF();
     private WebView ui;
     private SandMenu panel;
     private boolean panelGesture;
@@ -52,6 +52,10 @@ final class SandHost implements SandFrames.Listener {
                 @Override public void chapter(int n){
                     if(engine==source&&resumed&&!blocked&&n>0&&n<=5&&source instanceof SandProcess)
                         ((SandProcess)source).album(n-1);
+                }
+                @Override public void rank(boolean close){
+                    if(engine==source&&resumed&&!blocked&&source instanceof SandProcess)
+                        ((SandProcess)source).rank(close);
                 }
                 @Override public void social(int n){
                     if(engine!=source||!resumed||blocked||!live())return;
@@ -198,16 +202,17 @@ final class SandHost implements SandFrames.Listener {
         if(!owns(id)||json==null||json.length()>400)return;
         try{
             JSONArray a=new JSONArray(json);
-            if(a.length()!=8)return;
+            if(a.length()!=8&&a.length()!=12)return;
             int w=ui.getWidth(), h=ui.getHeight();
-            float[] b=new float[8];
-            for(int i=0;i<8;i++){
+            float[] b=new float[a.length()];
+            for(int i=0;i<b.length;i++){
                 double n=a.getDouble(i);
                 if(!Double.isFinite(n)||n<-.01||n>1.01)return;
                 b[i]=(float)n*((i&1)==0?w:h);
             }
             if(b[2]<80||b[3]<128||b[0]+b[2]>w+3||b[1]+b[3]>h+3)return;
             call.set(b[4],b[5],b[4]+b[6],b[5]+b[7]);
+            if(b.length==12)dock.set(b[8],b[9],b[8]+b[10],b[9]+b[11]);else dock.setEmpty();
             int x=Math.round(b[0]),y=Math.round(b[1]),pw=Math.round(b[2]),ph=Math.round(b[3]);
             if(laidOut&&x==left&&y==top&&width==pw&&height==ph)return;
             left=x;top=y;width=pw;height=ph;laidOut=true;
@@ -285,7 +290,7 @@ final class SandHost implements SandFrames.Listener {
         if(action==MotionEvent.ACTION_DOWN){
             int[] p=new int[2];ui.getLocationInWindow(p);
             float x=e.getX()-p[0],y=e.getY()-p[1];
-            touching=x>=left&&x<left+width&&y>=top&&y<top+height&&!call.contains(x,y);
+            touching=x>=left&&x<left+width&&y>=top&&y<top+height&&!call.contains(x,y)&&!dock.contains(x,y);
         }
         if(!touching)return false;
         if(blocked){touching=false;return !launch.pending();}
@@ -296,6 +301,7 @@ final class SandHost implements SandFrames.Listener {
             local.offsetLocation(-p[0],-p[1]);
             if(action==MotionEvent.ACTION_DOWN)panelGesture=panel!=null&&panel.touch(local);
             else if(panelGesture&&panel!=null)panel.touch(local);
+            else if(panel!=null&&(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL))panel.observeUp(local);
             if(!panelGesture)engine.view().dispatchTouchEvent(local);
         }finally{
             local.recycle();
@@ -363,7 +369,7 @@ final class SandHost implements SandFrames.Listener {
         if(engine!=null&&engine.view().getParent()==parent)parent.removeView(engine.view());
         ui.removeCallbacks(recheck);ui.setBackgroundColor(0xff101127);
         if(engine!=null){engine.dispose();engine=null;}
-        token=null;ui=null;parent=null;volume=100;rendered=laidOut=held=touching=false;call.setEmpty();
+        token=null;ui=null;parent=null;volume=100;rendered=laidOut=held=touching=false;call.setEmpty();dock.setEmpty();
     }
     void destroy(){stop();if(engine!=null){engine.dispose();engine=null;}}
 }

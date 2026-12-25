@@ -58,13 +58,18 @@ function modal(kind,arg){
  if(session){session.hold(true);live.paused(true)}
  dialog={kind,arg};
  overlays.innerHTML=ui.dialog(s,kind,arg,!!phone.s);
+ if(kind==='menu'&&s.room?.game==='sand'){
+   const buttons=[...pages.querySelectorAll('.sand-options button')];
+   if(buttons.length)overlays.querySelector('.menuactions')?.insertAdjacentHTML('beforebegin',
+     '<div class="menuactions">'+buttons.map((b,i)=>ui.button('sandShortcut/'+i,b.textContent,'button',b.disabled?'disabled':'')).join('')+'</div>');
+ }
  if(kind==='join')id('code')?.focus();
 }
 function setMusic(){desk.set(prefs.music,prefs.sfx);store('prefs',prefs)}
 let fullGame=false;
 function resize(){
  const stage=id('stage'),game=stage&&games[s.room?.game];
- const edge=!!game?.flash;
+ const edge=!!game;
  if(edge!==fullGame){
    fullGame=edge;
    native?.edgeToEdge?.(edge)
@@ -98,14 +103,15 @@ function resize(){
    }
    session?.fit(w,h,safe);dialog?.resize?.();return
  }
+ const safe=window.duoSafeInsets||{};
+ for(const k of ['left','right','top','bottom'])stage.style.setProperty('--play-'+k,Math.max(0,Number(safe[k])||0)+'px');
  if(game?.id==='sand'){
-   const high=Math.max(100,h-stage.querySelector('.playhead').offsetHeight);
-   const width=Math.min(w,high*750/1334);
-   stage.style.setProperty('--aw',Math.floor(width)+'px');
-   stage.style.setProperty('--ah',Math.floor(Math.min(high,width*2.26))+'px');
+   stage.style.setProperty('--aw',w+'px');
+   stage.style.setProperty('--ah',h+'px');
    return
  }
- const f=land?Math.min(w/1280,h/720):Math.min(w/720,Math.max(120,h-94)/1000);
+ const head=stage.querySelector('.playhead')?.offsetHeight||0;
+ const f=land?Math.min(w/1280,h/720):Math.min(w/720,Math.max(120,h-head)/1000);
  stage.style.setProperty('--aw',Math.round((land?1280:720)*f)+'px');
  stage.style.setProperty('--ah',Math.round((land?720:1000)*f)+'px');
 }
@@ -513,6 +519,11 @@ function handle(a,arg){
    if(a==='emotes'&&r?.solo)return live.panel();
    if(a==='menu'&&session?.finished)return;
    modal(a,arg);break;
+ case 'sandShortcut':{
+   const b=pages.querySelectorAll('.sand-options button')[arg];
+   if(dialog?.kind==='menu'&&r?.game==='sand'&&b&&!b.disabled){clearDialog();b.click()}
+   break
+ }
  case 'close':closeDialog();break;
  case 'soloResume':startPractice(arg,0,true);break;
  case 'solo0':case 'solo1':startPractice(arg,a==='solo1'?1:0);break;

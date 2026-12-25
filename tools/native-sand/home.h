@@ -93,27 +93,96 @@ static void original_strip(void *view, void *boolean) {
 // The first number and the pail retain their original transform in screen
 // space. Compress the *path*, not the animated hero. This leaves room for
 // the fifth number below the status strip on the shorter 750 x 1334 stage.
-static void beach_path(void *root, void *vector, void *boolean) {
+static float beach_fit(void *root, void *core) {
+    void *box=read_property(root,"get_rect");
+    if (!box || il2cpp_object_get_class(box)!=il2cpp_class_from_name(core,"UnityEngine","Rect"))
+        return .84f;
+    float *rect=il2cpp_object_unbox(box);
+    if (!rect || !(rect[2]>0 && rect[3]>0)) return .84f;
+    // Reserve the safe-area status strip. Do not squeeze the prefab on a
+    // tall handset. On the short/tablet stage keep the fifth bucket clear.
+    float h=750.f*rect[3]/rect[2];
+    if (h>=1510.f) return 1.f;
+    return h>1334.f ? .84f + (h-1334.f)*(.16f/176.f) : .84f;
+}
+
+static void beach_path(void *root, void *vector, void *core) {
     void *path=at_path(root,"levelItemRoot");
     void *hero=at_path(path,"levelItem");
     Point3 base, p;
     if (local_point(path,vector,&base) && base.y>=302 && base.y<=308 &&
         local_point(hero,vector,&p) && p.y>=-386 && p.y<=-380 &&
         at_path(hero,"tonzi") && at_path(path,"levelItem-004/tzi")) {
-        Point3 down={.84f,.84f,1}, up={1.f/.84f,1.f/.84f,1}, one={1,1,1};
-        Point3 shift={base.x,base.y+p.y*.16f,base.z};
+        float fit=beach_fit(root,core);
+        if (fit>=1) return;
+        Point3 down={fit,fit,1}, up={1.f/fit,1.f/fit,1}, one={1,1,1};
+        Point3 shift={base.x,base.y+p.y*(1-fit),base.z};
         if (home_call(path,"set_localScale",1,(void *[]){&down}) &&
             (!home_call(hero,"set_localScale",1,(void *[]){&up}) || !move_to(path,shift))) {
             home_call(path,"set_localScale",1,(void *[]){&one});
             home_call(hero,"set_localScale",1,(void *[]){&one});
         }
     }
-    // Keep PortHomeView.RunCrabCycle in control of the Spine child and its
-    // random waypoints. Build() hides this entire branch before the cycle.
-    void *crab=at_path(root,"crab");
-    if (crab && at_path(crab,"pointRoot") && at_path(crab,"spine") &&
-        !active(read_property(crab,"get_gameObject"),"get_activeSelf",boolean))
-        reveal_node(crab);
+}
+
+// The Android BeachHomeUI skips the prefab's animation initializer. The
+// 1.0.2 PortHomeView already owns its DOTween sequence and destroys it with
+// the page. Start that exact no-argument animation, never a second instance.
+// This lookup intentionally does not widen the public UI helper in offer.c.
+static void beach_crab(void *assembly, void *root, void *boolean, void *vector) {
+    void *crab=at_path(root,"crab"), *face=at_path(crab,"spine");
+    if (!face || !at_path(crab,"pointRoot")) return;
+    int hidden=!active(read_property(crab,"get_gameObject"),"get_activeSelf",boolean);
+    if (hidden && !reveal_node(crab)) return;
+    void *klass=il2cpp_class_from_name(assembly,"SandArtMatch.Port.UI","PortHomeView");
+    void *page=component_of(root,klass);
+    if (page && il2cpp_object_get_class(page)==klass &&
+        active(page,"get_isActiveAndEnabled",boolean)) {
+        void *tween=il2cpp_class_get_field_from_name(klass,"crabTween");
+        void *run=il2cpp_class_get_method_from_name(klass,"RunCrabCycle",0);
+        unsigned impl=0;
+        // Both members are private and non-static in this particular prefab.
+        if (tween && run && (il2cpp_field_get_flags(tween)&23)==1 &&
+            (il2cpp_method_get_flags(run,&impl)&23)==1) {
+            if (il2cpp_field_get_value_object(tween,page)) return;
+            void *error=0;
+            il2cpp_runtime_invoke(run,page,0,&error);
+            if (!error) return;
+        }
+    }
+    // An unknown component can still show the original Spine idle at its
+    // authored distant waypoint. Never modify a moving or hidden sprite.
+    Point3 p,small={.50f,.50f,1};
+    if (hidden && local_point(face,vector,&p) && p.x==233 && p.y==267)
+        home_call(face,"set_localScale",1,(void *[]){&small});
+}
+
+// The original bar owns its live gold, heart and countdown labels. Keep the
+// safe-area anchor and working gear on BeachStatusBar. If any original
+// binding is missing leave the running Android counters in place.
+static void beach_counters(void *assembly,void *root,void *home,void *boolean,void *vector) {
+    void *bar=at_path(home,"BeachStatusBar"), *top=at_path(root,"top");
+    void *info=at_path(top,"infoBar");
+    if (!bar || !info || active(read_property(info,"get_gameObject"),"get_activeInHierarchy",boolean) ||
+        !at_path(info,"layout/tli/staminaLabel") || !at_path(info,"layout/tli/staminaTimeLabel") ||
+        !at_path(info,"layout/jbi/goldLabel")) return;
+    Point3 gear;
+    if (!local_point(at_path(bar,"BeachSettingsButton"),vector,&gear) || gear.x!=-313) return;
+    void *stamina=read_property(at_path(bar,"StaminaPill"),"get_gameObject");
+    void *coins=read_property(at_path(bar,"CoinPill"),"get_gameObject");
+    if (!active(stamina,"get_activeSelf",boolean) || !active(coins,"get_activeSelf",boolean)) return;
+    void *updater=component_of(info,il2cpp_class_from_name(assembly,"SandArtMatch.Port.UI","PortInfoBar"));
+    if (!active(updater,"get_enabled",boolean)) return;
+    unsigned char no=0,yes=1;
+    if (!home_call(info,"SetParent",2,(void *[]){bar,&no})) return;
+    if (move_to(info,(Point3){0,7,0}) && reveal_node(info) &&
+        active(updater,"get_isActiveAndEnabled",boolean) &&
+        home_call(stamina,"SetActive",1,(void *[]){&no}) &&
+        home_call(coins,"SetActive",1,(void *[]){&no})) return;
+    home_call(stamina,"SetActive",1,(void *[]){&yes});
+    home_call(coins,"SetActive",1,(void *[]){&yes});
+    home_call(info,"SetParent",2,(void *[]){top,&no});
+    move_to(info,(Point3){0,0,0});
 }
 
 // Transfer graphics only. The platform-specific Buttons, scripts, and old
@@ -162,7 +231,16 @@ static void beach_entry(void *root, void *home, void *vector, void *boolean,
         return;
     }
     void *dot=at_path(origin,"redDot");
-    if (dot) mount_art(origin,owner,dot,(Point3){dx+52*k,dy+39*k,0},k);
+    // SandArtImage restores localScale on enable. Keep badges on the full-
+    // size canvas. The spare subscription action has the same 35x35 badge.
+    if (!dot && x>0 && y<-200) {
+        void *spare=at_path(root,"centerAlignment/rightLayout/feedSubscribeBtn");
+        if (spare && !active(read_property(spare,"get_gameObject"),"get_activeInHierarchy",boolean)) {
+            dot=at_path(spare,"redDot");
+            origin=spare;
+        }
+    }
+    if (dot) mount_art(origin,home,dot,(Point3){x+52,y+39,0},1);
 }
 static int home_icons(void *assembly, void *view, void *boolean) {
     void *home=visible_child(assembly,view,"BeachHome",boolean);
@@ -201,9 +279,18 @@ static void start_face(void *assembly, void *view, void *boolean, void *vector) 
         // 448 x 131, wider than its native 382 x 192 illustration.
         float size[2]={354,152};
         home_call(button,"set_sizeDelta",1,(void *[]){size});
+        // Keep the original outlined Chinese caption from the Spine button.
+        // Do not transfer displayRoot or any old button callbacks.
+        void *caption=at_path(button,"Caption");
+        void *bone=at_path(source,"bone"), *text=at_path(bone,"levelLabel");
+        if (caption && text && mount_art(bone,button,text,(Point3){0,9,0},1)) {
+            unsigned char no=0;
+            if (!home_call(read_property(caption,"get_gameObject"),"SetActive",1,(void *[]){&no}))
+                home_call(text,"SetParent",2,(void *[]){bone,&keep_world});
+        }
         void *actions=read_property(button,"get_parent");
         Point3 pos;
-        if (local_point(actions,vector,&pos) && pos.y<-300 && pos.y>-390)
+        if (local_point(actions,vector,&pos) && pos.y<-300 && pos.y>-610)
             move_to(actions,(Point3){pos.x,-273,pos.z});
         return;
     }
@@ -220,7 +307,9 @@ static void home_style(void *assembly, void *view, void *boolean, void *core) {
     void *home=visible_child(assembly,view,"BeachHome",boolean);
     void *root=read_property(home,"get_parent");
     if (home && root) {
-        if (!at_path(home,"HomeActions/BeachStartButton/ann")) beach_path(root,vector,boolean);
+        if (!at_path(home,"HomeActions/BeachStartButton/ann")) beach_path(root,vector,core);
+        beach_crab(assembly,root,boolean,vector);
+        beach_counters(assembly,root,home,boolean,vector);
         beach_entry(root,home,vector,boolean,"centerAlignment/leftLayout/gameClubBtn",0,-290,60);
         beach_entry(root,home,vector,boolean,"centerAlignment/leftLayout/rankBtn","BeachRankButton",-290,-267);
         beach_entry(root,home,vector,boolean,"centerAlignment/rightLayout/wxSubscribeBtn","BeachSignButton",290,-104);

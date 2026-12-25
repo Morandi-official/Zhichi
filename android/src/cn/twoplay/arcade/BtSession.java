@@ -705,9 +705,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         Glass(Activity a){
             super(a);
             setFocusable(false);
-            // Guest playback lives in a separate TV window. MainActivity's
+            // Each viewing session uses a separate window. MainActivity's
             // cutout mode doesn't carry over when Android moves the WebView.
-            if (!xt || host || privateVisit || !XtPlayer.detail(a)) return;
             Window w=a.getWindow();
             if(android.os.Build.VERSION.SDK_INT>=28){
                 android.view.WindowManager.LayoutParams p=w.getAttributes();

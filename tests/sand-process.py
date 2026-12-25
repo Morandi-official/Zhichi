@@ -468,6 +468,7 @@ cls(unity+'LocalGame','''
  public static int glDelay,homeChanges;
  public void homeMayChange(){homeChanges++;}
  public void album(int chapter){assert chapter>=0 && chapter<5;}
+ public void rank(boolean close){events.add(close?"rank-close":"rank-open");}
  public void queueReady(Runnable r){new Handler(Looper.getMainLooper()).postDelayed(r,glDelay);}
  public void surfaceChanged(){
   events.add("surface");
@@ -550,6 +551,7 @@ home.mkdir()
 local=(Path('tools/native-sand/optional/LocalGame.java').read_text()
  .replace('System.loadLibrary("duo_sand");','')
  .replace('native int scrollAlbum(int chapter);','int scrollAlbum(int chapter){return UnityPlayer.scroll(chapter);}')
+ .replace('native int pressRank(int close);','int pressRank(int close){return UnityPlayer.rank(close);}')
  .replace('native int refreshHome();','int refreshHome(){return UnityPlayer.inspect();}')
  .replace('native long wallet(int mode,int a,int b,int c,int d);','long wallet(int mode,int a,int b,int c,int d){return 520L<<32;}')
  .replace('native long inventory();','long inventory(){return ((long)UnityPlayer.root)<<46;}'))

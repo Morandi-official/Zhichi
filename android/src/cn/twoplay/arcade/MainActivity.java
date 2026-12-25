@@ -127,13 +127,11 @@ public final class MainActivity extends Activity {
     }
 
     void fitScreen(View v, WindowInsets insets) {
-        boolean expand=edgeToEdge
-                && getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
+        boolean expand=edgeToEdge;
         int l=0,t=0,r=0,b=0;
         int ml=0,mt=0,mr=0,mb=0;
         if (Build.VERSION.SDK_INT >= 30) {
             Insets safe=insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout()
-                    | WindowInsets.Type.mandatorySystemGestures()
                     | (expand ? WindowInsets.Type.systemGestures() : 0));
             Insets ui=insets.getInsets(WindowInsets.Type.ime() | WindowInsets.Type.captionBar());
             ml=ui.left;mt=ui.top;mr=ui.right;mb=ui.bottom;
@@ -145,13 +143,13 @@ public final class MainActivity extends Activity {
                 l=cut.getSafeInsetLeft();t=cut.getSafeInsetTop();
                 r=cut.getSafeInsetRight();b=cut.getSafeInsetBottom();
             }
-            if (Build.VERSION.SDK_INT >= 29) {
-                Insets edge=expand ? insets.getSystemGestureInsets() : insets.getMandatorySystemGestureInsets();
+            if (Build.VERSION.SDK_INT >= 29 && expand) {
+                Insets edge=insets.getSystemGestureInsets();
                 l=Math.max(l,edge.left);r=Math.max(r,edge.right);
                 t=Math.max(t,edge.top);b=Math.max(b,edge.bottom);
             }
         }
-        // Draw the landscape scene through cutouts and under transparent gesture
+        // Draw scenes in either orientation through cutouts and under transparent gesture
         // areas. Only the game controls need to avoid those edges. The keyboard
         // and freeform title bar still resize the entire content area.
         if (expand) {

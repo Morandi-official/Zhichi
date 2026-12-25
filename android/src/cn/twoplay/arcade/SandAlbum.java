@@ -29,6 +29,7 @@ final class SandAlbum {
     private static final int PER=500,TOTAL=PER*TITLES.length;
     // Design units from the portrait game, independent of status bars and DPI.
     private static final float W=750, HEADER=137, CLIP=220, TOP=248, ROW=239, FOOT=204;
+    private static final long PREVIEW_MS=400, HOLD_MS=96, REVEAL_MS=100;
     private static final int WHITE=0xffffffff, INK=0xff343549, GOLD=0xfffcb849;
     private final View owner;
     private final IntConsumer onChapter;
@@ -44,7 +45,7 @@ final class SandAlbum {
     private VelocityTracker speed;
     private int selected,cleared=-1,pressed=-1,up=-1,pointer=-1;
     private float offset,downX,downY,startOffset;
-    private long releaseAt;
+    private long releaseAt,previewUntil,opening;
     private final String[] counts=new String[TITLES.length], unlocks=new String[TITLES.length];
     private String total="",progress="",hint="";
     private long hintUntil;
@@ -96,27 +97,51 @@ final class SandAlbum {
             owner.post(()->{
                 System.arraycopy(images,0,covers,0,images.length);
                 lock=key;
-                if(shown)owner.invalidate();
+                if(shown||previewing())owner.invalidate();
             });
         },"SandAlbumArt").start();
     }
-    void show(int count){
-        int n=Math.max(0,Math.min(TOTAL,count));
-        if(shown&&cleared==n)return;
-        shown=true;
+    // Decode while the home/shop is idle. A provisional layer may be painted
+    // for a tab press, but cannot accept a selection before Unity confirms it.
+    void warm(int count){
+        if(!shown&&count>=0&&count<=TOTAL)prepare(count);
+    }
+    private void prepare(int n){
+        if(cleared==n)return;
         cleared=n;
         loadArt();
         total="总收藏进度:"+n+"/"+TOTAL;
         for(int i=0;i<TITLES.length;i++)counts[i]=earned(i)+"/"+PER;
         if(selected!=0){
-            if(!unlocked(selected-1))selected=0;
-            else progress="收藏进度:"+counts[selected-1];
+            if(!unlocked(selected-1)){
+                selected=0;
+                opening=0;
+                release();
+            }else progress="收藏进度:"+counts[selected-1];
         }
+    }
+    void preview(int count){
+        if(shown||count<0||count>TOTAL)return;
+        prepare(count);
+        previewUntil=SystemClock.uptimeMillis()+PREVIEW_MS;
+        owner.invalidate();
+        owner.postInvalidateDelayed(PREVIEW_MS);
+    }
+    boolean previewing(){
+        return !shown&&SystemClock.uptimeMillis()<previewUntil;
+    }
+    void show(int count){
+        if(count<0||count>TOTAL){hide();return;}
+        if(shown&&cleared==count)return;
+        previewUntil=0;
+        shown=true;
+        prepare(count);
         owner.invalidate();
     }
     void hide(){
-        if(!shown)return;
+        if(!shown&&previewUntil==0)return;
         shown=false;
+        previewUntil=opening=0;
         release();
         up=-1;
         hintUntil=0;
@@ -130,14 +155,27 @@ final class SandAlbum {
         if(!shown||selected==0)return false;
         release();
         selected=0;
+        opening=0;
+        up=-1;
         onChapter.accept(0);
         owner.invalidate();
         return true;
     }
     private boolean unlocked(int i){return i>=0&&i<TITLES.length&&cleared>=i*PER;}
     private int earned(int i){return Math.max(0,Math.min(PER,cleared-i*PER));}
-    private float scale(){return owner.getWidth()/W;}
-    private float height(){return owner.getHeight()/scale();}
+    private float scale(){return Math.min(owner.getWidth()/W,owner.getHeight()/1334f);}
+    private float gutter(float s){return Math.max(0,(owner.getWidth()/s-W)*.5f);}
+    private float bottom(float x,float h){
+        return h-(x>=0&&x<250?FOOT:177);
+    }
+    // The grid scrolls on UnityMain, independently of Android's compositor.
+    // Leave the chapter cards in place for the first few render frames, then
+    // uncover the real grid. No thread sleeps or wait for an IPC callback.
+    private float covered(long now){
+        if(selected==0||now<=opening+HOLD_MS)return 1;
+        float t=Math.min(1,(now-opening-HOLD_MS)/(float)REVEAL_MS);
+        return 1-t*t*(3-2*t);
+    }
     private static int limit(float h){
         return Math.max(0,Math.round(TOP+TITLES.length*ROW+FOOT+15-h));
     }
@@ -147,7 +185,7 @@ final class SandAlbum {
         handling=false;
     }
     private int hit(float x,float y){
-        if(selected!=0)return x<119&&y>=HEADER&&y<235?5:-1;
+        if(selected!=0)return x>=0&&x<119&&y>=HEADER&&y<235?5:-1;
         float t=y+offset-TOP;
         int i=(int)(t/ROW);
         return x>=24&&x<726&&y>=CLIP&&t>=0&&t%ROW<230&&i<TITLES.length?i:-1;
@@ -163,19 +201,21 @@ final class SandAlbum {
         }else{
             hintUntil=0;
             selected=i+1;
+            opening=releaseAt;
             progress="收藏进度:"+counts[i];
             onChapter.accept(selected);
         }
         owner.invalidate();
     }
     boolean touch(MotionEvent e){
-        if(!shown||owner.getWidth()==0)return false;
-        float s=scale(),h=height();
+        if(!shown||owner.getWidth()==0||owner.getHeight()==0)return false;
+        float s=scale(),h=owner.getHeight()/s,g=gutter(s);
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
             release();
-            float x=e.getX()/s,y=e.getY()/s;
-            if(x<0||x>=W||y<HEADER||y>=h-(x<250?FOOT:177)||selected!=0&&y>=235)return false;
+            float x=e.getX()/s-g,y=e.getY()/s;
+            if(y<HEADER||y>=bottom(x,h))return false;
+            if(selected!=0&&y>=235&&x+g>=(W+2*g)*covered(SystemClock.uptimeMillis()))return false;
             handling=true;
             dragged=false;
             scroll.forceFinished(true);
@@ -198,13 +238,19 @@ final class SandAlbum {
             return true;
         }
         speed.addMovement(e);
-        float x=e.getX(index)/s,y=e.getY(index)/s;
+        float x=e.getX(index)/s-g,y=e.getY(index)/s;
         int max=limit(h);
         if(Math.abs(y-downY)*s>slop||Math.abs(x-downX)*s>slop){
             dragged=true;
             pressed=-1;
         }
-        if(dragged&&selected==0)offset=Math.max(0,Math.min(max,startOffset+downY-y));
+        if(dragged&&selected==0){
+            float delta=startOffset+downY-y;
+            offset=Math.max(0,Math.min(max,delta));
+            // Discard overshoot at either edge so reversing direction works
+            // immediately, even after a long pull past the first chapter.
+            if(offset!=delta){startOffset=offset;downY=y;}
+        }
         if(action==MotionEvent.ACTION_UP){
             int target=pressed;
             if(dragged&&selected==0){
@@ -213,7 +259,7 @@ final class SandAlbum {
                 if(Math.abs(velocity)>60)scroll.fling(0,Math.round(offset),0,Math.round(velocity),0,0,0,max);
             }
             release();
-            if(target>=0&&hit(x,y)==target)activate(target);
+            if(target>=0&&y<bottom(x,h)&&hit(x,y)==target)activate(target);
         }
         owner.invalidate();
         return true;
@@ -354,30 +400,41 @@ final class SandAlbum {
         text(c,Integer.toString(selected),625,183,29,WHITE,0xff73351a);
     }
     void draw(Canvas c){
-        if(!shown||owner.getWidth()==0)return;
-        float s=scale(),h=height();
-        if(h<FOOT+TOP)return;
+        if((!shown&&!previewing())||owner.getWidth()==0||owner.getHeight()==0)return;
+        float s=scale(),h=owner.getHeight()/s,g=gutter(s),width=W+2*g;
+        long now=SystemClock.uptimeMillis();
         int save=c.save();
         c.scale(s,s);
-        rect(c,0,HEADER,W,235-HEADER,0,INK);
+        c.translate(g,0);
+        rect(c,-g,HEADER,width,235-HEADER,0,INK);
+        float cover=covered(now);
         if(selected!=0){
             detail(c);
-            c.restoreToCount(save);
-            return;
+            if(cover<=0){
+                c.restoreToCount(save);
+                return;
+            }
+            owner.postInvalidateOnAnimation();
         }
         if(scroll.computeScrollOffset()){
             offset=scroll.getCurrY();
             owner.postInvalidateOnAnimation();
         }
         offset=Math.max(0,Math.min(offset,limit(h)));
-        counter(c,total,312);
+        if(selected==0)counter(c,total,312);
         c.save();
-        path.rewind();path.moveTo(0,CLIP);path.lineTo(W,CLIP);
-        path.lineTo(W,h-177);path.lineTo(250,h-177);path.lineTo(250,h-FOOT);
-        path.lineTo(0,h-FOOT);path.close();
+        float top=selected==0?CLIP:235;
+        // The selected tab protrudes above the native bar. Mask the entire
+        // grid, including tablet margins, except for that tab and the header.
+        path.rewind();path.moveTo(-g,top);path.lineTo(W+g,top);
+        path.lineTo(W+g,h-177);path.lineTo(250,h-177);path.lineTo(250,h-FOOT);
+        path.lineTo(0,h-FOOT);path.lineTo(0,h-177);path.lineTo(-g,h-177);path.close();
         c.clipPath(path);
+        if(cover<1){
+            c.clipRect(-g,top,width*cover-g,h-177);
+            c.translate((cover-1)*width,0);
+        }
         c.drawColor(INK);
-        long now=SystemClock.uptimeMillis();
         for(int i=0;i<TITLES.length;i++){
             float y=TOP+i*ROW-offset;
             if(y+235<CLIP||y>h-177)continue;
@@ -393,7 +450,7 @@ final class SandAlbum {
             c.restore();
         }
         c.save();c.translate(0,h-335);
-        fill(c,0,0,W,158,0,SHADOW);
+        fill(c,-g,0,width,158,0,SHADOW);
         c.restore();
         if(hintUntil>now){
             float y=h-330;

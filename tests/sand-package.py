@@ -140,7 +140,7 @@ def check_game_contract(data, bridge):
     controls = {literals[i:i+n] for n,i in struct.iter_unpack('<II',section(0)) if n < 32}
     for key in (b'BeachStartButton', b'BeachLibraryHeader', b'PageTitle', b'startBtn',
                 b'BeachHome', b'BeachStatusBar', b'BeachSettingsButton', b'StaminaPill',
-                b'CoinPill', b'BeachNavigation'):
+                b'CoinPill', b'BeachNavigation', b'BeachRankButton', b'SocialCloseButton'):
         assert key in controls and key+b'\0' in bridge, key
     types = list(struct.iter_unpack('<16i8HII',section(19)))
     ids = {(name(t[1])+'.'+name(t[0])).lstrip('.'):t for t in types}
@@ -178,7 +178,9 @@ def check_game_contract(data, bridge):
     check(tr,'GetChild',tr,'System.Int32')
     check('UnityEngine.RectTransform','set_sizeDelta','System.Void','UnityEngine.Vector2')
     check('UnityEngine.RectTransform','get_rect','UnityEngine.Rect')
-    check('UnityEngine.RectTransform','get_anchoredPosition','UnityEngine.Vector2')
+    check('UnityEngine.UI.Selectable','IsInteractable','System.Boolean')
+    check('UnityEngine.UI.Button','get_onClick','ButtonClickedEvent')
+    check('UnityEngine.Events.UnityEvent','Invoke','System.Void')
     for getter in ('get_interactable','get_blocksRaycasts'):
         check('UnityEngine.CanvasGroup',getter,'System.Boolean')
     for getter in ('get_content','get_viewport'):
@@ -319,7 +321,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
         ('PortPopupAds','ResetSession')]
     adapter = z.read('lib/arm64-v8a/libduo_sand.so')
     assert adapter[:6] == b'\x7fELF\x02\x01' and adapter[18:20] == b'\xb7\x00'
-    for key in ('exchange','frameNumber','quality','wallet','inventory','sceneStage','refreshHome','scrollAlbum'):
+    for key in ('exchange','frameNumber','quality','wallet','inventory','sceneStage','refreshHome','scrollAlbum','pressRank'):
         assert b'Java_com_unity3d_player_LocalGame_'+key.encode()+b'\0' in adapter
     edits = {k:z.read(k) for k in (data,prices.BUNDLE,prices.CATALOG)}
     original_data = source.read(data)

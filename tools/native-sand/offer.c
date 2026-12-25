@@ -152,7 +152,8 @@ int Java_com_unity3d_player_LocalGame_sceneStage(void *env, void *klass) {
 #include "library.h"
 #include "album.h"
 
-enum scan { OFFER, READINESS, REVISIT };
+enum scan { OFFER, READINESS, REVISIT, RANK_OPEN, RANK_CLOSE };
+enum { RANK_SHOWN=(1<<16)|2, RANK_PRESSED=3 };
 static int inspect_ui(enum scan purpose, int chapter) {
     int readiness = purpose == READINESS;
     if (readiness) status = 11;
@@ -173,7 +174,7 @@ static int inspect_ui(enum scan purpose, int chapter) {
         else if (equal(s, "Unity.TextMeshPro.dll")) tmp = image;
         else if (equal(s, "UnityEngine.CoreModule.dll")) core = image;
         else if (equal(s, "UnityEngine.UI.dll")) ui = image;
-        else if (purpose == REVISIT && equal(s,"UnityEngine.UIModule.dll"))
+        else if ((purpose == REVISIT || purpose == RANK_OPEN) && equal(s,"UnityEngine.UIModule.dll"))
             group = il2cpp_class_from_name(image,"UnityEngine","CanvasGroup");
     }
     if (!assembly || !system) return -1;
@@ -200,18 +201,11 @@ static int inspect_ui(enum scan purpose, int chapter) {
         if (readiness) status = 14;
         if (*blocked) return readiness ? 0 : 2;
         if (readiness) status = 15;
-        if (purpose == REVISIT && core) {
-            int settings=4;
-            void *error=0;
-            void *panel=il2cpp_runtime_invoke(get,instance,(void *[]){&settings},&error);
-            if (error) return 2;
-            if (panel) return inspect_settings(assembly,core,boolean,panel,instance,get);
-        }
         static const int ids[] = {2, 0, 17};
         for (unsigned index = 0; index < sizeof(ids) / sizeof(ids[0]); ++index) {
             int id = ids[index];
             // Revisit only the menu. Do not touch the game session or checkout.
-            if (purpose == REVISIT && id != 0) continue;
+            if (!readiness && id != 0) continue;
             void *args[] = {&id}, *error = 0;
             void *view = il2cpp_runtime_invoke(get, instance, args, &error);
             if (error || !view || !active(view, "get_isActiveAndEnabled", boolean)) continue;
@@ -224,21 +218,41 @@ static int inspect_ui(enum scan purpose, int chapter) {
                 if (klass == il2cpp_class_from_name(assembly, UI, "PortElsshUI")
                         && read_property(view, "get_Simulation")) return 2;
             } else if (klass == il2cpp_class_from_name(assembly, UI, "PortMainUI")) {
-                if (purpose == REVISIT && core) {
-                    // UIMgr retains the active main panel behind dialogs.
-                    // Never let a chapter card intercept touches on a popup.
+                if (!readiness && core && ui) {
+                    // UIMgr keeps the main panel behind its modals. Only
+                    // PanelRank can accept a rank close, never the visually
+                    // similar daily-sign popup, settings or a purchase.
+                    void *rank = 0;
                     for (int other=2; other<=24; other++) {
                         void *panel = il2cpp_runtime_invoke(get,instance,(void *[]){&other},&error);
-                        if (error || panel) return 2;
+                        if (error || (panel && other!=5)) return 2;
+                        if (panel) rank=panel;
                     }
-                    if (chapter<0) {
+                    if (rank) {
+                        if (purpose==RANK_OPEN || il2cpp_object_get_class(rank)!=
+                            il2cpp_class_from_name(assembly,UI,"BeachSocialUI") ||
+                            !active(rank,"get_isActiveAndEnabled",boolean)) return 2;
+                        void *close=visible_child(assembly,rank,"SocialCloseButton",boolean);
+                        if (!close) return 2;
+                        if (purpose==RANK_CLOSE)
+                            return rank_button(close,ui,boolean) ? RANK_PRESSED : 2;
+                        return RANK_SHOWN;
+                    }
+                    if (purpose==RANK_CLOSE) return 2;
+                    if (purpose==REVISIT && chapter<0) {
                         home_style(assembly,view,boolean,core);
                         library_style(view,boolean,core,system,tmp,assembly,ui);
                     }
-                    return inspect_menu(view,assembly,system,core,ui,boolean,group,chapter);
+                    int page=inspect_menu(view,assembly,system,core,ui,boolean,group,chapter);
+                    if (purpose!=RANK_OPEN) return page;
+                    if ((page&15)!=5) return 2;
+                    void *home=visible_child(assembly,view,"BeachHome",boolean);
+                    return rank_button(at_path(home,"BeachRankButton"),ui,boolean)
+                        ? RANK_PRESSED : 2;
                 }
+                if (!readiness && purpose!=REVISIT) return 2;
                 if (!home_ready(assembly, view, boolean)) {
-                    if (purpose == REVISIT) return 2;
+                    if (!readiness) return 2;
                     continue;
                 }
                 home_style(assembly,view,boolean,core);
@@ -319,4 +333,11 @@ int Java_com_unity3d_player_LocalGame_scrollAlbum(void *env, void *klass, int ch
     if (chapter<0 || chapter>=5) return 0;
     int value = inspect_ui(REVISIT,chapter);
     return value>0 && ((value>>2)&3)==2;
+}
+
+__attribute__((visibility("default")))
+int Java_com_unity3d_player_LocalGame_pressRank(void *env, void *klass, int close) {
+    (void)env; (void)klass;
+    if (close!=0 && close!=1) return 0;
+    return inspect_ui(close ? RANK_CLOSE : RANK_OPEN,-1)==RANK_PRESSED;
 }
