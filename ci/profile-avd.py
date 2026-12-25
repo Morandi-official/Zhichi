@@ -15,30 +15,40 @@ def screen():
     path='/data/local/tmp/qa-'+secrets.token_hex(8)+'.xml'
     try:
         sh('uiautomator','dump',path)
-        tree=ET.fromstring(adb('exec-out','cat',path))
+        data=adb('exec-out','cat',path)
+        if '<hierarchy' not in data or '</hierarchy>' not in data:return []
+        tree=ET.fromstring(data[data.index('<hierarchy'):data.rindex('</hierarchy>')+12])
+        if tree.find(".//node[@package='android'][@text='Viewing full screen']") is not None:
+            tutorial=tree.find(".//node[@package='android'][@text='Got it'][@resource-id='android:id/ok'][@enabled='true']")
+            if tutorial is not None:
+                tap_node(tutorial)
+                return []
         return [e for e in tree.iter('node') if e.get('package')==pkg and e.get('enabled')=='true']
     except (ET.ParseError,subprocess.SubprocessError):return []
 
 def label(e):return (e.get('text','')+' '+e.get('content-desc','')).strip()
 def locate(which):
-    for _ in range(6):
+    for _ in range(8):
         nodes=screen()
         for e in nodes:
             text=label(e)
             if which=='editor' and e.get('class','').endswith('.EditText'):return e
             if which=='profile' and '等级' in text and '星光' in text:return e
             if which=='profile' and '等级' in text:return e
-            if text==which:return e
+            if which in [e.get('text','').strip(),e.get('content-desc','').strip()]:return e
         time.sleep(1)
     raise SystemExit('Missing QA control '+which)
 def press(which):
-    node=locate(which)
+    tap_node(locate(which))
+
+def tap_node(node):
     x,y,a,b=map(int,re.findall(r'\d+',node.get('bounds')))
     assert 0<=x<a<=540 and 0<=y<b<=1200
     sh('input','tap',str((x+a)//2),str((y+b)//2))
     time.sleep(.8)
 
 def open_editor():
+    sh('wm','dismiss-keyguard')
     sh('am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER',
        '-f','0x10200000','-n',pkg+'/cn.twoplay.arcade.MainActivity')
     time.sleep(4)
