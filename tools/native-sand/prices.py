@@ -1,9 +1,9 @@
 """Build the offline Unity coin shop and restore the 1.0.2 home artwork.
 
-Only two TextAssets in the sand art bundle change. No SDK or ad callbacks are
-simulated. Recompute the Addressables CRC and content version for the new
-bundle. Point the runtime beach background at the existing mainView texture;
-no images are resampled or copied into the package.
+Update two coin tables and the initial presentation of collection and shop cards.
+No SDK or ad callbacks are simulated. Recompute the Addressables CRC and
+content version for the new bundle. Point the runtime beach background at
+the existing mainView texture; no images are resampled or copied.
 """
 import argparse
 import base64
@@ -72,10 +72,10 @@ def text_assets(env):
     return targets
 
 
-# CRC32 of this exact edition's decompressed game data after applying
-# the two documented coin tables. Re-evaluate when intentionally changing
+# CRC32 of this exact edition's decompressed game data after applying the
+# coin tables and the collection/shop defaults. Re-evaluate when changing
 # the edition, never from an unverified catalog received at runtime.
-OFFLINE_CRC = 380013275
+OFFLINE_CRC = 3123060132
 
 # mainView, shopSHCfg and levelSHCfg depend on all three bundles. Unity
 # would otherwise expand another 71,508,988 bytes to verify the two local
@@ -97,6 +97,47 @@ def inspect(env):
     return crc
 
 
+def card_defaults(first):
+    # Addressables instantiates cards one by one. Until PortCollectGrid
+    # disables SandArtLayout, use its 229×302 cards and 237×312 stride.
+    # Only these PathIDs in the pinned bundle belong to the collection.
+    grid = first.objects[228084040932556626]
+    layout = grid.read_typetree()
+    check(layout['m_GameObject']['m_PathID'] == -6175763658230567550 and
+          layout['layoutType'] == 3 and layout['cellSize'] == {'x': 40, 'y': 40} and
+          (layout['spacingX'], layout['spacingY'], layout['paddingLeft'], layout['paddingTop'])
+          == (8, 10, 25, 5), 'unexpected collection layout')
+    layout['cellSize'] = {'x': 229., 'y': 302.}
+    grid.save_typetree(layout)
+    yield grid
+
+    # The first real bind and every pool reuse set both visibility flags
+    # and label strings. Keep the actual TMP nodes and components enabled.
+    for path_id, name, show in ((3172786648569281398, 'unlock', False),
+                               (5732754547995261696, 'lock', True)):
+        obj = first.objects[path_id]
+        node = obj.read_typetree()
+        check(node['m_Name'] == name and node['m_IsActive'] != show, 'unexpected card visibility')
+        node['m_IsActive'] = show
+        obj.save_typetree(node)
+        yield obj
+    # BindShopItem also assigns all three strings when the offer is ready.
+    # Preserve each record's exact byte count and its active TMP component.
+    for path_id, sample, initial in (
+        (8695657967268967111, '我是文案', ''),
+        (3878492707414788711, 'No.001', ''),
+        (6338581507087776195, '我是道具', '加载中…'),
+        (-3918915051239586015, '1', ''),
+        (146115292247694751, '500', ''),
+    ):
+        obj = first.objects[path_id]
+        label = obj.read_typetree()
+        check(label['m_Enabled'] and label['m_text'] == sample, 'unexpected card label')
+        label['m_text'] = initial or ' ' * len(sample.encode())
+        obj.save_typetree(label)
+        yield obj
+
+
 def edits(env):
     targets = text_assets(env)
     original = {k: obj.read().m_Script for k, obj in targets.items()}
@@ -112,6 +153,9 @@ def edits(env):
         asset.m_Script = value + ' ' * padding
         asset.save()
         check(obj.data and len(obj.data) == obj.byte_size, 'unexpected serialized size')
+        changes.append((obj.byte_start, obj.get_raw_data(), obj.data))
+    for obj in card_defaults(first):
+        check(obj.data and len(obj.data) == obj.byte_size, 'card record size changed')
         changes.append((obj.byte_start, obj.get_raw_data(), obj.data))
     return changes, expected
 
@@ -135,7 +179,7 @@ def repack(data, changes):
             if not logical <= offset < logical + size:
                 continue
             start = offset - logical
-            check(start + len(before) <= size and kind == 3, 'unexpected text block')
+            check(start + len(before) <= size and kind == 3, 'unexpected serialized block')
             block = bytearray(decompress_lz4(chunk, size))
             check(block[start:start+len(before)] == before, 'incorrect source record')
             block[start:start+len(before)] = after
@@ -145,7 +189,7 @@ def repack(data, changes):
         chunks.append(chunk)
         cursor += length
         logical += size
-    check(cursor == len(data) and changed == 2, 'incomplete bundle edit')
+    check(cursor == len(data) and changed == len(changes) == 10, 'incomplete bundle edit')
     info = compress_lz4(index)
     output = bytearray(data[:64]) + info
     output.extend(bytes(-len(output) % 16))

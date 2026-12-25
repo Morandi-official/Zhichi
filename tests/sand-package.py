@@ -227,7 +227,8 @@ def check_home_nodes(env):
     # Verify object paths in the shipped serialized scene. Checking the names
     # of the standalone sprites alone would miss a broken reference or parent.
     roots = {Path(a).stem:p.read() for a,p in env.container.items()
-             if a.endswith(('/mainUI.prefab','/mainView.prefab','/shopView.prefab','/collectView.prefab'))}
+             if a.endswith(('/mainUI.prefab','/mainView.prefab','/shopView.prefab',
+                            '/collectView.prefab','/collectViewItem.prefab','/shopViewItem.prefab'))}
     def components(node):
         return [r.component.deref().read(check_read=False) for r in node.m_Component]
     def follow(path):
@@ -236,7 +237,7 @@ def check_home_nodes(env):
         for part in parts:
             tr, = (c for c in components(node) if hasattr(c,'m_Children'))
             node, = (obj for ref in tr.m_Children if (obj:=ref.read().m_GameObject.read()).m_Name == part)
-        return components(node)
+        return node
     for path,expected in {
         'mainView/centerAlignment/startBtn/ann':'SkeletonGraphic',
         'mainView/top/settingBtn':'Button',
@@ -252,7 +253,30 @@ def check_home_nodes(env):
         'collectView/top/kuan':'SandArtImage',
     }.items():
         assert any(getattr(c,'m_Script',None) and c.m_Enabled and
-                   c.m_Script.read().m_ClassName == expected for c in follow(path)),path
+                   c.m_Script.read().m_ClassName == expected for c in components(follow(path))),path
+
+    def behaviour(path, name):
+        script, = (c for c in components(follow(path)) if getattr(c, 'm_Script', None)
+                   and c.m_Script.read().m_ClassName == name)
+        assert script.m_Enabled
+        return script.object_reader.read_typetree()
+
+    # The prefab lays out the first frame before the virtual grid takes over.
+    # Check the actual hierarchy independently of the build-time PathIDs.
+    grid = behaviour('collectView/scrollView/view/content', 'SandArtLayout')
+    rect, = (c for c in components(follow('collectViewItem')) if hasattr(c, 'm_SizeDelta'))
+    width, height = grid['cellSize']['x'], grid['cellSize']['y']
+    assert (width, height) == (rect.m_SizeDelta.x, rect.m_SizeDelta.y) == (229, 302)
+    assert (grid['layoutType'], grid['paddingLeft'], grid['paddingTop']) == (3, 25, 5)
+    assert (width + grid['spacingX'], height + grid['spacingY']) == (237, 312)
+    assert follow('collectViewItem/lock').m_IsActive
+    assert not follow('collectViewItem/unlock').m_IsActive
+    for path in ('collectViewItem/unlock/nameLabel', 'collectViewItem/orderLabel',
+                 'shopViewItem/quantityLabel', 'shopViewItem/buyBtn/layout/label'):
+        assert follow(path).m_IsActive
+        assert not behaviour(path, 'TextMeshProUGUI')['m_text'].strip()
+    assert behaviour('shopViewItem/nameLabel', 'TextMeshProUGUI')['m_text'] == '加载中…'
+    assert behaviour('shopViewItem/buyBtn', 'Button')['m_Interactable']
 
 
 def check_beach_art(env):
@@ -316,7 +340,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
         assert 2*prices.PRICES[item,3]==5*prices.PRICES[item,1]
     desc = prices.locations(json.loads(edits[prices.CATALOG]))[-1][Path(prices.BUNDLE).name][-1]
     assert desc['m_Crc']==0 and not desc['m_UseUWRForLocalBundles']
-    assert prices.inspect(env)==prices.OFFLINE_CRC==380013275
+    assert prices.inspect(env)==prices.OFFLINE_CRC==3123060132
     assert z.getinfo(prices.BUNDLE).compress_type==0
     del env
     check_local_catalog(source, z, edits[prices.CATALOG])
