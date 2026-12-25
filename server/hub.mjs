@@ -43,6 +43,7 @@ function spectate(hub,p,{op,sid,game,vp,avc,on},now){
  if(op==='invite'){
    const reject=text=>emit(p,{t:'spectate',op:'error',text});
    if(!r||r.phase!=='lobby'||r.p[p.seat]!==p)return reject('请在双人大厅发起观战邀请');
+   if(r.follow&&p.seat!==r.host)return reject('同步时请由房主发起观战');
    if(!available(hub.games,game))return reject('这款游戏暂不支持观战');
    if(!r.p.every(markOnline))return reject('等搭档上线后再邀请');
    if(!r.p.every(x=>x.spectate))return reject('双方均需更新到支持观战的版本');
@@ -97,10 +98,10 @@ const guestKinds=new Set(['status','sync','ready','report']);
 // positions and session ids never enter the save vault or room snapshots.
 function closeCinema(r){
  if(!r.cinema)return;
- const {sid}=r.cinema;
+ const {sid,app}=r.cinema;
  closeBrowse(r.cinema);
  r.cinema=null;r.created=Date.now();
- each(r.p,p=>emit(p,{t:'cinema',op:'end',sid}));
+ each(r.p,p=>emit(p,{t:'cinema',op:'end',sid,...(app==='tree'?{app}:{})}));
 }
 function validEvent(value,depth=0){
  if(!value||typeof value!=='object')return typeof value!=='number'||Number.isFinite(value);
@@ -108,6 +109,53 @@ function validEvent(value,depth=0){
  // queues can contain nested objects and arrays, but never prototype keys.
  return depth<10&&Object.keys(value).every(k=>k!=='__proto__'&&k!=='constructor'&&
    k!=='prototype'&&validEvent(value[k],depth+1))
+}
+// Follow is scoped to the currently connected pair. It does not initiate
+// a camera or carry screen frames. Never put a guest's view or a session
+// id into snapshots, storage, telemetry or a later pair's handshake.
+function closeFollow(r){
+ if(!r.follow)return;
+ const {sid}=r.follow;
+ r.follow=null;r.created=Date.now();
+ each(r.p,x=>emit(x,{t:'follow',op:'end',sid}))
+}
+function clearArrival(r){each(r.p,x=>{x.autoVideo=false})}
+function follow(hub,p,{op,sid,d},now,bytes){
+ const r=p.room;
+ if(!p.follow||!r||r.p[p.seat]!==p)return;
+ if(op==='end'){
+   if(r.follow&&sid===r.follow.sid)closeFollow(r);
+   return
+ }
+ if(op==='start'){
+   const reject=text=>emit(p,{t:'follow',op:'error',text});
+   if(p.seat!==r.host)return reject('请由房主开启同步');
+   if(!r.p.every(markOnline))return reject('请等搭档上线');
+   if(!r.p.every(x=>x.follow))return reject('请双方更新智齿组合再开启同步');
+   if(r.phase!=='lobby'||r.cinema||r.spectate||r.follow)return reject('请先结束当前活动');
+   p.followTokens=Math.min(4,(p.followTokens??4)+Math.max(0,now-(p.followAt??now))/5000);
+   p.followAt=now;
+   if(p.followTokens<1)return reject('开启太频繁，请稍后重试');
+   p.followTokens--;
+   sid=randomBytes(16).toString('hex');
+   r.follow={sid,at:now,budget:16};
+   if(r.p.some(x=>x.ready)){
+     each(r.p,x=>{x.ready=false});
+     hub.info(r,now)
+   }
+   hub.tell(r,{t:'follow',op,sid});return
+ }
+ const f=r.follow;
+ if(op!=='view'||!f||sid!==f.sid||p.seat!==r.host||r.phase!=='lobby'||
+    bytes>1200||!r.p.every(markOnline)||!d||typeof d!=='object'||Array.isArray(d))return;
+ f.budget=Math.min(16,f.budget+Math.max(0,now-f.at)*.016);
+ f.at=now;
+ if(f.budget<1)return;
+ f.budget--;
+ const dst=r.p[1-p.seat].ws;
+ if(dst.bufferedAmount>=16384||!validEvent(d))return;
+ const packet=JSON.stringify({t:'follow',op,sid,d});
+ if(Buffer.byteLength(packet)<=1200)dst.send(packet)
 }
 // XT's data channel carries the public media identifier and clock only.
 const xtKeys=new Set(['kind','id','ms','speed','ready','running','play','duration','live','room','bvid','aid','cid','ep','when','latency']);
@@ -126,11 +174,12 @@ function cinema(hub,p,{op,sid,d,app},now){
  if(p.filmTokens<1)return;
  p.filmTokens--;
  if(op==='invite'){
-   const reject=text=>emit(p,{t:'cinema',op:'error',text});
+   const reject=text=>emit(p,{t:'cinema',op:'error',text,...(app==='tree'?{app}:{})});
    if(!r||r.phase!=='lobby'||p.seat!==r.host)return reject('请由房主在大厅发起观影');
    if(!r.p.every(markOnline))return reject('等伙伴上线后再邀请');
    if(!r.p.every(x=>x.cinema))return reject('请更新应用并开启一起看');
-   if(app!==undefined&&app!=='xt')return reject('不支持此观影入口');
+   if(app!==undefined&&app!=='xt'&&app!=='tree')return reject('不支持此观影入口');
+   if(app==='tree'&&!r.p.every(x=>x.tree))return reject('两人都需更新智齿组合后才能一起欣赏圣诞树');
    if(app==='xt'&&!r.p.every(x=>x.xt))return reject('两人都需更新智齿组合后才能共享 XT');
    if(r.spectate)return reject('请先结束观战');
    if(current)return reject('已有观影邀请或正在一起看');
@@ -148,26 +197,32 @@ function cinema(hub,p,{op,sid,d,app},now){
    current.active=true;
    each(r.p,x=>{x.ready=false});
    hub.info(r,now);
-   hub.tell(r,{t:'cinema',op:'start',sid,app:current.app});offerBrowse(r);return
+   hub.tell(r,{t:'cinema',op:'start',sid,app:current.app});
+   if(current.app!=='tree')offerBrowse(r);
+   return
  }
- if(op==='pipe'){offerBrowse(r);return}
+ const tree=current.app==='tree';
+ if(op==='pipe'){if(!tree)offerBrowse(r);return}
  if(op!=='data'||!r.p.every(markOnline)||!d||typeof d!=='object'||Array.isArray(d)||
     typeof d.kind!=='string'||!d.kind.length||d.kind.length>64||
     (p.seat!==r.host&&!guestKinds.has(d.kind))||!validEvent(d))return;
+ // Both devices render locally. The invitation authorizes one publisher
+ // of scene state and photo fragments, never a screen capture or a call.
+ if(tree&&(p.seat===r.host?d.kind!=='tree'&&d.kind!=='photo':d.kind!=='sync'))return;
  if(current.app==='xt'&&d.kind==='media'&&(
     !xtId(d.id)||!validSample(d)||!Number.isSafeInteger(d.duration)||
     (d.when!=null&&!Number.isFinite(d.when))||(d.latency!=null&&!Number.isFinite(d.latency))||
     Object.keys(d).some(k=>!xtKeys.has(k))))return;
  const dst=r.p[1-p.seat];
- if(dst.ws.bufferedAmount>=maxPayload+8192)return;
- const packet=JSON.stringify({t:'cinema',op,sid,d});
+ if(dst.ws.bufferedAmount>=(tree?16384:maxPayload+8192))return;
+ const packet=JSON.stringify({t:'cinema',op,sid,d,...(tree?{app:'tree'}:{})});
  if(Buffer.byteLength(packet)<=maxCinema)dst.ws.send(packet)
 }
 // Only a host may mirror its embedded browsing area. W + 16 raw session
 // bytes + one independently decodable JPEG. Never queue a stale preview.
 function cinemaFrame(p,b){
  const r=p.room,c=r?.cinema;
- if(!p.cinema||!c?.active||r.phase!=='lobby'||r.p[r.host]!==p||!r.p.every(markOnline))return;
+ if(!p.cinema||!c?.active||c.app==='tree'||r.phase!=='lobby'||r.p[r.host]!==p||!r.p.every(markOnline))return;
  if(b.length<22||b.length>maxPayload||b.toString('hex',1,17)!==c.sid||
     b[17]!==255||b[18]!==216||b[19]!==255||b.readUInt16BE(b.length-2)!==0xffd9)return;
  const dst=r.p[1-r.host].ws;
@@ -247,6 +302,13 @@ function signal(p,m,now,bytes){
    if(call?.id===id)return;
    const reason=!markOnline(other)?'offline':!other.call?'unsupported':call?'busy':null;
    if(reason){emit(p,{t:'call',op:'decline',id,data:{reason}});return}
+   // An arrival marker can only accompany the first manual pair's call.
+   // A client still has to check local consent and send its own accept.
+   const arrival=p.seat===r.host&&r.phase==='lobby'&&r.p.every(x=>x.autoVideo);
+   clearArrival(r);
+   if(Object.hasOwn(data,'arrival')&&(!arrival||data.arrival!==1||data.video!==true)){
+     emit(p,{t:'call',op:'decline',id,data:{reason:'consent'}});return
+   }
    p.invites=Math.min(4,(p.invites??4)+Math.max(0,now-(p.inviteAt??now))/5000);
    p.inviteAt=now;
    if(p.invites<1){emit(p,{t:'call',op:'decline',id,data:{reason:'busy'}});return}
@@ -304,8 +366,9 @@ function callMedia(p,b,main=false){
  p.videoBytes=Math.min(maxMedia*2,(p.videoBytes??maxMedia*2)+dt*560);
  p.audioBytes=Math.min(maxMedia,(p.audioBytes??maxMedia)+dt*100);
  const bucket=audio?'audioBytes':'videoBytes';
- const audioLimit=r.cinema?.active?maxPayload+maxMedia+8192:32768;
- const cameraLimit=r.cinema?.active?maxPayload+8192:8192;
+ const screen=r.cinema?.active&&r.cinema.app!=='tree';
+ const audioLimit=screen?maxPayload+maxMedia+8192:32768;
+ const cameraLimit=screen?maxPayload+8192:8192;
  if(p[bucket]<b.length)return;
  // Only valid 20 ms speech on this control socket proves its liveness.
  // Keep the timestamp scoped to the call and separate from input budgets.
@@ -429,6 +492,7 @@ export class Hub {
      }
      const now=Date.now(),dt=Math.max(0,now-peer.last);peer.last=now;
      if(m.t==='cinema'){cinema(this,peer,m,now);return}
+     if(m.t==='follow'&&m.op!=='start'){follow(this,peer,m,now,b.length);return}
      // Never throttle stopping the stream, even after a burst of input.
      if(m.t==='spectate'&&m.op==='end'){spectate(this,peer,m,now);return}
      if(peer.room?.spectate&&(m.t==='leave'||m.t==='hide'&&m.on===true))closeSpectate(peer.room);
@@ -464,6 +528,7 @@ export class Hub {
        peer.menu=Math.min(16,peer.menu+(now-(peer.opTime||now))*.004)-1;peer.opTime=now;
        if(peer.menu<0){error(peer,'slow','操作太快，请稍等');return}
      }
+     if(m.t==='follow'){follow(this,peer,m,now,b.length);return}
      try{this.message(peer,m,now)}catch(e){this.failure(peer.room,e)}
    });
    ws.on('error',()=>ws.terminate());
@@ -482,7 +547,8 @@ export class Hub {
  }
  tell(r,m){each(r.p,x=>emit(x,m))}
  info(r,now=Date.now()) {
-   const players=r.p.map(x=>x?{name:x.name,avatar:x.avatar,ready:x.ready,online:markOnline(x),call:x.call?1:0,cinema:x.cinema?1:0,...(x.xt?{xt:1}:{}),spectate:x.spectate?1:0}:null);
+   const players=r.p.map(x=>x?{name:x.name,avatar:x.avatar,ready:x.ready,online:markOnline(x),call:x.call?1:0,cinema:x.cinema?1:0,...(x.xt?{xt:1}:{}),...(x.tree?{tree:1}:{}),
+     ...(x.follow?{follow:1}:{}),...(x.autoVideo?{autoVideo:1}:{}),spectate:x.spectate?1:0}:null);
    each(r.p,(x,i)=>emit(x,{t:'room',code:r.code,seat:i,host:r.host,game:r.game,players,phase:r.phase,round:r.round,
      paused:r.paused,tally:r.tally,wait:r.phase==='count'?Math.max(0,Math.ceil(r.begin-now)):0,
      save:r.saveLabel||null,restore:r.restore}));
@@ -524,6 +590,7 @@ export class Hub {
    const r=peer.room;
    if(!r){if(explicit)emit(peer,{t:'left'});return}
    this.save(r);
+   closeFollow(r);clearArrival(r);
    closeCinema(r);
    closeSpectate(r);
    closeCall(r,'left');closeVideo(r);
@@ -534,12 +601,13 @@ export class Hub {
    if(!r.p[r.host])r.host=1-r.host;
    this.reset(r);r.tally=[0,0];this.prepareSave(r);this.info(r);
  }
- attach(r,peer,i) {
+ attach(r,peer,i,autoVideo=false) {
    peer.room=r;peer.seat=i;peer.ack=0;peer.prev='';peer.goneAt=0;peer.hidden=false;
+   peer.autoVideo=!!(autoVideo&&peer.follow&&peer.call);
    r.p[i]=peer;r.diagPair=null;
  }
  connection(r) {
-   if(!r.p.every(markOnline)){closeSpectate(r);closeCall(r,'offline')}
+   if(!r.p.every(markOnline)){closeFollow(r);clearArrival(r);closeSpectate(r);closeCall(r,'offline')}
    if(r.phase==='play'||r.phase==='count'){
      const paused=!r.p.every(markOnline);
      if(paused&&!r.paused&&r.phase==='count')r.delay=Math.max(200,r.begin-Date.now());
@@ -595,6 +663,7 @@ export class Hub {
      if(typeof m.key!=='string'||!(/^[0-9a-f]{32}$/).test(m.key)){p.ws.close(1008);return}
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.xt=p.cinema&&m.xt===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
+     p.tree=p.cinema&&m.tree===1;p.follow=m.follow===1;
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;p.fastVideo=m.fastVideo===1;
      p.stream=m.delta===1?new SnapWriter():null;
      p.hello=true;emit(p,{t:'hello',v:2,returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1}:{})});return;
@@ -652,7 +721,7 @@ export class Hub {
        for(const other of this.rooms.values())if(other.p.some(x=>x?.key===p.key)){error(p,'occupied','已有房间，请先返回原来的对局');return}
        let code;do code=String(randomInt(100000,1000000));while(this.rooms.has(code));
        const room={code,p:[null,null],host:0,game:m.game,round:0,tally:[0,0],created:now};
-       this.rooms.set(code,room);this.attach(room,p,0);this.reset(room);this.prepareSave(room);this.info(room);
+       this.rooms.set(code,room);this.attach(room,p,0,!m.resume&&m.autoVideo===1);this.reset(room);this.prepareSave(room);this.info(room);
      }else if(m.t==='join'){
        const room=typeof m.code==='string'&&this.rooms.get(m.code);
        if(!room){error(p,'missing','房间不存在或已结束');return}
@@ -662,6 +731,7 @@ export class Hub {
        if(flash.has(room.game)&&!p.flash){error(p,'game','请更新应用再加入房间');return}
        const slot=room.p.findIndex(x=>x?.key===p.key);
        if(slot>=0){
+         closeFollow(room);clearArrival(room);
          closeCinema(room);
          closeSpectate(room);
          closeCall(room,'replaced');
@@ -675,7 +745,7 @@ export class Hub {
        else if(room.p.every(Boolean)||room.phase!=='lobby'){error(p,'full','这个房间已经有两个人了');return}
        else{
          for(const other of this.rooms.values())if(other.p.some(x=>x?.key===p.key)){error(p,'occupied','已在其他房间中');return}
-         this.attach(room,p,room.p.indexOf(null));p.ready=false;this.info(room);
+         this.attach(room,p,room.p.indexOf(null),m.autoVideo===1);p.ready=false;this.info(room);
        }
      }
      return;
@@ -761,7 +831,7 @@ export class Hub {
      if(r.spectate&&!r.spectate.active&&now>=r.spectate.expires)closeSpectate(r);
      each(r.p,p=>{
        if(p.goneAt&&now-p.goneAt>this.grace)this.leave(p,!!p.ws);
-       else if(!r.call&&!r.cinema&&!r.spectate&&(r.phase==='lobby'||r.phase==='end')&&now-r.created>45*60*1000){error(p,'expired','房间已超时，请重新创建');this.leave(p)}
+       else if(!r.call&&!r.cinema&&!r.spectate&&!r.follow&&(r.phase==='lobby'||r.phase==='end')&&now-r.created>45*60*1000){error(p,'expired','房间已超时，请重新创建');this.leave(p)}
      });
    }
    for(const p of this.clients){
@@ -770,5 +840,5 @@ export class Hub {
       if(now-heard>(watching?6900:p.hello?36000:8000))p.ws?.terminate();
    }
  }
- shutdown(){for(const r of this.rooms.values()){closeCinema(r);closeSpectate(r);closeCall(r,'shutdown');closeVideo(r);this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
+ shutdown(){for(const r of this.rooms.values()){closeFollow(r);closeCinema(r);closeSpectate(r);closeCall(r,'shutdown');closeVideo(r);this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
 }
