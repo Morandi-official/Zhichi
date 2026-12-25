@@ -1,8 +1,9 @@
-"""Build the offline edition's Unity coin shop from the supplied 1.0.2 APK.
+"""Build the offline Unity coin shop and restore the 1.0.2 home artwork.
 
 Only two TextAssets in the sand art bundle change. No SDK or ad callbacks are
 simulated. Recompute the Addressables CRC and content version for the new
-bundle, leaving its internal path and all other resource locations intact.
+bundle. Point the runtime beach background at the existing mainView texture;
+no images are resampled or copied into the package.
 """
 import argparse
 import base64
@@ -205,6 +206,31 @@ def checked_dependencies(source, catalog, slots):
     return updates
 
 
+def restore_home_background(catalog, entries):
+    # BeachHomeUI builds over mainView. Its RawImage expects a Texture2D,
+    # not the Sprite registered under the same .jpg address. Keep the
+    # original lookup key and copy the texture's own bundle dependencies.
+    ids = catalog['m_InternalIds']
+    types = catalog['m_resourceTypes']
+
+    def texture(address):
+        matches = []
+        for index, row in enumerate(struct.iter_unpack('<7i', memoryview(entries)[4:])):
+            if ids[row[0]] == address and types[row[6]]['m_ClassName'] == 'UnityEngine.Texture2D':
+                matches.append((4 + 28 * index, row))
+        check(len(matches) == 1, 'expected a unique home Texture2D: ' + address)
+        return matches[0]
+
+    dest, beach = texture('Assets/Addressables/BeachUI/beach-background.png')
+    _, original = texture('Assets/Addressables/SandArt/Raw/prefabs/'
+                          '74987268-55f6-4506-8305-cb935153c950.jpg')
+    check(beach[1] == original[1] and beach[4] == original[4] == -1 and
+          beach[2] != original[2] and original[2] >= 0, 'unexpected home dependency')
+    # internalId, provider, dependency key, dependency hash. Extra data,
+    # primary key, resource type and the key-to-location table stay intact.
+    struct.pack_into('<4i', entries, dest, *original[:4])
+
+
 def update_catalog(raw, old_data, old_crc, data, crc, source):
     catalog = json.loads(raw)
     extras, entries, slots = locations(catalog)
@@ -224,6 +250,7 @@ def update_catalog(raw, old_data, old_crc, data, crc, source):
     check(crc == OFFLINE_CRC, 'unexpected offline bundle content')
     updates = checked_dependencies(source, catalog, slots)
     updates[name] = dict(old, m_Crc=0, m_BundleSize=len(data), m_Hash=hashlib.sha256(data).hexdigest()[:32])
+    restore_home_background(catalog, entries)
     # Offsets refer to the type prefix, not to the payload length. Rebase
     # all seven descriptors by the cumulative change of earlier payloads.
     rewritten = bytearray()

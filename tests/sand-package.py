@@ -20,6 +20,8 @@ import scenes
 if not __debug__:
     raise SystemExit('Enable assertions')
 
+HOME_ART = 'Assets/Addressables/SandArt/Raw/prefabs/74987268-55f6-4506-8305-cb935153c950.jpg'
+
 
 def check_renderers(original, files):
     # Decode the two APK records independently of the build-time rewriting.
@@ -74,7 +76,18 @@ def check_local_catalog(source, apk, output):
                                m_Hash=hashlib.sha256(apk.read(prices.BUNDLE)).hexdigest()[:32])
         else:
             assert extra0[offset:end] == extra1[new_offset:new_end] and old == new
-    # Compare all 4,232 rows after excluding just the seven extra offsets.
+    # In this pinned 1.0.2 catalog row 7 is BeachUI's RawImage. Row 1087
+    # is the original beach Texture2D and row 1088 is its sibling Sprite.
+    home, raw = 4 + 7 * 28, 4 + 1087 * 28
+    old_home = struct.unpack_from('<7i', entries0, home)
+    art = struct.unpack_from('<7i', entries0, raw)
+    assert original['m_InternalIds'][old_home[0]] == 'Assets/Addressables/BeachUI/beach-background.png'
+    assert original['m_InternalIds'][art[0]] == HOME_ART
+    assert original['m_resourceTypes'][art[6]]['m_ClassName'] == 'UnityEngine.Texture2D'
+    assert old_home[6] == art[6] and old_home[2] != art[2]
+    assert struct.unpack_from('<7i', entries1, home) == art[:4] + old_home[4:]
+    entries1[home:home+16] = entries0[home:home+16]
+    # Compare all 4,232 rows including every gameplay and loading address.
     assert entries1 == entries0
 
 
@@ -186,6 +199,17 @@ def check_prefabs(env):
     assert not expected
 
 
+def check_beach_art(env):
+    levels = {'Assets/Addressables/SandArt/Raw/uiSprites/game/bg%d.jpg' % i for i in range(1, 11)}
+    textures = {address:ptr.read() for address, ptr in env.container.items()
+                if (address == HOME_ART or address in levels) and ptr.deref().type.name == 'Texture2D'}
+    assert textures.keys() == levels | {HOME_ART}
+    home = textures[HOME_ART]
+    assert (home.m_Width, home.m_Height, home.m_TextureFormat) == (750, 1680, 3)
+    assert hashlib.sha256(home.get_image_data()).hexdigest() == (
+        '08f2fd947657bc16ad904a4dd4ef2a88fff80e124c4e5a59525d9babf2db2422')
+
+
 original = Path(os.environ['DUO_SAND_APK'])
 apk = Path(sys.argv[1])
 data = 'assets/bin/Data/data.unity3d'
@@ -216,6 +240,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     check_game_contract(z.read('assets/bin/Data/Managed/Metadata/global-metadata.dat'),adapter)
     env = UnityPy.load(edits[prices.BUNDLE])
     check_prefabs(env)
+    check_beach_art(env)
     records = {k:json.loads(v.read().m_Script) for k,v in prices.text_assets(env).items()}
     settings = records[prices.CONSTANTS]
     assert settings['6']['value'] == ['0'] and settings['8']['value'] == ['2']
