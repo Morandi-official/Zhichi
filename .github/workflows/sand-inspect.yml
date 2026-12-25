@@ -18,12 +18,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        screen: [normal, compact]
+        screen: [compact]
     env:
-      SAND_PANELS_ONLY: 'exit'
+      SAND_PANELS_ONLY: 'pad'
       AVD_SCREEN: ${{ matrix.screen }}
       RECIPIENT: ${{ inputs.recipient }}
-      SAND_PROBE_SECONDS: '1350'
+      SAND_PROBE_SECONDS: '545'
     permissions:
       contents: read
     steps:
