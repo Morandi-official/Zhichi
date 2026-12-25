@@ -63,7 +63,7 @@ def restart():
     sh('am','force-stop',pkg)
     time.sleep(1)
 
-uid=version(97)
+uid=version(98)
 a=open_editor()
 assert a
 print('Android 15, original profile opened',flush=True)
@@ -78,7 +78,7 @@ assert open_editor()==b
 print('Edited nickname retained on old application restart',flush=True)
 restart()
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(98)
+assert uid==version(100)
 assert open_editor()==b
 print('In-place update retained application UID and edited nickname',flush=True)
 restart()
