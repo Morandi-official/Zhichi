@@ -2640,8 +2640,8 @@ def disposable_menu_test():
                     price=(523+350*row)*k
                     cyan=lambda r,g,b:g>164 and b>169 and r<98 and abs(b-g)<50
                     lime=lambda r,g,b:g>154 and r<174 and b<76 and g>r+34
-                    score=tile(store,x,y,cyan,71)+tile(store,x,y,lime,71)
-                    if score>36 and tile(store,x,price,green,67)>46:
+                    score=tile(store,x-29*k,y-13*k,cyan,41)+tile(store,x-29*k,y-13*k,lime,41)
+                    if score>22 and tile(store,x,price,green,67)>46:
                         candidates.append((score,column,row,x,price))
             check(candidates,"affordable-item")
             _,col,row,x,price=max(candidates)
