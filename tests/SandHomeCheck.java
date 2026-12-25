@@ -9,7 +9,12 @@ import static android.os.Looper.tick;
 final class UnityPlayer {
     final ArrayDeque<Runnable> jobs=new ArrayDeque<>();
     static boolean draining;
-    static int state,root,calls;
+    static int state,root,calls,selected=-1,scrollOK;
+    static int scroll(int chapter){
+        assert draining;
+        selected=chapter;
+        return scrollOK;
+    }
     static int inspect(){
         assert draining:"scene traversal escaped UnityMain";
         calls++;
@@ -27,7 +32,17 @@ final class UnityPlayer {
 
 public class SandHomeCheck {
     static final UnityPlayer player=new UnityPlayer();
-    static final LocalGame game=new LocalGame(player,null);
+    static int tab,passed,mask,updates;
+    static final LocalGame.Host host=new LocalGame.Host(){
+        public void note(String s){throw new AssertionError();}
+        public void haptic(){throw new AssertionError();}
+        public void request(int id,int price,String title,String s){throw new AssertionError();}
+        public void menu(int page,int cleared,int bits){
+            assert !UnityPlayer.draining;
+            updates++;tab=page;passed=cleared;mask=bits;
+        }
+    };
+    static final LocalGame game=new LocalGame(player,host);
     static void idle(int ms){tick(ms);assert player.jobs.isEmpty();}
     static void probe(int ms,int state){
         idle(ms-1);
@@ -80,6 +95,39 @@ public class SandHomeCheck {
         probe(96,1);tabs(1);
         assert UnityPlayer.calls==before+7;
         game.active(false);game.homeMayChange();idle(60000);
+        // A real initial home needs no input. Its icon mask is independent
+        // of the level count. Subsequent page switches are coalesced.
+        Looper.reset();
+        LocalGame fresh=new LocalGame(player,host);
+        fresh.active(true);UnityPlayer.root=1;
+        fresh.sync(-1,-1,-1,-1,-1,row->{assert row[5]==1;});
+        player.drain();tick(0);
+        UnityPlayer.state=31<<16|500<<4|5;
+        player.drain();tick(0);
+        assert tab==1&&mask==31&&passed==500;
+        int seen=updates;probe(150,UnityPlayer.state);assert updates==seen;
+        fresh.homeMayChange();probe(32,500<<4|9);
+        assert tab==2&&mask==0&&passed==500;
+        fresh.album(-1);fresh.album(2);fresh.album(5);idle(0);
+        fresh.album(1);player.drain();tick(0);
+        assert UnityPlayer.selected==1;
+        UnityPlayer.selected=-1;
+        fresh.homeMayChange();probe(32,2);
+        assert tab==0;
+        fresh.album(1);idle(129);
+        assert UnityPlayer.selected==-1;
+        probe(21,2500<<4|9);assert tab==2&&passed==2500;
+        UnityPlayer.scrollOK=1;fresh.album(4);player.drain();tick(0);
+        assert UnityPlayer.selected==4;
+        fresh.homeMayChange();probe(32,2500<<4|13);
+        assert tab==3&&mask==0;
+        fresh.homeMayChange();probe(32,2501<<4|9);assert tab==0;
+        fresh.homeMayChange();probe(96,23<<16|2);
+        assert tab==0&&passed==0&&mask==23;
+        fresh.homeMayChange();probe(32,26<<16|2);
+        assert tab==0&&passed==0&&mask==26;
+        fresh.homeMayChange();probe(32,2);assert mask==0;
+        fresh.active(false);idle(60000);
         System.out.println("Home refresh: wallet gate, Unity queue, debounce, bounded retries, tail, pause and stale jobs passed.");
     }
 }

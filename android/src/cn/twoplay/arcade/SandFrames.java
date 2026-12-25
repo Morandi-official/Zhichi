@@ -46,6 +46,18 @@ final class SandFrames implements SurfaceHolder.Callback {
     private final Listener listener;
     private final Runnable take = this::capture;
     private final Runnable probeDeadline = this::probeTimedOut;
+    // Only the game controls are drawn here by SandMenu. Never sample a
+    // parent View, the WebView, system overlays or the video call bubble.
+    private volatile Bitmap decor;
+    void menuLayer(Bitmap layer){decor=layer;}
+    private void composite(Canvas canvas,int width,int height){
+        Bitmap paint=decor;
+        if(paint==null)return;
+        int n=canvas.save();
+        canvas.scale((float)width/paint.getWidth(),(float)height/paint.getHeight());
+        canvas.drawBitmap(paint,0f,0f,null);
+        canvas.restoreToCount(n);
+    }
     private Surface observed;
     private int lastProbe;
     private boolean probing, recovered;
@@ -441,7 +453,7 @@ final class SandFrames implements SurfaceHolder.Callback {
                     bitrate = target;
                 }
                 Canvas c = input.lockHardwareCanvas();
-                try { c.drawBitmap(buffer, 0, 0, null); }
+                try { c.drawBitmap(buffer, 0, 0, null); composite(c,buffer.getWidth(),buffer.getHeight()); }
                 finally { input.unlockCanvasAndPost(c); }
                 submitted.addLast(copyAt);
                 pump();
@@ -624,6 +636,7 @@ final class SandFrames implements SurfaceHolder.Callback {
                     ok = picture > 0;
                 }
                 else if (ok) {
+                    if(decor!=null)composite(new Canvas(pixels),w,h);
                     if (bytes == null) bytes = new Jpeg();
                     bytes.reset();
                     ok = pixels.compress(Bitmap.CompressFormat.JPEG, q, bytes);

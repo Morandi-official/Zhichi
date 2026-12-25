@@ -205,6 +205,7 @@ public final class MainActivity extends Activity {
         lastInsets=null;
         WebView.setWebContentsDebuggingEnabled(false);
         WebView w=new WebView(this);
+        final ProfileStore profile=new ProfileStore(getApplicationContext());
         game=w;
         w.setBackgroundColor(NIGHT);
         w.setSaveEnabled(false);
@@ -262,7 +263,7 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {return true;}
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
-                return LocalSite.open(getAssets(),req);
+                return profile.attach(req,LocalSite.open(getAssets(),req));
             }
             @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
                 if (game!=v)return;
@@ -293,6 +294,7 @@ public final class MainActivity extends Activity {
             }
         });
         w.addJavascriptInterface(new NativeActions(w),"Duo");
+        w.addJavascriptInterface(profile,"DuoProfile");
         stage.addView(w,new FrameLayout.LayoutParams(MATCH,MATCH));
         w.loadUrl(LocalSite.START);
     }
@@ -490,13 +492,13 @@ public final class MainActivity extends Activity {
         if(game!=null){
             WebView old=game;game=null;
             stage.removeView(old);
-            old.removeJavascriptInterface("Duo");old.stopLoading();old.destroy();
+            old.removeJavascriptInterface("DuoProfile");old.removeJavascriptInterface("Duo");old.stopLoading();old.destroy();
         }
         super.onDestroy();
     }
 
     private void back() {
-        if(sand.cancelLoading())return;
+        if(sand.cancelLoading()||sand.menuBack())return;
         final WebView owner=game;
         if(!trusted(owner)){finish();return;}
         owner.evaluateJavascript("(function(){if(typeof window.duoBack!=='function')return false;"

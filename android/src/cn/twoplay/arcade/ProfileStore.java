@@ -1,0 +1,99 @@
+package cn.twoplay.arcade;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * A private recovery copy for small lobby preferences. Never mirror the origin's
+ * entire localStorage (it also contains room state, saves and unrelated data).
+ * JavaScript interfaces are visible to all frames. Only the packaged start
+ * document receives the one-shot read capability, before its deferred modules.
+ */
+public final class ProfileStore {
+    private static final List<String> KEYS=Arrays.asList("self","life","favorites","prefs",
+            "level-call","level-video","level-game","cinemaDock","callQuality","tracks","last_track");
+    private final SharedPreferences preferences;
+    private String capability;
+    private boolean opened;
+
+    ProfileStore(Context app){
+        preferences=app.getSharedPreferences("lobby_profile_v1",Context.MODE_PRIVATE);
+    }
+
+    synchronized WebResourceResponse attach(WebResourceRequest req, WebResourceResponse response){
+        if(!req.isForMainFrame() || !"GET".equals(req.getMethod()) ||
+                !LocalSite.isStart(req.getUrl().toString()) || response==null ||
+                response.getStatusCode()!=200 || !"text/html".equals(response.getMimeType()))return response;
+        capability=null;
+        opened=false;
+        InputStream source=response.getData();
+        if(source==null)return response;
+        // Preserve the local response's existing no-store, CSP and frame policy.
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try {
+            byte[] chunk=new byte[1024];
+            int n;
+            while(bytes.size()<16384 && (n=source.read(chunk))>0)bytes.write(chunk,0,n);
+            String html=bytes.toString("UTF-8");
+            int pos=html.indexOf("</head>");
+            if(pos>=0 && bytes.size()<16384){
+                String token=UUID.randomUUID().toString();
+                String meta="<meta name=\"duo-profile\" content=\""+token+"\">";
+                response.setData(new ByteArrayInputStream(
+                        (html.substring(0,pos)+meta+html.substring(pos)).getBytes(StandardCharsets.UTF_8)));
+                capability=token;
+                try{source.close();}catch(IOException ignored){}
+                return response;
+            }
+        } catch(IOException | RuntimeException ignored){}
+        response.setData(new SequenceInputStream(new ByteArrayInputStream(bytes.toByteArray()),source));
+        return response;
+    }
+
+    @JavascriptInterface public synchronized String open(String token){
+        if(opened || capability==null || !capability.equals(token))return "";
+        opened=true;
+        JSONObject snapshot=new JSONObject();
+        for(String key:KEYS){
+            try {
+                String value=preferences.getString(key,null);
+                if(value!=null && value.length()<=limit(key))snapshot.put(key,value);
+            } catch(JSONException | RuntimeException ignored){}
+        }
+        return snapshot.toString();
+    }
+
+    private static int limit(String key){
+        if("life".equals(key)||"prefs".equals(key))return 32768;
+        if("tracks".equals(key)||"favorites".equals(key))return 4096;
+        return 512;
+    }
+
+    // The first character marks an outstanding WebView quota/write failure.
+    // All updates are small. Persist identity before acknowledging a name change.
+    @JavascriptInterface public synchronized boolean save(String token,String key,String record){
+        if(!opened || capability==null || !capability.equals(token) || !KEYS.contains(key) ||
+                record==null || record.length()<2 || record.length()>limit(key) ||
+                (record.charAt(0)!='0' && record.charAt(0)!='1'))return false;
+        try {
+            SharedPreferences.Editor change=preferences.edit().putString(key,record);
+            if("self".equals(key))return change.commit();
+            change.apply();
+            return true;
+        } catch(RuntimeException ignored){return false;}
+    }
+}

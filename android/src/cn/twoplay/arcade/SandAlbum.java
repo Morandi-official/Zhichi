@@ -1,0 +1,406 @@
+package cn.twoplay.arcade;
+
+import android.content.Context;
+import android.content.res.Resources;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.os.SystemClock;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.widget.OverScroller;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.function.IntConsumer;
+
+/** Chapter index over the native collection. The top title, account balance,
+ * tab strip and the underlying artwork grid remain Unity controls. The index
+ * has no save file and can only request a chapter the game has unlocked. */
+final class SandAlbum {
+    private static final String[] TITLES={"欢乐海滩","阳光草原","篝火晚会","假日派对","沙滩寻宝"};
+    private static final int PER=500,TOTAL=PER*TITLES.length;
+    // Design units from the portrait game, independent of status bars and DPI.
+    private static final float W=750, HEADER=137, CLIP=220, TOP=248, ROW=239, FOOT=204;
+    private static final int WHITE=0xffffffff, INK=0xff343549, GOLD=0xfffcb849;
+    private final View owner;
+    private final IntConsumer onChapter;
+    private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final Paint.FontMetrics fm=new Paint.FontMetrics();
+    private final RectF bounds=new RectF();
+    private final Path path=new Path();
+    private final OverScroller scroll;
+    private final float slop;
+    private final Bitmap[] covers=new Bitmap[TITLES.length];
+    private Bitmap lock;
+    private boolean requested,shown,handling,dragged;
+    private VelocityTracker speed;
+    private int selected,cleared=-1,pressed=-1,up=-1,pointer=-1;
+    private float offset,downX,downY,startOffset;
+    private long releaseAt;
+    private final String[] counts=new String[TITLES.length], unlocks=new String[TITLES.length];
+    private String total="",progress="",hint="";
+    private long hintUntil;
+    private static final Shader SEA=gradient(7,217,0xff41d1ff,0xff228af3),
+        IVORY=gradient(8,216,0xffffffff,0xfffff7df),
+        RIBBON=gradient(3,46,0xff24adff,0xff067dfc),
+        ACTIVE=gradient(3,46,0xffff8847,0xffff473b),
+        LOCKED=gradient(134,182,0xff098aff,0xff0451d2),
+        FILL=gradient(102,143,0xff429ff2,0xff1790ee),
+        HEADER_BLUE=gradient(154,206,0xff4fc6ff,0xff1887ff),
+        SHADOW=gradient(0,158,0x00343549,0xc5000011);
+
+    SandAlbum(View owner, IntConsumer onChapter){
+        this.owner=owner;
+        this.onChapter=onChapter;
+        this.scroll=new OverScroller(owner.getContext());
+        slop=ViewConfiguration.get(owner.getContext()).getScaledTouchSlop();
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        for(int i=1;i<TITLES.length;i++)unlocks[i]="收集"+(i*PER)+"幅作品解锁";
+    }
+    private static LinearGradient gradient(float y,float end,int first,int last){
+        return new LinearGradient(0,y,0,end,first,last,Shader.TileMode.CLAMP);
+    }
+    private static Bitmap asset(Context app,String name){
+        try(InputStream in=app.getAssets().open("sand/art/"+name+".png")){
+            return BitmapFactory.decodeStream(in);
+        }catch(IOException ignored){return null;}
+    }
+    private void loadArt(){
+        if(requested)return;
+        requested=true;
+        Context app=owner.getContext().getApplicationContext();
+        new Thread(()->{
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            Resources r=app.getResources();
+            Bitmap[] images=new Bitmap[TITLES.length];
+            for(int i=0;i<images.length;i++){
+                String id="chapter"+(i+1);
+                int res=r.getIdentifier("sand_"+id,"drawable",app.getPackageName());
+                if(res!=0){
+                    try{images[i]=BitmapFactory.decodeResource(r,res);}
+                    catch(Resources.NotFoundException missing){/* use bundled art */}
+                }
+                if(images[i]==null)images[i]=asset(app,id);
+            }
+            Bitmap key=asset(app,"suo");
+            owner.post(()->{
+                System.arraycopy(images,0,covers,0,images.length);
+                lock=key;
+                if(shown)owner.invalidate();
+            });
+        },"SandAlbumArt").start();
+    }
+    void show(int count){
+        int n=Math.max(0,Math.min(TOTAL,count));
+        if(shown&&cleared==n)return;
+        shown=true;
+        cleared=n;
+        loadArt();
+        total="总收藏进度:"+n+"/"+TOTAL;
+        for(int i=0;i<TITLES.length;i++)counts[i]=earned(i)+"/"+PER;
+        if(selected!=0){
+            if(!unlocked(selected-1))selected=0;
+            else progress="收藏进度:"+counts[selected-1];
+        }
+        owner.invalidate();
+    }
+    void hide(){
+        if(!shown)return;
+        shown=false;
+        release();
+        up=-1;
+        hintUntil=0;
+        selected=0;
+        offset=0;
+        scroll.forceFinished(true);
+        owner.invalidate();
+    }
+    int chapter(){return selected;}
+    boolean back(){
+        if(!shown||selected==0)return false;
+        release();
+        selected=0;
+        onChapter.accept(0);
+        owner.invalidate();
+        return true;
+    }
+    private boolean unlocked(int i){return i>=0&&i<TITLES.length&&cleared>=i*PER;}
+    private int earned(int i){return Math.max(0,Math.min(PER,cleared-i*PER));}
+    private float scale(){return owner.getWidth()/W;}
+    private float height(){return owner.getHeight()/scale();}
+    private static int limit(float h){
+        return Math.max(0,Math.round(TOP+TITLES.length*ROW+FOOT+15-h));
+    }
+    private void release(){
+        if(speed!=null){speed.recycle();speed=null;}
+        pressed=pointer=-1;
+        handling=false;
+    }
+    private int hit(float x,float y){
+        if(selected!=0)return x<119&&y>=HEADER&&y<235?5:-1;
+        float t=y+offset-TOP;
+        int i=(int)(t/ROW);
+        return x>=24&&x<726&&y>=CLIP&&t>=0&&t%ROW<230&&i<TITLES.length?i:-1;
+    }
+    private void activate(int i){
+        if(i==5){back();return;}
+        releaseAt=SystemClock.uptimeMillis();
+        up=i;
+        if(!unlocked(i)){
+            hint="再收集"+(i*PER-cleared)+"幅作品解锁"+TITLES[i];
+            hintUntil=releaseAt+1650;
+            owner.postInvalidateDelayed(1650);
+        }else{
+            hintUntil=0;
+            selected=i+1;
+            progress="收藏进度:"+counts[i];
+            onChapter.accept(selected);
+        }
+        owner.invalidate();
+    }
+    boolean touch(MotionEvent e){
+        if(!shown||owner.getWidth()==0)return false;
+        float s=scale(),h=height();
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            release();
+            float x=e.getX()/s,y=e.getY()/s;
+            if(x<0||x>=W||y<HEADER||y>=h-(x<250?FOOT:177)||selected!=0&&y>=235)return false;
+            handling=true;
+            dragged=false;
+            scroll.forceFinished(true);
+            startOffset=offset;
+            pointer=e.getPointerId(0);
+            downX=x;downY=y;
+            pressed=hit(x,y);
+            speed=VelocityTracker.obtain();
+            speed.addMovement(e);
+            hintUntil=0;
+            up=-1;
+            owner.invalidate();
+            return true;
+        }
+        if(!handling)return false;
+        int index=e.findPointerIndex(pointer);
+        if(index<0||action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN){
+            release();
+            owner.invalidate();
+            return true;
+        }
+        speed.addMovement(e);
+        float x=e.getX(index)/s,y=e.getY(index)/s;
+        int max=limit(h);
+        if(Math.abs(y-downY)*s>slop||Math.abs(x-downX)*s>slop){
+            dragged=true;
+            pressed=-1;
+        }
+        if(dragged&&selected==0)offset=Math.max(0,Math.min(max,startOffset+downY-y));
+        if(action==MotionEvent.ACTION_UP){
+            int target=pressed;
+            if(dragged&&selected==0){
+                speed.computeCurrentVelocity(1000);
+                float velocity=Math.max(-3600,Math.min(3600,-speed.getYVelocity(pointer)/s));
+                if(Math.abs(velocity)>60)scroll.fling(0,Math.round(offset),0,Math.round(velocity),0,0,0,max);
+            }
+            release();
+            if(target>=0&&hit(x,y)==target)activate(target);
+        }
+        owner.invalidate();
+        return true;
+    }
+
+    private void paint(int color){
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(color);
+        paint.setShader(null);
+    }
+    private void rect(Canvas c,float x,float y,float w,float h,float r,int color){
+        paint(color);
+        c.drawRoundRect(x,y,x+w,y+h,r,r,paint);
+    }
+    private void fill(Canvas c,float x,float y,float w,float h,float r,Shader gradient){
+        paint(WHITE);
+        paint.setShader(gradient);
+        c.drawRoundRect(x,y,x+w,y+h,r,r,paint);
+    }
+    private void text(Canvas c,String str,float x,float y,float size,int color,int border){
+        paint(color);paint.setTextSize(size);
+        paint.getFontMetrics(fm);
+        float base=y-(fm.ascent+fm.descent)/2;
+        if(border!=0){
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(border);
+            paint.setStrokeWidth(size*.115f);
+            c.drawText(str,x,base,paint);
+            paint(color);
+        }
+        c.drawText(str,x,base,paint);
+    }
+    private void image(Canvas c,Bitmap b,float x,float y,float w,float h){
+        paint(WHITE);
+        bounds.set(x,y,x+w,y+h);
+        c.drawBitmap(b,null,bounds,paint);
+    }
+    private void counter(Canvas c,String str,float w){
+        float x=(W-w)/2;
+        rect(c,x,151,w,67,19,0xff131624);
+        rect(c,x,149,w,64,18,GOLD);
+        rect(c,x+5,154,w-10,54,14,0xff704323);
+        fill(c,x+7,156,w-14,50,12,HEADER_BLUE);
+        rect(c,x+16,156,w-32,4,2,0x74ffffff);
+        text(c,str,375,181,29,WHITE,0xff173355);
+    }
+    private void tab(Canvas c,int i,boolean open){
+        path.rewind();
+        path.moveTo(31,39);
+        path.quadTo(31,3,62,3);
+        path.lineTo(151,3);
+        path.quadTo(163,3,156,14);
+        path.lineTo(150,25);path.lineTo(157,38);
+        path.quadTo(161,47,151,47);
+        path.lineTo(40,47);path.quadTo(31,47,31,39);
+        c.save();c.translate(0,3);paint(0x48040018);c.drawPath(path,paint);c.restore();
+        paint(WHITE);paint.setShader(open?ACTIVE:RIBBON);c.drawPath(path,paint);
+        text(c,"章节0"+(i+1),93,25,25,WHITE,0);
+    }
+    private void arrow(Canvas c){
+        path.rewind();path.moveTo(650,87);
+        path.quadTo(650,75,659,81);
+        path.lineTo(688,109);path.quadTo(694,115,688,121);
+        path.lineTo(659,149);path.quadTo(650,155,650,142);path.close();
+        paint(0xffffc431);c.drawPath(path,paint);
+        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(3);paint.setColor(0xff8e5026);
+        c.drawPath(path,paint);
+    }
+    private void card(Canvas c,int i){
+        boolean open=unlocked(i);
+        rect(c,28,7,694,228,28,0x7100001e);
+        rect(c,29,0,692,229,27,open?0xff25da60:0xffbf682a);
+        rect(c,29,0,692,224,27,open?0xff43ff77:GOLD);
+        fill(c,36,8,678,208,22,open?IVORY:SEA);
+        rect(c,51,8,647,3,2,0x70ffffff);
+        if(!open){
+            c.save();
+            c.clipRect(280,11,711,214);
+            paint(0x10ffffff);
+            for(int y=42;y<255;y+=88)for(int x=303;x<765;x+=78){
+                path.rewind();path.moveTo(x,y-46);path.lineTo(x+40,y);
+                path.lineTo(x,y+46);path.lineTo(x-40,y);path.close();
+                c.drawPath(path,paint);
+            }
+            c.restore();
+        }
+        rect(c,37,13,266,202,18,open?0xffffe67d:0xffa4e9ff);
+        if(covers[i]!=null){
+            c.save();
+            bounds.set(40,16,300,212);
+            path.rewind();path.addRoundRect(bounds,16,16,Path.Direction.CW);
+            c.clipPath(path);
+            image(c,covers[i],40,16,260,196);
+            c.restore();
+        }
+        tab(c,i,open);
+        if(open){
+            rect(c,361,31,240,52,26,0xfffff4c8);
+            text(c,TITLES[i],481,57,35,0xff833328,0);
+            fill(c,400,102,156,41,21,FILL);
+            text(c,counts[i],478,122,27,WHITE,0);
+            rect(c,344,157,274,33,17,0xff712f2e);
+            int n=earned(i);
+            if(n>0){
+                c.save();c.clipRect(344,157,344+274f*n/PER,190);
+                rect(c,344,157,274,33,17,0xff14bf69);
+                c.restore();
+            }
+            text(c,n==PER?"已集齐":"收集中",481,173,22,WHITE,0);
+            arrow(c);
+        }else{
+            text(c,TITLES[i],478,60,35,WHITE,0xff1b4a77);
+            text(c,unlocks[i],477,102,23,WHITE,0);
+            fill(c,360,134,239,48,23,LOCKED);
+            text(c,"未解锁",480,157,26,WHITE,0);
+            if(lock!=null)image(c,lock,627,65,77,96);
+        }
+    }
+    private void detail(Canvas c){
+        counter(c,progress,282);
+        c.save();if(pressed==5)c.scale(.92f,.92f,51,182);
+        paint(0xff1f3044);c.drawCircle(51,184,41,paint);
+        paint(WHITE);c.drawCircle(51,182,40,paint);
+        paint(0xff2080fa);c.drawCircle(51,182,36,paint);
+        paint(0xff67d5ff);c.drawCircle(51,178,32,paint);
+        paint(0xff148bff);c.drawCircle(51,185,31,paint);
+        path.rewind();path.moveTo(24,180);path.lineTo(47,159);path.lineTo(47,171);
+        path.quadTo(72,173,77,201);path.quadTo(66,189,47,190);
+        path.lineTo(47,202);path.close();paint(WHITE);c.drawPath(path,paint);
+        c.restore();
+        // Fit the chapter marker beside the progress while keeping the first
+        // native row unobstructed and touchable even on the shorter display.
+        rect(c,555,159,112,48,24,WHITE);
+        rect(c,557,161,108,44,22,0xffffbf0a);
+        paint(0xffda790e);c.drawCircle(578,180,11,paint);
+        path.rewind();path.moveTo(569,185);path.lineTo(578,196);path.lineTo(587,185);c.drawPath(path,paint);
+        paint(0xffffdf57);c.drawCircle(578,180,5,paint);
+        text(c,Integer.toString(selected),625,183,29,WHITE,0xff73351a);
+    }
+    void draw(Canvas c){
+        if(!shown||owner.getWidth()==0)return;
+        float s=scale(),h=height();
+        if(h<FOOT+TOP)return;
+        int save=c.save();
+        c.scale(s,s);
+        rect(c,0,HEADER,W,235-HEADER,0,INK);
+        if(selected!=0){
+            detail(c);
+            c.restoreToCount(save);
+            return;
+        }
+        if(scroll.computeScrollOffset()){
+            offset=scroll.getCurrY();
+            owner.postInvalidateOnAnimation();
+        }
+        offset=Math.max(0,Math.min(offset,limit(h)));
+        counter(c,total,312);
+        c.save();
+        path.rewind();path.moveTo(0,CLIP);path.lineTo(W,CLIP);
+        path.lineTo(W,h-177);path.lineTo(250,h-177);path.lineTo(250,h-FOOT);
+        path.lineTo(0,h-FOOT);path.close();
+        c.clipPath(path);
+        c.drawColor(INK);
+        long now=SystemClock.uptimeMillis();
+        for(int i=0;i<TITLES.length;i++){
+            float y=TOP+i*ROW-offset;
+            if(y+235<CLIP||y>h-177)continue;
+            c.save();c.translate(0,y);
+            float f=pressed==i?.966f:1;
+            if(up==i&&now-releaseAt<260){
+                double t=(now-releaseAt)/260.;
+                f=1-(float)(.034*Math.cos(8*t)*Math.exp(-4*t));
+                owner.postInvalidateOnAnimation();
+            }
+            c.scale(f,f,375,115);
+            card(c,i);
+            c.restore();
+        }
+        c.save();c.translate(0,h-335);
+        fill(c,0,0,W,158,0,SHADOW);
+        c.restore();
+        if(hintUntil>now){
+            float y=h-330;
+            rect(c,121,y,508,72,36,0xe1151930);
+            text(c,hint,375,y+36,27,WHITE,0);
+        }
+        c.restore();
+        c.restoreToCount(save);
+    }
+}

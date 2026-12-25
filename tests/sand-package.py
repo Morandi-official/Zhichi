@@ -177,6 +177,14 @@ def check_game_contract(data, bridge):
     check(tr,'get_childCount','System.Int32')
     check(tr,'GetChild',tr,'System.Int32')
     check('UnityEngine.RectTransform','set_sizeDelta','System.Void','UnityEngine.Vector2')
+    check('UnityEngine.RectTransform','get_rect','UnityEngine.Rect')
+    check('UnityEngine.RectTransform','get_anchoredPosition','UnityEngine.Vector2')
+    for getter in ('get_interactable','get_blocksRaycasts'):
+        check('UnityEngine.CanvasGroup',getter,'System.Boolean')
+    for getter in ('get_content','get_viewport'):
+        check('UnityEngine.UI.ScrollRect',getter,'UnityEngine.RectTransform')
+    check('UnityEngine.UI.ScrollRect','StopMovement','System.Void')
+    check('UnityEngine.UI.ScrollRect','set_verticalNormalizedPosition','System.Void','System.Single')
     check('TMPro.TMP_Text','set_color','System.Void','UnityEngine.Color')
     check('TMPro.TMP_Text','set_fontSize','System.Void','System.Single')
     check(tr,'SetParent','System.Void',tr,'System.Boolean')
@@ -311,7 +319,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
         ('PortPopupAds','ResetSession')]
     adapter = z.read('lib/arm64-v8a/libduo_sand.so')
     assert adapter[:6] == b'\x7fELF\x02\x01' and adapter[18:20] == b'\xb7\x00'
-    for key in ('exchange','frameNumber','quality','wallet','inventory','sceneStage','refreshHome'):
+    for key in ('exchange','frameNumber','quality','wallet','inventory','sceneStage','refreshHome','scrollAlbum'):
         assert b'Java_com_unity3d_player_LocalGame_'+key.encode()+b'\0' in adapter
     edits = {k:z.read(k) for k in (data,prices.BUNDLE,prices.CATALOG)}
     original_data = source.read(data)

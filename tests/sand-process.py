@@ -330,6 +330,7 @@ cls(pkg+'SandHost',iface+'''
   // Match SandLaunch.mark's one-way progression while retaining raw reports.
   if(code>phase&&code<=39)phase=code;
  }
+ void menu(Engine s,int tab,int passed,int mask){assert tab>=0 && tab<=3 && passed>=0 && passed<=2500 && mask>=0 && mask<=31;}
  void detail(Engine s,int bits,int state){details.add(new int[]{bits,state});}
  void engineFailed(Engine source,int reason){errors.add(reason);source.dispose();}
 ''',imports=imp)
@@ -460,12 +461,13 @@ cls(unity+'UnityPlayer','''
  }
 ''',extends='extends ViewGroup',imports=imp)
 cls(unity+'LocalGame','''
- public interface Host{void haptic();void note(String text);void request(int id,int cost,String title,String text);}
+ public interface Host{void menu(int tab,int passed,int mask);void haptic();void note(String text);void request(int id,int cost,String title,String text);}
  public LocalGame(UnityPlayer p,Host h){}
  public int localReadiness(){return 9;}
  public void active(boolean v){}
  public static int glDelay,homeChanges;
  public void homeMayChange(){homeChanges++;}
+ public void album(int chapter){assert chapter>=0 && chapter<5;}
  public void queueReady(Runnable r){new Handler(Looper.getMainLooper()).postDelayed(r,glDelay);}
  public void surfaceChanged(){
   events.add("surface");
@@ -547,6 +549,7 @@ home=base/'home'
 home.mkdir()
 local=(Path('tools/native-sand/optional/LocalGame.java').read_text()
  .replace('System.loadLibrary("duo_sand");','')
+ .replace('native int scrollAlbum(int chapter);','int scrollAlbum(int chapter){return UnityPlayer.scroll(chapter);}')
  .replace('native int refreshHome();','int refreshHome(){return UnityPlayer.inspect();}')
  .replace('native long wallet(int mode,int a,int b,int c,int d);','long wallet(int mode,int a,int b,int c,int d){return 520L<<32;}')
  .replace('native long inventory();','long inventory(){return ((long)UnityPlayer.root)<<46;}'))

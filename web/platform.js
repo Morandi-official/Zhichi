@@ -15,8 +15,8 @@ export const now=()=>performance.now();
 export const native=window.Duo||null;
 export const id=k=>document.getElementById(k);
 export const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export function read(k,fallback=null){try{return JSON.parse(localStorage.getItem('duo_'+k))??fallback}catch{return fallback}}
-export function store(k,v){try{if(v==null)localStorage.removeItem('duo_'+k);else localStorage.setItem('duo_'+k,JSON.stringify(v));return true}catch{return false}}
+import {profileStore} from "./profile-store.js";
+export const {read,store}=profileStore(()=>localStorage);
 export function key(){return Array.from(crypto.getRandomValues(new Uint8Array(16))).map(n=>n.toString(16).padStart(2,'0')).join('')}
 const glyphs={
  lock:'M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zM12 14v3',

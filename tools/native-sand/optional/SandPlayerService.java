@@ -72,6 +72,9 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         Bundle b=new Bundle();b.putString("text",text);post(NOTE,0,0,b);
     }
     @Override public void haptic(){post(BUZZ,0,0,null);}
+    @Override public void menu(int tab,int cleared,int nativeMask){
+        if(playing&&settled)post(MENU,tab|(nativeMask<<8),cleared,null);
+    }
     @Override public void request(int id,int cost,String title,String text){
         Bundle b=new Bundle();b.putString("title",title);b.putString("text",text);
         post(OFFER,id,cost,b);
@@ -488,6 +491,9 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                 case TRIM:if(playing)player.lowMemory();break;
                 case MEASURE:measure(m.arg1==1);break;
                 case WALLET:wallet(m.arg1,m.arg2,m.getData().getIntArray("args"));break;
+                case ALBUM:
+                    if(playing&&settled&&m.arg1>=0&&m.arg1<5)player.game.album(m.arg1);
+                    break;
                 case ANSWER:if(playing)player.game.answer(m.arg1,m.arg2);break;
             }
         }catch(RuntimeException|LinkageError failed){fail(m.what==OPEN?21:25);}

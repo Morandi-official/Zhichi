@@ -150,9 +150,10 @@ int Java_com_unity3d_player_LocalGame_sceneStage(void *env, void *klass) {
 
 #include "home.h"
 #include "library.h"
+#include "album.h"
 
 enum scan { OFFER, READINESS, REVISIT };
-static int inspect_ui(enum scan purpose) {
+static int inspect_ui(enum scan purpose, int chapter) {
     int readiness = purpose == READINESS;
     if (readiness) status = 11;
     // No TLS/domain access until managed startup has published corlib.
@@ -162,7 +163,7 @@ static int inspect_ui(enum scan purpose) {
     usize n = 0;
     void **list = il2cpp_domain_get_assemblies(domain, &n);
     if (!list || n > 4096) return -1;
-    void *assembly = 0, *system = 0, *tmp = 0, *core = 0, *ui = 0;
+    void *assembly = 0, *system = 0, *tmp = 0, *core = 0, *ui = 0, *group = 0;
     for (usize i = 0; i < n; ++i) {
         void *image = il2cpp_assembly_get_image(list[i]);
         if (!image) continue;
@@ -172,6 +173,8 @@ static int inspect_ui(enum scan purpose) {
         else if (equal(s, "Unity.TextMeshPro.dll")) tmp = image;
         else if (equal(s, "UnityEngine.CoreModule.dll")) core = image;
         else if (equal(s, "UnityEngine.UI.dll")) ui = image;
+        else if (purpose == REVISIT && equal(s,"UnityEngine.UIModule.dll"))
+            group = il2cpp_class_from_name(image,"UnityEngine","CanvasGroup");
     }
     if (!assembly || !system) return -1;
     if (readiness) status = 12;
@@ -197,11 +200,17 @@ static int inspect_ui(enum scan purpose) {
         if (readiness) status = 14;
         if (*blocked) return readiness ? 0 : 2;
         if (readiness) status = 15;
+        if (purpose == REVISIT && core) {
+            int settings=4;
+            void *error=0;
+            void *panel=il2cpp_runtime_invoke(get,instance,(void *[]){&settings},&error);
+            if (error) return 2;
+            if (panel) return inspect_settings(assembly,core,boolean,panel,instance,get);
+        }
         static const int ids[] = {2, 0, 17};
         for (unsigned index = 0; index < sizeof(ids) / sizeof(ids[0]); ++index) {
             int id = ids[index];
-            // On a post-navigation probe, never consult the wallet, game
-            // session, modal purchases, or save. Only the active home matters.
+            // Revisit only the menu. Do not touch the game session or checkout.
             if (purpose == REVISIT && id != 0) continue;
             void *args[] = {&id}, *error = 0;
             void *view = il2cpp_runtime_invoke(get, instance, args, &error);
@@ -215,6 +224,19 @@ static int inspect_ui(enum scan purpose) {
                 if (klass == il2cpp_class_from_name(assembly, UI, "PortElsshUI")
                         && read_property(view, "get_Simulation")) return 2;
             } else if (klass == il2cpp_class_from_name(assembly, UI, "PortMainUI")) {
+                if (purpose == REVISIT && core) {
+                    // UIMgr retains the active main panel behind dialogs.
+                    // Never let a chapter card intercept touches on a popup.
+                    for (int other=2; other<=24; other++) {
+                        void *panel = il2cpp_runtime_invoke(get,instance,(void *[]){&other},&error);
+                        if (error || panel) return 2;
+                    }
+                    if (chapter<0) {
+                        home_style(assembly,view,boolean,core);
+                        library_style(view,boolean,core,system,tmp,assembly,ui);
+                    }
+                    return inspect_menu(view,assembly,system,core,ui,boolean,group,chapter);
+                }
                 if (!home_ready(assembly, view, boolean)) {
                     if (purpose == REVISIT) return 2;
                     continue;
@@ -275,9 +297,9 @@ static int inspect_ui(enum scan purpose) {
     }
 }
 
-int sand_offer(void) { return inspect_ui(OFFER); }
+int sand_offer(void) { return inspect_ui(OFFER,-1); }
 int sand_ready(void) {
-    int ready = inspect_ui(READINESS);
+    int ready = inspect_ui(READINESS,-1);
     if (ready > 0) status = 17;
     return ready > 0 ? ready : 0;
 }
@@ -287,6 +309,14 @@ int sand_ready(void) {
 __attribute__((visibility("default")))
 int Java_com_unity3d_player_LocalGame_refreshHome(void *env, void *klass) {
     (void)env; (void)klass;
-    int result = inspect_ui(REVISIT);
+    int result = inspect_ui(REVISIT,-1);
     return result > 0 ? result : 0;
+}
+
+__attribute__((visibility("default")))
+int Java_com_unity3d_player_LocalGame_scrollAlbum(void *env, void *klass, int chapter) {
+    (void)env; (void)klass;
+    if (chapter<0 || chapter>=5) return 0;
+    int value = inspect_ui(REVISIT,chapter);
+    return value>0 && ((value>>2)&3)==2;
 }

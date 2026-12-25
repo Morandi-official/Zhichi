@@ -11,6 +11,7 @@ public final class LocalGame {
     public interface Host {
         void note(String text);
         void haptic();
+        void menu(int tab,int cleared,int nativeMask);
         void request(int id,int price,String title,String text);
     }
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -42,16 +43,35 @@ public final class LocalGame {
     // A board can return to a newly constructed home without another
     // wallet request. Never traverse Unity objects on the Android thread.
     private static native int refreshHome();
+    private static native int scrollAlbum(int chapter);
+    private int lastTab=-1,lastCleared,lastMask;
+    private volatile int selection;
+    public void album(int chapter){
+        if(!sceneReady||!live()||lastTab!=2||chapter<0||chapter>=5||chapter*500>lastCleared)return;
+        scroll(chapter,++selection,0);
+    }
+    // The page can open before the first Grid.Initialize. A manual gesture,
+    // new selection or pause invalidates any remaining alignment attempts.
+    private void scroll(int chapter,int ticket,int attempt){
+        if(ticket!=selection||!live()||lastTab!=2)return;
+        player.queueGLThreadEvent(()->{
+            if(ticket!=selection||!live())return;
+            try{if(scrollAlbum(chapter)==1)return;}
+            catch(LinkageError missing){return;}
+            if(attempt<4)main.postDelayed(()->scroll(chapter,ticket,attempt+1),160L<<attempt);
+        });
+    }
     private boolean sceneReady,homeBusy,homeAgain,homeTail;
     private int homeRetries;
     private final Runnable checkHome=this::queueHome;
     public void homeMayChange(){
         if(!sceneReady||!live())return;
+        ++selection;
         if(homeBusy){homeAgain=true;return;}
         main.removeCallbacks(checkHome);
         homeRetries=0;
         homeTail=false;
-        main.postDelayed(checkHome,96);
+        main.postDelayed(checkHome,lastTab>0||lastMask>0?32:96);
     }
     private void queueHome(){
         if(!live()||homeBusy)return;
@@ -72,7 +92,22 @@ public final class LocalGame {
         if(homeAgain){
             homeAgain=false;
             homeMayChange();
-        }else if((state==1||state==2)&&homeRetries<5){
+            return;
+        }
+        int tab=state>0&&(state&3)==1 ? (state>>>2)&3 : 0;
+        int passed=tab==0 ? 0 : (state>>>4)&4095;
+        int mask=state>0 ? (state>>>16)&31 : 0;
+        if(tab!=1 && !(tab==0 && (state&3)==2 && (mask&16)!=0))mask=0;
+        if(passed>2500){tab=0;passed=mask=0;}
+        if(lastTab!=tab||lastCleared!=passed||lastMask!=mask){
+            lastTab=tab;
+            lastCleared=passed;
+            if(tab!=2)++selection;
+            lastMask=mask;
+            home.menu(tab,passed,mask);
+        }
+        if(state>=0)state&=3;
+        if((state==1||state==2)&&homeRetries<5){
             // A cached home remains live while a newly selected tab loads its
             // Addressables. Its presence alone cannot confirm that the new
             // tab has been constructed. Cover late creation without polling
@@ -131,8 +166,10 @@ public final class LocalGame {
             final int[] reply=result;
             main.post(()->{
                 if(epoch!=walletEpoch||!live()){cb.accept(null);return;}
+                boolean firstHome=!sceneReady&&reply!=null&&reply[5]==1;
                 if(reply!=null&&reply[5]>0)sceneReady=true;
                 cb.accept(reply);
+                if(firstHome&&epoch==walletEpoch&&live())main.post(checkHome);
             });
         });
     }
@@ -160,6 +197,8 @@ public final class LocalGame {
         measure(false);
         current=null;
         walletEpoch++;
+        ++selection;
+        lastTab=-1;
         main.removeCallbacks(checkHome);
         homeBusy=homeAgain=false;
         generation++;

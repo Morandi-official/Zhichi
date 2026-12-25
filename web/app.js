@@ -573,7 +573,8 @@ document.addEventListener('submit',e=>{
    if(!name)return notice('请输入中文、字母或数字昵称');
    if(s.room)return notice('请先退出房间');
    self.name=name;self.avatar=+(e.target.dataset.avatar??self.avatar);
-   store('self',self);link.reconnect();goto('my');notice('资料已更新')
+   if(!store('self',self))return notice('未能保存资料，请检查设备存储空间');
+   link.reconnect();goto('my');notice('资料已更新')
  }
 });
 let swipe=null;

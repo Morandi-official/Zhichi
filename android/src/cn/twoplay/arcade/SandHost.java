@@ -41,6 +41,65 @@ final class SandHost implements SandFrames.Listener {
     private final MainActivity home;
     private final RectF call = new RectF();
     private WebView ui;
+    private SandMenu panel;
+    private boolean panelGesture;
+    private long pressAt;
+    void menu(Engine source,int tab,int cleared,int mask){
+        if(!active()||engine!=source||!live())return;
+        if(panel==null){
+            if(tab==0&&mask==0)return;
+            panel=new SandMenu(home,new SandMenu.Actions(){
+                @Override public void chapter(int n){
+                    if(engine==source&&resumed&&!blocked&&n>0&&n<=5&&source instanceof SandProcess)
+                        ((SandProcess)source).album(n-1);
+                }
+                @Override public void social(int n){
+                    if(engine!=source||!resumed||blocked||!live())return;
+                    String selector=n==1?".playhead [data-action=emotes]":".playhead .sand-options button:last-child";
+                    ui.evaluateJavascript("(()=>{const a=document.querySelector('#arena');if(a&&a.dataset.sandToken==='"
+                        +token+"')a.parentElement.querySelector('"+selector+"')?.click()})()",null);
+                }
+                @Override public void press(float x,float y){if(engine==source)tapControl(source,x,y);}
+                @Override public void layer(android.graphics.Bitmap b){
+                    if(engine==source&&capture!=null)capture.menuLayer(b);
+                }
+            });
+            // The web view (calls, exit and offers) is always the top layer.
+            parent.addView(panel,parent.indexOfChild(ui),new FrameLayout.LayoutParams(width,height));
+            layoutPanel();
+        }
+        panel.scene(tab,cleared,mask);
+        panel.display(visible()&&rendered&&!blocked,sharing);
+    }
+    boolean menuBack(){
+        return panel!=null&&visible()&&!blocked&&panel.back();
+    }
+    private void layoutPanel(){
+        if(panel==null)return;
+        FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(width,height);
+        params.leftMargin=ui.getLeft()+left-parent.getPaddingLeft();
+        params.topMargin=ui.getTop()+top-parent.getPaddingTop();
+        panel.setLayoutParams(params);
+    }
+    // Dispatch to the real Unity buttons, leaving all listeners and storage
+    // ownership in the original scene. Only hard-coded game controls use this.
+    private void tapControl(Engine target,float nx,float ny){
+        if(!resumed||!rendered||blocked||!live()||pressAt!=0)return;
+        long t=android.os.SystemClock.uptimeMillis();
+        float x=width*nx,y=height*ny;
+        MotionEvent press=MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,x,y,0);
+        press.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+        pressAt=t;
+        try{target.view().dispatchTouchEvent(press);}finally{press.recycle();}
+        ui.postDelayed(()->{
+            if(pressAt!=t||engine!=target)return;
+            pressAt=0;
+            int op=visible()&&resumed&&!blocked?MotionEvent.ACTION_UP:MotionEvent.ACTION_CANCEL;
+            MotionEvent up=MotionEvent.obtain(t,android.os.SystemClock.uptimeMillis(),op,x,y,0);
+            up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            try{target.view().dispatchTouchEvent(up);}finally{up.recycle();}
+        },64);
+    }
     private FrameLayout parent;
     private volatile String token;
     private SandFrames capture;
@@ -160,7 +219,7 @@ final class SandHost implements SandFrames.Listener {
         p.leftMargin=ui.getLeft()+left-parent.getPaddingLeft();
         p.topMargin=ui.getTop()+top-parent.getPaddingTop();
         engine.bootSize(width,height);
-        engine.view().setLayoutParams(p);
+        engine.view().setLayoutParams(p);layoutPanel();
         engine.view().setVisibility(View.VISIBLE);
     }
     void state(String id,boolean pause,boolean cast,boolean diagnostics) {
@@ -202,6 +261,7 @@ final class SandHost implements SandFrames.Listener {
     };
     private void sync() {
         boolean start=visible();
+        if(panel!=null)panel.display(start&&rendered&&!blocked,sharing);
         if(capture!=null)capture.configure(start,start&&sharing&&rendered,calling);
         if(engine!=null)engine.measure(start&&sampling&&sharing&&rendered);
         if(engine==null||start==resumed)return;
@@ -214,7 +274,7 @@ final class SandHost implements SandFrames.Listener {
             if(rendered){ui.removeCallbacks(recheck);ui.postDelayed(recheck,8000);}
         }else{
             if(ui!=null)ui.removeCallbacks(recheck);
-            touching=false;engine.focus(false);engine.pausePlay();
+            touching=panelGesture=false;engine.focus(false);engine.pausePlay();
         }
     }
     // Preserve the Android MotionEvent timestamps, history and pointer IDs.
@@ -229,10 +289,14 @@ final class SandHost implements SandFrames.Listener {
         }
         if(!touching)return false;
         if(blocked){touching=false;return !launch.pending();}
+        if(pressAt!=0){touching=false;return true;}
         MotionEvent local=MotionEvent.obtain(e);
         try{
             int[] p=new int[2];engine.view().getLocationInWindow(p);
-            local.offsetLocation(-p[0],-p[1]);engine.view().dispatchTouchEvent(local);
+            local.offsetLocation(-p[0],-p[1]);
+            if(action==MotionEvent.ACTION_DOWN)panelGesture=panel!=null&&panel.touch(local);
+            else if(panelGesture&&panel!=null)panel.touch(local);
+            if(!panelGesture)engine.view().dispatchTouchEvent(local);
         }finally{
             local.recycle();
             if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)touching=false;
@@ -259,8 +323,8 @@ final class SandHost implements SandFrames.Listener {
             String payload=data!=null&&data.length==6?java.util.Arrays.toString(data):"null";
             ui.evaluateJavascript("window.duoSandWallet&&window.duoSandWallet('"+id+"',"+ticket+","+payload+")",null);
         };
-        if("touch".equals(command)){if(rendered){launch.finish(0);blocked=false;}return;}
-        if("block".equals(command)){blocked=true;return;}
+        if("touch".equals(command)){if(rendered){launch.finish(0);blocked=false;sync();}return;}
+        if("block".equals(command)){blocked=true;sync();return;}
         if(engine==null||!resumed||!rendered){reply.accept(null);return;}
         if("read".equals(command)||"init".equals(command)){
             engine.sync("init".equals(command),reply);
@@ -292,6 +356,8 @@ final class SandHost implements SandFrames.Listener {
     void stop() {
         if(!active())return;
         launch.finish(0);
+        if(panel!=null){panel.close();parent.removeView(panel);panel=null;}
+        pressAt=0;panelGesture=false;
         if(capture!=null)capture.close();
         capture=null;surface=null;held=true;sharing=sampling=false;sync();
         if(engine!=null&&engine.view().getParent()==parent)parent.removeView(engine.view());

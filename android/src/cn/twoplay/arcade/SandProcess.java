@@ -21,8 +21,8 @@ import java.util.function.Consumer;
 final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHolder.Callback {
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
-        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14,BACK_TARGET=15,ABORT_SCENE=16;
-    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31,BOOT_BACK=32,KEY_FOCUS=33;
+        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14,BACK_TARGET=15,ABORT_SCENE=16,ALBUM=17;
+    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31,BOOT_BACK=32,KEY_FOCUS=33,MENU=34;
     private static final int GAME_WINDOW=5815;
     private final MainActivity owner;
     private final SandHost host;
@@ -160,6 +160,10 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     private boolean reply(Message m){
         if(closed||fault||m.sendingUid!=android.os.Process.myUid())return true;
         switch(m.what){
+            case MENU:
+                if(run&&ready&&attached&&(m.arg1&~0x1f03)==0&&m.arg2>=0&&m.arg2<=2500)
+                    host.menu(this,m.arg1&3,m.arg2,m.arg1>>>8);
+                break;
             case WINDOW:
                 if(!opening&&!ready){launch=m.arg1;openWindow();}
                 break;
@@ -295,6 +299,9 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         if(targetHz>0)hz=targetHz;
         gain=volume;
         if(ready&&run)send(QUALITY,hz,gain,null);
+    }
+    void album(int chapter){
+        if(run&&ready&&attached&&chapter>=0&&chapter<5)send(ALBUM,chapter,0,null);
     }
     @Override public void lowMemory(){if(ready)send(TRIM,0,0,null);}
     private void wallet(int op,int[] args,Consumer<int[]> cb){
