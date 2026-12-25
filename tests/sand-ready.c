@@ -58,6 +58,10 @@ unsigned il2cpp_field_get_flags(void *f) { assert(f == &manager); return 22; }
 void *il2cpp_field_get_value_object(void *f, void *obj) {
     assert(f == &manager && !obj); return ui.no_manager ? NULL : &manager;
 }
+void il2cpp_field_set_value(void *obj,void *f,void *value) {
+    (void)obj; (void)f; (void)value;
+    assert(0 && "readiness inspection must not recolour the game frame");
+}
 void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
     if (equal(name,"get_IsTransitioning")) assert(cls == &loading && !argc);
     else if (equal(name,"GetViewById")) assert(cls == &mgr && argc == 1);

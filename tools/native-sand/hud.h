@@ -69,19 +69,46 @@ static int hud_until(void *assembly,void *config,void *integer,int level) {
     return -1;
 }
 
+extern void il2cpp_field_set_value(void *,void *,void *);
+
+// BeachGameHUD.Build puts this decorative panel first, behind sandBoard and
+// the conveyor. Retain its cream fill, geometry, shadow and sibling order.
+// Change only the stock blue outline to the outer bevel colour of di1.png.
+static void hud_frame(void *game,void *assembly,void *core) {
+    if (!core || !assembly) return;
+    void *node=at_path(read_property(game,"get_transform"),"ui3d/targetController/BeachSandFrame");
+    void *panel=il2cpp_class_from_name(assembly,UI,"BeachPanelGraphic");
+    void *graphic=component_of(node,panel);
+    if (!graphic || il2cpp_object_get_class(graphic)!=panel) return;
+    void *border=il2cpp_class_get_field_from_name(panel,"borderColor");
+    // Public mutable instance field only, never a static, readonly or literal.
+    if (!border || (il2cpp_field_get_flags(border)&0x77)!=6) return;
+    void *box=il2cpp_field_get_value_object(border,graphic);
+    if (!box || il2cpp_object_get_class(box)!=il2cpp_class_from_name(core,"UnityEngine","Color")) return;
+    const float *v=il2cpp_object_unbox(box);
+    if (!v || !(v[0]>.15f && v[0]<.16f && v[1]>.64f && v[1]<.65f &&
+                v[2]>.97f && v[2]<.98f && v[3]==1.f)) return; // BeachUI.Blue (#28A5F9)
+    void *refresh=method(panel,"SetVerticesDirty",0,0),*error=0;
+    if (!refresh) return;
+    float cream[]={242.f/255,229.f/255,185.f/255,1.f};
+    il2cpp_field_set_value(graphic,border,cream);
+    il2cpp_runtime_invoke(refresh,graphic,0,&error);
+}
+
 // Only the four generated, purely visual children. Never deactivate the
 // header, BeachPauseButton, slot controls, native combo animations or hints.
-static int hud_widgets(void **widgets, void *boolean, int show) {
+static int hud_widgets(void **widgets, void *boolean, int show, int *replaced) {
     int ok=1;
     for (int i=0;i<4;i++) {
         void *widget=widgets[i];
         void *obj=read_property(widget,"get_gameObject");
         int enabled=hud_bool(read_property(obj,"get_activeSelf"),boolean);
+        if (replaced && i==0) *replaced=!show && enabled==1;
         if (enabled<0 || (enabled!=show && !(show?reveal_node(widget):conceal_node(widget))))
             ok=0;
     }
     // If any part fails to hide, retain the complete stock display.
-    if (!ok && !show) hud_widgets(widgets,boolean,1);
+    if (!ok && !show) hud_widgets(widgets,boolean,1,0);
     return ok;
 }
 
@@ -232,7 +259,11 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     // Keep the same score and frame behind our confirmed popup skins.
     // Use the native header in Settings or when the replacement is absent.
     int inset=(modal>0 && acknowledged==(level|(modal<<12)));
-    if (!hud_widgets(widgets,boolean,!inset && (acknowledged!=level || (flags&6)))) goto original;
+    // Piggyback on the live LevelBadge transition. No scene-object cache
+    // and no extra frame lookup on subsequent score/animation samples.
+    int replaced=0;
+    if (!hud_widgets(widgets,boolean,!inset && (acknowledged!=level || (flags&6)),&replaced)) goto original;
+    if (replaced) hud_frame(game,assembly,core);
     int covered=hud_fade(guide,group,single,boolean,1,cover);
     hud_lesson_ink(guide,core,covered);
     board_hud.panel=modal>0?modal:0;
@@ -252,6 +283,6 @@ original:
     hud_lesson_ink(guide,core,0);
     hud_fade(guide,group,single,boolean,1,0);
     hud_fade(popup,group,single,boolean,0,0);
-    hud_widgets(widgets,boolean,1);
+    hud_widgets(widgets,boolean,1,0);
     return 0;
 }

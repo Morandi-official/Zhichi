@@ -22,7 +22,9 @@ import java.io.InputStream;
 final class SandBoard {
     private static final int[] CUT={0,40,78,118};
     private static final float[] X={-291,-251,251,291};
-    private static final float[] Y={-89,-49,519,559};
+    // The gates reach 87 design units above the centre of Unity's stage.
+    // Leave their full width, both moving bucket rims and the belt to Unity.
+    private static final float LANE_TOP=96;
     private final View owner;
     private final Paint sprite=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint title=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
@@ -127,16 +129,30 @@ final class SandBoard {
         c.drawBitmap(b,null,dst,sprite);
     }
 
-    private void surround(Canvas c){
+    // The frame follows the resized picture on short screens, but the
+    // conveyor follows the full 750 x 1334 design scale. Convert once.
+    static float railEnd(float height,float scale,float top,float unit){
+        return (height*.5f-LANE_TOP*scale-top)/unit;
+    }
+
+    private void surround(Canvas c,float end){
         int saved=c.save();
         // Preserve every live sand pixel. The original di sprites are sliced
         // so the beveled corners and their shadows stay at source thickness.
-        c.clipOutRect(-265,0,265,530);
-        for(int row=0;row<3;row++)for(int col=0;col<3;col++){
-            if(row==1&&col==1)continue;
-            src.set(CUT[col],CUT[row],CUT[col+1],CUT[row+1]);
-            dst.set(X[col],Y[row],X[col+1],Y[row+1]);
-            c.drawBitmap(frame,src,dst,sprite);
+        // Android is composited *after* the entire Unity surface. An overlay
+        // across the bottom would cut through every moving bucket and grain.
+        // Use only the header and two capped rails. Unity's own lower frame is
+        // already behind the belt, including during throws and wraparound.
+        c.clipOutRect(-265,0,265,end);
+        for(int row=0;row<3;row++){
+            float top=row==0?-89:row==1?-49:end-40;
+            float bottom=row==0?-49:row==1?end-40:end;
+            for(int col=0;col<3;col++){
+                if(row!=0&&col==1)continue;
+                src.set(CUT[col],CUT[row],CUT[col+1],CUT[row+1]);
+                dst.set(X[col],top,X[col+1],bottom);
+                c.drawBitmap(frame,src,dst,sprite);
+            }
         }
         // Only the top strip of the central slice is above the live board.
         src.set(40,40,78,78);
@@ -186,7 +202,7 @@ final class SandBoard {
         c.clipOutPath(button);
         c.translate(0,innerTop/k);
         c.scale(unit/k,unit/k);
-        surround(c);
+        surround(c,railEnd(h,k,innerTop,unit));
         image(c,levelPlate,-165.5f,-88,331,64);
         c.drawText(label,0,-64,title);
         if(fine>0){

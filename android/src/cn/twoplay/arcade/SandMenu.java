@@ -24,6 +24,9 @@ final class SandMenu extends View {
     private final SandBoard board;
     private final SandStory story;
     private final SandEnd ending;
+    private final SandSettings settings;
+    private final SandPrize prize;
+    private boolean card;
     private boolean boardVisible,launchDown;
     private long transition=-1,leaveAt=-1;
     private int launchPage,modal;
@@ -49,6 +52,8 @@ final class SandMenu extends View {
         board=new SandBoard(this);
         story=new SandStory(this);
         ending=new SandEnd(this);
+        settings=new SandSettings(this,actions);
+        prize=new SandPrize(this,settings);
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -72,6 +77,9 @@ final class SandMenu extends View {
             boardVisible=false;board.clear();ending.hide();
         }
         page=next;mask=bits;
+        card=page==0 && (mask>=16 || mask>=2&&mask<=11) && settings.warm();
+        if(card && mask>=16)settings.show(mask);else settings.hide();
+        prize.show(card&&mask<=11?mask:0);
         if(page==0&&mask!=0){tabDown=false;pendingAlbumUntil=0;}
         if(next>0){
             progress=cleared;
@@ -93,7 +101,9 @@ final class SandMenu extends View {
         present();
     }
     private final Runnable prime=this::primeAssets;
-    private void primeAssets(){if(active&&page==1)story.warm();}
+    private void primeAssets(){
+        if(active&&page==1){story.warm();settings.warm();}
+    }
     boolean hud(int level,int percent,int score,int combo,int flags,int fine,
                 int popup,int reward,int until,boolean cleared){
         if(page!=0||mask!=0)return false;
@@ -129,7 +139,7 @@ final class SandMenu extends View {
         transition=SystemClock.uptimeMillis();leaveAt=-1;
         present();
     }
-    private boolean hasBoardLayer(){return boardVisible||ending.visible()||transition>=0;}
+    private boolean hasBoardLayer(){return card||boardVisible||ending.visible()||transition>=0;}
     void display(boolean on,boolean cast){
         active=on;
         if(!on){transition=-1;launchDown=false;tabDown=false;pendingAlbumUntil=0;if(album.previewing())album.hide();}
@@ -147,10 +157,19 @@ final class SandMenu extends View {
     }
     void close(){
         tabDown=false;album.hide();scene(0,0,0);display(false,false);
-        removeCallbacks(prime);board.release();story.release();ending.release();
+        removeCallbacks(prime);board.release();story.release();ending.release();settings.release();
     }
     boolean back(){
         if(!active)return false;
+        if(card){
+            if(mask>=16)return settings.back();
+            float k=Math.min(getWidth()/750f,getHeight()/1334f);
+            if(k>0){
+                if(mask==2)actions.press(.5f,.5f+467*k/getHeight());
+                else actions.press(.5f+271*k/getWidth(),.5f-463*k/getHeight());
+            }
+            return true;
+        }
         if(page==0&&mask==1){actions.rank(true);return true;}
         return page==2&&album.back();
     }
@@ -174,6 +193,9 @@ final class SandMenu extends View {
     }
     boolean touch(MotionEvent event){
         if(!active||getWidth()<=0||getHeight()<=0)return false;
+        // Native sign and reward handles keep the original DOWN through UP.
+        // A modal tap must never preview the album or animate a new round.
+        if(card)return mask>=16&&settings.touch(event);
         if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
             pendingAlbumUntil=0;
             // A real touch on the new board can always dismiss a trailing
@@ -208,7 +230,9 @@ final class SandMenu extends View {
         if(enteringAlbum())album.confirm(progress);
     }
     private void paintMenu(Canvas c){
-        if(page==2||album.previewing())album.draw(c);
+        if(card){
+            if(mask>=16)settings.draw(c);else prize.draw(c);
+        }else if(page==2||album.previewing())album.draw(c);
         else if(page==1)beach.draw(c);
         else{
             if(boardVisible)board.draw(c);

@@ -153,6 +153,7 @@ int Java_com_unity3d_player_LocalGame_sceneStage(void *env, void *klass) {
 #include "album.h"
 #include "gutters.h"
 #include "hud.h"
+#include "cards.h"
 
 enum scan { OFFER, READINESS, REVISIT, RANK_OPEN, RANK_CLOSE, BOARD_HUD };
 enum { RANK_SHOWN=(1<<16)|2, RANK_PRESSED=3 };
@@ -205,6 +206,10 @@ static int inspect_ui(enum scan purpose, int chapter) {
         if (*blocked) return (readiness || purpose==BOARD_HUD) ? 0 : 2;
         if (purpose==BOARD_HUD)
             return inspect_hud(assembly,system,tmp,boolean,instance,get,chapter,group,core);
+        if (purpose==REVISIT && chapter<0 && core && ui) {
+            int card=inspect_cards(assembly,core,ui,boolean,instance,get,system,group);
+            if (card) return card;
+        }
         if (readiness) status = 15;
         static const int ids[] = {2, 0, 17};
         for (unsigned index = 0; index < sizeof(ids) / sizeof(ids[0]); ++index) {

@@ -241,6 +241,14 @@ public class Check{
   }
   void check(){
    float x=menu.w*.5f,y=menu.h*.5f+273*s;
+   for(int modal:new int[]{16,23,24,31,3,5,11,4,2}){
+    menu.scene(0,0,modal);
+    assert frame(20).texts.contains((modal>=16?"settings":"prize")+modal);
+    assert down(x,y)==(modal>=16);
+    assert !menu.hud(1,0,0,0,1,0,0,-1,-1,false);
+    assert !menu.enteringAlbum();
+   }
+   menu.scene(0,0,0);assert frame(10).texts.isEmpty();
    int before=SandStory.starts;
    menu.scene(1,500,31);
    assert !down(x,y);finish(MotionEvent.ACTION_CANCEL,x,y);frame(32);
@@ -428,6 +436,23 @@ class SandBoard{
  void draw(Canvas c){}
  void clear(){}
  void release(){}
+}
+class SandSettings{
+ int mask;
+ SandSettings(View v,SandMenu.Actions a){}
+ boolean warm(){return true;}
+ void release(){}
+ void show(int bits){mask=bits;}
+ void hide(){mask=0;}
+ boolean back(){return mask!=0;}
+ boolean touch(android.view.MotionEvent e){return mask!=0;}
+ void draw(Canvas c){c.texts.add("settings"+mask);}
+}
+class SandPrize{
+ int mask;
+ SandPrize(View v,SandSettings s){}
+ void show(int bits){mask=bits;}
+ void draw(Canvas c){c.texts.add("prize"+mask);}
 }
 class SandStory{
  SandStory(View v){}

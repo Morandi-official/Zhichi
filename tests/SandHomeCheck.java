@@ -129,9 +129,18 @@ public class SandHomeCheck {
         fresh.homeMayChange();probe(16,2500<<4|13);
         assert tab==3&&mask==0;
         fresh.homeMayChange();probe(16,2501<<4|9);assert tab==0;
-        // Settings and unrelated popups must leave the Unity UI uncovered.
-        fresh.homeMayChange();probe(96,23<<16|2);
-        assert tab==0&&passed==0&&mask==0;
+        // Explicit card masks are valid only with tab 0 and state 2.
+        // Preserve all three switch bits even when every toggle is off.
+        int delay=96;
+        for(int card:new int[]{23,16,24,31,3,5,11,4,2,12}){
+            fresh.homeMayChange();probe(delay,card<<16|2);
+            assert tab==0&&passed==0&&mask==(card==12?0:card);
+            delay=16;
+        }
+        fresh.homeMayChange();probe(96,23<<16|13);
+        assert tab==3&&passed==0&&mask==0;
+        fresh.homeMayChange();probe(16,2);
+        assert tab==0&&mask==0;
         fresh.rank(true);fresh.rank(false);idle(1);
         fresh.homeMayChange();probe(96,5);
         for(int n=0;n<3;n++){

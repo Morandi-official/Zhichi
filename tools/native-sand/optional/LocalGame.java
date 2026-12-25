@@ -221,7 +221,7 @@ public final class LocalGame {
         int tab=state>0&&(state&3)==1 ? (state>>>2)&3 : 0;
         int passed=tab==0 ? 0 : (state>>>4)&4095;
         int mask=state>0 ? (state>>>16)&31 : 0;
-        if(tab!=1 && !(tab==0 && (state&3)==2 && mask==1))mask=0;
+        if(tab!=1 && !(tab==0 && (state&3)==2 && (mask<=11||mask>=16)))mask=0;
         if(passed>2500){tab=0;passed=mask=0;}
         if((rankPending==1&&tab==0&&mask==1)||(rankPending==2&&tab==1))rankPending=0;
         if(lastTab!=tab||lastCleared!=passed||lastMask!=mask){
