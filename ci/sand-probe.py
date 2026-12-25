@@ -969,8 +969,23 @@ DIGITS={
                "ffe1ffe0000 1f81ffe0000 1f81ffe0000")}}
 
 
+# The left-hand gear puts the same live counter on a different
+# sub-pixel phase on the 350px game surface. Preserve the individual
+# stroke checks instead of reducing the confidence threshold.
+LEFT_GEAR={
+    520:("1001c000 1001c000 ee0e30ff 820c0003 820c0003 820c0003 820e003f 820e003f "
+         "820200c0 820180c0 820180c0 8201c0c0 820070e0 820070e0 7c0ff03f"),
+    545:("fe0f80ff 20d8003 20d8003 20e4003 7e0e303f 7e0e303f 800e30c0 801ff8c0 "
+         "801ff8c0 800e00c0 e00e00e0 e00e00e0 7e0e003f")}
+
+
 def digits_match(dots,value):
-    template=DIGITS.get((WIDTH,HEIGHT),{}).get(value)
+    if match_strokes(dots,value,DIGITS.get((WIDTH,HEIGHT),{}).get(value)):
+        return True
+    return (WIDTH,HEIGHT)==(380,844) and match_strokes(dots,value,LEFT_GEAR.get(value))
+
+
+def match_strokes(dots,value,template):
     if not dots or not template:
         return False
     wanted={(x,y) for y,line in enumerate(template.split())
@@ -1583,21 +1598,24 @@ def selected_tab(raw):
     current=[]
     for i,cx in enumerate(TAB_X):
         blue=gold=0
-        for y in range(1050,1130,2):
-            for x in range(cx-60,cx+61,2):
-                r,g,b=rgb(*point(x,y))
-                blue+=b>145 and b-r>60 and b-g>10
-                gold+=r>213 and g>126 and b<112
-        if gold>850 and gold>blue*2:
+        # Test the two gutters, outside the large original icons.
+        # Their red/gold edges are not the selection highlight.
+        for y in range(1054,1127,2):
+            for dx in range(57,65,2):
+                for x in (cx-dx,cx+dx):
+                    r,g,b=rgb(*point(x,y))
+                    blue+=b>145 and b-r>60 and b-g>10
+                    gold+=r>213 and g>126 and b<112
+        if gold>206 and gold>blue*2:
             current.append(i)
-        elif not (blue>850 and blue>gold*2):
+        elif not (blue>206 and blue>gold*2):
             return None
     return current[0] if len(current)==1 else None
 
 
 def visit_tabs(pid,home,wallet):
     # One visit per tab on the first fresh profile only. Re-sample a
-    # transition once if necessary, never re-tap or touch a shop item.
+    # transition if necessary, never re-tap or touch a shop item.
     if selected_tab(home)!=1:
         stage("nav-strip-unconfirmed")
         return None
@@ -1606,8 +1624,8 @@ def visit_tabs(pid,home,wallet):
         if not owner(tag+"-before",pid):
             return None
         tap(point(TAB_X[index],1090))
-        for attempt in range(2):
-            raw=snap(tag+("-retry" if attempt else ""),pid,1.35)
+        for attempt in range(3):
+            raw=snap(tag+("-retry%d"%attempt if attempt else ""),pid,2.15)
             if not raw:
                 return None
             if selected_tab(raw)!=index:
@@ -1626,6 +1644,28 @@ def visit_tabs(pid,home,wallet):
             stage(tag+"-unconfirmed")
             return None
     return raw
+
+
+def check_settings(raw,pid):
+    # The final, fresh process only. Never press on the level or spend
+    # currency. Require the blue and white top-left gear in the verified
+    # new layout. The usual Android back/exit flow follows this snapshot.
+    if not native_header(raw) or not green_start(raw):
+        return
+    rgb=pixels(raw).rgb
+    blue=white=0
+    for y in range(240,282):
+        for x in range(31,70):
+            r,g,b=rgb(*point(x,y))
+            blue+=b>180 and r<94 and b-g>40
+            white+=min(r,g,b)>210
+    if blue<270 or white<270 or not owner("settings-before",pid):
+        stage("settings-gear-unconfirmed")
+        return
+    tap(point(50,261))
+    popup=snap("nav-settings",pid,1.7)
+    stage("settings-dialog-captured" if popup and not green_start(popup)
+          else "settings-dialog-unconfirmed")
 
 
 def visual_trial(trial,raw,pid,accessible=False):
@@ -1657,6 +1697,8 @@ def visual_trial(trial,raw,pid,accessible=False):
         # of any fluctuations in the score/particles or transient overlays.
         trial.saved=home_level(raw)==home_level(check)==2
         stage("stage-two-observed" if trial.saved else "saved-level-unconfirmed")
+        if trial.index==5 and trial.saved and amount==545:
+            check_settings(check,pid)
         return trial.saved
     if home_level(check)!=1 or home_level(raw)!=1:
         stage("fresh-stage-unconfirmed")
