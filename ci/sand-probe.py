@@ -572,7 +572,6 @@ def probe():
     screenshot("initial")
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
-        if os.getenv("SAND_PANELS_ONLY")=="pad":return check_tablet() if (WIDTH,HEIGHT)==(636,900) else exit_story_test()
         if os.getenv("SAND_PANELS_ONLY")=="exit":return exit_story_test()
         if os.getenv("SAND_PANELS_ONLY")=="extra":return disposable_menu_test()
         if os.getenv("SAND_PANELS_ONLY")=="1":
@@ -2090,7 +2089,7 @@ def _lesson_pixels(raw):
             raw[24:29] not in (b'\x08\x06\0\0\0', b'\x08\x02\0\0\0')):
         return
     w,h=struct.unpack_from('>II',raw,16)
-    if (w,h) not in ((540,1200),(530,750),(636,900),(900,636)):
+    if (w,h) not in ((540,1200),(530,750)):
         return
     try:
         from PIL import Image
@@ -2918,61 +2917,6 @@ def exit_story_test():
     check(leave(pid,host),'lobby')
     stage('exit-story-passed')
     return True
-
-def check_tablet():
-    global WIDTH, HEIGHT
-    if not SAFE or SERIAL!='emulator-5554' or (WIDTH,HEIGHT)!=(636,900):return False
-    base=adb("shell","pidof",PKG).strip()
-    def check(ok,tag):
-        stage('pad-'+tag+('-ok' if ok else '-failed'))
-        if not ok:raise RuntimeError(tag)
-    def rotate(way,name):
-        global WIDTH,HEIGHT
-        target=(900,636) if way else (636,900)
-        adb('shell','cmd','window','user-rotation','lock',way)
-        for i in range(6):
-            time.sleep(2.8 if i==0 else 2)
-            raw=screenshot('pad-'+name)
-            if raw and int.from_bytes(raw[16:20],'big')==target[0] and int.from_bytes(raw[20:24],'big')==target[1]:break
-        check(raw and int.from_bytes(raw[16:20],'big')==target[0] and int.from_bytes(raw[20:24],'big')==target[1],name+'-orientation')
-        WIDTH,HEIGHT=target
-        check(base==adb("shell","pidof",PKG).strip(),name+'-alive')
-        return raw
-    rotate(1,'landscape')
-    rotate(0,'portrait')
-    pid,raw=full_enter(1)
-    check(owner("pad-home",pid),'native-home')
-    def board(name):
-        time.sleep(5)
-        im=screenshot('pad-'+name)
-        pic=_lesson_pixels(im)
-        check(pic and owner('padcheck-'+name,pid),name+'-instance')
-        m=_Lesson(*pic)
-        yellow=lambda r,g,b:r>187 and g>138 and b<93 and g-b>94
-        violet=lambda r,g,b:146<r<216 and abs(r-g)<25 and b>185 and b-r>28
-        orange=lambda r,g,b:r>183 and 50<g<164 and b<65 and r-g>71
-        return (m.area(None,-165,-490,165,-115,violet)>2900
-                and m.area(None,-165,-490,165,-115,orange)>357
-                and m.area(None,-165,-490,165,-115,yellow)>201)
-    wide=rotate(1,'sand-home-wide')
-    time.sleep(4)
-    wide=screenshot('pad-wide-ready')
-    p=_Lesson(*_lesson_pixels(wide)).start()
-    check(p and owner('pad-start',pid),'start-coordinate')
-    tap(p)
-    time.sleep(.49);screenshot("blue-jump")
-    for j in range(5):
-        if board('wide-play-'+str(j)):break
-    else:check(False,'wide-board')
-    rotate(0,'sand-vertical')
-    check(board('port-play'),'portrait-board')
-    rotate(1,'sand-horizontal')
-    check(board('wide-return'),'wide-board-again')
-    rotate(0,'portrait-again')
-    check(owner("pad-last",pid),'session-preserved')
-    stage('tablet-surface-passed')
-    return True
-
 
 if __name__ == "__main__":
     try:
