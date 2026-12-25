@@ -2853,57 +2853,92 @@ def exit_story_test():
     stage('exit-story-passed')
     return True
 
+
 def check_tablet():
+    """First-launch BT and XT rotation on a disposable sw600dp+ emulator.
+
+    No account interaction, rights grants or acceptance. Only the lobby cards,
+    the two "single open" buttons, then the exact localized Exit controls.
+    Reject a transient or unclear screen rather than tap a stale coordinate.
+    """
     global WIDTH, HEIGHT
-    if not SAFE or SERIAL!='emulator-5554' or (WIDTH,HEIGHT)!=(636,900):return False
-    base=adb("shell","pidof",PKG).strip()
+    if not SAFE or SERIAL!='emulator-5554' or (WIDTH,HEIGHT)!=(636,900): return False
+    if adb('shell','getprop','ro.kernel.qemu').strip()!=b'1' and adb('shell','getprop','ro.boot.qemu').strip()!=b'1':
+        return False
+    pid=adb('shell','pidof',PKG).strip()
+    if not re.fullmatch(rb'[0-9]+',pid):return False
+
     def check(ok,tag):
-        stage('pad-'+tag+('-ok' if ok else '-failed'))
+        stage('tv-'+tag+('-ok' if ok else '-failed'))
         if not ok:raise RuntimeError(tag)
-    def rotate(way,name):
-        global WIDTH,HEIGHT
-        target=(900,636) if way else (636,900)
-        adb('shell','cmd','window','user-rotation','lock',way)
-        for i in range(6):
-            time.sleep(2.8 if i==0 else 2)
-            raw=screenshot('pad-'+name)
-            if raw and int.from_bytes(raw[16:20],'big')==target[0] and int.from_bytes(raw[20:24],'big')==target[1]:break
-        check(raw and int.from_bytes(raw[16:20],'big')==target[0] and int.from_bytes(raw[20:24],'big')==target[1],name+'-orientation')
-        WIDTH,HEIGHT=target
-        check(base==adb("shell","pidof",PKG).strip(),name+'-alive')
-        return raw
-    rotate(1,'landscape')
-    rotate(0,'portrait')
-    pid,raw=full_enter(1)
-    check(owner("pad-home",pid),'native-home')
-    def board(name):
-        time.sleep(5)
-        im=screenshot('pad-'+name)
-        pic=_lesson_pixels(im)
-        check(pic and owner('padcheck-'+name,pid),name+'-instance')
-        m=_Lesson(*pic)
-        yellow=lambda r,g,b:r>187 and g>138 and b<93 and g-b>94
-        violet=lambda r,g,b:146<r<216 and abs(r-g)<25 and b>185 and b-r>28
-        orange=lambda r,g,b:r>183 and 50<g<164 and b<65 and r-g>71
-        return (m.area(None,-165,-490,165,-115,violet)>2900
-                and m.area(None,-165,-490,165,-115,orange)>357
-                and m.area(None,-165,-490,165,-115,yellow)>201)
-    wide=rotate(1,'sand-home-wide')
-    time.sleep(4)
-    wide=screenshot('pad-wide-ready')
-    p=_Lesson(*_lesson_pixels(wide)).start()
-    check(p and owner('pad-start',pid),'start-coordinate')
-    tap(p)
-    for j in range(5):
-        if board('wide-play-'+str(j)):break
-    else:check(False,'wide-board')
-    rotate(0,'sand-vertical')
-    check(board('port-play'),'portrait-board')
-    rotate(1,'sand-horizontal')
-    check(board('wide-return'),'wide-board-again')
-    rotate(0,'portrait-again')
-    check(owner("pad-last",pid),'session-preserved')
-    stage('tablet-surface-passed')
+    def here(activity):
+        return resumed()==activity and pid==adb('shell','pidof',PKG).strip()
+    def frame(tag,activity,w,h):
+        global WIDTH, HEIGHT
+        for j in range(9):
+            time.sleep(2.5 if j==0 else 1.5)
+            if not here(activity):continue
+            png=screenshot('tv-'+tag)
+            if (png and (int.from_bytes(png[16:20],'big'),int.from_bytes(png[20:24],'big'))==(w,h)
+                    and here(activity)):
+                WIDTH,HEIGHT=w,h
+                check(True,tag+'-size')
+                return
+        screenshot('tv-'+tag+'-unexpected')
+        check(False,tag+'-size')
+    def first_local(name,label):
+        for i in range(18):
+            nodes=ui('catalog')
+            loc=find(nodes,label)
+            if loc and here(MAIN):break
+            time.sleep(.65)
+        else:
+            screenshot('tv-'+name+'-entry-missing')
+            check(False,name+'-card')
+        tap(loc)
+        for i in range(9):
+            time.sleep(.85)
+            items=ui('tv-'+name+'-local')
+            local=find(items,'单独打开 '+name)
+            if local and here(MAIN) and find(items,'先单独打开一次 '+name):break
+        else:
+            screenshot('tv-'+name+'-sheet-missing')
+            check(False,name+'-first-visit')
+        screenshot('tv-'+name+'-sheet')
+        check(here(MAIN),name+'-first-visit')
+        tap(local)
+    def exit_at(tag,activity):
+        for j in range(5):
+            items=ui('tv-'+tag)
+            # Both choices must be visible side by side. Never activate
+            # a focused default with a D-pad, Enter or guessed coordinate.
+            title=find(items,'使用前须知') or find(items,'Before You Continue')
+            no=find(items,'退出') or find(items,'Exit')
+            yes=find(items,'同意并继续') or find(items,'同意') or find(items,'Accept')
+            if title and no and yes and abs(no[1]-yes[1])<16 and no[0]+25<yes[0] and here(activity):
+                check(True,tag+'-notice')
+                return no
+            time.sleep(.95)
+        screenshot('tv-'+tag+'-notice-unclear')
+        check(False,tag+'-notice')
+    adb('shell','cmd','window','user-rotation','lock',0)
+    frame('library',MAIN,636,900)
+    for app,card in (('XT','XT 小红书 一起看'),('BT','BT B 站 一起看')):
+        first_local(app,card)
+        active=PKG+'/com.chinasoul.'+app.lower()+'.NativeMainActivity'
+        frame(app+'-portrait',active,636,900)
+        exit_at(app+'-portrait',active)
+        adb('shell','cmd','window','user-rotation','lock',1)
+        frame(app+'-landscape',active,900,636)
+        exit_at(app+'-landscape',active)
+        adb('shell','cmd','window','user-rotation','lock',0)
+        frame(app+'-vertical',active,636,900)
+        point=exit_at(app+'-vertical',active)
+        check(point==exit_at(app+'-verify-exit',active) and here(active),app+'-exit-stable')
+        tap(point)
+        frame(app+'-returned',MAIN,636,900)
+        check(here(MAIN),app+'-same-process')
+    stage('tablet-cinema-rotation-passed')
     return True
 
 
