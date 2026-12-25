@@ -264,8 +264,40 @@ final class SandHost implements SandFrames.Listener {
             rate(home.fastGame());ui.postDelayed(this,8000);
         }
     };
+    // The original grid renders into a different Surface. Submit the
+    // chapter cards first, then release the original tab in Unity. No
+    // waiting on the UI thread, no extra latency on board gestures.
+    private AlbumRelease releasing;
+    private final class AlbumRelease implements Runnable{
+        final Engine target=engine;
+        final SandMenu menu=panel;
+        final MotionEvent event;
+        AlbumRelease(MotionEvent up){event=MotionEvent.obtain(up);}
+        void schedule(){
+            releasing=this;
+            if(Build.VERSION.SDK_INT>=29&&menu.isHardwareAccelerated()
+                    &&menu.getViewTreeObserver().isAlive()){
+                menu.getViewTreeObserver().registerFrameCommitCallback(this);
+            }else menu.postOnAnimation(()->menu.postOnAnimation(this));
+            // Protect Android versions that omit callbacks on a skipped frame.
+            menu.postDelayed(this,180);
+            menu.invalidate();
+        }
+        public void run(){finish(false);}
+        void finish(boolean cancel){
+            if(releasing!=this)return;
+            releasing=null;
+            menu.removeCallbacks(this);
+            try{
+                if(target!=engine||panel!=menu)return;
+                if(cancel||!resumed||blocked||!menu.enteringAlbum())event.setAction(MotionEvent.ACTION_CANCEL);
+                target.view().dispatchTouchEvent(event);
+            }finally{event.recycle();}
+        }
+    }
     private void sync() {
         boolean start=visible();
+        if(releasing!=null&&(!start||blocked))releasing.finish(true);
         if(panel!=null)panel.display(start&&rendered&&!blocked,sharing);
         if(capture!=null)capture.configure(start,start&&sharing&&rendered,calling);
         if(engine!=null)engine.measure(start&&sampling&&sharing&&rendered);
@@ -288,6 +320,7 @@ final class SandHost implements SandFrames.Listener {
         if(!resumed||!rendered||engine==null)return false;
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
+            if(releasing!=null)releasing.run();
             int[] p=new int[2];ui.getLocationInWindow(p);
             float x=e.getX()-p[0],y=e.getY()-p[1];
             touching=x>=left&&x<left+width&&y>=top&&y<top+height&&!call.contains(x,y)&&!dock.contains(x,y);
@@ -302,7 +335,11 @@ final class SandHost implements SandFrames.Listener {
             if(action==MotionEvent.ACTION_DOWN)panelGesture=panel!=null&&panel.touch(local);
             else if(panelGesture&&panel!=null)panel.touch(local);
             else if(panel!=null&&(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL))panel.observeUp(local);
-            if(!panelGesture)engine.view().dispatchTouchEvent(local);
+            if(!panelGesture){
+                if(action==MotionEvent.ACTION_UP&&panel!=null&&panel.enteringAlbum())
+                    new AlbumRelease(local).schedule();
+                else engine.view().dispatchTouchEvent(local);
+            }
         }finally{
             local.recycle();
             if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)touching=false;
@@ -362,6 +399,7 @@ final class SandHost implements SandFrames.Listener {
     void stop() {
         if(!active())return;
         launch.finish(0);
+        if(releasing!=null)releasing.finish(true);
         if(panel!=null){panel.close();parent.removeView(panel);panel=null;}
         pressAt=0;panelGesture=false;
         if(capture!=null)capture.close();

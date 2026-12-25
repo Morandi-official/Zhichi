@@ -46,6 +46,7 @@ final class SandAlbum {
     private int selected,cleared=-1,pressed=-1,up=-1,pointer=-1;
     private float offset,downX,downY,startOffset;
     private long releaseAt,previewUntil,opening;
+    private int paintFrames;
     private int waitingChapter=-1;
     private boolean committed;
     private final String[] counts=new String[TITLES.length], unlocks=new String[TITLES.length];
@@ -132,6 +133,7 @@ final class SandAlbum {
         if(!previewing())waitingChapter=-1;
         prepare(count);
         committed=delay==CONFIRM_MS;
+        paintFrames=4;
         previewUntil=SystemClock.uptimeMillis()+delay;
         owner.invalidate();
         owner.postInvalidateDelayed(delay);
@@ -421,6 +423,9 @@ final class SandAlbum {
         if((!shown&&!previewing())||owner.getWidth()==0||owner.getHeight()==0)return;
         float s=scale(),h=owner.getHeight()/s,g=gutter(s),width=W+2*g;
         long now=SystemClock.uptimeMillis();
+        // Repaint the short transition, including the first cold render
+        // when the atlas and fonts are first submitted to the compositor.
+        if(!shown&&paintFrames>0){--paintFrames;owner.postInvalidateOnAnimation();}
         int save=c.save();
         c.scale(s,s);
         c.translate(g,0);

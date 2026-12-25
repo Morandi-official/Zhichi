@@ -131,6 +131,9 @@ final class SandMenu extends View {
         if(page==1)return beach.touch(event);
         return false;
     }
+    boolean enteringAlbum(){
+        return active&&(page==1||page==3)&&album.previewing();
+    }
     private void paintMenu(Canvas c){
         if(page==2||album.previewing())album.draw(c);
         else if(page==1)beach.draw(c);
