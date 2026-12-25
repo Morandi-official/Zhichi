@@ -571,13 +571,13 @@ def holiday_check():
     def target(label, timeout=48):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
-            for text, active, x,y in ui('winter'):
+            for text, active, x,y in ui('catalog'):
                 if label in text and active:
                     return x,y
             time.sleep(.6)
         raise RuntimeError('holiday control unavailable')
     stage('winter-home')
-    tap(target('星愿圣诞'))
+    tap(target('打开星愿圣诞'))
     target('装点照片')
     time.sleep(4)
     screenshot('winter-snow')
@@ -595,7 +595,7 @@ def holiday_check():
         screenshot('winter-scene-'+str(i+2))
         stage('winter-scene-'+str(i+2))
     tap(target('返回智齿'))
-    target('星愿圣诞')
+    target('打开星愿圣诞')
     screenshot('winter-return')
     stage('winter-roundtrip-ok')
     return True
@@ -617,7 +617,7 @@ def probe():
     launcher()
     time.sleep(3)
     screenshot("initial")
-    if os.getenv("GITHUB_RUN_NUMBER")=="62":
+    if os.getenv("GITHUB_RUN_NUMBER")=="63":
         return holiday_check()
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
