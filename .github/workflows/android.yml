@@ -80,6 +80,7 @@ jobs:
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
         run: |
+          node ci/envelope.mjs open sand-ui-v1 ci/sand-ui.gcm "$RUNNER_TEMP/sand-ui.zip"
           node ci/envelope.mjs open inputs-v184 "$RUNNER_TEMP/inputs.gcm" "$RUNNER_TEMP/inputs.tar.gz"
           cd "$RUNNER_TEMP"
           echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check

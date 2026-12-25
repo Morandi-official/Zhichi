@@ -73,6 +73,25 @@ text,m=re.subn(r'android:versionName="([0-9]+\.[0-9]+\.[0-9]+)"',lambda q:f'andr
 if (n,m)!=(1,1):
     raise SystemExit('Unexpected manifest version')
 manifest.write_text(text)
+# Only the authorised game sprites, separate from untrusted source and signing.
+if Path('android/src/cn/twoplay/arcade/SandMenu.java').is_file():
+    import hashlib,zipfile
+    sprites=archive.with_name('sand-ui.zip')
+    if hashlib.sha256(sprites.read_bytes()).hexdigest()!='810ea2d6a0b4f215dc14861c259d08998c29c9185562ba841773ccd2791e56ca':
+        raise SystemExit('Invalid sand UI pack digest')
+    expected={'sand_set_'+n+'.png' for n in (
+        'bg close music_off music_on sfx_off sfx_on vibrate_off vibrate_on exit continue line list arrow').split()}
+    expected.update(f'sand_{n}{i}.webp' for i in range(1,6) for n in ('side','chapter'))
+    res=Path('android/res/drawable-nodpi')
+    res.mkdir(exist_ok=True)
+    with zipfile.ZipFile(sprites) as bundle:
+        if sorted(expected)!=sorted(bundle.namelist()):
+            raise SystemExit('Invalid sand UI names')
+        for name in sorted(expected):
+            if bundle.getinfo(name).file_size>1048576:
+                raise SystemExit('Invalid sprite size')
+            with (res/name).open('xb') as dst:
+                dst.write(bundle.read(name))
 assets=Path('lab/assets')
 # Replace every editable resource from today's checkout. Preserve frozen
 # game media, fonts and pre-extracted offline assets from the private set.
@@ -107,6 +126,7 @@ for check in first-window process launch frames lifecycle; do
 done
 echo "CHECK native"
 node tests/sand-native.mjs
+if [[ -f tests/profile-store.mjs ]]; then node tests/profile-store.mjs; fi
 echo "CHECK wallet"
 node tests/sand-unity-wallet.mjs
 

@@ -1670,6 +1670,20 @@ def saved_album(raw,pid):
         if selected_tab(frame)!=0:
             stage("saved-album-unconfirmed")
             return
+    # A green frame and a wide ivory panel distinguish the chapter list
+    # from the virtualised unit grid. Only open the first unlocked chapter.
+    rgb=pixels(frame).rgb
+    ivory=sum(1 for y in range(410,520,4) for x in range(245,475,4)
+              for r,g,b in [rgb(*point(x,y))] if r>230 and g>210 and b>165)
+    if ivory>450 and owner("saved-album-chapter",pid):
+        tap(point(450,474))
+        detail=snap("saved-album-detail",pid,3)
+        if selected_tab(detail)!=0 or not owner("saved-album-detail",pid):
+            return
+        tap(point(50,344))
+        frame=snap("saved-album-back",pid,2.2)
+        if selected_tab(frame)!=0:
+            return
     if not owner("saved-album-scroll",pid):
         return
     adb("shell","input","swipe",*point(270,906),*point(270,545),525)
