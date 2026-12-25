@@ -37,6 +37,10 @@ public class SandHomeCheck {
         player.drain();tick(0);
         assert UnityPlayer.calls==before+1;
     }
+    static void tabs(int state){
+        for(int delay=150; delay<=2400; delay*=2)probe(delay,state);
+        idle(60000);
+    }
     static void wallet(int stage){
         UnityPlayer.root=stage;
         game.sync(-1,-1,-1,-1,-1,row->{assert row!=null&&row[5]==stage;});
@@ -49,28 +53,32 @@ public class SandHomeCheck {
         wallet(0);game.homeMayChange();idle(5000);
         wallet(2);idle(5000);
         for(int i=0;i<60;i++){idle(70);game.homeMayChange();}
-        probe(350,1);idle(60000);
+        probe(96,1);tabs(1);
         game.homeMayChange();
-        probe(350,0);probe(1400,0);idle(60000);
+        probe(96,0);probe(1400,0);idle(60000);
         game.homeMayChange();
-        probe(350,2);probe(350,2);probe(700,2);probe(1400,2);idle(60000);
+        probe(96,2);tabs(2);
         game.homeMayChange();
-        probe(350,0);probe(1400,2);probe(350,1);idle(60000);
+        probe(96,0);probe(1400,2);tabs(1);
+        // A slow page can still report the old home before the new one.
+        game.homeMayChange();
+        probe(96,1);probe(150,2);probe(300,2);probe(600,1);
+        probe(1200,1);probe(2400,1);idle(60000);
         // More input while the engine is stalled produces just one follow-up.
-        game.homeMayChange();tick(350);
+        game.homeMayChange();tick(96);
         for(int i=0;i<10;i++){game.homeMayChange();tick(700);}
         player.drain();tick(0);
-        probe(350,1);idle(60000);
+        probe(96,1);tabs(1);
         // Pause cancels timers and invalidates already posted jobs and replies.
-        game.homeMayChange();tick(349);game.active(false);idle(60000);
-        game.active(true);game.homeMayChange();tick(350);game.active(false);
+        game.homeMayChange();tick(95);game.active(false);idle(60000);
+        game.active(true);game.homeMayChange();tick(96);game.active(false);
         int before=UnityPlayer.calls;
         game.active(true);player.drain();idle(60000);
         assert UnityPlayer.calls==before:"previous session reached JNI";
-        game.homeMayChange();tick(350);UnityPlayer.state=2;player.drain();
+        game.homeMayChange();tick(96);UnityPlayer.state=2;player.drain();
         game.active(false);game.active(true);game.homeMayChange();
-        probe(350,1);idle(60000);
-        assert UnityPlayer.calls==before+2;
+        probe(96,1);tabs(1);
+        assert UnityPlayer.calls==before+7;
         game.active(false);game.homeMayChange();idle(60000);
         System.out.println("Home refresh: wallet gate, Unity queue, debounce, bounded retries, tail, pause and stale jobs passed.");
     }

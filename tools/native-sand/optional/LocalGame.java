@@ -51,7 +51,7 @@ public final class LocalGame {
         main.removeCallbacks(checkHome);
         homeRetries=0;
         homeTail=false;
-        main.postDelayed(checkHome,350);
+        main.postDelayed(checkHome,96);
     }
     private void queueHome(){
         if(!live()||homeBusy)return;
@@ -72,9 +72,12 @@ public final class LocalGame {
         if(homeAgain){
             homeAgain=false;
             homeMayChange();
-        }else if(state==2&&homeRetries<3){
-            // Transitions are finite. A settled home (1) needs no timer.
-            main.postDelayed(checkHome,350L<<homeRetries++);
+        }else if((state==1||state==2)&&homeRetries<5){
+            // A cached home remains live while a newly selected tab loads its
+            // Addressables. Its presence alone cannot confirm that the new
+            // tab has been constructed. Cover late creation without polling
+            // each frame. On a board this branch is never taken.
+            main.postDelayed(checkHome,150L<<homeRetries++);
         }else if(state==0&&!homeTail){
             // Slow scene loads can still show the outgoing board at 350ms.
             homeTail=true;
