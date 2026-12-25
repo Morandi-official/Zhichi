@@ -571,8 +571,13 @@ def holiday_check():
     def target(label, timeout=48):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
-            for text, active, x,y in ui('catalog'):
-                if label in text and active:
+            nodes=ui('catalog')
+            # A WebView subdocument can have the same title as its
+            # switcher. Only the button has a short, exact label.
+            for text, active, x,y in nodes:
+                if active and label==text:return x,y
+            for text, active, x,y in nodes:
+                if active and label in text and ' · 星愿圣诞' not in text:
                     return x,y
             time.sleep(.6)
         raise RuntimeError('holiday control unavailable')
@@ -588,14 +593,17 @@ def holiday_check():
     screenshot('winter-galaxy')
     for i, (old,new) in enumerate([('暖金雪夜','极光冰湖'),('极光冰湖','月下花火')]):
         tap(target(old))
-        time.sleep(1)
+        time.sleep(1.5)
+        screenshot('winter-menu-'+str(i+1))
         tap(target(new))
         time.sleep(5)
         target(new)
         screenshot('winter-scene-'+str(i+2))
         stage('winter-scene-'+str(i+2))
     tap(target('返回智齿'))
+    time.sleep(1.4)
     target('打开星愿圣诞')
+    if any(text=='返回智齿' for text, *_ in ui('catalog')):raise RuntimeError('still in scene')
     screenshot('winter-return')
     stage('winter-roundtrip-ok')
     return True
@@ -617,7 +625,7 @@ def probe():
     launcher()
     time.sleep(3)
     screenshot("initial")
-    if os.getenv("GITHUB_RUN_NUMBER")=="63":
+    if os.getenv("GITHUB_RUN_NUMBER")=="64":
         return holiday_check()
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
