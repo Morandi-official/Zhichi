@@ -25,6 +25,7 @@ COUNT = 0
 START = time.monotonic()
 # Optional, explicitly bounded observation time for an already interactive
 # first level on slow hosted ARM translation. Never extends Unity startup.
+CARDS=os.getenv("SAND_CARDS")=="1"
 OBSERVE = 1350 if os.getenv("SAND_PROBE_SECONDS")=="1350" else 545
 
 
@@ -663,7 +664,7 @@ def probe():
     if os.getenv("HOLIDAY_PROBE")=="1":
         return holiday_check()
     if os.getenv("SAND_FULLSCREEN")=="1":
-        signal.alarm(OBSERVE)
+        signal.alarm(OBSERVE+(205 if CARDS else 0))
         if os.getenv("SAND_PANELS_ONLY")=="exit":return exit_story_test()
         if os.getenv("SAND_PANELS_ONLY")=="extra":return disposable_menu_test()
         if os.getenv("SAND_PANELS_ONLY")=="1":
@@ -2179,9 +2180,25 @@ def full_panels(pid):
         stage("gear-unconfirmed")
         checked=False
     else:
-        raw=press("settings-close",W/2+263*k,H/2-436*k)
+        if CARDS:
+            # Verify the real switch twice, restoring the initial state.
+            x,y=W/2+184*k,H/2-271*k
+            off=press("vibrate-off",x,y)
+            restored=press("vibrate-restored",x,y)
+            def amber(frame):
+                m=_Lesson(*_lesson_pixels(frame))
+                return m.area(round(y),97,-32,163,32,lambda r,g,b:r>219 and g>125 and b<91)
+            if not amber(gear)>185 or not amber(restored)>185 or amber(off)>amber(gear)*.65:
+                stage("vibrate-unconfirmed")
+                checked=False
+        raw=press("settings-close",W/2+263*k,H/2-(472 if CARDS else 436)*k)
         if not full_home(raw):
             stage("settings-close-unconfirmed")
+            return False
+    if CARDS:
+        daily=press("daily",W/2+290*k,H/2+104*k,4)
+        if full_home(daily) or not full_home(press("daily-close",W/2+271*k,H/2-463*k)):
+            stage("daily-unconfirmed")
             return False
     for source in ("home","shop"):
         if source=="shop":
@@ -2703,6 +2720,19 @@ def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
         else:
             return stop('banana-tutorial-unconfirmed')
         state['started']=True
+        if CARDS and out.name=='trial-1':
+            # The level uses its own pause layout. Return to the same board.
+            k=min(w/750,h/1334)
+            if not owner("pause-gear",pid):return stop("pause-owner")
+            tap((round(w/2-304*k),round(53*k)))
+            paused=snap("board-settings",pid,4)
+            if not paused or _Lesson(*_lesson_pixels(paused)).area(h//2,33,138,173,200,
+                    lambda r,g,b:g>125 and g-r>34 and g-b>49)<175:
+                return stop("board-settings-unconfirmed")
+            tap((round(w/2+143*k),round(h/2+238*k)))
+            m,_,_=capture("continue-board",4)
+            target=hit(0,m)
+            if not target:return stop("resume-unconfirmed")
         if not owner('throw',pid):
             return stop('lost-before-throw')
         stage('banana-bucket-tap')
@@ -2877,6 +2907,63 @@ def disposable_menu_test():
     return True
 
 
+
+def card_round(pid,initial):
+    # Only in the disposable emulator, after the lesson and persistence
+    # checks. No room, login, network offer or user profile is involved.
+    w,h=WIDTH,HEIGHT
+    k=min(w/750,h/1334)
+    def press(tag,x,y,wait=3):
+        if not owner("card-"+tag,pid):raise RuntimeError()
+        tap((round(x),round(y)))
+        return snap("card-"+tag,pid,wait)
+    def green(r,g,b):return g>174 and r+29<g and b+55<g
+    def tile(raw,x,y,predicate,r=17):
+        if not raw:return 0
+        c=pixels(raw)
+        return c(max(0,int((x-r*k)*100/w)),max(0,int((y-r*k)*200/h)),min(100,int((x+r*k)*100/w)+1),min(200,int((y+r*k)*200/h)+1),predicate)
+    def check(pass_,name):
+        stage(name+("-ok" if pass_ else "-unconfirmed"))
+        if not pass_:raise RuntimeError()
+    store=press("shop",w*.84,h-80*k,5)
+    check(store and not full_home(store) and tile(store,w/2-239*k,523*k,green,67)>46,"daily-coin-control")
+    # A daily draw can put a 950-coin bundle in the first slot.
+    # Choose an affordable item by its observed icon, not a fixed
+    # slot: lime scoop (160/400) or cyan shuffle (200/500).
+    candidates=[]
+    for row in (0,1):
+        for column in (-1,0,1):
+            x=w/2+column*239*k
+            y=(370+350*row)*k
+            price=(523+350*row)*k
+            cyan=lambda r,g,b:g>164 and b>169 and r<98 and abs(b-g)<50
+            lime=lambda r,g,b:g>154 and r<174 and b<76 and g>r+34
+            score=tile(store,x-29*k,y-13*k,cyan,41)+tile(store,x-29*k,y-13*k,lime,41)
+            if score>22 and tile(store,x,price,green,67)>46:
+                candidates.append((score,column,row,x,price))
+    check(candidates,"affordable-item")
+    _,col,row,x,price=max(candidates)
+    stage("slot-"+str(1+col+3*row))
+    paid=press("spend",x,price,5)
+    check(paid and tile(paid,w/2,h/2-420*k,lambda r,g,b:r>225 and g>129 and b<104,120)>115
+          and tile(paid,w/2,h/2+468*k,green,94)>60,"daily-reward")
+    store=press("continue",w/2,h/2+465*k,4)
+    check(store and tile(store,w/2,h-82*k,lambda r,g,b:b-r>80,108)>64,"store-restored")
+    home=press("wallet",w/2,h-82*k,5)
+    check(full_home(home),"home-after-offer")
+    check(_Lesson(*_lesson_pixels(home)).wallet()!=initial,"wallet-changed")
+
+    daily=press("daily",w/2+290*k,h/2+104*k,4)
+    check(daily and not full_home(daily) and tile(daily,w/2,h/2+350*k,green,90)>60,"sign-can-claim")
+    claimed=press("claimed",w/2,h/2+350*k,5)
+    check(claimed and not full_home(claimed) and tile(claimed,w/2,h/2+350*k,green,90)<60,"sign-claimed")
+    check(full_home(press("close",w/2+271*k,h/2-463*k,4)),"sign-close")
+    again=press("again",w/2+290*k,h/2+104*k,4)
+    check(again and not full_home(again) and tile(again,w/2,h/2+350*k,green,90)<60,"sign-reopen")
+    check(full_home(press("finish",w/2+271*k,h/2-463*k,4)),"sign-home")
+    return True
+
+
 def full_round():
     global OUT
     base=OUT
@@ -2932,6 +3019,14 @@ def full_round():
     OUT=base
     stage("movement-and-restore-%d-exits-%d"%(games,exits))
     ok=panels and games==3 and (exits==3 if OBSERVE==545 else exits==4 and saved and won)
+    if ok and CARDS:
+        OUT=base/"cards"
+        OUT.mkdir(mode=0o700)
+        pid,raw=full_enter(5)
+        (OUT/"visual-home.png").write_bytes(raw)
+        ok=card_round(pid,545 if saved else 520) and leave(pid,host)
+        OUT=base
+        stage("card-round-passed" if ok else "card-round-failed")
     stage("full-round-passed" if ok else "full-round-incomplete")
     return ok
 
@@ -3016,6 +3111,8 @@ def exit_story_test():
         violet=lambda r,g,b:b>192 and b-r>26 and r-g>34
         pale=lambda r,g,b:r>151 and g>199 and b>216 and b-r>25
         if kind=='settings':
+            if CARDS:
+                return region(m,143,238,217,91,lime)>205 and region(m,0,-481,290,83,amber)>150
             return (region(m,115,216,235,70,lime)>192
                     and region(m,0,-321,310,90,blue)>72)
         if kind=='warning':

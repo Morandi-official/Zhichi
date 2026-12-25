@@ -23,6 +23,11 @@ fi
 if unzip -p "$base/unsigned.apk" assets/app.js | grep -F 'sandShortcut/' >/dev/null; then
     export SAND_FULLSCREEN=1
 fi
+# Extra post-session checks for the themed Unity modals. Detect this
+# feature without relying on a version number or altering older probes.
+if unzip -p "$base/unsigned.apk" classes.dex | LC_ALL=C grep -aF 'cn/twoplay/arcade/SandPrize;' >/dev/null; then
+    export SAND_CARDS=1
+fi
 install_image() {
     image="system-images;android-$1;google_apis;x86_64"
     echo "Preparing Android $1"
@@ -131,6 +136,8 @@ case "${SAND_PROBE_SECONDS:-545}" in
     1350) budget=1375 ;;
     *) exit 1 ;;
 esac
+# Budget only the additional disposable UI session; app deadlines unchanged.
+if [[ "${SAND_CARDS:-}" == 1 ]]; then budget=$((budget+205)); fi
 (
     for ((i=0;i<budget;i++)); do
         read -r cpu </proc/stat
