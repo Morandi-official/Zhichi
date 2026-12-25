@@ -1711,6 +1711,14 @@ def check_settings(raw,pid):
     popup=snap("nav-settings",pid,1.7)
     stage("settings-dialog-captured" if popup and not green_start(popup)
           else "settings-dialog-unconfirmed")
+    # The new in-game modal owns Back before the lobby menu does.
+    # Close the actual modal, then confirm the home screen before leave().
+    if popup and not green_start(popup) and owner("settings-before-close",pid):
+        adb("shell","input","keyevent","BACK")
+        home=snap("nav-settings-back",pid,2.5)
+        stage("settings-closed" if home and green_start(home) and selected_tab(home)==1
+              else "settings-close-unconfirmed")
+
 
 
 def visual_trial(trial,raw,pid,accessible=False):

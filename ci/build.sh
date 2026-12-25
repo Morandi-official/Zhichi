@@ -126,7 +126,10 @@ for check in first-window process launch frames lifecycle; do
 done
 echo "CHECK native"
 node tests/sand-native.mjs
-if [[ -f tests/profile-store.mjs ]]; then node tests/profile-store.mjs; fi
+# Keep the same player and saves for test upgrades too. Run this on
+# the scratch checkout before a signing runner ever sees the artifact.
+echo "CHECK profile upgrade"
+node tests/profile-store.mjs
 echo "CHECK wallet"
 node tests/sand-unity-wallet.mjs
 
@@ -136,6 +139,26 @@ bash tools/bt-shell.sh lab/assets private/bt.apk private/xt.apk private/jadx.jar
 apk=lab/bt-shell.apk
 echo "CHECK alignment"
 zipalign -c -P 16 4 "$apk"
+echo "CHECK installed data paths"
+python3 -IB - "$apk" <<'PYCODE'
+import sys
+from zipfile import ZipFile
+# Regression sentinels, not a substitute for install -r / save replay.
+# When changing origins or storage formats introduce a migration first.
+with ZipFile(sys.argv[1]) as apk:
+    checks = {
+        'classes.dex': (b'https://appassets.androidplatform.net/ui/index.html',
+                        b'DuoProfile', b'lobby_profile_v1', b'setDomStorageEnabled'),
+        'assets/app.js': (b'duo-profile', b'DuoProfile',
+                          b'appassets.androidplatform.net/ui/flash/blade.swf/so_doubleedged1')
+    }
+    for name,markers in checks.items():
+        data=apk.read(name)
+        if not all(m in data for m in markers):
+            raise SystemExit('Profile or game data migration needs review: '+name)
+    if apk.getinfo('assets/flash/blade.swf').file_size==0:
+        raise SystemExit('Missing game at saved Flash origin')
+PYCODE
 echo "CHECK activity"
 python3 -IB tests/sand-activity.py "$apk"
 echo "CHECK world"
