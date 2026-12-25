@@ -231,6 +231,22 @@ public class Check{
    assert frame(250).texts.contains("收藏进度:500/500");
   }
   void check(){
+   // A frame of the native home may already be visible after the gear
+   // closes even though the menu callback is still reporting a modal.
+   float gearX=menu.w*.5f-313*s,gearY=65*s;
+   float closeX=menu.w*.5f+263*s,closeY=menu.h*.5f-436*s;
+   assert !down(gearX,gearY);finish(MotionEvent.ACTION_UP,gearX,gearY);
+   menu.scene(0,0,0);
+   assert !down(closeX,closeY);finish(MotionEvent.ACTION_UP,closeX,closeY);
+   tabDown();tabUp();
+   assert index(100):"lost tab while returning from settings";
+   menu.scene(1,500,0);
+   assert index(170);
+   menu.scene(2,500,0);
+   assert index(50);
+   menu.scene(0,0,0);
+   tabDown();tabUp();assert !index(50):"bottom of board intercepted";
+   menu.scene(1,500,0);
    // A canceled press or drag off the tab must remove a provisional layer.
    tabDown();
    assert index(0):"no cover on DOWN at width/6";

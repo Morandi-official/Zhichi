@@ -935,6 +935,15 @@ html.sand-unity .playhead{position:relative;z-index:1}
  width:auto;padding:0;gap:0
 }
 #stage.sand-stage .playhead>:not([data-action="menu"]){display:none}
+/* The compatibility board stacks Classic and Album in the first 10.21%
+   of the canvas. Keep the entire menu hit box below both, even at 20:9.
+   The Cocos return strip is already reserved in the browser entry. */
+html:not(.sand-unity) #stage.sand-stage .playhead,
+#stage.sand-stage .playhead[data-engine="classic"]{
+ /* The compatibility canvas is centered once its height reaches 226vw. */
+ top:max(10.7%,calc(50% - 88vw),var(--sand-cut-top,0px))
+}
+html:not(.sand-unity) #stage.sand-stage:has(.sand-wrap[data-classic]) .playhead{top:auto;bottom:5px}
 #stage.sand-stage .playhead .round{background:#12213d87;color:white;border:1px solid #fff6;box-shadow:0 1px 4px #11203624}
 #stage.port:not(.sand-stage) .footerhint{display:none}
 #stage.port:not(.sand-stage) .playhead{padding-top:max(6px,var(--play-top,0px))}
