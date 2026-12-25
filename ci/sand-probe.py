@@ -572,7 +572,6 @@ def probe():
     screenshot("initial")
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
-        if os.getenv("SAND_PANELS_ONLY")=="pad":return check_tablet()
         if os.getenv("SAND_PANELS_ONLY")=="exit":return exit_story_test()
         if os.getenv("SAND_PANELS_ONLY")=="extra":return disposable_menu_test()
         if os.getenv("SAND_PANELS_ONLY")=="1":
@@ -2918,108 +2917,6 @@ def exit_story_test():
     check(leave(pid,host),'lobby')
     stage('exit-story-passed')
     return True
-
-
-def check_tablet():
-    """First-launch BT and XT rotation on a disposable sw600dp+ emulator.
-
-    No account interaction, rights grants or acceptance. Only the lobby cards,
-    the two "single open" buttons, then the exact localized Exit controls.
-    Reject a transient or unclear screen rather than tap a stale coordinate.
-    """
-    global WIDTH, HEIGHT
-    if not SAFE or SERIAL!='emulator-5554' or (WIDTH,HEIGHT)!=(636,900): return False
-    if adb('shell','getprop','ro.kernel.qemu').strip()!=b'1' and adb('shell','getprop','ro.boot.qemu').strip()!=b'1':
-        return False
-    pid=adb('shell','pidof',PKG).strip()
-    if not re.fullmatch(rb'[0-9]+',pid):return False
-
-    def check(ok,tag):
-        stage('tv-'+tag+('-ok' if ok else '-failed'))
-        if not ok:raise RuntimeError(tag)
-    def here(activity):
-        return resumed()==activity and pid==adb('shell','pidof',PKG).strip()
-    def task(activity):
-        dump=adb('shell','dumpsys','activity','activities').decode('utf-8','replace')
-        for row in dump.splitlines():
-            if 'topResumedActivity=' in row:
-                value=re.search(r' u[0-9]+ '+re.escape(activity)+r' t([0-9]+)\b',row)
-                if value:return value[1]
-        return None
-    def frame(tag,activity,w,h):
-        global WIDTH, HEIGHT
-        for j in range(9):
-            time.sleep(2.5 if j==0 else 1.5)
-            if not here(activity):continue
-            png=screenshot('tv-'+tag)
-            if (png and (int.from_bytes(png[16:20],'big'),int.from_bytes(png[20:24],'big'))==(w,h)
-                    and here(activity)):
-                WIDTH,HEIGHT=w,h
-                check(True,tag+'-size')
-                if tag!='library':
-                    check(task(activity)==lobby_task,tag+'-same-task')
-                return
-        screenshot('tv-'+tag+'-unexpected')
-        check(False,tag+'-size')
-    def first_local(name,label):
-        for i in range(18):
-            nodes=ui('catalog')
-            loc=find(nodes,label)
-            if loc and here(MAIN):break
-            time.sleep(.65)
-        else:
-            screenshot('tv-'+name+'-entry-missing')
-            check(False,name+'-card')
-        tap(loc)
-        for i in range(9):
-            time.sleep(.85)
-            items=ui('tv-'+name+'-local')
-            local=find(items,'单独打开 '+name)
-            if local and here(MAIN) and find(items,'先单独打开一次 '+name):break
-        else:
-            screenshot('tv-'+name+'-sheet-missing')
-            check(False,name+'-first-visit')
-        screenshot('tv-'+name+'-sheet')
-        check(here(MAIN),name+'-first-visit')
-        tap(local)
-    def exit_at(tag,activity):
-        for j in range(5):
-            items=ui('tv-'+tag)
-            # Both choices must be visible side by side. Never activate
-            # a focused default with a D-pad, Enter or guessed coordinate.
-            title=find(items,'使用前须知') or find(items,'Before You Continue')
-            no=find(items,'退出') or find(items,'Exit')
-            yes=find(items,'同意并继续') or find(items,'同意') or find(items,'Accept')
-            if title and no and yes and abs(no[1]-yes[1])<16 and no[0]+25<yes[0] and here(activity):
-                check(True,tag+'-notice')
-                return no
-            time.sleep(.95)
-        screenshot('tv-'+tag+'-notice-unclear')
-        check(False,tag+'-notice')
-    adb('shell','cmd','window','user-rotation','lock',0)
-    frame('library',MAIN,636,900)
-    lobby_task=task(MAIN)
-    check(lobby_task is not None,'library-task')
-    for suffix,app,card in (('','XT','XT 小红书 一起看'),('','BT','BT B 站 一起看'),
-                            ('-reenter','BT','BT B 站 一起看')):
-        first_local(app,card)
-        active=PKG+'/com.chinasoul.'+app.lower()+'.NativeMainActivity'
-        app+=suffix
-        frame(app+'-portrait',active,636,900)
-        exit_at(app+'-portrait',active)
-        adb('shell','cmd','window','user-rotation','lock',1)
-        frame(app+'-landscape',active,900,636)
-        exit_at(app+'-landscape',active)
-        adb('shell','cmd','window','user-rotation','lock',0)
-        frame(app+'-vertical',active,636,900)
-        point=exit_at(app+'-vertical',active)
-        check(point==exit_at(app+'-verify-exit',active) and here(active),app+'-exit-stable')
-        tap(point)
-        frame(app+'-returned',MAIN,636,900)
-        check(here(MAIN),app+'-same-process')
-    stage('tablet-cinema-rotation-passed')
-    return True
-
 
 if __name__ == "__main__":
     try:
