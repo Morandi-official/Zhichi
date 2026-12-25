@@ -250,6 +250,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         }
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder){
+        ackLevel=ackPopup=0;
         draw=false;focusedGame=false;
         if(attached){send(DETACH,0,0,null);attached=false;}
         hideDialog();
@@ -289,6 +290,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         if(ready&&opening&&launch!=0)send(ABORT_SCENE,launch,0,null);
     }
     @Override public void pausePlay(){
+        ackLevel=ackPopup=0;
         ++focusCheck;focusedGame=false;run=false;hideDialog();
         if(attached)send(PAUSE,0,0,null);
         pending.clear();

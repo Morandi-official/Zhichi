@@ -23,7 +23,7 @@ export function customPositions(l){
 // Reserve the two app buttons (menu and chat/spectate). Their physical
 // diameter is capped at 48 CSS pixels, 11.8% of height on a phone.
 export function corners(l){
- const {left=0,right=0,top=0}=l.safe||{},r=43,y=top+9+r;
+ const {left=0,right=0,top=0}=l.safe||{},r=43*(l.tablet?l.scale:1),y=top+9+r;
  return [{x:left+.01*l.L+r,y,r},{x:l.L-right-.01*l.L-r,y,r}]
 }
 function bounds(l,b){
@@ -89,7 +89,7 @@ export function applyCustom(l,custom){
  // Keep the centre reachable and the ring clear of the screen edges.
  // Allow the translucent edge to overlap the movie on narrow tablets.
  const s=l.stick;
- s.r=Math.min(l.ice?188:186,s.r*1.6,213*(720-l.safe.top-l.safe.bottom)/720);
+ if(!l.tablet)s.r=Math.min(l.ice?188:186,s.r*1.6,213*(720-l.safe.top-l.safe.bottom)/720);
  s.y=Math.min(s.y,720-l.safe.bottom-s.r-10);
  const buttons=controls(l),items=custom?.v===3?custom.items:null;
  const defaults=buttons.map(b=>({x:b.x,y:b.y,r:b.r}));

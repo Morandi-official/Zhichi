@@ -700,29 +700,38 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         }
         @Override public void onWindowFocusChanged(boolean focused) {
             super.onWindowFocusChanged(focused);
-            if (focused && glass==this) home.resumeCallAudio();
+            if (focused && glass==this && front==screen) {
+                if (BtWindow.tablet(screen)) {
+                    BtWindow.orient(screen);
+                    BtWindow.immersive(screen);
+                    requestApplyInsets();
+                }
+                home.resumeCallAudio();
+            }
         }
+        @Override protected void onSizeChanged(int w,int h,int oldw,int oldh) {
+            super.onSizeChanged(w,h,oldw,oldh);
+            if (glass!=this || front!=screen || !BtWindow.tablet(screen)
+                    || w<=0 || h<=0 || oldw<=0 || oldh<=0) return;
+            // Reuse the attached WebView and player. Its ordinary resize
+            // event recomputes the JS dock, camera and normalized hit regions.
+            BtWindow.orient(screen);
+            BtWindow.immersive(screen);
+            requestApplyInsets();
+            if (sharing()) {
+                bridgeRev++;
+                outstanding=0;
+                needKey=streamFps>0;
+                browse.viewportChanged();
+            }
+        }
+        private final Activity screen;
         Glass(Activity a){
             super(a);
+            screen=a;
             setFocusable(false);
-            // Each viewing session uses a separate window. MainActivity's
-            // cutout mode doesn't carry over when Android moves the WebView.
-            Window w=a.getWindow();
-            if(android.os.Build.VERSION.SDK_INT>=28){
-                android.view.WindowManager.LayoutParams p=w.getAttributes();
-                p.layoutInDisplayCutoutMode=android.os.Build.VERSION.SDK_INT>=30
-                        ?android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                        :android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                w.setAttributes(p);
-            }
-            if(android.os.Build.VERSION.SDK_INT>=30){
-                w.setDecorFitsSystemWindows(false);
-                android.view.WindowInsetsController bars=w.getInsetsController();
-                if(bars!=null){
-                    bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                    bars.hide(android.view.WindowInsets.Type.systemBars());
-                }
-            }
+            // The TV and lobby own different windows.
+            BtWindow.immersive(a);
             // Leave video full bleed. Keep the call controls away from
             // the camera cutout and system gestures, just as in the lobby.
             setOnApplyWindowInsetsListener((v,insets)->{
@@ -745,7 +754,12 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             if (sharing()) browse.motion();
             if(ev.getActionMasked()==MotionEvent.ACTION_DOWN){
                 boolean hit=false;
-                float x=ev.getX()/Math.max(1,getWidth()),y=ev.getY()/Math.max(1,getHeight());
+                // The bridge reports its own viewport, not the decor bounds.
+                // A tablet's cutout, title bar or IME can move that viewport.
+                if (web==null || web.getParent()!=this || web.getWidth()<=0 || web.getHeight()<=0)
+                    return false;
+                float x=(ev.getX()-web.getLeft())/web.getWidth();
+                float y=(ev.getY()-web.getTop())/web.getHeight();
                 for(float[] b:regions)if(x>=b[0]&&y>=b[1]&&x<=b[2]&&y<=b[3]){hit=true;break;}
                 if(!hit)return false;
                 home.cinemaInteraction();

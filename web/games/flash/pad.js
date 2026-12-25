@@ -1,12 +1,14 @@
 // Touch layout and artwork for the two SWF games. All dimensions after the
-// frame rectangle are expressed on a 720-unit-high surface, in landscape.
+// frame rectangle are expressed on a 720-unit-high surface in either orientation.
 import {applyCustom,scaleControl} from './custom.js';
+import {isTablet,tabletDeck} from './tablet.js';
 
 const TAU=Math.PI*2;
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 const circle=(x,y,r,k)=>({x,y,r,k});
 export function layout(id,W,H,safe,custom){
  const ice=id==='ice',ratio=ice?1:550/400,unit=H/720,L=W/unit;
+ if(isTablet())return controls(tabletDeck(W,H,safe,ratio,ice),custom);
  // Keep the complete stage in the center. Only the controls and their labels
  // move around the cutout. The artwork still reaches all four screen edges.
  const slot=Math.min(720*ratio,L-2*Math.min(L*.14,144));
@@ -33,11 +35,15 @@ export function layout(id,W,H,safe,custom){
    start:L-x-Math.min(163,slot*.155),end:Math.max(x,Math.min(L*.445,x+368)),joyTop:at(119)};
  const l={x:x*unit,y:(H-h)/2,w,h,unit,L,edge:L-x,side:x,broad,cx,ice,stick,action,pause,sound,zone,
    rx,a,b,top,v,fitKey:[L,left,right,top,bottom].join('/')};
+ l.safe={left,right,top,bottom};
+ return controls(l,custom)
+}
+function controls(l,custom){
+ const {ice,stick,action,pause,sound,L,zone}=l,left=zone.left;
  if(ice){
   // The editor mutates the very same objects used by input and drawing.
   stick.text='摇杆';action[0].text='造冰 · 破冰';pause.text='暂停';sound.text='声音';
   l.buttons=[action[0],pause,sound];
-  l.safe={left,right,top,bottom};
   applyCustom(l,custom);
   return l
  }
@@ -45,7 +51,6 @@ export function layout(id,W,H,safe,custom){
  // only those three [x,y] positions, with no size or idle stick.
  l.base=[...action,stick,pause,sound];
  l.stick=fitStick(l,stick,stick.x,stick.y);
- l.safe={left,right,top,bottom};
  const legacy=Array.isArray(custom),keys=legacy?custom:custom?.keys;
  const pair=(p,n)=>Array.isArray(p)&&p.length===n&&p.every(Number.isFinite);
  if(!legacy&&pair(custom?.stick,3)){
@@ -66,6 +71,7 @@ export function layout(id,W,H,safe,custom){
   const p=custom?.[name];
   if(pair(p,3))fitUtility(l,i,p[0]*L,p[1]*720,p[2]*100)
  }
+ if(l.tablet)alignUtilities(l);
  return l
 }
 // Pause and audio are independent of the v2 three-key solver. Fit just
@@ -164,7 +170,7 @@ function iceDistance(a,x,y){
 function iceTarget(l,p,x,y){
  // Do not extend invisible hit regions onto the movie's menu. Controls
  // deliberately moved over the movie still respond across their full face.
- const outside=x<l.side||x>l.edge;
+ const outside=x<l.side||x>l.edge||l.tablet&&(y*l.unit<l.y||y*l.unit>l.y+l.h);
  let best=Infinity,target;
  for(const a of l.buttons){
   if(a===l.pause&&!p.host)continue;
@@ -196,6 +202,9 @@ export function press(id,fx,l,e){
  let t=p.touches.get(e.id);
  if(e.type==='down'){
   if(t)return;
+  // The original map/character picker can use the very edges of the
+  // movie. On tablets with on-screen controls, leave those menus tappable.
+  if(onMovie(l,x,y)&&movieMenu(l,fx))return;
   const target=l.ice?iceTarget(l,p,x,y):null;
   if(l.ice&&!target)return;
   if(l.ice?target===l.sound:near(l.sound,x,y)<l.sound.r+8){
@@ -206,7 +215,7 @@ export function press(id,fx,l,e){
    for(const held of p.touches.values())if(held.kind==='joy')return l.ice&&x>=l.side&&x<=l.edge?'defer':undefined;
    t={kind:'joy',key:0};
    if(!l.ice){
-    t.stage=x>=l.side;
+    t.stage=l.tablet?onMovie(l,x,y):x>=l.side;
     p.floating={x,y,r:s.r}
    }
   }else if(l.ice||faceAt(l,x,y,x<l.edge?0:21))t={kind:'face',key:0};
@@ -731,11 +740,52 @@ function templeTrim(c,l,p){
  c.drawImage(art,0,H,W,H,l.side,720-h,w,h)
 }
 
+function onMovie(l,x,y){
+ return x>=l.side&&x<=l.edge&&y*l.unit>=l.y&&y*l.unit<=l.y+l.h
+}
+function movieMenu(l,fx){
+ return l.tablet&&['bladeTitle','pause','map','lick','iceTitle','iceCount','flavour','levels'].includes(fx.mem.menu)
+}
+function tabletArt(c,l,p,fx,info){
+ const s=l.scale;
+ // One small decorative plate at most, rebuilt only on a geometry change.
+ if(p.deck?.layout!==l&&globalThis.document?.createElement){
+  const img=document.createElement('canvas');
+  img.width=Math.ceil(l.L);img.height=720;
+  const g=img.getContext('2d');
+  (l.ice?snow:greek)(g,l.L+12,false);
+  rect(g,0,0,l.L,720,'#0907173b');
+  rect(g,l.side-3,l.y/l.unit-3,l.w/l.unit+6,l.h/l.unit+6,l.ice?'#9debff':'#d69a4e');
+  rect(g,l.side,l.y/l.unit,l.w/l.unit,l.h/l.unit,'#101724');
+  const head=l.y/l.unit-l.top;
+  if(head>67*s){
+   g.save();g.translate(l.L/2,l.top+head/2);
+   const z=Math.min(.84*s,head/140);
+   g.scale(z,z);
+   if(l.ice)gelato(g,0,0,!p.host);else spartan(g);
+   g.restore()
+  }
+  p.deck={layout:l,img}
+ }
+ if(p.deck)c.drawImage(p.deck.img,0,0);
+ else rect(c,0,0,l.L,720,l.ice?'#0d1d3c':'#1c1219');
+ if(!l.dock&&!l.wings)return;
+ const x=l.dock?(l.side+l.edge)/2:l.side*.5+l.safe.left*.5;
+ const y=l.dock?l.deckFloor-48*s:l.top+243*s;
+ const ping=Math.min(999,Math.round(info.latency||0));
+ const text=fx.solo?'单人 · 一号':(info.host?'一号':'二号')+(ping?' · '+ping+' ms':' · 联机');
+ if([l.stick,...l.action,l.sound,l.pause].some(b=>
+   Math.abs(x-b.x)<b.r+63*s&&Math.abs(y-b.y)<b.r+13*s))return;
+ c.save();c.translate(x,y);c.scale(s,s);
+ label(c,text,0,0,20,l.ice?'#ddffff':'#ffdf8a',l.dock?190:113,'#131224');
+ c.restore()
+}
 export function paint(c,id,fx,l,info){
  const p=state(fx);p.host=!!(info.host||fx.solo);
  if(l.panel)return l.panel.paint(c,l,p,info,fx);
  p.sound=info.sound;
  c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
+ if(l.tablet){tabletArt(c,l,p,fx,info);c.restore();return}
  rect(c,0,0,l.L,720,l.ice?'#0d1d3c':'#1c1219');
  templeTrim(c,l,p);
  bezel(c,l,p,fx,info);
@@ -747,6 +797,7 @@ export function paint(c,id,fx,l,info){
 export function overprint(c,l,fx,editing=false){
  if(l.panel)return l.panel.controls(c,l,state(fx),fx,editing);
  const p=state(fx);c.save();c.scale(l.unit,l.unit);c.lineJoin='round';
+ if(!editing&&movieMenu(l,fx)&&!l.dock&&!l.wings){c.restore();return}
  drawStick(c,l,p,editing);
  // Cache the button artwork, independent of its center.
  const drawKey=l.ice?iceKey:bronze;

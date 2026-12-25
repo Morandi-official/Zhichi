@@ -28,7 +28,7 @@ const actionIcon=(a,icon,name,size=22,cls='')=>button(a,I(icon,size),'round '+cl
 const fav=(s,g)=>button('favorite/'+g,I('heart',19,s.fav.includes(g)),'fav '+(s.fav.includes(g)?'on':''),'aria-label="收藏'+E(games[g].name)+'" aria-pressed="'+s.fav.includes(g)+'"');
 const kind=g=>g.single?I('cast',14)+'单人观战':I(g.coop?'people':'swords',14)+(g.coop?'合作':'对战');
 const one=(value,label)=>'<div><strong>'+value+'</strong><span>'+label+'</span></div>';
-const info=g=>'<div class="facts"><span>'+kind(g)+'</span><span>'+I('time',15)+E(g.duration)+'</span><span>'+I('pad',16)+(g.landscape?'横屏':'竖屏')+'</span></div>';
+const info=g=>'<div class="facts"><span>'+kind(g)+'</span><span>'+I('time',15)+E(g.duration)+'</span><span>'+I('pad',16)+(g.id!=='drift'&&globalThis.document?.documentElement?.classList?.contains?.('tablet')?'横竖屏':g.landscape?'横屏':'竖屏')+'</span></div>';
 export function filter(s){
  return order.filter(k=>games[k]&&(s.cat==='all'||s.cat==='fav'&&s.fav.includes(k)||s.cat==='coop'&&games[k].coop||s.cat==='versus'&&!games[k].coop&&!games[k].single||s.cat==='classic'&&(games[k].flash||k==='sand'||Object.hasOwn(highlights,k))))
 }

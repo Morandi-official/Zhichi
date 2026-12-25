@@ -1,0 +1,4 @@
+<resources>
+    <!-- ActivityInfo.SCREEN_ORIENTATION_USER respects the rotation lock. -->
+    <integer name="duo_cinema_orientation">2</integer>
+</resources>

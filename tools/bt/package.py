@@ -23,7 +23,7 @@ APPLICATION_ID = PKG + ('.unity' if os.environ.get('DUO_SAND_NATIVE') == '1' els
 TV = 'com.chinasoul.bt'
 # TV resource type IDs. The number of occupied slots is read from its
 # type specs (which also include slots removed by the original shrinker).
-TYPES = dict(color=5, drawable=7, id=9, mipmap=12, raw=14, string=15, style=16, xml=18)
+TYPES = dict(color=5, drawable=7, id=9, integer=10, mipmap=12, raw=14, string=15, style=16, xml=18)
 ACTIVITIES = ('NativeMain', 'VideoDetail', 'PgcDetail', 'NativePlayer', 'LivePlayer',
               'UpSpace', 'DynamicDetail', 'CastRemote', 'MessageCenter')
 
@@ -180,7 +180,7 @@ def prepare(tmp, old):
             # BT uses Activity.onBackPressed for its TV navigation. Keep
             # predictive back enabled on our own activity only.
             a+'enableOnBackInvokedCallback': 'false',
-            a+'theme': '@*'+TV+':style/'+theme, a+'screenOrientation': 'sensorLandscape',
+            a+'theme': '@*'+TV+':style/'+theme, a+'screenOrientation': '@integer/duo_cinema_orientation',
             a+'configChanges': 'density|smallestScreenSize|screenSize|uiMode|screenLayout|orientation|keyboardHidden|keyboard|locale|layoutDirection|fontScale'
         })
         if name == 'NativeMain':

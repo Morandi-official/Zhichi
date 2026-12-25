@@ -58,6 +58,7 @@ public final class XtRuntime implements Application.ActivityLifecycleCallbacks {
     // XT sizes its UI to 960 virtual dots and writes directly to DisplayMetrics.
     // A nonempty override gives these Activities their own ResourcesImpl. It
     // must not change the lobby WebView or a subsequent BT player.
+    @SuppressWarnings("deprecation")
     public static class Screen extends Activity {
         public Screen() { instance.init(); }
         @Override protected void attachBaseContext(Context base) {
@@ -65,10 +66,26 @@ public final class XtRuntime implements Application.ActivityLifecycleCallbacks {
             DisplayMetrics m=base.getResources().getDisplayMetrics();
             Configuration config=new Configuration();
             config.fontScale=1f;
-            config.densityDpi=Math.max(1,Math.round(m.widthPixels*160f/960f));
-            config.screenWidthDp=960;
-            config.screenHeightDp=Math.round(m.heightPixels*960f/Math.max(1,m.widthPixels));
+            if (!BtWindow.tablet(base)) {
+                config.densityDpi=Math.max(1,Math.round(m.widthPixels*160f/960f));
+                config.screenWidthDp=960;
+                config.screenHeightDp=Math.round(m.heightPixels*960f/Math.max(1,m.widthPixels));
+            }
+            // Tablets keep live system bounds. A fixed width/height override
+            // would freeze the initial aspect ratio across rotations.
             applyOverrideConfiguration(config);
+        }
+        @Override public void onConfigurationChanged(Configuration next) {
+            super.onConfigurationChanged(next);
+            if (!BtWindow.tablet(this)) return;
+            // Match XT's own onCreate/onResume metrics without replaying
+            // either callback (notices, volume, login, playback state).
+            DisplayMetrics m=getResources().getDisplayMetrics();
+            if (m.widthPixels<=0) return;
+            float density=m.widthPixels/960f;
+            m.density=density;
+            m.scaledDensity=density;
+            m.densityDpi=Math.max(1,(int)(density*160f));
         }
     }
 
@@ -158,7 +175,10 @@ public final class XtRuntime implements Application.ActivityLifecycleCallbacks {
         callbacks.onActivityCreated(a,state);
     }
     @Override public void onActivityStarted(Activity a) {
-        if (a instanceof Screen) callbacks.onActivityStarted(a);
+        if (a instanceof Screen) {
+            BtWindow.orient(a);
+            callbacks.onActivityStarted(a);
+        }
     }
     @Override public void onActivityResumed(Activity a) {
         if (a instanceof Screen) callbacks.onActivityResumed(a);

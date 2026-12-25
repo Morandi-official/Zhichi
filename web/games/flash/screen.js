@@ -2,6 +2,7 @@ import {layout,paint,press,reset,overprint} from './pad.js';
 import {Uplink,Downlink} from './media.js';
 import {cabinet} from './cabinet.js';
 import {river} from './river.js';
+import {isTablet} from './tablet.js';
 import {bindKeyboard,mergeKeys} from './keyboard.js';
 import {assist,flavourTap,cancelFlavour} from './menus.js';
 
@@ -134,11 +135,11 @@ export function draw(id,c,s,fx){
  const m=fx.mem,now=performance.now(),ice=id==='ice';
  const W=fx.width||1280,H=fx.height||720,safe=fx.safe,keys=fx.net.prefs[id+'Keys'];
  const panel=shellFor(id);
- const prev=m.geom;
- if(!prev||W!==prev.W||H!==prev.H||keys!==prev.keys||safe?.left!==prev.left||
+ const prev=m.geom,tablet=isTablet();
+ if(!prev||tablet!==prev.tablet||W!==prev.W||H!==prev.H||keys!==prev.keys||safe?.left!==prev.left||
     safe?.cutout!==prev.cutout||safe?.right!==prev.right||safe?.top!==prev.top||safe?.bottom!==prev.bottom){
   m.layout=panel?panel.fit(W,H,safe,keys):layout(id,W,H,safe,keys);
-  m.geom={W,H,keys,...safe};
+  m.geom={W,H,keys,tablet,...safe};
   panel?.placeButtons?.(c.canvas.parentElement,m.layout)
  }
  const l=m.layout;
@@ -206,7 +207,7 @@ function paintFrame(id,c,fx,img,info,now){
   // notifications should sample Blade at its movie rate, too.
   const timedHz=id==='blade'?30:60;
   const p=m.pad,stamp=waiting?null:d?img:hasMovieFrame(id,m,now)?m.presented:Math.floor(now/(1000/timedHz));
-  const hud=[m.popup,m.statue,p?.mask,p?.aim,p?.floating?.x,p?.floating?.y,
+  const hud=[m.popup,m.statue,l.tablet&&m.menu,p?.mask,p?.aim,p?.floating?.x,p?.floating?.y,
    Math.round((p?.dx||0)*150),Math.round((p?.dy||0)*150),m.mute,info.latency,
    c.canvas.width,c.canvas.height,now<m.noteUntil,d&&now-d.lastAt>1450,
    waiting&&m.error,waiting&&now-m.start>22000].join('/');

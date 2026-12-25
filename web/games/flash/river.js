@@ -1,6 +1,7 @@
 // The supplied film has two distinct mouse inputs. _xmouse moves the main
 // log, but an actual mouse press locks the second one and spends energy.
 // Never emulate a mouse click for a move, a finger lift, or a rail tap.
+import {isTablet} from './tablet.js';
 const low=207,high=525; // Banks 157 and 575, half the ordinary log width 50.
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const menuY={16:372,23:383,30:377};
@@ -16,8 +17,17 @@ function fit(W,H,safe={}){
  const w=720*scale,h=450*scale;
  const x=clamp((W-w)*.5,L,R-w);
  const dock=d-T-h>=76*u;
- const y=dock?T:clamp((H-h)*.5,T,B-h);
- const rail=dock?(y+h+d)*.5:d-51*u;
+ // Portrait tablets have enough room for a separate top navigation row and
+ // a larger thumb rail. Centre the film and its controls as one unit.
+ const stacked=isTablet()&&d-t-h>=350*u;
+ const y=stacked?t+(d-t-h-92*u)*.5:dock?T:clamp((H-h)*.5,T,B-h);
+ const rail=stacked?y+h+119*u:dock?(y+h+d)*.5:d-51*u;
+ if(stacked){
+  const size=Math.min((b-a)/848,1.55*u);
+  return {x,y,w,h,unit:size,panel:this,W,H,scale,rail,dock,wings:false,
+   menu:a+57*size,invite:b-57*size,top:y-64*size,
+   lock:{x:b-84*size,y:rail,w:134*size},sound:{x:a+61*size,y:rail},stacked}
+ }
  // Wide phones have two side gutters. On near-16:10 devices without
  // gutters keep the app buttons below the score/lives and off the logs.
  const left=x-a,right=b-x-w;
@@ -39,7 +49,7 @@ function placeButtons(arena,l){
   const button=arena.querySelector('.round.'+name);
   if(!button)continue;
   // The arena can be rotated by CSS. Percentages stay in game coordinates.
-  const size=(l.dock?64:80)*l.unit;
+  const size=(l.stacked?76:l.dock?64:80)*l.unit;
   Object.assign(button.style,{
    left:100*(cx-size/2)/l.W+'%',right:'auto',top:100*(l.top-size/2)/l.H+'%',
    width:100*size/l.W+'%',height:100*size/l.H+'%'

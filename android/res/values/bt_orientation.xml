@@ -1,0 +1,4 @@
+<resources>
+    <!-- ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE on phones. -->
+    <integer name="duo_cinema_orientation">6</integer>
+</resources>

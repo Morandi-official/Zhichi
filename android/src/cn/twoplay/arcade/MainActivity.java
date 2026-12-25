@@ -656,11 +656,13 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        @JavascriptInterface public void landscape(final boolean on){
-            appOrientation(on ? 1 : 0);
+        @JavascriptInterface public boolean tabletDisplay(){
+            return getResources().getConfiguration().smallestScreenWidthDp>=600;
         }
-        // Tablets follow the user's rotation preference in the hall. Only
-        // the actual games and BT have a dedicated play orientation.
+        @JavascriptInterface public void landscape(final boolean on){
+            appOrientation(on&&!tabletDisplay() ? 1 : 0);
+        }
+        // Mode 0 follows the tablet user rotation preference. Drift retains mode 1.
         @JavascriptInterface public void appOrientation(final int mode){
             runOnUiThread(new Runnable(){
                 @Override public void run(){

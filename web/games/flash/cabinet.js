@@ -1,5 +1,6 @@
 import {applyCustom} from './custom.js';
 import {drawStick} from './pad.js';
+import {isTablet,tabletDeck} from './tablet.js';
 
 // Each device can move and scale its own controls without changing the
 // movie or the transmitted image. The stick can extend over the movie.
@@ -9,6 +10,14 @@ const data={
  slime:[640,480,'#a9f364','#153d3d','实验基地', [['跳跃',1],['压扁',2],['恢复',16]]]
 };
 function fit(W,H,safe,custom){
+ if(isTablet()){
+  const l=tabletDeck(W,H,safe,this.width/this.height);
+  l.panel=this;
+  this.labels.forEach(([text,k],i)=>Object.assign(l.action[i],{text,k}));
+  l.sound.text='声音';l.pause.text='暂停';l.pause.k=128;l.stick.text='摇杆';
+  l.buttons=[...l.action,l.sound,l.pause];
+  return applyCustom(l,custom)
+ }
  const u=H/720,L=W/u;
  const inset=k=>Math.max(0,Math.min(110,(safe?.[k]||0)/u));
  const a=inset('left'),b=inset('right'),top=inset('top'),bottom=inset('bottom');
@@ -54,13 +63,25 @@ function paint(c,l,p,info,fx){
   const tile=document.createElement('canvas'),tag=document.createElement('canvas');
   tile.width=46;tile.height=720;stripes(tile.getContext('2d'),this,tile.width);
   tag.width=184;tag.height=80;
-  nameplate(tag.getContext('2d'),this,title,92,21,l.side);
+  if(!l.tablet||l.wings)nameplate(tag.getContext('2d'),this,title,92,21,l.side);
   plate=p.plate={panel:this,title,side:l.side,tag,pattern:c.createPattern(tile,'repeat')}
  }
  if(plate?.pattern){c.fillStyle=plate.pattern;c.fillRect(0,0,l.L,720)}
  else stripes(c,this,l.L);
  c.fillStyle=this.tint+'c0';c.fillRect(l.x/u-3,l.y/u-3,l.w/u+6,l.h/u+6);
  c.fillStyle='#111827';c.fillRect(l.x/u,l.y/u,l.w/u,l.h/u);
+ if(l.tablet&&l.dock){
+  c.fillStyle=this.tint;c.font='bold '+20*l.scale+'px sans-serif';
+  c.textAlign='center';c.textBaseline='middle';
+  const mid=(l.side+l.edge)/2,cap=l.deckFloor-48*l.scale;
+  if(![l.stick,...l.buttons].some(b=>Math.abs(mid-b.x)<b.r+60*l.scale&&
+      Math.abs(cap-b.y)<b.r+13*l.scale))c.fillText(title,mid,cap,174*l.scale);
+  if(l.y/u-l.top>65*l.scale){
+   c.font='bold '+29*l.scale+'px sans-serif';
+   c.fillText(this.name,mid,(l.y/u+l.top)*.5,340*l.scale)
+  }
+ }
+ if(l.tablet&&!l.wings){c.restore();return}
  const cx=l.left+l.side/2,cy=Math.min(272,l.stick.y-l.stick.r-60);
  const coversLabel=a=>a.x-a.r<l.left+l.side&&a.y-a.r<cy+54&&a.y+a.r>cy-18;
  if(cy>l.safe.top+120&&!coversLabel(p.floating||l.stick)&&!l.buttons.some(coversLabel)){
@@ -183,7 +204,8 @@ function touch(fx,l,e){
   else{
    const s=l.stick;
    const near=Math.hypot(x-s.x,y-s.y)<=s.r+8;
-   const left=x<l.left+l.side+Math.min(140,l.w/l.unit*.15)&&y>l.safe.top+120;
+   const left=l.tablet?x<l.zone.end&&y>l.zone.joyTop:
+    x<l.left+l.side+Math.min(140,l.w/l.unit*.15)&&y>l.safe.top+120;
    if(!near&&!left)return;
    if(p.floating)return stage?'defer':undefined;
    t={key:0,joy:true,stage};

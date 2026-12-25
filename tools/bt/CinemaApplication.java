@@ -69,8 +69,15 @@ public final class CinemaApplication extends Application {
                     enter(a);
                 }
             }
+            @Override public void onActivityPostCreated(Activity a, Bundle state) {
+                if (tv(a)) BtWindow.orient(a);
+            }
             @Override public void onActivityStarted(Activity a) {
-                if (tv(a)) callbacks.onActivityStarted(a);
+                if (tv(a)) {
+                    // Also runs on API 26–28, before postCreated existed.
+                    BtWindow.orient(a);
+                    callbacks.onActivityStarted(a);
+                }
             }
             @Override public void onActivityResumed(Activity a) {
                 if (tv(a)) {

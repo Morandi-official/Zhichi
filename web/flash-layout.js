@@ -1,5 +1,6 @@
 import {icon} from './platform.js';
 import {cabinet} from './games/flash/cabinet.js';
+import {isTablet} from './games/flash/tablet.js';
 import {layout,paint,overprint,press,reset} from './games/flash/pad.js';
 import {stickLevel,stickSize,controlKey,corners,customPositions,freeControl,moveControl,scaleControl} from './games/flash/custom.js';
 
@@ -111,7 +112,7 @@ export function arrangeFlash(root,id,initial,session,save){
  function resize(){
   const w=root.clientWidth,h=root.clientHeight;
   if(!w||!h)return;
-  turn=h>w;W=turn?h:w;H=turn?w:h;
+  turn=h>w&&!isTablet();W=turn?h:w;H=turn?w:h;
   box.style.width=W+'px';box.style.height=H+'px';box.classList.toggle('turned',turn);
   board.width=Math.round(W*720/H);board.height=720;
   const safe={},raw=session?.fx.safe||window.duoSafeInsets||{};
@@ -123,7 +124,7 @@ export function arrangeFlash(root,id,initial,session,save){
   l=panel?panel.fit(board.width,720,safe,draft):layout(id,board.width,720,safe,draft);
   buttons=[l.stick,...l.buttons];
   if(!options.children.length)tabs();
-  zoom=Math.min(2.85,Math.max(1,H/580));
+  zoom=Math.min(2.85,Math.max(1,(l.tablet?Math.min(W,H):H)/580));
   const width=Math.min(344,Math.max(216,W*.38/zoom),(W-(l.safe.left+l.safe.right)*H/720-10)/zoom);
   const height=(H*(1-(l.safe.top+l.safe.bottom)/720)-10)/zoom;
   tools.style.setProperty('--fa-zoom',zoom);

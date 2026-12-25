@@ -202,6 +202,20 @@ final class BtBrowse {
         schedule(0);
     }
 
+    // A rotation changes the shape of the compressed reference chain. Retire
+    // the old JPEG/AVC callbacks without changing the session, audio, privacy
+    // guard, capture target or bandwidth budget. The next capture re-checks
+    // the visible content subtree (including XT's search results mask).
+    void viewportChanged() {
+        if (source == null) return;
+        generation++;
+        forgetEncoder();
+        lastHash = -1;
+        lastSent = changed = 0;
+        if (target != 0) forceKey = true;
+        schedule(0);
+    }
+
     void motion() {
         if (target > 0) motionUntil = SystemClock.uptimeMillis() + 460;
     }
@@ -396,8 +410,13 @@ final class BtBrowse {
                 return;
             }
             int x = root.getWidth(), y = root.getHeight();
-            if (encoder != null && (x != encoder.sourceWidth || y != encoder.sourceHeight))
+            if (encoder != null && (x != encoder.sourceWidth || y != encoder.sourceHeight)) {
+                // The shareable page can also resize independently of its
+                // window, e.g. switching to the results list in XT.
+                generation++;
                 forgetEncoder();
+                forceKey = true;
+            }
             if (encoder == null) {
                 final int rev = generation;
                 int ceiling = 60;
@@ -410,14 +429,16 @@ final class BtBrowse {
                     }
                 }
                 encoder = new BtEncoder(x, y, target, ceiling, new BtEncoder.Listener() {
-                    @Override public void ready() { warmFrames = 3; schedule(0); }
+                    @Override public void ready() {
+                        if (generation == rev) { warmFrames = 3; schedule(0); }
+                    }
                     @Override public void redraw(long skipped) {
                         if (generation == rev && lastDraw == skipped) {
                             primed = false;
                             schedule(1);
                         }
                     }
-                    @Override public void failed() { fallback(); }
+                    @Override public void failed() { if (generation == rev) fallback(); }
                     @Override public void frame(String data, boolean key, int w, int h, int fps, int age) {
                         if (generation != rev || source == null) return;
                         if (key) warmFrames = 0;
@@ -478,6 +499,14 @@ final class BtBrowse {
         }
     }
 
+    // Match AVC's long/short-side accounting. A 2120x3000 portrait
+    // display gets the same pixel budget as a 3000x2120 landscape one.
+    static float previewScale(int x, int y, boolean hd, boolean slow) {
+        int longer = hd ? (slow ? 1152 : 1728) : (slow ? 704 : 1024);
+        int shorter = hd ? (slow ? 816 : 1224) : (slow ? 448 : 720);
+        return Math.min(1f, Math.min((float)longer/Math.max(x,y), (float)shorter/Math.min(x,y)));
+    }
+
     private void capture() {
         if (sending || source == null) return;
         if (target != 0 && detail) { drawStream(true); return; }
@@ -502,9 +531,7 @@ final class BtBrowse {
                 return;
             }
             int x = root.getWidth(), y = root.getHeight();
-            int maxWidth = hd ? (slow ? 1152 : 1728) : (slow ? 704 : 1024);
-            int maxHeight = hd ? (slow ? 816 : 1224) : (slow ? 448 : 720);
-            float scale = Math.min(1f, Math.min((float)maxWidth/x, (float)maxHeight/y));
+            float scale = previewScale(x,y,hd,slow);
             int w = Math.max(1, Math.round(x * scale)), h = Math.max(1, Math.round(y * scale));
             // Record only view drawing operations on the UI thread. Android 9+
             // replays hardware-backed images correctly via createBitmap(Picture).

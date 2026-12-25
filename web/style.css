@@ -947,3 +947,23 @@ html:not(.sand-unity) #stage.sand-stage:has(.sand-wrap[data-classic]) .playhead{
 #stage.sand-stage .playhead .round{background:#12213d87;color:white;border:1px solid #fff6;box-shadow:0 1px 4px #11203624}
 #stage.port:not(.sand-stage) .footerhint{display:none}
 #stage.port:not(.sand-stage) .playhead{padding-top:max(6px,var(--play-top,0px))}
+
+/* The ported games draw through the gesture strip. Keep the floating tools
+   accessible without reserving a title bar across the whole play surface. */
+.tablet #stage.air-wings{
+ background:radial-gradient(ellipse at 50% 34%,#cadfda,#a6c9cc 58%,#76a2ac);
+}
+.tablet #stage.air-wings:before{
+ content:"";position:absolute;inset:0;opacity:.52;pointer-events:none;
+ background:repeating-radial-gradient(circle at 6% 40%,transparent 0 61px,#314c571b 62px 63px,transparent 64px 84px),
+ repeating-linear-gradient(90deg,transparent 0 51px,#26455413 51px 52px),
+ repeating-linear-gradient(0deg,transparent 0 51px,#26455413 51px 52px)
+}
+.tablet #stage.air-wings .playhead{
+ position:absolute;z-index:1;inset:0 0 auto;width:100%;justify-content:space-between;pointer-events:none;
+ padding:max(10px,var(--play-top,0px)) max(10px,var(--play-right,0px)) 0 max(10px,var(--play-left,0px))
+}
+.tablet #stage.air-wings .playhead button{pointer-events:auto;width:48px;height:48px;background:#172f3bd1}
+.tablet #stage.air-wings .playhead :is(b,small){display:none}
+.tablet #stage.port:not(.sand-stage) #arena{border-radius:0}
+.tablet .live-tools{padding-top:max(10px,var(--duo-safe-top,0px));padding-inline:max(14px,var(--duo-safe-left,0px)) max(14px,var(--duo-safe-right,0px))}

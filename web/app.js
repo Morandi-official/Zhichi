@@ -67,7 +67,20 @@ function modal(kind,arg){
 }
 function setMusic(){desk.set(prefs.music,prefs.sfx);store('prefs',prefs)}
 let fullGame=false;
+// Use the physical configuration on Android, including while the keyboard
+// is visible. The fallback uses CSS pixels, never the game's backing buffer.
+const tabletDevice=typeof native?.tabletDisplay==='function'?native.tabletDisplay():null;
+function tablet(){
+ return tabletDevice??(Math.min(innerWidth,innerHeight)>=600)
+}
+function orient(g,active){
+ const follow=tablet()&&g?.id!=='drift';
+ const mode=active&&!follow?(g?.landscape?1:2):0;
+ if(native?.appOrientation)native.appOrientation(mode);else native?.landscape(mode===1)
+}
 function resize(){
+ const pad=tablet();
+ document.documentElement.classList.toggle('tablet',pad);
  const stage=id('stage'),game=stage&&games[s.room?.game];
  const edge=!!game;
  if(edge!==fullGame){
@@ -78,7 +91,7 @@ function resize(){
  const land=stage.classList.contains('land');
  // Measure the root itself after the Android WebView drops its native padding.
  let w=pages.clientWidth||innerWidth,h=pages.clientHeight||innerHeight;
- turn=land&&h>w;
+ turn=land&&h>w&&(!pad||game?.id==='drift');
  if(turn)[w,h]=[h,w];
  stage.classList.toggle('turned',turn);
  stage.classList.toggle('edgeplay',!!(edge&&game.adaptive));
@@ -113,7 +126,11 @@ function resize(){
    stage.style.setProperty('--ah',h+'px');
    return
  }
- const head=stage.querySelector('.playhead')?.offsetHeight||0;
+ // A fixed playfield must be identical on both ends. On wide tablets
+ // put menu/cast buttons over the wings, leaving the full height for play.
+ const wings=pad&&game?.id==='air'&&w-h*.72>=148;
+ stage.classList.toggle('air-wings',wings);
+ const head=wings?0:stage.querySelector('.playhead')?.offsetHeight||0;
  const f=land?Math.min(w/1280,h/720):Math.min(w/720,Math.max(120,h-head)/1000);
  stage.style.setProperty('--aw',Math.round((land?1280:720)*f)+'px');
  stage.style.setProperty('--ah',Math.round((land?720:1000)*f)+'px');
@@ -128,8 +145,7 @@ function goto(page,keep=false){
  clearDialog();s.page=page;
  pages.classList.toggle('playing',page==='play');
  const g=games[s.room?.game];
- if(native?.appOrientation)native.appOrientation(page==='play'?(g?.landscape?1:2):0);
- else native?.landscape(page==='play'&&!!g?.landscape);
+ orient(g,page==='play');
  native?.gameRefresh?.(page==='play'&&!prefs.fps30);
  pages.innerHTML=page==='storage'?storage(s):ui[page](s);
  if(page==='home'&&(keep||scroll))pages.firstChild.scrollTop=scroll;
@@ -380,8 +396,8 @@ const live=new Spectate(link,desk,phone,{
  closeMenu:()=>{if(dialog)clearDialog()},
  view:on=>{
   if(on&&s.page!=='lobby')goto('lobby');
-  const portrait=!games[live.game]?.landscape;
-  if(native?.appOrientation)native.appOrientation(on?(portrait?2:1):0);else native?.landscape(on&&!portrait);
+  orient(games[live.game],on);
+  native?.edgeToEdge?.(on||fullGame);
   native?.gameRefresh?.(on&&!prefs.fps30);
   if(!on&&s.room&&!s.room.solo&&s.room.phase==='lobby')goto('lobby')
  }
@@ -449,7 +465,7 @@ function handle(a,arg){
    s.cat='all';goto('home');pages.firstChild.scrollTop=0;break;
  case 'choose':if(transmit('choose',{game:arg}))goto('lobby');break;
  case 'create':transmit('create',{game:arg});break;
- case 'picture':if(s.page==='detail'){modal('picture',arg);if(native&&games[s.detail].landscape)native.landscape(true)}break;
+ case 'picture':if(s.page==='detail'){modal('picture',arg);if(native&&games[s.detail].landscape&&!tablet())native.landscape(true)}break;
  case 'keyboard':{
    const m=session?.fx.mem;
    if(session?.g.id==='rabbit')return;
@@ -479,7 +495,7 @@ function handle(a,arg){
    };
    dialog.resize=game==='blade'?arrange(id('bladeArrange'),prefs.bladeKeys,session,save):
      arrangeFlash(id('flashArrange'),game,prefs[field],session,save);
-   if(!session)native?.landscape(true);
+   if(!session&&!tablet())native?.landscape(true);
    break
  }
  case 'myths':modal('myths',arg);break;
@@ -617,7 +633,7 @@ function visibility(on){
   resize();
   if(native&&!cinema.active){
    const landscape=!!session?.g?.landscape||dialog?.kind==='arrange'||dialog?.kind==='picture'&&!!games[s.detail]?.landscape;
-   if(native.appOrientation)native.appOrientation(landscape?1:session?2:0);
+   if(native.appOrientation)native.appOrientation(tablet()&&session?.g?.id!=='drift'?0:landscape?1:session?2:0);
    else native.landscape(landscape)
   }
  }

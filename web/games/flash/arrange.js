@@ -1,4 +1,5 @@
 import {stickSize,stickLevel} from './custom.js';
+import {isTablet} from './tablet.js';
 import {layout,paint,overprint,fitAction,fitStick,fitUtility,alignUtilities,positions,fits,press,reset,scaleMax,sizeControl} from './pad.js';
 
 // All positions are in the same 720-high coordinates used during play.
@@ -57,15 +58,16 @@ export function arrange(root,initial,session,save){
  }
  function resize(){
   const w=root.clientWidth,h=root.clientHeight;
-  turn=h>w;
+  turn=h>w&&!isTablet();
   const W=turn?h:w,H=turn?w:h;
   if(!W||!H)return;
   box.style.width=W+'px';box.style.height=H+'px';
   box.classList.toggle('ba-turned',turn);box.classList.toggle('small',W<680||H<310);
   board.width=Math.round(W*720/H);board.height=720;
-  const safe=session?.fx.safe,scaled={};
-  if(safe)for(const k of Object.keys(safe))scaled[k]=safe[k]*720/session.H;
+  const safe=session?.fx.safe||(isTablet()?window.duoSafeInsets:null),scaled={};
+  if(safe)for(const k of ['left','top','right','bottom'])scaled[k]=(safe[k]||0)*720/(session?.H||H);
   l=layout('blade',board.width,720,scaled,draft);
+  tools.style.top=l.tablet&&l.dock?100*(l.y+l.h/2)/720+'%':'';
   reset(fx);drag=null;invalid=false;render()
  }
  function point(e){
