@@ -89,6 +89,19 @@ int main(void){
     assert(tree[HEADER].scale.x==k&&tree[HOUSE].bounds[2]==138/k);
     assert(tree[BOOK].bounds[2]==122/k&&tree[BAG].bounds[2]==132/k);
     apply();assert(changes==11);
+    // Match the compact AVD's 900x636 landscape and the 3000x2120 device.
+    // Transitions must not accumulate scaling or mutate the animated tree.
+    sw=900;sh=636;apply();
+    const float wide=1334.f*900/636,ratio=wide/750;
+    assert(changes==22&&tree[BEACH_BG].bounds[2]==wide&&tree[SHOP_BG].bounds[2]==wide);
+    assert(tree[BAR].scale.x==ratio&&tree[HEADER].scale.x==ratio&&tree[TINT].scale.x==ratio);
+    assert(tree[HOUSE].bounds[2]==138/ratio&&tree[BOOK].bounds[2]==122/ratio);
+    assert(tree[HOME].scale.x==1&&tree[BEACH].scale.x==1&&tree[SCROLL].scale.x==1);
+    sw=3000;sh=2120;apply();assert(changes==22);
+    sw=530;sh=750;apply();
+    assert(changes==33&&tree[BEACH_BG].bounds[2]==w&&tree[BAR].scale.x==k);
+    sw=1280;sh=800;apply();
+    assert(tree[BAR].scale.x==1334.f*1280/800/750);
     sw=540;sh=1200;apply();
     assert(tree[BAR].scale.x==1&&tree[HOUSE].bounds[2]==138&&tree[BEACH_BG].bounds[2]==750);
     reset();apply();assert(!changes);
@@ -97,5 +110,5 @@ int main(void){
     reset();tree[ROOT].bounds[2]=w;tree[BOOK].name="other";apply();
     assert(tree[BAR].scale.x==1&&tree[BEACH_BG].bounds[2]==w);
     reset();children=12;apply();assert(!changes);
-    puts("sand gutters: 530x750, 540x1200, size changes, missing nodes and repeated inspection passed");
+    puts("sand gutters: portrait, 900x636, 3000x2120, 16:10, rotation, missing nodes and repeated inspection passed");
 }

@@ -240,6 +240,22 @@ public class Check{
 
   }
   void check(){
+   float x=menu.w*.5f,y=menu.h*.5f+273*s;
+   int before=SandStory.starts;
+   menu.scene(1,500,31);
+   assert !down(x,y);finish(MotionEvent.ACTION_CANCEL,x,y);frame(32);
+   assert SandStory.starts==before;
+   assert !down(x,y);finish(MotionEvent.ACTION_UP,x,y);frame(32);
+   assert SandStory.starts>before:"native sprites blocked launch";
+   menu.scene(0,0,0);frame(600);
+   assert menu.hud(1,0,0,0,1,0,0,-1,-1,false);
+   frame(401);before=SandStory.starts;frame(100);
+   assert SandStory.starts==before;
+   assert menu.hud(1,0,0,0,4,0,7,25,5,true);
+   y=menu.h*.5f+290*s;
+   assert !down(x,y);finish(MotionEvent.ACTION_UP,x,y);frame(70);
+   assert SandStory.starts>before:"retry did not animate";
+   menu.scene(1,500,0);
    // A frame of the native home may already be visible after the gear
    // closes even though the menu callback is still reporting a modal.
    float gearX=menu.w*.5f-313*s,gearY=65*s;
@@ -417,13 +433,15 @@ class SandStory{
  SandStory(View v){}
  boolean warm(){return true;}
  void release(){}
- void drawTransition(Canvas c,long ms,float exit){}
+ static int starts;
+ void drawTransition(Canvas c,long ms,float exit){if(exit<1f)starts++;}
 }
 class SandEnd{
  SandEnd(View v){}
  boolean active;
  boolean warm(){return true;}
  void show(int n,int p,int r,int u,boolean clear){active=true;}
+ void release(){hide();}
  boolean visible(){return active;}
  void draw(Canvas c){}
  void hide(){active=false;}

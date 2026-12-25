@@ -26,6 +26,13 @@ final class SandMenu extends View {
     private final SandEnd ending;
     private boolean boardVisible,launchDown;
     private long transition=-1,leaveAt=-1;
+    private int launchPage,modal;
+    private long exitTime(){
+        // The safety limit is presentation only. Never alter the engine's
+        // startup deadline, activate a scene, or fabricate a ready event.
+        if(leaveAt>=0)return leaveAt;
+        return transition+((page==1||modal==7)?1390:6500);
+    }
     private int page, mask, progress;
     private boolean active, stream, tabDown;
     // A dismissing Unity modal can hide the Android layer for the
@@ -60,7 +67,8 @@ final class SandMenu extends View {
     void scene(int next,int cleared,int bits){
         if(page!=next&&!album.previewing())actions.layer(null);
         if(next!=0||bits!=0){
-            if(next!=1||page!=1||bits!=0)transition=-1;
+            if(next!=1||page!=1)transition=-1;
+            modal=0;
             boardVisible=false;board.clear();ending.hide();
         }
         page=next;mask=bits;
@@ -91,13 +99,15 @@ final class SandMenu extends View {
         if(page!=0||mask!=0)return false;
         boolean live=level>0&&active;
         boolean over=live&&(popup==7||popup==12)&&ending.warm();
+        modal=over?popup:0;
         if(over)ending.show(popup,percent,reward,until,cleared);else ending.hide();
-        if(live&&(flags&6)==0&&popup==0){
-            boardVisible=board.update(level,percent,score,combo,flags,fine);
+        if(live&&(((flags&6)==0&&popup==0)||over&&cleared)){
+            boardVisible=board.update(level,percent,score,combo,over?0:flags,fine);
         }else{
             boardVisible=false;board.clear();
         }
         if(transition>=0&&live){
+            if(over&&popup==7&&launchPage==7)return true;
             if(over||(flags&6)!=0)transition=-1;
             else if(leaveAt<0)leaveAt=Math.max(transition+495,SystemClock.uptimeMillis());
         }
@@ -106,11 +116,16 @@ final class SandMenu extends View {
     }
     private boolean startHit(MotionEvent e){
         float w=getWidth(),h=getHeight(),k=Math.min(w/750f,h/1334f);
-        return page==1&&mask==0&&!album.previewing()&&
-            Math.abs(e.getX()-w*.5f)<179*k&&Math.abs(e.getY()-h*.5f-273*k)<85*k;
+        // mask is the five native shortcut sprites on the beach. The
+        // mask is non-zero exactly when all the original art loaded.
+        if(album.previewing()||k<=0)return false;
+        float x=Math.abs((e.getX()-w*.5f)/k),y=(e.getY()-h*.5f)/k;
+        return page==1&&x<179&&Math.abs(y-273)<85
+            ||page==0&&modal==7&&x<190&&Math.abs(y-290)<49;
     }
     private void animatedLaunch(){
         if(!story.warm())return;
+        launchPage=modal==7?7:1;
         transition=SystemClock.uptimeMillis();leaveAt=-1;
         present();
     }
@@ -132,7 +147,7 @@ final class SandMenu extends View {
     }
     void close(){
         tabDown=false;album.hide();scene(0,0,0);display(false,false);
-        removeCallbacks(prime);board.release();story.release();ending.hide();
+        removeCallbacks(prime);board.release();story.release();ending.release();
     }
     boolean back(){
         if(!active)return false;
@@ -161,6 +176,9 @@ final class SandMenu extends View {
         if(!active||getWidth()<=0||getHeight()<=0)return false;
         if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
             pendingAlbumUntil=0;
+            // A real touch on the new board can always dismiss a trailing
+            // animation. It remains a regular, undelayed Unity gesture.
+            if(transition>=0){transition=-1;present();}
             launchDown=startHit(event);
             tabDown=onAlbum(event);
             if(tabDown){
@@ -192,18 +210,20 @@ final class SandMenu extends View {
     private void paintMenu(Canvas c){
         if(page==2||album.previewing())album.draw(c);
         else if(page==1)beach.draw(c);
-        else if(ending.visible())ending.draw(c);
-        else if(boardVisible)board.draw(c);
+        else{
+            if(boardVisible)board.draw(c);
+            if(ending.visible())ending.draw(c);
+        }
         if(transition>=0){
             long now=SystemClock.uptimeMillis();
-            long exit=leaveAt>=0?leaveAt:transition+(page==1?630:2550);
+            long exit=exitTime();
             story.drawTransition(c,now-transition,Math.max(0,(now-exit)/367f));
         }
     }
     @Override protected void onDraw(Canvas c){
         if(!active||getWidth()==0||getHeight()==0)return;
         if(transition>=0){
-            long exit=leaveAt>=0?leaveAt:transition+(page==1?630:2550);
+            long exit=exitTime();
             if(SystemClock.uptimeMillis()>=exit+367){transition=-1;present();}
             else postInvalidateOnAnimation();
         }

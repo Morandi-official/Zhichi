@@ -557,9 +557,104 @@ local=(Path('tools/native-sand/optional/LocalGame.java').read_text()
  .replace('native int scrollAlbum(int chapter);','int scrollAlbum(int chapter){return UnityPlayer.scroll(chapter);}')
  .replace('native int pressRank(int close);','int pressRank(int close){return UnityPlayer.rank(close);}')
  .replace('native int refreshHome();','int refreshHome(){return UnityPlayer.inspect();}')
+ .replace('native long boardSnapshot(int acknowledged);','long boardSnapshot(int a){return SandHudCheck.snapshot(a);}')
+ .replace('native long boardDetail();','long boardDetail(){return SandHudCheck.detail;}')
+ .replace('native long boardPopup();','long boardPopup(){return SandHudCheck.popup;}')
+ .replace('native int frameNumber();','int frameNumber(){return SandHudCheck.rendered();}')
  .replace('native long wallet(int mode,int a,int b,int c,int d);','long wallet(int mode,int a,int b,int c,int d){return 520L<<32;}')
  .replace('native long inventory();','long inventory(){return ((long)UnityPlayer.root)<<46;}'))
 (home/'LocalGame.java').write_text(local)
-run(['java','-Xmx256m','-Djava.io.tmpdir='+str(base),'-jar','tools/ecj.jar','-source','8','-target','8','-warn:none','-proc:none','-cp',out,'-d',home,home/'LocalGame.java','tests/SandHomeCheck.java'],check=True)
+(home/'SandHudCheck.java').write_text('''package com.unity3d.player;
+import static android.os.Looper.tick;
+import java.util.Arrays;
+
+public final class SandHudCheck implements LocalGame.Host {
+    static long board,detail,popup;
+    static int frame,reads,ack;
+    static long snapshot(int next){
+        assert UnityPlayer.draining;
+        ack=next;
+        return board;
+    }
+    static int rendered(){
+        assert UnityPlayer.draining;
+        reads++;
+        return frame;
+    }
+    final UnityPlayer player=new UnityPlayer();
+    final LocalGame game=new LocalGame(player,this);
+    int[] data;
+    int updates;
+    public void note(String s){throw new AssertionError();}
+    public void haptic(){throw new AssertionError();}
+    public void request(int id,int price,String title,String s){throw new AssertionError();}
+    public void menu(int page,int cleared,int mask){}
+    public void hud(int l,int p,int s,int c,int flags,int fine,int id,int reward,int until,int clear){
+        assert !UnityPlayer.draining;
+        data=new int[]{l,p,s,c,flags,fine,id,reward,until,clear};
+        updates++;
+    }
+    void check(int... expected){assert Arrays.equals(data,expected):Arrays.toString(data);}
+    void sample(int rendered){
+        frame=rendered;
+        tick(100);
+        player.drain();
+        tick(0);
+    }
+    void exercise(){
+        game.active(true);
+        game.hudReady(0);
+        tick(1000);
+        assert player.jobs.isEmpty();
+        UnityPlayer.root=2;
+        game.sync(-1,-1,-1,-1,-1,row->{assert row[5]==2;});
+        player.drain();tick(0);game.hudReady(0);
+        board=(1L<<32)|(1L<<52);
+        sample(10);
+        check(1,0,0,0,1,0,0,-1,-1,0);
+        game.hudReady(2);sample(11);assert ack==0;
+        game.hudReady(1);sample(12);assert ack==1 && updates==1;
+        board=(1L<<32)|(1L<<44)|25602004;
+        detail=(5124L<<32)|179;
+        sample(13);
+        check(1,1,25602004,5124,0,179,0,-1,-1,0);
+        assert reads==0:"ordinary gameplay must not query the frame clock";
+        board|=6L<<52;
+        for(int id:new int[]{12,7}){
+            // The prompt and live values arrive immediately. Only its
+            // transparent background waits for two real rendered frames.
+            popup=(25L<<32)|(6<<8)|id;
+            sample(20);
+            check(1,1,25602004,5124,6,179,id,25,5,0);
+            game.hudReady(1,id==7?12:7);
+            sample(21);assert ack==0;
+            game.hudReady(1,id);popup|=128;
+            sample(-1);assert ack==(1|(id<<12));
+            sample(25);tick(3000);sample(25);sample(26);
+            check(1,1,25602004,5124,6,179,id,25,5,0);
+            sample(27);
+            check(1,1,25602004,5124,6,179,id,25,5,1);
+            int seen=reads;
+            sample(32);assert reads==seen;
+        }
+        game.active(false);game.active(true);game.hudReady(0);
+        sample(60);assert ack==0;
+        game.hudReady(1,7);sample(61);
+        check(1,1,25602004,5124,6,179,7,25,5,0);
+        board=detail=popup=0;sample(64);
+        check(0,0,0,0,0,0,0,-1,-1,0);
+        tick(500);
+        game.active(false);int before=updates;
+        player.drain();tick(5000);
+        assert player.jobs.isEmpty() && updates==before;
+    }
+    public static void main(String[] args){
+        new SandHudCheck().exercise();
+        System.out.println("HUD: score, combo, progress, matched ACK, rendered frames, pause and reset passed.");
+    }
+}
+''')
+run(['java','-Xmx256m','-Djava.io.tmpdir='+str(base),'-jar','tools/ecj.jar','-source','8','-target','8','-warn:none','-proc:none','-cp',out,'-d',home,home/'LocalGame.java','tests/SandHomeCheck.java',home/'SandHudCheck.java'],check=True)
 run(['java','-ea','-cp',str(home)+pathsep+str(out),unity+'SandHomeCheck'],check=True)
+run(['java','-ea','-cp',str(home)+pathsep+str(out),unity+'SandHudCheck'],check=True)
 tmp.cleanup()

@@ -314,6 +314,8 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             main.post(()->{
                 if(dead||epoch!=displayEpoch||surface==null)return;
                 mark(DISPLAY|(handoff?HANDOFF:0));
+                // A reused Surface can rotate without a pause/resume or a touch.
+                if(first==null&&playing&&settled)player.game.homeMayChange();
                 if(first!=null){
                     ownDisplayAck=true;
                     if(wantsPlay&&!playing)updateWindow();

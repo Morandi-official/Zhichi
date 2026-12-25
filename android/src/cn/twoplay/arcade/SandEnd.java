@@ -35,7 +35,8 @@ final class SandEnd {
     private int panel,progress=-1,reward=-1,until=-1;
     private String percent,amount,loss,remaining;
     private long since;
-    private boolean missing,cleared;
+    private boolean missing,cleared,framePending;
+    private final Runnable animate=this::nextFrame;
 
     SandEnd(View host){
         this.host=host;
@@ -98,8 +99,13 @@ final class SandEnd {
     boolean visible(){return panel!=0;}
     void hide(){
         if(panel==0)return;
+        if(framePending){host.removeCallbacks(animate);framePending=false;}
         panel=0;
         host.invalidate();
+    }
+    private void nextFrame(){
+        framePending=false;
+        if(panel==FAILURE&&host.isShown())host.invalidate();
     }
 
     private void image(Canvas c,Bitmap b,float x,float y,float w,float h){
@@ -211,7 +217,9 @@ final class SandEnd {
         text(c,"再试一次，这次一定可以",0,218,25,0xff87401e,0,0);
         button(c,"重新开始",0,290,440,109,42,true);
         button(c,"返回主页",0,406,440,92,33,false);
-        host.postInvalidateDelayed(40L);
+        // SandMenu paints once to the screen and again for a spectator.
+        // Share the existing 25 fps cadence and never queue a second timer.
+        if(!framePending)framePending=host.postDelayed(animate,40L);
     }
 
     void draw(Canvas c){

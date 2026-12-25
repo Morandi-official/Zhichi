@@ -102,6 +102,33 @@ public final class LocalGame {
         main.removeCallbacks(pollBoard);
         main.postDelayed(pollBoard,delay);
     }
+    // UnityMain only. A CanvasGroup change is synchronous in the scene,
+    // not on the Surface. Keep the replacement card's backdrop opaque
+    // until Unity has actually rendered two frames after that change.
+    // No waits, retries of input, or extra render jobs on either thread.
+    private int coverEpoch,coverAck,coverFrame;
+    private boolean submitted;
+    private long visiblePopup(long state,int ack,int epoch){
+        int panel=(int)state&127;
+        long opaque=state&~128L;
+        if((panel!=7&&panel!=12)||(state&128L)==0||(ack>>>12)!=panel){
+            coverAck=0;
+            return opaque;
+        }
+        if(coverEpoch!=epoch||coverAck!=ack){
+            coverEpoch=epoch;coverAck=ack;
+            coverFrame=-1;submitted=false;
+        }
+        if(!submitted){
+            int frame;
+            try{frame=frameNumber();}
+            catch(LinkageError unavailable){return opaque;}
+            if(frame<0)return opaque;
+            if(coverFrame<0||frame<coverFrame)coverFrame=frame;
+            submitted=frame-coverFrame>=2;
+        }
+        return submitted?state:opaque;
+    }
     private void queueBoard(){
         if(!hudEnabled||hudQueued||!live()||lastTab>0||lastMask>0)return;
         hudQueued=true;
@@ -116,7 +143,7 @@ public final class LocalGame {
                     if(((value>>>52)&4)!=0)popup=boardPopup();
                 }
             }catch(LinkageError unsupported){value=detail=popup=0;}
-            final long sample=value, extra=detail, state=popup;
+            final long sample=value, extra=detail, state=visiblePopup(popup,ack,epoch);
             main.post(()->{
                 if(epoch!=walletEpoch||!live())return;
                 hudQueued=false;

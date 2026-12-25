@@ -229,8 +229,10 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     }
     if (flags&6) flags&=~1;
     // Keep Unity visible until the exact level has a live Android renderer.
-    // Restore it beneath the game's own modals; no overlay covers a dialog.
-    if (!hud_widgets(widgets,boolean,acknowledged!=level || (flags&6))) goto original;
+    // Keep the same score and frame behind our confirmed popup skins.
+    // Use the native header in Settings or when the replacement is absent.
+    int inset=(modal>0 && acknowledged==(level|(modal<<12)));
+    if (!hud_widgets(widgets,boolean,!inset && (acknowledged!=level || (flags&6)))) goto original;
     int covered=hud_fade(guide,group,single,boolean,1,cover);
     hud_lesson_ink(guide,core,covered);
     board_hud.panel=modal>0?modal:0;

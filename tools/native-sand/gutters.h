@@ -1,6 +1,8 @@
 // MainUI/viewRoot and each of its three authored pages keep a fixed 750-unit
-// content column. On wide portrait screens expand only decorative backgrounds
-// and the bottom strip. Never change the shared scaler, world camera or grid.
+// content column. On wide tablets expand only decorative backgrounds and the
+// bottom strip. Never scale the parent, the moving crab, the camera or grid.
+// Accept a previous landscape scale when switching back to portrait.
+#define MENU_MAX_WIDTH (1334.f*2.f)
 static float menu_width(void *node,void *rect) {
     void *box=read_property(node,"get_rect");
     if (!box || il2cpp_object_get_class(box)!=rect) return 0;
@@ -27,7 +29,7 @@ static void menu_span(void *node,void *vector,float scale) {
     void *box=read_property(node,"get_localScale");
     if (!box || il2cpp_object_get_class(box)!=vector) return;
     const Point3 *v=il2cpp_object_unbox(box);
-    if (!v || !(v->x>=.99f && v->x<=1.8f) || v->y!=1 || v->z!=1 ||
+    if (!v || !(v->x>=.99f && v->x<=MENU_MAX_WIDTH/750.f+.001f) || v->y!=1 || v->z!=1 ||
         (v->x>=scale-.0001f && v->x<=scale+.0001f)) return;
     Point3 next={scale,1,1};
     home_call(node,"set_localScale",1,(void *[]){&next});
@@ -46,11 +48,12 @@ static void tablet_fullbleed(void *view,void *core,void *system) {
     int w=menu_dimension(screen,integer,"get_width");
     int h=menu_dimension(screen,integer,"get_height");
     if (w>=128 && h>=128) {
-        if (w>h) return;
         float logical=1334.f*w/h;
         width=logical>750.f ? logical : 750.f;
     }
-    if (!(width>=749 && width<=1335)) return;
+    // The same 1334-high canvas is used in either orientation. The old
+    // portrait-only bound retained the previous crop after a 90-degree turn.
+    if (!(width>=749 && width<=MENU_MAX_WIDTH)) return;
     void *bar=at_path(root,"bottom");
     if (width<751) {
         // No writes on phones. Restore an already expanded strip if a
