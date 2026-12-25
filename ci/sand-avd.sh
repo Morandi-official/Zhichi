@@ -37,7 +37,7 @@ install_image() {
       normal) panel_w=540; panel_h=1200; panel_dpi=228 ;;
       compact)
         if [[ "${SAND_FULLSCREEN:-}" == 1 ]]; then
-          panel_w=530; panel_h=750; panel_dpi=160
+          panel_w=636; panel_h=900; panel_dpi=160
         else
           panel_w=380; panel_h=844; panel_dpi=160
         fi ;;
