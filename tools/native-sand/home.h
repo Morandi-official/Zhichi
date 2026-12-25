@@ -84,8 +84,10 @@ static void original_strip(void *view, void *boolean) {
         !at_path(bar,"locator") || !at_path(bar,"layout/main/zhuye") ||
         !at_path(bar,"layout/shop/shandian")) return;
     void *book = at_path(bar,"layout/collect/lians");
-    if (book && home_call(bar,"SetAsLastSibling",0,0) && reveal_node(bar))
-        reveal_node(book);
+    // Prepare the hidden book first. A failed setup must leave the
+    // existing interactive navigation on top and allow a later retry.
+    if (book && reveal_node(book) && home_call(bar,"SetAsLastSibling",0,0))
+        reveal_node(bar);
 }
 
 // The supplied start animation is a Spine graphic, not a replacement
@@ -101,12 +103,12 @@ static void start_face(void *assembly, void *view, void *boolean, void *vector) 
     if (!face || active(read_property(source,"get_gameObject"),"get_activeInHierarchy",boolean))
         return;
     Point3 p;
-    if (!local_point(face,vector,&p)) return;
+    if (!local_point(face,vector,&p) || !reveal_node(face)) return;
     unsigned char keep_world = 0;
     if (!home_call(face,"SetParent",2,(void *[]){button,&keep_world})) return;
     Point3 scale = {1.19f,.735f,1};
     if (home_call(face,"SetAsFirstSibling",0,0) && move_to(face,(Point3){0,0,0}) &&
-        home_call(face,"set_localScale",1,(void *[]){&scale}) && reveal_node(face)) return;
+        home_call(face,"set_localScale",1,(void *[]){&scale})) return;
     home_call(face,"SetParent",2,(void *[]){source,&keep_world});
     move_to(face,p);
 }

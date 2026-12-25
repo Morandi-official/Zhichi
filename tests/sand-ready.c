@@ -113,6 +113,16 @@ int main(void) {
     ui.wrong = 1; assert(!sand_ready()); ui.wrong = 0;
     ui.beach = 0; ui.header = 1; assert(!sand_ready());
     ui.title = 1; assert(sand_ready() == 1);
+    // Menu probes can request a bounded retry, but cannot advance startup
+    // or turn a board/custom popup into a visible home.
+    int (*refresh)(void *,void *)=Java_com_unity3d_player_LocalGame_refreshHome;
+    status = 42;
+    assert(refresh(NULL,NULL)==1 && status==42);
+    ui.busy=1; assert(refresh(NULL,NULL)==2 && status==42); ui.busy=0;
+    ui.title=0; assert(refresh(NULL,NULL)==2 && status==42); ui.title=1;
+    ui.id=2; assert(refresh(NULL,NULL)==0 && status==42);
+    ui.id=8; assert(refresh(NULL,NULL)==0 && status==42);
+    ui.id=0; assert(refresh(NULL,NULL)==1 && status==42);
     ui.id = 2; ui.session = 1; assert(!sand_ready());
     ui.level = 1; ui.busy = 1; assert(!sand_ready() && status==14);
     ui.busy = 0; assert(sand_ready() == 2 && status==17);

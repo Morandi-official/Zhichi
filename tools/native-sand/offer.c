@@ -145,7 +145,9 @@ int Java_com_unity3d_player_LocalGame_sceneStage(void *env, void *klass) {
 
 #include "home.h"
 
-static int inspect_ui(int readiness) {
+enum scan { OFFER, READINESS, REVISIT };
+static int inspect_ui(enum scan purpose) {
+    int readiness = purpose == READINESS;
     if (readiness) status = 11;
     // No TLS/domain access until managed startup has published corlib.
     if (!il2cpp_get_corlib() || !il2cpp_thread_current()) return -1;
@@ -174,8 +176,8 @@ static int inspect_ui(int readiness) {
     if (!instance || il2cpp_object_get_class(instance) != mgr || !get || !boolean || !uiid)
         return -1;
 
-    if (readiness) {
-        status = 13;
+    if (purpose != OFFER) {
+        if (readiness) status = 13;
         // The board may be active but still covered by the input shield.
         // Reveal clears this flag when it has unblocked touch events.
         void *loading = il2cpp_class_from_name(assembly, "SandArtMatch.Port", "PortLoading");
@@ -185,16 +187,19 @@ static int inspect_ui(int readiness) {
         if (exception || !state || il2cpp_object_get_class(state) != boolean) return 0;
         unsigned char *blocked = il2cpp_object_unbox(state);
         if (!blocked) return 0;
-        status = 14;
-        if (*blocked) return 0;
-        status = 15;
+        if (readiness) status = 14;
+        if (*blocked) return readiness ? 0 : 2;
+        if (readiness) status = 15;
         static const int ids[] = {2, 0, 17};
         for (unsigned index = 0; index < sizeof(ids) / sizeof(ids[0]); ++index) {
             int id = ids[index];
+            // On a post-navigation probe, never consult the wallet, game
+            // session, modal purchases, or save. Only the active home matters.
+            if (purpose == REVISIT && id != 0) continue;
             void *args[] = {&id}, *error = 0;
             void *view = il2cpp_runtime_invoke(get, instance, args, &error);
             if (error || !view || !active(view, "get_isActiveAndEnabled", boolean)) continue;
-            status = 16;
+            if (readiness) status = 16;
             void *klass = il2cpp_object_get_class(view);
             if (id == 2) {
                 if (klass == il2cpp_class_from_name(assembly, UI, "PortGameUI")
@@ -202,8 +207,11 @@ static int inspect_ui(int readiness) {
             } else if (id == 17) {
                 if (klass == il2cpp_class_from_name(assembly, UI, "PortElsshUI")
                         && read_property(view, "get_Simulation")) return 2;
-            } else if (klass == il2cpp_class_from_name(assembly, UI, "PortMainUI")
-                       && home_ready(assembly, view, boolean)) {
+            } else if (klass == il2cpp_class_from_name(assembly, UI, "PortMainUI")) {
+                if (!home_ready(assembly, view, boolean)) {
+                    if (purpose == REVISIT) return 2;
+                    continue;
+                }
                 home_style(assembly,view,boolean,core);
                 return 1;
             }
@@ -259,9 +267,18 @@ static int inspect_ui(int readiness) {
     }
 }
 
-int sand_offer(void) { return inspect_ui(0); }
+int sand_offer(void) { return inspect_ui(OFFER); }
 int sand_ready(void) {
-    int ready = inspect_ui(1);
+    int ready = inspect_ui(READINESS);
     if (ready > 0) status = 17;
     return ready > 0 ? ready : 0;
+}
+
+// Rebuilding a PortMainUI after a level exit does not trigger a wallet read.
+// A bounded UnityMain event may refresh that UI without changing readiness.
+__attribute__((visibility("default")))
+int Java_com_unity3d_player_LocalGame_refreshHome(void *env, void *klass) {
+    (void)env; (void)klass;
+    int result = inspect_ui(REVISIT);
+    return result > 0 ? result : 0;
 }

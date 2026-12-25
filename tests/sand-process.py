@@ -3,6 +3,7 @@ Android, IPC and the Unity runtime are fixtures. This does not launch Unity.
 Run from the project root with a JDK and tools/ecj.jar. No device is required.
 """
 from pathlib import Path
+from os import pathsep
 from subprocess import run, PIPE
 import re
 from tempfile import TemporaryDirectory
@@ -81,7 +82,7 @@ cls('android.os.Messenger','''
   m.sendingUid=sender;m.replyTo=src.replyTo;m.data=src.data;
   Object o=src.obj;
   if(o instanceof android.view.Surface)o=new android.view.Surface((android.view.Surface)o);
-  if(o instanceof android.view.MotionEvent)o=new android.view.MotionEvent(((android.view.MotionEvent)o).x);
+  if(o instanceof android.view.MotionEvent)o=new android.view.MotionEvent((android.view.MotionEvent)o);
   m.obj=o;h.post(()->h.cb.handleMessage(m));
  }
 ''',extends='implements IBinder')
@@ -197,7 +198,14 @@ cls('android.view.KeyEvent','''
  public int getKeyCode(){return code;} public int getAction(){return action;}
  public boolean isCanceled(){return cancelled;}
 ''')
-cls('android.view.MotionEvent','public int x; public MotionEvent(int v){x=v;}public void recycle(){x=-1;}')
+cls('android.view.MotionEvent','''
+ public static final int ACTION_DOWN=0,ACTION_UP=1,ACTION_MOVE=2,ACTION_CANCEL=3,ACTION_POINTER_UP=6;
+ public int x,action;
+ public MotionEvent(int v,int a){x=v;action=a;}
+ public MotionEvent(MotionEvent e){this(e.x,e.action);}
+ public int getActionMasked(){return action&255;}
+ public void recycle(){x=-1;action=-1;}
+''')
 cls('android.graphics.PixelFormat','public static final int RGBA_8888=1;')
 cls('android.view.Surface','''
  public static final java.util.List<Surface> copies=new java.util.ArrayList<>();
@@ -247,7 +255,9 @@ cls('android.view.View','''
  }
  public int getWidth(){return params==null?0:params.width;}
  public int getHeight(){return params==null?0:params.height;}
- public void setOnTouchListener(Touch cb){t=cb;}public void touch(int x){MotionEvent e=new MotionEvent(x);t.onTouch(this,e);e.recycle();}
+ public void setOnTouchListener(Touch cb){t=cb;}
+ public void touch(int x){touch(x,MotionEvent.ACTION_MOVE);}
+ public void touch(int x,int action){MotionEvent e=new MotionEvent(x,action);t.onTouch(this,e);e.recycle();}
  public void performHapticFeedback(int n){}
  public void setContentDescription(String s){}
  public boolean post(Runnable r){return postDelayed(r,0);}
@@ -454,7 +464,8 @@ cls(unity+'LocalGame','''
  public LocalGame(UnityPlayer p,Host h){}
  public int localReadiness(){return 9;}
  public void active(boolean v){}
- public static int glDelay;
+ public static int glDelay,homeChanges;
+ public void homeMayChange(){homeChanges++;}
  public void queueReady(Runnable r){new Handler(Looper.getMainLooper()).postDelayed(r,glDelay);}
  public void surfaceChanged(){
   events.add("surface");
@@ -530,4 +541,16 @@ print(result.stdout,end='')
 if not result.stdout.rstrip().endswith('exact API/process exit guards passed.'):
  raise AssertionError('Fixture ended before final shutdown checks')
 run(['java','-ea','-cp',out,pkg+'SandFocusCheck'],check=True)
+# Exercise the actual LocalGame scheduling and wallet gate separately.
+# Only replace native entry points in a private temporary copy.
+home=base/'home'
+home.mkdir()
+local=(Path('tools/native-sand/optional/LocalGame.java').read_text()
+ .replace('System.loadLibrary("duo_sand");','')
+ .replace('native int refreshHome();','int refreshHome(){return UnityPlayer.inspect();}')
+ .replace('native long wallet(int mode,int a,int b,int c,int d);','long wallet(int mode,int a,int b,int c,int d){return 520L<<32;}')
+ .replace('native long inventory();','long inventory(){return ((long)UnityPlayer.root)<<46;}'))
+(home/'LocalGame.java').write_text(local)
+run(['java','-Xmx256m','-Djava.io.tmpdir='+str(base),'-jar','tools/ecj.jar','-source','8','-target','8','-warn:none','-proc:none','-cp',out,'-d',home,home/'LocalGame.java','tests/SandHomeCheck.java'],check=True)
+run(['java','-ea','-cp',str(home)+pathsep+str(out),unity+'SandHomeCheck'],check=True)
 tmp.cleanup()

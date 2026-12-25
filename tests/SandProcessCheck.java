@@ -484,6 +484,24 @@ public class SandProcessCheck {
   assert app.window.content.child.getWidth()==1080 && app.window.content.child.getHeight()==1746;
   proc.dispose();tick(20000);released();assert host.errors.isEmpty();
  }
+ void homeRefreshEvents(){
+  LocalGame.homeChanges=0;
+  start();proc.view().touch(7,MotionEvent.ACTION_UP);tick(0);
+  proc.pausePlay();proc.resumePlay();tick(0);
+  assert LocalGame.homeChanges==0:"home checks competed with startup";
+  root=2;proc.sync(false,rows::add);tick(0);
+  for(int a:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_CANCEL,
+          MotionEvent.ACTION_POINTER_UP|(1<<8)})proc.view().touch(8,a);
+  tick(0);
+  assert Collections.frequency(events,"touch8")==4&&LocalGame.homeChanges==0;
+  proc.view().touch(9,MotionEvent.ACTION_UP);tick(0);
+  assert events.contains("touch9")&&LocalGame.homeChanges==1;
+  proc.pausePlay();proc.view().touch(10,MotionEvent.ACTION_UP);tick(0);
+  assert !events.contains("touch10")&&LocalGame.homeChanges==1;
+  proc.resumePlay();tick(0);
+  assert LocalGame.homeChanges==2;
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
  void renderProgress(){
   start();
   assert host.stages.equals(Arrays.asList(35,36,37)):host.stages;
@@ -676,14 +694,15 @@ public class SandProcessCheck {
   }
   assert app.unbound==1&&app.window.isDestroyed();
  }
- void hdWindowBoot(boolean tablet){
-  int width=tablet?1620:1080,height=tablet?2880:1920;
-  int loadingWidth=tablet?1152:width,loadingHeight=tablet?2048:height;
+ void hdWindowBoot(int width,int height,int bootWidth){
+  boolean limited=height>2048;
+  int loadingWidth=limited?1152:width,loadingHeight=limited?2048:height;
   SandFirstWindow.enabled=true;
   proc.bootSize(width,height);ready=true;proc.resumePlay();proc.focus(true);
+  assert holder.fixedWidth==(limited?loadingWidth:0) && holder.fixedHeight==(limited?loadingHeight:0);
   holder.change(true,loadingWidth,loadingHeight);tick(0);
   View player=app.window.content.child;
-  assert player.getWidth()==252 && player.getHeight()==448;
+  assert player.getWidth()==bootWidth && player.getHeight()==448;
   app.window.resume();app.window.onWindowFocusChanged(true);
   SandFirstWindow.current.signal();tick(100);
   renderCount=1;tick(100);
@@ -692,7 +711,7 @@ public class SandProcessCheck {
   assert player.getWidth()==loadingWidth && player.getHeight()==loadingHeight;
   proc.view().touch(30);tick(0);assert !events.contains("touch30");
   root=1;proc.sync(false,rows::add);tick(0);
-  if(tablet){
+  if(limited){
    assert rows.get(1)==null && holder.restores==1;
    proc.view().touch(31);tick(0);assert !events.contains("touch31");
    holder.change(true,width,height);tick(16);
@@ -711,7 +730,9 @@ public class SandProcessCheck {
   proc.bootSize(1080,1920);
   assert holder.fixedWidth==0 && holder.restores==0;
   proc.bootSize(380,622);
-  assert holder.fixedWidth==274 && holder.fixedHeight==448;
+  assert holder.fixedWidth==0 && holder.fixedHeight==0;
+  proc.bootSize(1024,2048);
+  assert holder.fixedWidth==0 && holder.fixedHeight==0;
   proc.bootSize(2120,3000);
   assert holder.fixedWidth==1447 && holder.fixedHeight==2048;
   proc.bootSize(1620,2880);
@@ -736,10 +757,13 @@ public class SandProcessCheck {
   proc.dispose();tick(0);released();
  }
  public static void main(String[] args)throws Exception{
+  new SandProcessCheck().homeRefreshEvents();
   new SandProcessCheck().startupSize();
-  new SandProcessCheck().hdWindowBoot(false);
-  new SandProcessCheck().hdWindowBoot(true);
-  System.out.println("HD phone/tablet loading, retained bootstrap, final board size and touch guards passed.");
+  new SandProcessCheck().hdWindowBoot(350,624,251);
+  new SandProcessCheck().hdWindowBoot(528,940,252);
+  new SandProcessCheck().hdWindowBoot(1080,1920,252);
+  new SandProcessCheck().hdWindowBoot(1620,2880,252);
+  System.out.println("Compact/HD phone/tablet loading, retained bootstrap, final board size and touch guards passed.");
   new SandProcessCheck().sceneTimeout(false,false,false,false);
   new SandProcessCheck().sceneTimeout(true,false,false,false);
   new SandProcessCheck().sceneTimeout(false,true,false,false);

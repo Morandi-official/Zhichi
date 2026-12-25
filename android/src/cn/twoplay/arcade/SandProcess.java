@@ -37,19 +37,19 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     private static final int LOADING_EDGE=2048;
     // This queue presents the actual Unity logo and game loading art. Keep
     // their source detail on phones and bound temporary 3K tablet buffers.
-    // Compact viewports retain the low-cost launch path. Never resize the
-    // View itself or the matching touch / overlay coordinate system here.
+    // Only the hidden bootstrap is capped at 448. Preserve the actual
+    // View and its matching touch / overlay coordinate system here.
     @Override public void bootSize(int w,int h){
         if(draw||closed||fault||attached||restoring||firstFrame||w<2||h<2)return;
         int longest=Math.max(w,h);
-        int edge=longest<=960?BOOTSTRAP_EDGE:LOADING_EDGE;
-        if(longest<=edge+16){
+        if(longest<=LOADING_EDGE){
             if(reduced)target.getHolder().setSizeFromLayout();
             reduced=false;
             return;
         }
-        target.getHolder().setFixedSize(Math.max(2,Math.round(w*(float)edge/longest)),
-                                         Math.max(2,Math.round(h*(float)edge/longest)));
+        float scale=(float)LOADING_EDGE/longest;
+        target.getHolder().setFixedSize(Math.max(2,Math.round(w*scale)),
+                                         Math.max(2,Math.round(h*scale)));
         reduced=true;
     }
     private void restoreSize(){

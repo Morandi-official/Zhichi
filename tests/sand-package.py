@@ -138,7 +138,9 @@ def check_game_contract(data, bridge):
         return names[i:names.index(0,i)].decode()
     literals = section(1)
     controls = {literals[i:i+n] for n,i in struct.iter_unpack('<II',section(0)) if n < 32}
-    for key in (b'BeachStartButton', b'BeachLibraryHeader', b'PageTitle', b'startBtn'):
+    for key in (b'BeachStartButton', b'BeachLibraryHeader', b'PageTitle', b'startBtn',
+                b'BeachHome', b'BeachStatusBar', b'BeachSettingsButton', b'StaminaPill',
+                b'CoinPill', b'BeachNavigation'):
         assert key in controls and key+b'\0' in bridge, key
     types = list(struct.iter_unpack('<16i8HII',section(19)))
     ids = {(name(t[1])+'.'+name(t[0])).lstrip('.'):t for t in types}
@@ -160,6 +162,19 @@ def check_game_contract(data, bridge):
             matches.append((m[7]&23,m[2],inputs))
         assert matches == [(22 if static else 6,ids[result][2],tuple(ids[a][2] for a in args))], method
         assert method.encode()+b'\0' in bridge, method
+    # These are the exact instance overloads used by home.h. In particular
+    # Transform.Find and the public SetParent(transform, bool) are retained.
+    tr = 'UnityEngine.Transform'
+    check(tr,'Find',tr,'System.String')
+    check(tr,'get_localPosition','UnityEngine.Vector3')
+    check(tr,'set_localPosition','System.Void','UnityEngine.Vector3')
+    check(tr,'set_localScale','System.Void','UnityEngine.Vector3')
+    check(tr,'get_parent',tr)
+    check(tr,'SetParent','System.Void',tr,'System.Boolean')
+    for setter in ('SetAsFirstSibling','SetAsLastSibling'):
+        check(tr,setter,'System.Void')
+    check('UnityEngine.GameObject','SetActive','System.Void','System.Boolean')
+    check('UnityEngine.GameObject','get_activeSelf','System.Boolean')
     for getter in ('get_Gold','get_PassLevelNum'):
         check('Game.Datas.UserData',getter,'System.Int32')
     for getter in ('GetSandRecord','GetProps'):
@@ -199,6 +214,38 @@ def check_prefabs(env):
     assert not expected
 
 
+def check_home_nodes(env):
+    # Verify object paths in the shipped serialized scene. Checking the names
+    # of the standalone sprites alone would miss a broken reference or parent.
+    roots = {Path(a).stem:p.read() for a,p in env.container.items()
+             if a.endswith(('/mainUI.prefab','/mainView.prefab','/shopView.prefab','/collectView.prefab'))}
+    def components(node):
+        return [r.component.deref().read(check_read=False) for r in node.m_Component]
+    def follow(path):
+        root,*parts = path.split('/')
+        node = roots[root]
+        for part in parts:
+            tr, = (c for c in components(node) if hasattr(c,'m_Children'))
+            node, = (obj for ref in tr.m_Children if (obj:=ref.read().m_GameObject.read()).m_Name == part)
+        return components(node)
+    for path,expected in {
+        'mainView/centerAlignment/startBtn/ann':'SkeletonGraphic',
+        'mainView/top/settingBtn':'Button',
+        'mainUI/bottom/layout/main':'Button',
+        'mainUI/bottom/layout/collect':'Button',
+        'mainUI/bottom/layout/shop':'Button',
+        'mainUI/bottom/qieye':'SandArtImage',
+        'mainUI/bottom/locator':'SandArtImage',
+        'mainUI/bottom/layout/main/zhuye':'SandArtImage',
+        'mainUI/bottom/layout/collect/lians':'SandArtImage',
+        'mainUI/bottom/layout/shop/shandian':'SandArtImage',
+        'shopView/top/kuan':'SandArtImage',
+        'collectView/top/kuan':'SandArtImage',
+    }.items():
+        assert any(getattr(c,'m_Script',None) and c.m_Enabled and
+                   c.m_Script.read().m_ClassName == expected for c in follow(path)),path
+
+
 def check_beach_art(env):
     levels = {'Assets/Addressables/SandArt/Raw/uiSprites/game/bg%d.jpg' % i for i in range(1, 11)}
     textures = {address:ptr.read() for address, ptr in env.container.items()
@@ -231,7 +278,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
         ('PortPopupAds','ResetSession')]
     adapter = z.read('lib/arm64-v8a/libduo_sand.so')
     assert adapter[:6] == b'\x7fELF\x02\x01' and adapter[18:20] == b'\xb7\x00'
-    for key in ('exchange','frameNumber','quality','wallet','inventory','sceneStage'):
+    for key in ('exchange','frameNumber','quality','wallet','inventory','sceneStage','refreshHome'):
         assert b'Java_com_unity3d_player_LocalGame_'+key.encode()+b'\0' in adapter
     edits = {k:z.read(k) for k in (data,prices.BUNDLE,prices.CATALOG)}
     original_data = source.read(data)
@@ -240,6 +287,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     check_game_contract(z.read('assets/bin/Data/Managed/Metadata/global-metadata.dat'),adapter)
     env = UnityPy.load(edits[prices.BUNDLE])
     check_prefabs(env)
+    check_home_nodes(env)
     check_beach_art(env)
     records = {k:json.loads(v.read().m_Script) for k,v in prices.text_assets(env).items()}
     settings = records[prices.CONSTANTS]

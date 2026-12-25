@@ -336,7 +336,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             player.duoTakeTimeout(); // A previous pause belongs to the old play interval.
             player.resumePlay();playing=true;
             mark(RESUME);
-            if(settled)player.game.qualityChanged(hz,gain);
+            if(settled){
+                player.game.qualityChanged(hz,gain);
+                player.game.homeMayChange();
+            }
             if(monitor)measure(true);
         }
         player.windowFocusChanged(effectiveFocus());
@@ -474,8 +477,12 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                     break;
                 case INPUT:
                     MotionEvent event=(MotionEvent)m.obj;
-                    try{if(playing&&settled)player.injectEvent(event);}
-                    finally{event.recycle();}
+                    try{
+                        if(playing&&settled){
+                            player.injectEvent(event);
+                            if(event.getActionMasked()==MotionEvent.ACTION_UP)player.game.homeMayChange();
+                        }
+                    }finally{event.recycle();}
                     break;
                 case CONFIG:player.configurationChanged((Configuration)m.obj);break;
                 case TRIM:if(playing)player.lowMemory();break;

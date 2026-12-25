@@ -39,6 +39,49 @@ public final class LocalGame {
     private volatile int readiness=9;
     public int localReadiness(){return readiness;}
 
+    // A board can return to a newly constructed home without another
+    // wallet request. Never traverse Unity objects on the Android thread.
+    private static native int refreshHome();
+    private boolean sceneReady,homeBusy,homeAgain,homeTail;
+    private int homeRetries;
+    private final Runnable checkHome=this::queueHome;
+    public void homeMayChange(){
+        if(!sceneReady||!live())return;
+        if(homeBusy){homeAgain=true;return;}
+        main.removeCallbacks(checkHome);
+        homeRetries=0;
+        homeTail=false;
+        main.postDelayed(checkHome,350);
+    }
+    private void queueHome(){
+        if(!live()||homeBusy)return;
+        homeBusy=true;
+        final int epoch=walletEpoch;
+        player.queueGLThreadEvent(()->{
+            if(epoch!=walletEpoch||!live())return;
+            int result;
+            try{result=refreshHome();}
+            catch(LinkageError unavailable){result=-1;}
+            final int state=result;
+            main.post(()->finishHome(epoch,state));
+        });
+    }
+    private void finishHome(int epoch,int state){
+        if(epoch!=walletEpoch||!live())return;
+        homeBusy=false;
+        if(homeAgain){
+            homeAgain=false;
+            homeMayChange();
+        }else if(state==2&&homeRetries<3){
+            // Transitions are finite. A settled home (1) needs no timer.
+            main.postDelayed(checkHome,350L<<homeRetries++);
+        }else if(state==0&&!homeTail){
+            // Slow scene loads can still show the outgoing board at 350ms.
+            homeTail=true;
+            main.postDelayed(checkHome,1400);
+        }
+    }
+
     // UnityMain thread only. A retained scene may resume behind a dialog
     // that hides both roots. Require actual new frames in this activation
     // before relying on its last known controller. Never seed on that hint.
@@ -83,7 +126,11 @@ public final class LocalGame {
                 }
             }catch(LinkageError unavailable){if(mode==0)readiness=10;}
             final int[] reply=result;
-            main.post(()->cb.accept(epoch==walletEpoch&&live()?reply:null));
+            main.post(()->{
+                if(epoch!=walletEpoch||!live()){cb.accept(null);return;}
+                if(reply!=null&&reply[5]>0)sceneReady=true;
+                cb.accept(reply);
+            });
         });
     }
 
@@ -110,6 +157,8 @@ public final class LocalGame {
         measure(false);
         current=null;
         walletEpoch++;
+        main.removeCallbacks(checkHome);
+        homeBusy=homeAgain=false;
         generation++;
         main.removeCallbacks(update);
         queued=false;
