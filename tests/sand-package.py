@@ -16,6 +16,7 @@ import content
 import player
 import prices
 import scenes
+import rank_config
 
 if not __debug__:
     raise SystemExit('Enable assertions')
@@ -323,11 +324,12 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     assert adapter[:6] == b'\x7fELF\x02\x01' and adapter[18:20] == b'\xb7\x00'
     for key in ('exchange','frameNumber','quality','wallet','inventory','sceneStage','refreshHome','scrollAlbum','pressRank'):
         assert b'Java_com_unity3d_player_LocalGame_'+key.encode()+b'\0' in adapter
-    edits = {k:z.read(k) for k in (data,prices.BUNDLE,prices.CATALOG)}
+    edits = {k:z.read(k) for k in (data,prices.BUNDLE,prices.CATALOG,rank_config.DATA)}
     original_data = source.read(data)
     scenes.verify(original_data,edits[data])
     check_local_start(original_data,edits[data],json.loads(edits[prices.CATALOG]))
-    check_game_contract(z.read('assets/bin/Data/Managed/Metadata/global-metadata.dat'),adapter)
+    rank_config.verify(source.read(rank_config.DATA),edits[rank_config.DATA])
+    check_game_contract(edits[rank_config.DATA],adapter)
     env = UnityPy.load(edits[prices.BUNDLE])
     check_prefabs(env)
     check_home_nodes(env)

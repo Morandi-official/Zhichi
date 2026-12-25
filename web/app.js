@@ -81,7 +81,7 @@ function resize(){
  turn=land&&h>w;
  if(turn)[w,h]=[h,w];
  stage.classList.toggle('turned',turn);
- stage.classList.toggle('edgeplay',edge);
+ stage.classList.toggle('edgeplay',!!(edge&&game.adaptive));
  if(land&&game?.adaptive){
    stage.style.setProperty('--aw',w+'px');
    stage.style.setProperty('--ah',h+'px');
@@ -106,6 +106,9 @@ function resize(){
  const safe=window.duoSafeInsets||{};
  for(const k of ['left','right','top','bottom'])stage.style.setProperty('--play-'+k,Math.max(0,Number(safe[k])||0)+'px');
  if(game?.id==='sand'){
+   // The game's own header already sits below the camera. Keep its
+   // floating menu in the unused outer corner, above the first shop row.
+   for(const k of ['right','top'])stage.style.setProperty('--sand-cut-'+k,Math.max(0,Number(window.duoCutoutInsets?.[k])||0)+'px');
    stage.style.setProperty('--aw',w+'px');
    stage.style.setProperty('--ah',h+'px');
    return

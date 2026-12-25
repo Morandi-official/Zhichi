@@ -931,7 +931,7 @@ html.sand-unity .playhead{position:relative;z-index:1}
    reserved in the input bridge, never a header-sized strip. */
 #stage.sand-stage #arena{border-radius:0;box-shadow:none}
 #stage.sand-stage .playhead{
- position:absolute;z-index:4;top:max(10%,var(--play-top,0px));right:max(6px,var(--play-right,0px));
+ position:absolute;z-index:4;top:max(7.9%,var(--sand-cut-top,0px));right:max(6px,var(--sand-cut-right,0px));
  width:auto;padding:0;gap:0
 }
 #stage.sand-stage .playhead>:not([data-action="menu"]){display:none}

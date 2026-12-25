@@ -47,14 +47,15 @@ final class SandMenu extends View {
         setVisibility(INVISIBLE);
     }
     void scene(int next,int cleared,int bits){
-        if(page!=next)actions.layer(null);
+        if(page!=next&&!album.previewing())actions.layer(null);
         page=next;mask=bits;
+        if(page==0&&mask!=0)tabDown=false;
         if(next>0)progress=cleared;
         if(page==2)album.show(cleared);
         else{
             // The engine may report the old tab, then no tab, during the
             // transition. Do not expose its flat grid between those frames.
-            if(!album.previewing())album.hide();
+            if(!album.previewing()||page==0&&mask!=0)album.hide();
             if(page==1||page==3)album.warm(progress);
         }
         if(page==1)beach.show(bits);else beach.hide();
@@ -62,6 +63,7 @@ final class SandMenu extends View {
     }
     void display(boolean on,boolean cast){
         active=on;
+        if(!on){tabDown=false;if(album.previewing())album.hide();}
         if(stream!=cast){stream=cast;lastMirror=0;}
         present();
     }
@@ -84,14 +86,14 @@ final class SandMenu extends View {
     }
     private boolean onAlbum(MotionEvent e){
         float w=getWidth(),h=getHeight(),k=Math.min(w/750f,h/1334f);
-        return e.getY()>h-165f*k&&e.getX()<w/3f;
+        return e.getY()>h-165f*k&&e.getY()<h&&e.getX()>=0&&e.getX()<w/3f;
     }
     // Observe the real Unity tab press without taking ownership of it.
     void observeUp(MotionEvent event){
         if(!tabDown)return;
         tabDown=false;
         if(event.getActionMasked()==MotionEvent.ACTION_UP&&onAlbum(event)){
-            if(page!=2)album.preview(progress);
+            if(page==2)album.back();else album.confirm(progress);
         }else if(album.previewing())album.hide();
     }
     boolean touch(MotionEvent event){
@@ -99,17 +101,20 @@ final class SandMenu extends View {
         if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
             tabDown=false;
             if(onAlbum(event)){
-                if(page==2)album.back();
-                else if(page==1||page==3){tabDown=true;album.preview(progress);}
+                tabDown=page>0;
+                if(page==1||page==3)album.preview(progress);
                 return false;
             }
             if(album.previewing()){
-                if(event.getY()<getHeight()-177f*Math.min(getWidth()/750f,getHeight()/1334f))return true;
+                if(event.getY()<getHeight()-177f*Math.min(getWidth()/750f,getHeight()/1334f)){
+                    album.touch(event);
+                    return true;
+                }
                 album.hide();
                 return false;
             }
         }
-        if(page==2)return album.touch(event);
+        if(page==2||album.previewing())return album.touch(event);
         if(page==1)return beach.touch(event);
         return false;
     }

@@ -151,6 +151,7 @@ int Java_com_unity3d_player_LocalGame_sceneStage(void *env, void *klass) {
 #include "home.h"
 #include "library.h"
 #include "album.h"
+#include "gutters.h"
 
 enum scan { OFFER, READINESS, REVISIT, RANK_OPEN, RANK_CLOSE };
 enum { RANK_SHOWN=(1<<16)|2, RANK_PRESSED=3 };
@@ -242,6 +243,7 @@ static int inspect_ui(enum scan purpose, int chapter) {
                     if (purpose==REVISIT && chapter<0) {
                         home_style(assembly,view,boolean,core);
                         library_style(view,boolean,core,system,tmp,assembly,ui);
+                        tablet_fullbleed(view,core,system);
                     }
                     int page=inspect_menu(view,assembly,system,core,ui,boolean,group,chapter);
                     if (purpose!=RANK_OPEN) return page;
@@ -257,6 +259,7 @@ static int inspect_ui(enum scan purpose, int chapter) {
                 }
                 home_style(assembly,view,boolean,core);
                 library_style(view,boolean,core,system,tmp,assembly,ui);
+                tablet_fullbleed(view,core,system);
                 return 1;
             }
         }

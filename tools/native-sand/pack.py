@@ -8,7 +8,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import os
 import subprocess
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-import content, scenes, player
+import content, scenes, player, rank_config
 
 DATA='assets/bin/Data/data.unity3d'
 NS='http://schemas.android.com/apk/res/android'
@@ -43,11 +43,12 @@ def local_game(source):
     sys.path.insert(0,str(lib))
     import prices
     with content.original(source) as (z,_):
+        rank=rank_config.build(z.read(rank_config.DATA))
         original=z.read(DATA)
         game=scenes.build(original)
         scenes.verify(original,game)
         assets,catalog=prices.build(z.read(prices.BUNDLE),z.read(prices.CATALOG),lib,source=z)
-    return {DATA:game,prices.BUNDLE:assets,prices.CATALOG:catalog}
+    return {DATA:game,prices.BUNDLE:assets,prices.CATALOG:catalog,rank_config.DATA:rank}
 
 def bridge(source,root):
     # Build a small ARM64 adapter. Neither an NDK sysroot nor libc is required.

@@ -1,0 +1,397 @@
+"""Exercise the production SandAlbum and SandMenu with a virtual Android clock.
+
+Run with python3 -IB tests/sand-album.py and a JDK plus tools/ecj.jar.
+Fixtures record text, clipping geometry and gesture routing. No Android, GPU,
+APK, Unity process, external libraries or user data are needed.
+"""
+from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory
+
+root = Path(__file__).resolve().parents[1]
+android = root / "android/src/cn/twoplay/arcade"
+fixtures = {
+    "android.content.Context": """
+import android.content.res.*;
+ public class Context{public Context getApplicationContext(){return this;} public Resources getResources(){return new Resources();}
+ public String getPackageName(){return "test";}
+ public AssetManager getAssets(){return new AssetManager();}}
+""",
+    "android.content.res.Resources": """
+public class Resources{public static class NotFoundException extends RuntimeException{}
+ public int getIdentifier(String x,String y,String z){return x.startsWith("sand_chapter")?1:0;}}
+""",
+    "android.content.res.AssetManager": """
+public class AssetManager{public java.io.InputStream open(String s)throws java.io.IOException{return null;}}
+""",
+    "android.graphics.Bitmap": """
+public class Bitmap{
+ public enum Config{ARGB_8888}
+ int w=64,h=64;
+ public boolean covered;
+ public static Bitmap createBitmap(int w,int h,Config c){Bitmap b=new Bitmap();b.w=w;b.h=h;return b;}
+ public int getWidth(){return w;}
+ public int getHeight(){return h;}
+ public void eraseColor(int color){covered=false;}
+}
+""",
+    "android.graphics.BitmapFactory": """
+import android.content.res.*;
+ public class BitmapFactory{public static Bitmap decodeStream(java.io.InputStream i){return new Bitmap();}
+ public static Bitmap decodeResource(Resources r,int i){return new Bitmap();}}
+""",
+    "android.graphics.Canvas": """
+import java.util.*;
+ public class Canvas{
+public Set<String> texts=new HashSet<>();
+ private Bitmap target;
+ public Canvas(){}
+ public Canvas(Bitmap b){target=b;}
+ public int level;
+ public int save(){return ++level;}
+public void restore(){--level;assert level>=0;}
+ public void restoreToCount(int n){assert level>=n;level=n-1;}
+public void drawText(String s,float x,float y,Paint p){assert s!=null;texts.add(s);}
+public void drawBitmap(Bitmap b,Object src,RectF dst,Paint p){assert b!=null;}
+public void drawPath(Path p,Paint a){}
+ public void drawColor(int c){if(target!=null)target.covered=true;}
+ public void clipRect(float a,float b,float c,float d){}
+ public void drawCircle(float a,float b,float c,Paint p){}
+ public void drawRoundRect(float x,float y,float w,float h,float r,float t,Paint p){assert x<w&&y<h;}
+public java.awt.geom.Path2D clip;
+ public void clipPath(Path p){if(clip==null)clip=(java.awt.geom.Path2D)p.line.clone();}
+ public void scale(float a,float b,float x,float y){}
+ public void scale(float a,float b){}
+ public void translate(float a,float b){}
+}
+""",
+    "android.graphics.Paint": """
+public class Paint{public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=2;
+ public enum Align{CENTER}
+ public enum Join{ROUND}
+ public enum Style{FILL,STROKE}
+ public static class FontMetrics{public float ascent,descent;}
+ public Paint(int flags){}
+ public void setStyle(Style s){}
+ public void setColor(int c){}
+ public void setShader(Shader s){}
+ public void setTypeface(Typeface t){}
+ public void setTextAlign(Align a){}
+ public void setStrokeJoin(Join t){}
+ public void setStrokeWidth(float x){}
+ public void setTextSize(float x){}
+ public void getFontMetrics(FontMetrics fm){}}
+""",
+    "android.graphics.RectF": """
+public class RectF{public void set(float a,float b,float c,float d){}}
+""",
+    "android.graphics.Typeface": """
+public class Typeface{public static final Typeface DEFAULT_BOLD=new Typeface();}
+""",
+    "android.graphics.Path": """
+public class Path{final java.awt.geom.Path2D.Float line=new java.awt.geom.Path2D.Float();
+ public enum Direction{CW}
+ public void addRoundRect(RectF a,float b,float c,Direction d){}
+ public void moveTo(float a,float b){line.moveTo(a,b);}
+ public void lineTo(float a,float b){line.lineTo(a,b);}
+ public void rewind(){line.reset();}
+ public void close(){line.closePath();}
+ public void quadTo(float a,float b,float c,float d){}}
+""",
+    "android.graphics.Shader": """
+public class Shader{public enum TileMode{CLAMP}}
+""",
+    "android.graphics.LinearGradient": """
+public class LinearGradient extends Shader{public LinearGradient(float a,float b,float c,float d,int e,int f,TileMode mode){}}
+""",
+    "android.os.SystemClock": """
+public class SystemClock{public static long now=5000;
+ public static long uptimeMillis(){return now;}}
+""",
+    "android.os.Process": """
+public class Process{public static final int THREAD_PRIORITY_BACKGROUND=10;
+ public static void setThreadPriority(int x){}}
+""",
+    "android.view.View": """
+import android.content.Context;
+import android.graphics.Canvas;
+import android.os.SystemClock;
+import java.util.*;
+public class View {
+ public static final int VISIBLE=0,INVISIBLE=4,IMPORTANT_FOR_ACCESSIBILITY_NO=2;
+ public int w,h;
+ private int visibility;
+ private final Map<Runnable,Long> due=new HashMap<>();
+ public View(){}
+ public View(Context app){}
+ public Context getContext(){return new Context();}
+ public int getWidth(){return w;}
+ public int getHeight(){return h;}
+ public void setClickable(boolean value){}
+ public void setFocusable(boolean value){}
+ public void setImportantForAccessibility(int flag){}
+ public void setVisibility(int mode){visibility=mode;}
+ public int getVisibility(){return visibility;}
+ protected void onDraw(Canvas c){}
+ public void invalidate(){}
+ public void postInvalidateDelayed(long delay){}
+ public void postInvalidateOnAnimation(){}
+ public void post(Runnable cb){cb.run();}
+ public void postDelayed(Runnable cb,long delay){due.put(cb,SystemClock.now+delay);}
+ public void removeCallbacks(Runnable cb){due.remove(cb);}
+ public void tick(long dt){
+  SystemClock.now+=dt;
+  for(Runnable cb:new ArrayList<>(due.keySet())){
+   if(due.getOrDefault(cb,Long.MAX_VALUE)<=SystemClock.now){due.remove(cb);cb.run();}
+  }
+ }
+}
+""",
+    "android.view.ViewConfiguration": """
+import android.content.*;
+ public class ViewConfiguration{public static ViewConfiguration get(Context c){return new ViewConfiguration();}
+ public int getScaledTouchSlop(){return 10;}}
+""",
+    "android.view.VelocityTracker": """
+public class VelocityTracker{public static VelocityTracker obtain(){return new VelocityTracker();}
+ public void addMovement(MotionEvent e){}
+ public void recycle(){}
+ public void computeCurrentVelocity(int t){}
+ public float getYVelocity(int i){return 0;}}
+""",
+    "android.view.MotionEvent": """
+public class MotionEvent{public static final int ACTION_MOVE=2,ACTION_DOWN=0,ACTION_UP=1,ACTION_CANCEL=3,ACTION_POINTER_DOWN=5;float x,y;int action;
+ public MotionEvent(float x,float y,int a){this.x=x;this.y=y;action=a;}
+ public int getPointerCount(){return 1;}
+ public int getActionMasked(){return action;}
+ public int findPointerIndex(int p){return p;}
+ public int getPointerId(int i){return i;}
+ public float getX(int i){return x;}
+ public float getY(int i){return y;}
+ public float getX(){return x;}
+ public float getY(){return y;}}
+""",
+    "android.widget.OverScroller": """
+import android.content.*;
+ public class OverScroller{public OverScroller(Context c){}
+ public void forceFinished(boolean b){}
+ public void fling(int a,int b,int c,int d,int e,int f,int g,int h){}
+ public boolean computeScrollOffset(){return false;}
+ public int getCurrY(){return 0;}}
+""",
+    "cn.twoplay.arcade.Check": """
+import android.view.*;
+import android.graphics.*;
+import android.content.Context;
+import android.os.SystemClock;
+import java.util.*;
+public class Check{
+ static View view=new View();
+ static List<Integer> calls=new ArrayList<>();
+ static SandAlbum a=new SandAlbum(view,calls::add);
+ static float s,g,h;
+ static boolean move(float x,float y,int act){return a.touch(new MotionEvent((x+g)*s,y*s,act));}
+ static boolean tap(float x,float y){return move(x,y,0)&&move(x,y,1);}
+ static Canvas draw(){Canvas c=new Canvas();a.draw(c);assert c.level==0;return c;}
+
+ // Mirror SandHost.dispatch: the owner of ACTION_DOWN keeps the gesture.
+ // The native tab owns its click while SandMenu merely observes UP/CANCEL.
+ static class MenuCase implements SandMenu.Actions{
+  final SandMenu menu=new SandMenu(new Context(),this);
+  final List<Integer> chapters=new ArrayList<>();
+  Bitmap layer;
+  final float tabX,tabY;
+  MenuCase(){
+   menu.w=view.w;menu.h=view.h;
+   tabX=menu.w/6f;tabY=menu.h-82*s;
+   menu.scene(1,500,0);
+   menu.display(true,true);
+  }
+  public void chapter(int n){chapters.add(n);}
+  public void press(float x,float y){throw new AssertionError("unexpected native press");}
+  public void social(int n){throw new AssertionError("unexpected social control");}
+  public void rank(boolean close){throw new AssertionError("unexpected ranking control");}
+  public void layer(Bitmap b){layer=b;}
+  boolean down(float x,float y){return menu.touch(new MotionEvent(x,y,MotionEvent.ACTION_DOWN));}
+  void tabDown(){assert !down(tabX,tabY):"native tab should retain the gesture";}
+  void finish(int action,float x,float y){menu.observeUp(new MotionEvent(x,y,action));}
+  void tabUp(){finish(MotionEvent.ACTION_UP,tabX,tabY);}
+  Canvas frame(int ms){
+   menu.tick(ms);
+   Canvas c=new Canvas();
+   if(menu.getVisibility()==View.VISIBLE)menu.onDraw(c);
+   assert c.level==0;
+   return c;
+  }
+  boolean index(int ms){return frame(ms).texts.contains("总收藏进度:500/2500");}
+  void pickFirst(){
+   float x=(g+320)*s,y=320*s;
+   assert down(x,y);
+   assert menu.touch(new MotionEvent(x,y,MotionEvent.ACTION_UP));
+   assert frame(250).texts.contains("收藏进度:500/500");
+  }
+  void check(){
+   // A canceled press or drag off the tab must remove a provisional layer.
+   tabDown();
+   assert index(0):"no cover on DOWN at width/6";
+   finish(MotionEvent.ACTION_CANCEL,tabX,tabY);
+   assert !index(0)&&chapters.isEmpty();
+   tabDown();finish(MotionEvent.ACTION_UP,menu.w*.55f,tabY);
+   assert !index(0)&&chapters.isEmpty();
+   // Cold tab creation may report the old tab and transient no-tab states.
+   // Hold the same cover through the 400 ms boundary on both rendering paths.
+   tabDown();tabUp();
+   assert index(40);
+   menu.scene(1,500,0);
+   assert index(150);
+   menu.scene(0,0,0);
+   assert index(202);
+   for(int dt:new int[]{8,17,65,168}){
+    if(!index(dt))fail.add("native grid visible before the 650 ms tab confirmation");
+   }
+   if(layer==null||!layer.covered)fail.add("spectator lost the album cover");
+   menu.scene(2,500,0);
+   assert index(0);
+   pickFirst();
+   // A release away from the tab is not a back gesture in chapter detail.
+   tabDown();finish(MotionEvent.ACTION_CANCEL,tabX,tabY);
+   if(!frame(1).texts.contains("收藏进度:500/500")||!chapters.equals(Arrays.asList(1)))
+    fail.add("canceled tab press exited chapter detail");
+   else{
+    tabDown();finish(MotionEvent.ACTION_UP,menu.w*.55f,tabY);
+    assert frame(1).texts.contains("收藏进度:500/500");
+    tabDown();tabUp();
+    assert index(1)&&chapters.equals(Arrays.asList(1,0));
+   }
+   // Cover three retries in a cold shop, then expire when the engine does
+   // not confirm a change. A different tab or loss of focus cancels first.
+   menu.scene(3,500,0);tabDown();tabUp();
+   assert index(40);
+   if(!index(1042))fail.add("shop exposed the grid before the third Unity retry");
+   assert index(3918):"tab was still loading at five seconds";
+   assert !index(10000)&&layer==null;
+   // A fast chapter click before the native grid binds is applied once,
+   // only to the tab which confirms the actual progress.
+   int calls=chapters.size();
+   tabDown();tabUp();assert index(80);
+   float firstX=(g+305)*s,firstY=340*s;
+   assert down(firstX,firstY);
+   assert menu.touch(new MotionEvent(firstX,firstY,MotionEvent.ACTION_UP));
+   assert chapters.size()==calls&&index(1750);
+   menu.scene(2,500,0);menu.scene(2,500,0);
+   assert chapters.size()==calls+1&&chapters.get(calls)==1;
+   menu.scene(3,500,0);
+   tabDown();tabUp();assert index(40);
+   assert !down(menu.w*.5f,tabY)&&!index(0);
+   tabDown();assert index(40);
+   menu.display(false,true);tabUp();menu.display(true,true);
+   assert !index(40)&&layer==null;
+   tabDown();tabUp();assert index(40);
+   menu.scene(0,0,1);assert !index(0)&&layer==null;
+   menu.scene(3,500,0);
+   // A closed session cannot retain a speculative overlay.
+   tabDown();tabUp();
+   assert index(40);
+   menu.close();
+   assert !index(0)&&layer==null;
+  }
+ }
+ static final Set<String> fail=new LinkedHashSet<>();
+ public static void main(String[] args){
+ for(int[] wh:new int[][]{
+   {350,623},{528,940},{1080,2400},{1220,2712},{1440,3168},{1620,2880},
+   {2120,3000},{2120,2874},{1680,3000},{1800,2530},{750,1695},{750,1334}}){
+  int w=view.w=wh[0];view.h=wh[1];s=Math.min(w/750f,view.h/1334f);g=(w/s-750)/2;h=view.h/s;
+  new MenuCase().check();
+  assert !tap(300,300);
+  a.warm(499);assert !a.previewing()&&draw().texts.isEmpty()&&!tap(300,300);
+  a.preview(499);assert a.previewing()&&draw().texts.contains("499/500")&&!tap(300,300);
+  Canvas preview=draw();
+  for(float px=-g+.9f;px<750+g;px+=3)for(float py=221;py<h;py+=4){
+    float foot=h-(px+g<(750+2*g)/3f?204:177);
+    assert preview.clip.contains(px,py)==(py<foot):px+"_"+py+"_"+h;
+  }
+  SystemClock.now+=120;assert a.previewing();
+  SystemClock.now+=10000;assert !a.previewing()&&draw().texts.isEmpty()&&!a.back();
+  a.preview(500);assert draw().texts.contains("500/500");
+  a.hide();assert !a.previewing()&&draw().texts.isEmpty();
+  a.preview(1);a.show(1);assert !a.previewing();
+  if(g>3){assert tap(-g/2,390)&&tap(750+g/2,440)&&a.chapter()==0;}
+  a.show(2501);assert !tap(300,300)&&draw().texts.isEmpty();
+  a.preview(1);a.show(-1);assert draw().texts.isEmpty();
+  for(int retry=0;retry<6;retry++){
+   a.preview(0);a.show(0);
+   assert move(300,300,0)&&move(300,810,2)&&move(300,796,2)&&move(300,796,1)&&a.chapter()==0;
+   assert move(300,290,0)&&move(300,900,2)&&move(300,900,1)&&a.chapter()==0;
+   assert tap(300,312)&&a.chapter()==1;
+   assert tap(300,312)&&a.chapter()==1;
+   assert tap(45,178)&&a.chapter()==0;
+   assert !a.back();a.hide();
+  }
+  for(int ch=1;ch<=5;ch++){
+   int offset=(ch-1)*500;
+   float y=248+(ch-1)*239+100;
+   a.show(Math.max(0,offset-1));
+   if(ch>=4){
+    assert move(299,890,0)&&move(299,190,2)&&move(299,190,1);
+    y-=Math.max(0,248+239*5+204+15-Math.round(view.h/s));
+   }
+   assert !tap(122,h-82)&&!tap(700,h-92);
+   assert move(300,y,0)&&move(300,y,3)&&a.chapter()==0;
+   if(ch>1){assert tap(333,y)&&a.chapter()==0;assert draw().texts.contains("未解锁");}
+   a.show(offset);assert draw().texts.contains("总收藏进度:"+offset+"/2500");
+   assert draw().texts.contains("0/500");calls.clear();
+   assert tap(300,y):"click "+ch+" "+w+" "+y;
+   assert a.chapter()==ch&&calls.equals(Arrays.asList(ch));
+   assert draw().texts.contains("收藏进度:0/500");
+   assert tap(450,500);assert calls.equals(Arrays.asList(ch));
+   SystemClock.now+=91;assert draw().texts.contains("章节01")||draw().texts.contains("章节03");
+   SystemClock.now+=52;assert draw().texts.contains("收藏进度:0/500");
+   SystemClock.now+=55;assert !tap(450,500);
+   assert draw().texts.contains("收藏进度:0/500")&&!draw().texts.contains("章节03");
+   assert !tap(122,h-82)&&!tap(700,h-92);
+   a.show(offset+50);assert draw().texts.contains("收藏进度:50/500");
+   assert tap(45,180)&&a.chapter()==0&&calls.equals(Arrays.asList(ch,0));
+   assert tap(300,y)&&a.chapter()==ch;
+   assert a.back()&&!a.back();
+   a.show(2500);assert draw().texts.contains("500/500")&&draw().texts.contains("已集齐");
+   a.hide();assert !tap(200,350)&&draw().texts.size()==0;
+  }
+ }
+ assert fail.isEmpty():fail;
+ System.out.println("Sand album: 12 phone/tablet viewports, 5 chapter boundaries, late Unity confirmation,"
+  +" observer cover, cancel/back, scroll, double tap and native tab routing passed.");
+}
+}
+""",
+    "cn.twoplay.arcade.SandBeach": """
+import java.util.function.IntConsumer;
+import android.view.*;
+import android.graphics.Canvas;
+// Home controls are outside this test. They never claim a collection gesture.
+public class SandBeach{
+ public SandBeach(View owner,IntConsumer handler){}
+ static float x(int i){return .5f;}
+ static float y(int i){return .5f;}
+ void show(int mask){}
+ void hide(){}
+ boolean touch(MotionEvent event){return false;}
+ void draw(Canvas c){}
+}
+""",
+}
+
+with TemporaryDirectory(prefix="sand-album-") as folder:
+    temp = Path(folder)
+    out = temp / "classes"
+    out.mkdir()
+    files = []
+    for qualified, body in fixtures.items():
+        src = temp / (qualified.replace(".", "/") + ".java")
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("package " + qualified.rsplit(".", 1)[0] + ";\n" + body, encoding="utf-8")
+        files.append(src)
+    run(["java", "-Xmx128m", "-Djava.io.tmpdir=" + str(temp), "-jar", root / "tools/ecj.jar",
+         "-source", "8", "-target", "8", "-warn:none", "-proc:none", "-encoding", "UTF-8",
+         "-d", out, android / "SandAlbum.java", android / "SandMenu.java", *files], check=True)
+    run(["java", "-ea", "-Djava.awt.headless=true", "-cp", out, "cn.twoplay.arcade.Check"], check=True)

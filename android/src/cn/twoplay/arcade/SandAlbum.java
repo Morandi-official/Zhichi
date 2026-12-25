@@ -29,7 +29,7 @@ final class SandAlbum {
     private static final int PER=500,TOTAL=PER*TITLES.length;
     // Design units from the portrait game, independent of status bars and DPI.
     private static final float W=750, HEADER=137, CLIP=220, TOP=248, ROW=239, FOOT=204;
-    private static final long PREVIEW_MS=400, HOLD_MS=96, REVEAL_MS=100;
+    private static final long PREVIEW_MS=400, CONFIRM_MS=7600, HOLD_MS=96, REVEAL_MS=100;
     private static final int WHITE=0xffffffff, INK=0xff343549, GOLD=0xfffcb849;
     private final View owner;
     private final IntConsumer onChapter;
@@ -46,6 +46,8 @@ final class SandAlbum {
     private int selected,cleared=-1,pressed=-1,up=-1,pointer=-1;
     private float offset,downX,downY,startOffset;
     private long releaseAt,previewUntil,opening;
+    private int waitingChapter=-1;
+    private boolean committed;
     private final String[] counts=new String[TITLES.length], unlocks=new String[TITLES.length];
     private String total="",progress="",hint="";
     private long hintUntil;
@@ -120,12 +122,19 @@ final class SandAlbum {
             }else progress="收藏进度:"+counts[selected-1];
         }
     }
-    void preview(int count){
+    void preview(int count){preview(count,PREVIEW_MS);}
+    // A committed tab stays interactive while Unity binds its pooled grid.
+    // Only a canceled gesture, a different tab, or a failed transition can
+    // discard it. The watchdog spans all five exponential menu probes.
+    void confirm(int count){preview(count,CONFIRM_MS);}
+    private void preview(int count,long delay){
         if(shown||count<0||count>TOTAL)return;
+        if(!previewing())waitingChapter=-1;
         prepare(count);
-        previewUntil=SystemClock.uptimeMillis()+PREVIEW_MS;
+        committed=delay==CONFIRM_MS;
+        previewUntil=SystemClock.uptimeMillis()+delay;
         owner.invalidate();
-        owner.postInvalidateDelayed(PREVIEW_MS);
+        owner.postInvalidateDelayed(delay);
     }
     boolean previewing(){
         return !shown&&SystemClock.uptimeMillis()<previewUntil;
@@ -133,14 +142,17 @@ final class SandAlbum {
     void show(int count){
         if(count<0||count>TOTAL){hide();return;}
         if(shown&&cleared==count)return;
+        int choice=previewing()?waitingChapter:-1;
+        waitingChapter=-1;
         previewUntil=0;
         shown=true;
         prepare(count);
+        if(choice>=0&&unlocked(choice))activate(choice);
         owner.invalidate();
     }
     void hide(){
         if(!shown&&previewUntil==0)return;
-        shown=false;
+        shown=false;waitingChapter=-1;committed=false;
         previewUntil=opening=0;
         release();
         up=-1;
@@ -166,7 +178,8 @@ final class SandAlbum {
     private float scale(){return Math.min(owner.getWidth()/W,owner.getHeight()/1334f);}
     private float gutter(float s){return Math.max(0,(owner.getWidth()/s-W)*.5f);}
     private float bottom(float x,float h){
-        return h-(x>=0&&x<250?FOOT:177);
+        float g=gutter(scale());
+        return h-(x+g<(W+2*g)/3f?FOOT:177);
     }
     // The grid scrolls on UnityMain, independently of Android's compositor.
     // Leave the chapter cards in place for the first few render frames, then
@@ -200,6 +213,11 @@ final class SandAlbum {
             owner.postInvalidateDelayed(1650);
         }else{
             hintUntil=0;
+            if(!shown){
+                waitingChapter=i;
+                owner.invalidate();
+                return;
+            }
             selected=i+1;
             opening=releaseAt;
             progress="收藏进度:"+counts[i];
@@ -208,7 +226,7 @@ final class SandAlbum {
         owner.invalidate();
     }
     boolean touch(MotionEvent e){
-        if(!shown||owner.getWidth()==0||owner.getHeight()==0)return false;
+        if((!shown&&(!committed||!previewing()))||owner.getWidth()==0||owner.getHeight()==0)return false;
         float s=scale(),h=owner.getHeight()/s,g=gutter(s);
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
@@ -427,8 +445,8 @@ final class SandAlbum {
         // The selected tab protrudes above the native bar. Mask the entire
         // grid, including tablet margins, except for that tab and the header.
         path.rewind();path.moveTo(-g,top);path.lineTo(W+g,top);
-        path.lineTo(W+g,h-177);path.lineTo(250,h-177);path.lineTo(250,h-FOOT);
-        path.lineTo(0,h-FOOT);path.lineTo(0,h-177);path.lineTo(-g,h-177);path.close();
+        path.lineTo(W+g,h-177);path.lineTo(width/3f-g,h-177);path.lineTo(width/3f-g,h-FOOT);
+        path.lineTo(-g,h-FOOT);path.close();
         c.clipPath(path);
         if(cover<1){
             c.clipRect(-g,top,width*cover-g,h-177);

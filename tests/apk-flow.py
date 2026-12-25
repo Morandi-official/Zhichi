@@ -705,6 +705,7 @@ async def spectate(p,q):
    await shot(p,'rabbit-menu')
    assert not await p.locator('[data-action=arrange]:visible,[data-action=keyboard]:visible').count()
   assert not await q.locator('#board:visible,#live-board:visible').count()
+  if k=='sand':await tap(p,'menu')
   await tap(p,'emotes');await live(p,'invite')
   await q.locator('[data-live=accept]:visible').first.wait_for()
   assert not await q.locator('#live-board').is_visible(), 'watch started before acceptance'
@@ -1578,7 +1579,7 @@ async def sand_world(p,q):
  # Invite only after the resumed game is visible. The guest has no
  # simulation or frame-local persistence and receives decoded pixels.
  async def live(j,k):await j.locator('[data-live="'+k+'"]:visible').first.tap()
- await tap(p,'emotes');await live(p,'create')
+ await tap(p,'menu');await tap(p,'emotes');await live(p,'create')
  code=await p.locator('[data-live=copy] b').inner_text()
  await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
  await live(p,'invite');await live(q,'accept')
@@ -1631,7 +1632,7 @@ async def sand_world(p,q):
  await tap(p,'menu')
  await q.locator('.live-status').filter(has_text='好友已暂停').wait_for()
  await tap(p,'close');await q.locator('.live-status').wait_for(state='hidden')
- await tap(p,'emotes');await live(p,'stop')
+ await tap(p,'menu');await tap(p,'emotes');await live(p,'stop')
  await q.locator('#live-board').wait_for(state='hidden')
  assert await child.is_visible()
  assert not faults,faults[:2]
