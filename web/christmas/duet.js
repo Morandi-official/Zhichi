@@ -120,7 +120,8 @@ window.starScene={
   const px=k=>Math.max(0,Number(s?.[k])||0);
   for(const k of ['left','right','top','bottom']){
    const n=k==='bottom'?'base':k;
-   document.documentElement.style.setProperty('--'+n,'max(env(safe-area-inset-'+k+'),'+max(k==='top'?12:16,px(k)+6)+'px)')
+   const inset=max(k==='top'?14:16,px(k)+6)+'px';
+   document.documentElement.style.setProperty('--'+n,s?inset:'max(env(safe-area-inset-'+k+'),'+inset+')')
   }
  },
  close(){

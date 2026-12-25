@@ -205,6 +205,11 @@ body[data-role=host] #pair:before,body[data-role=guest] #pair:before{content:'';
 @media (min-width:850px) and (orientation:landscape){
  #heading{top:max(var(--top),4%)}
 }
+@media(max-height:650px) and (max-width:849px){
+ #heading b{font-size:min(8vw,5.2vh)}
+ #heading small{display:none}
+}
+@media(max-height:610px) and (max-width:849px){#heading{display:none}}
 @media(max-height:520px){#heading{display:none}#dock{right:max(12px,var(--right,0px));bottom:max(10px,var(--base))}}
 </style>
 <body data-v="0">

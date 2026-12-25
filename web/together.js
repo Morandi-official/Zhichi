@@ -17,7 +17,12 @@ export class Together{
   this.stopKey.textContent='跟随房主 · 退出同步';
   this.stopKey.onclick=()=>this.stop(true);
   this.shell=element('section','starShell');
-  this.inset=()=>this.scene?.insets(window.duoSafeInsets);
+  // Android reports a wide gesture region on some tablets. Only a
+  // physical cutout should lower the header. Keep the gesture bar clear.
+  this.inset=()=>{
+   const cut=window.duoCutoutInsets,safe=window.duoSafeInsets;
+   this.scene?.insets(cut?{...cut,bottom:Math.max(cut.bottom||0,safe?.bottom||0)}:safe)
+  };
   addEventListener('duoInsets',this.inset)
  }
  get active(){return !!this.sid}
