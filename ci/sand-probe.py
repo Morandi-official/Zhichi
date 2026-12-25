@@ -572,6 +572,19 @@ def probe():
     screenshot("initial")
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
+        if os.getenv("SAND_PANELS_ONLY")=="1":
+            pid,raw=full_enter(1)
+            passed=full_panels(pid)
+            if owner("close-menu",pid) and full_home(snap("after-panels",pid,2)):
+                # Check the actual back path and exit sheet even if visual
+                # evidence requires a second review.
+                (OUT/"visual-home.png").write_bytes(raw)
+                host=adb("shell","pidof",PKG).strip()
+                if not leave(pid,host):
+                    stage("panel-exit-unconfirmed")
+                    return False
+                return passed
+            return False
         return full_round()
     return repeat()
 

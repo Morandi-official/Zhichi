@@ -20,6 +20,7 @@ jobs:
       matrix:
         screen: [normal, compact]
     env:
+      SAND_PANELS_ONLY: '1'
       AVD_SCREEN: ${{ matrix.screen }}
       RECIPIENT: ${{ inputs.recipient }}
       SAND_PROBE_SECONDS: '1350'
@@ -56,7 +57,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin 55ebe0b40ebf4c4e75169d01f9a77e0d2acd3fae
+          git -C source fetch --quiet --no-tags --filter=blob:none origin dcb4fc2fc54f7be44e3cfa724827089b2521f11f
           cd source
           compile() {
             git checkout -q --detach "$1"
@@ -66,8 +67,8 @@ jobs:
               > "$RUNNER_TEMP/build$2.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build$2.log" | tail -1; exit 1; }
             echo "Built version code $2"
           }
-          compile 55ebe0b40ebf4c4e75169d01f9a77e0d2acd3fae 99 "$GITHUB_WORKSPACE/ci/build.sh"
-          mv "$RUNNER_TEMP/out99/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+          compile dcb4fc2fc54f7be44e3cfa724827089b2521f11f 100 "$GITHUB_WORKSPACE/ci/build.sh"
+          mv "$RUNNER_TEMP/out100/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Start a disposable Android device and check native controls
         run: bash ci/sand-avd.sh
       - name: Seal emulator evidence to the requesting developer
