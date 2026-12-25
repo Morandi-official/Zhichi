@@ -566,6 +566,41 @@ def home_and_back(pid):
     return background and task("game") and task("game")==task("return")
 
 
+def holiday_check():
+    # Disposable API 35 emulator only. No camera grants, photos or live rooms.
+    def target(label, timeout=48):
+        end=time.monotonic()+timeout
+        while time.monotonic()<end:
+            for text, active, x,y in ui('winter'):
+                if label in text and active:
+                    return x,y
+            time.sleep(.6)
+        raise RuntimeError('holiday control unavailable')
+    stage('winter-home')
+    tap(target('星愿圣诞'))
+    target('装点照片')
+    time.sleep(4)
+    screenshot('winter-snow')
+    stage('winter-tree')
+    tap((WIDTH//2,HEIGHT//2))
+    target('上滑穿越星系',65)
+    time.sleep(9)
+    screenshot('winter-galaxy')
+    for i, (old,new) in enumerate([('暖金雪夜','极光冰湖'),('极光冰湖','月下花火')]):
+        tap(target(old))
+        time.sleep(1)
+        tap(target(new))
+        time.sleep(5)
+        target(new)
+        screenshot('winter-scene-'+str(i+2))
+        stage('winter-scene-'+str(i+2))
+    tap(target('返回智齿'))
+    target('星愿圣诞')
+    screenshot('winter-return')
+    stage('winter-roundtrip-ok')
+    return True
+
+
 def probe():
     global SAFE, WIDTH, HEIGHT
     if not re.fullmatch("emulator-[0-9]+", SERIAL):
@@ -582,6 +617,8 @@ def probe():
     launcher()
     time.sleep(3)
     screenshot("initial")
+    if os.getenv("GITHUB_RUN_NUMBER")=="62":
+        return holiday_check()
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
         if os.getenv("SAND_PANELS_ONLY")=="exit":return exit_story_test()

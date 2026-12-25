@@ -105,6 +105,19 @@ for item in assets.rglob('*'):
     if item.is_file() and live.is_file():
         shutil.copyfile(live,item)
 (assets/'index.html').write_text(Path('web/index.html').read_text().replace('type="module" ',''))
+if Path('web/christmas/index.html').is_file():
+    shutil.copyfile('web/mirror.css',assets/'mirror.css')
+    (assets/'christmas').mkdir(exist_ok=True)
+    for item in Path('web/christmas').iterdir():
+        if not item.is_file() or not re.fullmatch(r'[a-z0-9_-]+[.](?:js|html|webp|jpg)',item.name):
+            raise SystemExit('Unexpected scene file')
+        shutil.copyfile(item,assets/'christmas'/item.name)
+    # Keep the launcher component stable. Normal updates restore its usual artwork.
+    from datetime import datetime,timezone,timedelta
+    day=datetime.now(timezone(timedelta(hours=8))).date()
+    if not '2026-12-01' <= day.isoformat() <= '2027-01-06':
+        for file in Path('android/res').glob('mipmap-anydpi-v*/ic_launcher.xml'):
+            file.write_text(file.read_text().replace('@drawable/holiday_controller','@drawable/controller'))
 PY
 
 mkdir -p tools/home tools/tmp
