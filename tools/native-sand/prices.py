@@ -40,6 +40,10 @@ def tables(source):
     # charge energy or advance the level when opening the local game.
     check(constants['6']['value'] == ['3'], 'unexpected home threshold')
     constants['6']['value'] = ['0']
+    # Both the ordinary and hard-level entry of the native payout table.
+    # Let Unity credit the wallet once. No top-up from the Activity or JS.
+    check(constants['9']['value'] == ['25', '50'], 'unexpected level rewards')
+    constants['9']['value'] = ['100', '100']
     for index, price in enumerate([80, 100, 190, 190], 20):
         item = constants[str(index)]
         check(item['id'] == index and item['value'] == ['0', str(price)], 'unexpected option')
@@ -75,7 +79,7 @@ def text_assets(env):
 # CRC32 of this exact edition's decompressed game data after applying the
 # coin tables and the collection/shop defaults. Re-evaluate when changing
 # the edition, never from an unverified catalog received at runtime.
-OFFLINE_CRC = 3123060132
+OFFLINE_CRC = 3442251602
 
 # mainView, shopSHCfg and levelSHCfg depend on all three bundles. Unity
 # would otherwise expand another 71,508,988 bytes to verify the two local

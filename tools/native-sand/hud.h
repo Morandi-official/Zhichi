@@ -48,7 +48,7 @@ static int hud_reward(void *assembly,void *config,void *integer) {
     if (!config) return -1;
     int hard=number(field(il2cpp_object_get_class(config),config,"level_prompt"),integer);
     if (hard<0) return -1;
-    int key=9,base=25,index=(hard==1);
+    int key=9,base=100,index=(hard==1);
     void *constant=method(il2cpp_class_from_name(assembly,UI,"PortConfig"),"Constant",3,1);
     if (!constant) return -1;
     void *error=0;

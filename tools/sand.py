@@ -56,6 +56,16 @@ def offline_classic(script):
         i = script.index(start)
         replace(script[i:script.index(end, i)], new)
 
+    # Update all three views of the same coin award: quit, revive and win.
+    # Leave winCount and the actual addItem / syncData transaction intact.
+    for owner in ('U', 'ag', 'T'):
+        rewards = owner + "['instance']['getCurrentLevelData']()['Level_Reward']"
+        replace(rewards + "['concat']([])", "window.sandClassic.rewards(" + rewards + ")")
+    section("I['getCoinMutiple'] = function() {", "}, I['cleanWinCount']",
+            "I['getCoinMutiple'] = function(){return 1;")
+    section("var b7 = a1['instance']['winCount'] / 0x6;", "this['PT']['active'] = !0x1",
+            "var b7=this._getMulProgressBg();if(b7)b7.active=false;")
+
     # Six permanent offers. Keep the original prefabs, icons and number labels.
     section("P['instance']['showOpenStore'](), this['_setRefreshLabel']()", "}, ai['onEnable']",
             "window.sandClassic.shop(this);this._renderList();")

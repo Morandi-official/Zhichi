@@ -226,7 +226,7 @@ async def create(b,slot,storage=None):
      if(!Number.isSafeInteger(ticket)||ticket<1||ticket>1000000)a.faults.push('ticket');
      if(op==='touch'||op==='block'){a.blocked=op==='block';return}
      if(a.held)a.faults.push('read on hold');
-     if(op==='init'&&!a.grants){a.row=[520,3,3,3,0,1];a.grants++}
+     if(op==='init'&&!a.grants){a.row=[5200,3,3,3,0,1];a.grants++}
      if(op==='return'){
       if(!a.blocked||a.row[0]!==before||a.row[3]!==magnet)a.faults.push('unmatched balance');
       else {a.row[0]=coins;a.row[3]=next}
@@ -1223,7 +1223,7 @@ async def native_sand(p,q):
  await p.evaluate("duoSandEvent(sandTest.token,'rendered')")
  await p.locator('.sand-unity-load').wait_for(state='hidden')
  await p.wait_for_function("""()=>sandTest.grants===1&&sandTest.calls.includes('touch')&&
-  sandTest.row[0]===520&&!localStorage.duo_sand_launch&&!!document.querySelector('.sand-options button:enabled')""")
+  sandTest.row[0]===5200&&!localStorage.duo_sand_launch&&!!document.querySelector('.sand-options button:enabled')""")
  assert not await p.evaluate("localStorage.duo_sand_world||localStorage.duo_sand_save")
  await p.set_viewport_size({'width':1060,'height':1500})
  await bounds()
@@ -1293,7 +1293,7 @@ async def native_sand(p,q):
     !!localStorage.duo_sand_unity_classic&&!localStorage.duo_sand_save
   }""",timeout=45000)
   assert await p.evaluate('sandTest.blocked&&sandTest.held&&!sandTest.sharing')
-  assert await p.evaluate('JSON.parse(JSON.parse(localStorage.duo_sand_unity).album).coins===520')
+  assert await p.evaluate('JSON.parse(JSON.parse(localStorage.duo_sand_unity).album).coins===5200')
   await q.wait_for_function("""()=>{
    const c=document.querySelector('#live-board');
    return liveFrames>=4&&c?.dataset.ready==='1'&&c.width>0&&c.height>0&&
@@ -1332,7 +1332,7 @@ async def native_sand(p,q):
  assert await p.locator('.sand-wrap iframe[data-active]').get_attribute('data-sand-reason')=='S42'
  await stopped(2)
  assert not await p.locator('.sand-options').count()
- assert await p.evaluate("sandTest.grants===1&&sandTest.row[0]===520")
+ assert await p.evaluate("sandTest.grants===1&&sandTest.row[0]===5200")
  child=p.frame_locator('.sand-wrap iframe[data-active]').locator('#GameCanvas')
  assert await child.get_attribute('data-stage')=='1'
  assert await child.get_attribute('data-panel')=='home'
@@ -1342,7 +1342,7 @@ async def native_sand(p,q):
  assert not faults,faults[:2]
  print(json.dumps({'test':'native-sand','bridge':'simulated','transport':'loopback TLS',
    'entries':2,'guestJpegs':2+bool(classic),'classicFrames':classic,'bounds':await p.evaluate('sandTest.updates'),'acks':acks,
-   'pause':True,'revoke':True,'call':'synthetic devices','fallback':'compat','wallet':'simulated','originalBalance':520}),flush=True)
+   'pause':True,'revoke':True,'call':'synthetic devices','fallback':'compat','wallet':'simulated','originalBalance':5200}),flush=True)
 
 async def sand_hit(p,name):
  # The standard canvas owns these hit targets. Keep taps in CSS coordinates
@@ -1440,7 +1440,7 @@ async def sand_world(p,q):
  p.on('console',lambda m:ready.set() if '_refreshGuide' in m.text else None)
  await play(1)
  initial_home=await progress()
- assert initial_home['coins']==520 and initial_home['energy']==5
+ assert initial_home['coins']==5200 and initial_home['energy']==5
  await fitted()
  await shot(p,'sand-world-home')
  await hit('tab0','collection')
@@ -1482,6 +1482,7 @@ async def sand_world(p,q):
  for i in (1,2,3):await hit('pot'+str(i))
  await shot(p,'sand-world-action')
  await wait_for({'stage':1,'status':'win','panel':'win'})
+ assert (await progress())['coins']==5300
  await shot(p,'sand-world-win')
  await hit('next')
  await wait_for({'stage':2,'status':'play','panel':''})
@@ -1522,9 +1523,15 @@ async def sand_world(p,q):
  await p.wait_for_function('old=>localStorage.duo_sand_world!==old',arg=snapshot,timeout=5000)
  before=goods(snapshot);after=goods(await p.evaluate('localStorage.duo_sand_world'))
  def wallet(g):return g['coins'],g['items'],g['stage'],g['won'],g.get('gifts',[])
- assert after['coins']<950
  assert after['coins']==before['coins']-160 and after['items'][0]==before['items'][0]+1
  await hit('units')
+ for _ in range(after['coins']//950):
+  await asyncio.sleep(.4)
+  await hit('buy2')
+  latest=await progress()
+  assert latest['coins']==after['coins']-950 and latest['items'][2]==after['items'][2]+3
+  after=latest
+ assert after['coins']<950
  await asyncio.sleep(.4)
  await hit('buy2')
  assert goods(await p.evaluate('localStorage.duo_sand_world'))==after,'insufficient coins must not buy a triple'
@@ -1672,8 +1679,8 @@ async def sand_solo(p):
   return [m.bg_music?.clip?.name,...Object.keys(m._musicPool)]
  }""")
  assert {'game_bgm','click','sand_1'}<=set(sounds),sounds
- # Only skip the rest of the level. Use real touch events for the victory
- # screen and shop, with sufficient coins in this isolated test profile.
+ # Seed a five-win streak and skip the rest of the level. The sixth win
+ # must still grant exactly 100, with real touch events in the shop.
  await child.evaluate('''async c=>{
   const w=c.ownerDocument.defaultView,{view}=await w.System.import('cc')
   const {default:s}=await w.System.import('chunks:///_virtual/StoragerManager.ts')
@@ -1683,7 +1690,8 @@ async def sand_solo(p):
   const items=()=>all().filter(c=>c.btnBuy&&c._data)
   const sto=s.instance
   Object.assign(w,{testShop:{find,items,xy,sto}})
-  sto.Coin=5000;sto.syncData()
+  if(sto.Coin!==5200)throw Error('unexpected initial balance')
+  sto.winCount=5;sto.syncData()
   const guide=find('_refreshGuide')
   if(guide)guide.node.active=false
   find('gridRenderer').onGameWin()
@@ -1702,9 +1710,10 @@ async def sand_solo(p):
    const {sto}=c.ownerDocument.defaultView.testShop
    return [sto.Coin,sto.PropWaitingBucket,sto.PropAddSlot,sto.PropBucket]
   }""")
- # The victory bonus varies. Use the actual post-win balance. Cancel must
- # leave it untouched, then test all six prices and both bundle sizes.
+ # Cancel must leave the shared wallet untouched, then test all six prices.
  initial=await stock()
+ assert initial[0]==5300,initial
+ assert await child.evaluate('c=>c.ownerDocument.defaultView.testShop.sto.winCount')==6
  await shop_tap("items()[0].btnBuy.node",.18)
  await checkout.locator('[type=button]').tap()
  await checkout.wait_for(state='hidden')

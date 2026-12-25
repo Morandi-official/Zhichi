@@ -113,9 +113,9 @@ def scene(browser,w,h,stage,hz):
   p.wait_for_function('window.sandControl?.ready',polling=100,timeout=30000)
   tick(4)
   saved=p.evaluate("JSON.parse(localStorage.getItem('album'))")
-  assert saved['won']==[1] and saved['stage']==2 and saved['coins']==545
+  assert saved['won']==[1] and saved['stage']==2 and saved['coins']==5300
   assert p.evaluate("GameCanvas.dataset.stage")=='2' and not errors,errors
-  print('Web compatibility: tutorial cleared through touch, chapter 2 and 545 coins after reload',flush=True)
+  print('Web compatibility: tutorial cleared through touch, chapter 2 and 5300 coins after reload',flush=True)
  p.close();return m
 with sync_playwright() as pw:
  browser=pw.chromium.launch(executable_path=args.chromium,args=['--disable-gpu','--mute-audio','--disable-dev-shm-usage'])

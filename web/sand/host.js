@@ -5,6 +5,7 @@
  try{Object.defineProperty(window,'Duo',{value:undefined})}catch{}
  let saved,storageError=false;
  const native=location.hash==='#unity';
+ const startingCoins=5200;
  const world=native?'duo_sand_unity':'duo_sand_world',classic=native?'duo_sand_unity_classic':'duo_sand_save';
  const key=location.hash==='#world'?world:classic,save=Object.create(null);
  // Only the magnet has the same effect in both games.
@@ -17,9 +18,12 @@
  function balance(){
   const data=read(world),a=JSON.parse(data.album||'{}');
   if(a.shared!==1){
+   // Unity always begins a transfer before opening its classic frame.
+   // A missing native ledger is not permission for a second starter grant.
+   if(native)throw Error('missing Unity wallet');
    let old;
    try{old=JSON.parse(read(classic)?.ext137||'{}')}catch{}
-   a.coins=Math.min(9999999,count(a.coins,9999999,old && Number.isSafeInteger(old.coin)?0:520)+count(old?.coin,9999999));
+   a.coins=Math.min(9999999,count(a.coins,9999999,Number.isSafeInteger(old?.coin)?0:startingCoins)+count(old?.coin,9999999));
    a.items=[0,1,2].map(i=>count(a.items?.[i],99999,3));
    a.items[2]=Math.min(99999,a.items[2]+count(old?.PropBucket,99999));
    a.shared=1;data.album=JSON.stringify(a);
@@ -160,7 +164,7 @@
   else sandGame.resume()
  }
  const api=window.sandControl={
-  ready:false,error:false,
+  ready:false,error:false,startingCoins,
   bindWorld(fn){applyWorld=fn},
   bindClassic(sto){classicStore=sto},
   reloadWallet,

@@ -4,6 +4,9 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {runInNewContext} from 'node:vm';
+import {clearCoins} from '../web/sand/prices.js';
+import {rewards} from '../web/sand/classic.js';
 const dir=process.argv[2]||'lab/assets/sand';
 const pack=i=>JSON.parse(readFileSync(join(dir,'levels',i+'.json'),'utf8'));
 // Keep one snapshot even if a concurrent build replaces lab/assets.
@@ -11,11 +14,39 @@ const packs=Array.from({length:100},(_,i)=>pack(i));
 const all=packs.flat();
 assert.equal(all.length,2500);
 assert.equal(all.filter(l=>l.hard).length,500);
-const base=all.map(l=>l.hard?50:25);
-const total=a=>a.reduce((n,x)=>n+x,0);
-assert.equal(total(base),75000);
-assert.equal(total(base.map((n,i)=>n*(i<2?1:i<5?2:3))),224800);
-assert.equal(total(all.map(l=>l.hard?15:5)),17500);
+assert.equal(clearCoins,100);
+assert.equal(clearCoins*all.length,250000);
+const items=[[1,15],[301,2]];
+assert.deepEqual(rewards(items),[[1,100],[301,2]]);
+assert.deepEqual(items,[[1,15],[301,2]],'classic preview must not mutate level data');
+
+// Classic can be opened first or from an already seeded Unity wallet. Never
+// grant a second balance on frame reload, including a legitimate zero save.
+const host=readFileSync(new URL('../web/sand/host.js',import.meta.url),'utf8');
+function classicFrame(hash,records){
+ const localStorage={getItem:k=>records.get(k),setItem:(k,v)=>records.set(k,v)};
+ const w={localStorage,location:{hash},addEventListener(){}};
+ w.window=w;runInNewContext(host,w);
+ return w
+}
+for(const [hash,amount] of [['',5200],['#unity',5200],['#unity',520],['#unity',0]]){
+ const records=new Map(),key=hash?'duo_sand_unity':'duo_sand_world';
+ const base=[amount,3];
+ if(hash)records.set(key,JSON.stringify({album:JSON.stringify({shared:1,coins:amount,items:[3,3,3],base})}));
+ for(let round=0;round<3;round++){
+  const frame=classicFrame(hash,records);
+  assert(!frame.sandControl.saveError);
+  const ext=JSON.parse(frame.localStorage.getItem('ext137'));
+  assert.equal(ext.coin,amount+(round?100:0));
+  if(!round)frame.localStorage.setItem('ext137',JSON.stringify({...ext,coin:amount+100}));
+  const wallet=JSON.parse(JSON.parse(records.get(key)).album);
+  assert.equal(wallet.coins,amount+100);
+  if(hash)assert.deepEqual(wallet.base,base)
+ }
+}
+const orphan=new Map();
+assert(classicFrame('#unity',orphan).sandControl.saveError);
+assert.equal(orphan.size,0);
 
 globalThis.window=globalThis;
 globalThis.location={hash:'#world'};
@@ -109,7 +140,7 @@ function reject(key){
 
 // An ordinary first win and replay without invoking internal reward functions.
 await begin();
-assert.equal(save().coins,520);
+assert.equal(save().coins,5200);
 assert.deepEqual(save().items,[3,3,3]);
 function clearTutorial(){
  for(let i=0;i<4;i++)tap('pot'+i);
@@ -119,17 +150,21 @@ function clearTutorial(){
  const xs=pails.map(p=>p.x).sort((a,b)=>a-b);
  for(let i=1;i<xs.length;i++)assert(Math.abs(xs[i]-xs[i-1]-702*1.62/9.52)<.01);
  tick(30000);
- assert.equal(screen.dataset.panel,'win')
+ assert.equal(screen.dataset.panel,'win');
+ // Static settlement cards repaint at most every 400 ms.
+ for(let i=0;!texts.length&&i<10;i++)tick(50)
 }
 clearTutorial();
-assert.equal(save().coins,545);
+assert.equal(save().coins,5300);
+assert(texts.some(s=>s.includes('金币 +100')));
 assert.equal(save().stage,2);
 assert.equal(save().streak,1);
 assert.equal(writes.length,1);
 tick(2000);assert.equal(writes.length,1);
 await navigate('album');await navigate('level1');
 clearTutorial();
-assert.equal(save().coins,550);assert.equal(save().streak,1);
+assert.equal(save().coins,5400);assert.equal(save().streak,1);
+assert(texts.some(s=>s.includes('重玩奖励  +100 金币')));
 assert.deepEqual(save().won,[1]);
 await navigate('home');
 assert.equal(screen.dataset.panel,'home');
@@ -248,15 +283,15 @@ function finishWithTools(){
  assert.equal(screen.dataset.panel,'win');
  return used
 }
-for(const [stage,streak,replay,reward] of [
- [1,2,false,50],[5,0,false,50],[5,2,false,100],[5,5,false,150],[5,6,true,15]
+for(const [stage,streak,replay] of [
+ [1,2,false],[5,0,false],[5,2,false],[5,5,false],[5,6,true]
 ]){
  await play({stage,coins:80,items:[200,0,0],streak,won:Array.from({length:stage-1+Number(replay)},(_,i)=>i+1)});
  if(replay){await navigate('album');await navigate('level'+stage)}
  else await navigate('continue');
  const used=finishWithTools();
  const finished=save();
- assert.equal(finished.coins,80+reward);
+ assert.equal(finished.coins,180);
  assert.equal(finished.items[0],200-used);
  assert.equal(finished.streak,streak+Number(!replay));
  assert.equal(writes.filter(s=>s.coins>80).length,1,'winning prop must persist once with reward')
@@ -299,7 +334,7 @@ reject('locked3');
 assert.equal(save().coins,713);
 tap('back');finishWithTools();
 assert.equal(save().stage,4);
-assert.equal(save().coins,738);
+assert.equal(save().coins,813);
 assert.deepEqual(save().won,[1,3,5,27,2500,2]);
 await album([1,2,3]);
 reject('locked5');
@@ -378,7 +413,7 @@ await album(sequence(24).map(n=>2475+n));
 assert(!hits().page1);reject('locked2500');
 await navigate('resume');finishWithTools();
 assert.equal(save().stage,11);
-assert.equal(save().coins,200);
+assert.equal(save().coins,250);
 assert.deepEqual(save().won,sequence(2500));
 await album(sequence(25).map(n=>2475+n));
 assert(!hits().page1);
@@ -507,7 +542,7 @@ tap('retry');await navigate('confirm');
 assert.equal(save().energy,3);
 finishWithTools();
 assert.equal(save().energy,4);
-assert.equal(save().coins,625);
+assert.equal(save().coins,700);
 const afterWin=save();
 tick(1000);assert.deepEqual(save(),afterWin);
 
@@ -593,4 +628,4 @@ assert(hits().belt9&&!hits().queued9&&hits().pot0&&hits().queued5);
 assert.deepEqual(save().items,[3,3,3]);
 assert.equal(storage.get('duo_self'),'profile');
 assert.equal(storage.get('duo_sand_save'),'classic');
-console.log('Sand economy: 2500 stages, 75000 base / 224800 streak, home, chapters, settings, concede, shop, inventory, rescues, reward persistence, album, energy and selection OK');
+console.log('Sand economy: 5200 starter, flat 100 per clear, 2500 stages, classic/Unity wallet, home, chapters, settings, concede, shop, inventory, rescues, reward persistence, album, energy and selection OK');

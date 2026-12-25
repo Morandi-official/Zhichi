@@ -1,7 +1,12 @@
-import {prices,bundles,supplies,revive} from './prices.js';
+import {prices,bundles,supplies,revive,clearCoins} from './prices.js';
 
 const fields=['PropWaitingBucket','PropAddSlot','PropBucket'];
 const names=['选桶','加格','磁铁'];
+// Both the loss preview and the win dialog read this list. Cocos still
+// awards items itself, exactly once, through its original item manager.
+export function rewards(items){
+ return items.map(entry=>entry[0]===1?[1,clearCoins]:entry)
+}
 function stock(i){
  if(!Number.isInteger(i)||i<0||i>=6)throw new RangeError('classic stock');
  const k=i%3;
@@ -84,5 +89,5 @@ export function create(sto,message){
   if(key&&sto[key]>0&&!pending)spend();
   else confirm(view,label,cost,spend,cancel)
  }
- return {stock,shop,hideVideo,badge,buy,use}
+ return {stock,shop,hideVideo,badge,buy,use,rewards}
 }

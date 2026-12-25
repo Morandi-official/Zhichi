@@ -154,7 +154,7 @@ static void reject(jlong q, int price, int balance) {
 }
 
 static jlong seed(void) {
-    return Java_com_unity3d_player_LocalGame_wallet(NULL,NULL,1,520,3,3,3);
+    return Java_com_unity3d_player_LocalGame_wallet(NULL,NULL,1,5200,3,3,3);
 }
 static jlong commit(int old, int magnet, int next, int quantity) {
     return Java_com_unity3d_player_LocalGame_wallet(NULL,NULL,2,old,magnet,next,quantity);
@@ -198,8 +198,12 @@ static void check_wallet(void) {
     ui.unavailable=1;ui.ready=1;
     assert(seed()<0 && inventory()<0 && !ui.writes);
     ui.unavailable=0;
-    assert(seed()==(((jlong)520<<32)|3) && ui.marks==1 && !ui.passes);
-    assert(ui.gold==520 && ui.prop[0]==3 && ui.prop[1]==3 && ui.prop[2]==3);
+    assert(seed()==(((jlong)5200<<32)|3) && ui.marks==1 && !ui.passes);
+    assert(ui.gold==5200 && ui.prop[0]==3 && ui.prop[1]==3 && ui.prop[2]==3);
+    assert(seed()==(((jlong)5200<<32)|3) && ui.marks==1); // one initial grant
+    ui.gold=520; // existing profile from the previous version
+    assert(seed()==(((jlong)520<<32)|3) && ui.marks==1);
+    assert(ui.gold==520 && !ui.passes);
     assert(inventory()==(((jlong)1<<46)|((jlong)3<<17)|3));
     ui.ready=2;
     assert(commit(521,3,140,4)<0 && commit(520,2,140,4)<0); // stale quote

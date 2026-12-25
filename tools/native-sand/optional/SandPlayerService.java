@@ -445,7 +445,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             }
         }
         if(mode==0)player.game.sync(-1,-1,-1,-1,-1,complete);
-        else if(mode==1&&settled)player.game.sync(520,3,3,3,0,complete);
+        else if(mode==1&&settled)player.game.sync(5200,3,3,3,0,complete);
         else if(mode==2&&settled&&args!=null&&args.length==4)
             player.game.commit(args[0],args[1],args[2],args[3],complete);
         else complete.accept(null);

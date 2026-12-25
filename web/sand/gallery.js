@@ -1,6 +1,6 @@
 import {layout,flight,arc,onShelf,softPress,pitch,gate,gateBounds} from './motion.js';
 import {GrainTrail,pourTicks} from './pail.js';
-import {prices,bundles,supplies,revive} from './prices.js';
+import {prices,bundles,supplies,revive,clearCoins} from './prices.js';
 import {daily,readDaily} from './daily.js';
 import {hub,gear,chapterSize,scrollLimit} from './home.js';
 import {giftWindow} from './gifts.js';
@@ -35,7 +35,7 @@ function read(){
   gifts:(Array.isArray(s?.gifts)?s.gifts:[]).filter(id=>typeof id==='string'&&/^\d{3,4}$/.test(id)).slice(0,4096),
   energy:clamp(s?.energy,5,5),refillAt:clamp(s?.refillAt,Number.MAX_SAFE_INTEGER),
   unlimited:clamp(s?.unlimited,Number.MAX_SAFE_INTEGER),
-  coins:clamp(s?.coins,9999999,520),streak:clamp(s?.streak),items:tools.map((_,i)=>clamp(s?.items?.[i],99999,3))}
+  coins:clamp(s?.coins,9999999,window.sandControl?.startingCoins),streak:clamp(s?.streak),items:tools.map((_,i)=>clamp(s?.items?.[i],99999,3))}
 }
 function audio(state){
  const sounds=new Map(),lastPlayed=new Map();
@@ -126,7 +126,7 @@ export async function boot(){
  }
  let held=false,closed=false,afterFrame=null,acc=0,previous=0,frames=0,changed=true;
  let panel='',tool=-1,loading=false,page=0,album=[],currentPage=-1,levels;
- let units=1,lastDeal=-1000,message='',until=0,time=0,particles=[],earned=0,winTime=0,hits=[],signature='';
+ let units=1,lastDeal=-1000,message='',until=0,time=0,particles=[],earned=0,replay=false,winTime=0,hits=[],signature='';
  function persist(){localStorage.setItem('album',JSON.stringify({...state,won:[...state.won]}))}
  function hint(s,duration=1700){message=s;until=time+duration;changed=true}
  function touch(id,x,y,w,h,run){hits.push({id,x,y,w,h,run})}
@@ -137,21 +137,19 @@ export async function boot(){
   view=paint(canvas,touch,press);measure();changed=true
  }
  function win(){
-  earned=until=0;winTime=time;
-  if(!state.won.has(g.level.id)){
+  until=0;winTime=time;
+  replay=state.won.has(g.level.id);
+  if(!replay){
    state.won.add(g.level.id);state.streak++;
-   earned=(g.level.hard?50:25)*(state.streak>=6?3:state.streak>=3?2:1);
    const first=firstUncleared(state.won);
    state.stage=first<=last?first:11
-  }else{
-   earned=g.level.hard?15:5;
-   if(state.won.size===last&&g.level.id===state.stage)state.stage=state.stage===last?11:state.stage+1
-  }
+  }else if(state.won.size===last&&g.level.id===state.stage)state.stage=state.stage===last?11:state.stage+1;
   if(paid){
    refreshEnergy();state.energy=Math.min(5,state.energy+1);paid=false;
    if(state.energy===5)state.refillAt=0
   }
-  state.coins=Math.min(9999999,state.coins+earned);persist();
+  earned=Math.min(clearCoins,9999999-state.coins);
+  state.coins+=earned;persist();
   sound.play('win');tool=-1;panel='win';
   for(let i=0;i<82;i++)particles.push({x:375,y:H*.51,vx:(Math.random()-.5)*850,vy:-330-Math.random()*850,
    t:0,life:1+Math.random(),size:7+Math.random()*9,color:colors[i%11],party:true})
@@ -663,7 +661,7 @@ export async function boot(){
    rect(375-a/2-7,mid-250-7,a+14,a+14,25,'#ffcc42');
    c.save();round(c,375-a/2,mid-250,a,a,18);c.clip();c.imageSmoothingEnabled=false;
    c.drawImage(winning,375-a/2,mid-250,a,a);c.restore();
-   txt(earned<25?'重玩奖励  +'+earned+' 金币':'金币 +'+earned+'    ·    连续通关 '+state.streak+' 次',375,mid+165,32,'#995522',null);
+   txt(replay?'重玩奖励  +'+earned+' 金币':'金币 +'+earned+'    ·    连续通关 '+state.streak+' 次',375,mid+165,32,'#995522',null);
    txt('最高 '+g.best+' 连击    ·    已收集 '+collected()+' 幅',375,mid+228,27,ink,null);
    const next=state.stage;
    button('home',154,mid+331,152,88,'主页',toHome,'blue');

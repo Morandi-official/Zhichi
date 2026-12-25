@@ -546,8 +546,8 @@ public class SandProcessCheck {
   check("read-1");assert rows.size()==1&&rows.get(0)[5]==0;
   root=1;proc.sync(false,rows::add);tick(0);check("read-1","quality120/67");
   assert Arrays.equals(rows.get(1),new int[]{720,3,3,3,2,1});
-  proc.sync(true,rows::add);tick(0);check("read520");assert rows.get(2)[0]==520;
-  proc.commit(520,3,450,6,rows::add);tick(0);assert Arrays.equals(rows.get(3),new int[]{450,3,3,6,2,1});
+  proc.sync(true,rows::add);tick(0);check("read5200");assert rows.get(2)[0]==5200;
+  proc.commit(5200,3,5130,6,rows::add);tick(0);assert Arrays.equals(rows.get(3),new int[]{5130,3,3,6,2,1});
   proc.view().touch(22);proc.view().touch(111);proc.focus(false);proc.focus(true);tick(0);
   check("touch22","touch111","focusfalse","focustrue");
   proc.pausePlay();proc.view().touch(4);tick(0);check("focusfalse","pause");

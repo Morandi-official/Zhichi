@@ -336,6 +336,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     check_beach_art(env)
     records = {k:json.loads(v.read().m_Script) for k,v in prices.text_assets(env).items()}
     settings = records[prices.CONSTANTS]
+    assert settings['9']['value'] == ['100', '100']
     assert settings['6']['value'] == ['0'] and settings['8']['value'] == ['2']
     assert [settings[str(i)]['value'] for i in range(20,24)] == [
         ['1',str(p)] for p in (160,200,380,380)]
@@ -352,7 +353,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
         assert 2*prices.PRICES[item,3]==5*prices.PRICES[item,1]
     desc = prices.locations(json.loads(edits[prices.CATALOG]))[-1][Path(prices.BUNDLE).name][-1]
     assert desc['m_Crc']==0 and not desc['m_UseUWRForLocalBundles']
-    assert prices.inspect(env)==prices.OFFLINE_CRC==3123060132
+    assert prices.inspect(env)==prices.OFFLINE_CRC==3442251602
     assert z.getinfo(prices.BUNDLE).compress_type==0
     del env
     check_local_catalog(source, z, edits[prices.CATALOG])
