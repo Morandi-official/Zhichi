@@ -2606,6 +2606,13 @@ def disposable_menu_test():
             settled=snap("cold-chapters",pid,1)
             check(settled and not full_home(settled) and
                   pixels(settled)(16,40,85,150,lambda r,g,b:r>180 and g<170 and b<132)>75,"chapter-thumbnails")
+            def grid(frame):
+                return frame and pixels(frame)(15,55,85,141,lambda r,g,b:b>195 and b-r>150)>3100
+            for attempt in (1,2):
+                chapter=press("first-chapter-%d"%attempt,w/2,345*k)
+                check(grid(chapter),"first-chapter-%d"%attempt)
+                returned=press("index-%d"%attempt,w/6,h-82*k)
+                check(returned and not grid(returned) and not full_home(returned),"index-%d"%attempt)
             check(full_home(press("home",w/2,h-82*k,5)),"close-album")
         def gear():
             g=press("settings",w/2-313*k,65*k)
