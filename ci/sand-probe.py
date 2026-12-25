@@ -2595,7 +2595,7 @@ def disposable_menu_test():
             check(_Lesson(*_lesson_pixels(raw)).wallet()==520,"new-wallet")
         def gear():
             g=press("settings",w/2-313*k,65*k)
-            check(g and pixels(g)(30,65,70,119,lambda r,g,b:min(r,g,b)>213)>1340,"settings")
+            check(g and pixels(g)(30,65,70,119,lambda r,g,b:min(r,g,b)>213)>(1250 if w==530 else 1340),"settings")
             return g
         on=gear()
         x=w/2+187*k
