@@ -75,6 +75,18 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     @Override public void menu(int tab,int cleared,int nativeMask){
         if(playing&&settled)post(MENU,tab|(nativeMask<<8),cleared,null);
     }
+    @Override public void hud(int level,int percent,int score,int combo,int flags,int fine,
+                              int panel,int reward,int until,int clear){
+        if(!playing||!settled)return;
+        Bundle b=new Bundle();
+        b.putInt("combo",combo);
+        b.putInt("fine",fine);
+        b.putInt("panel",panel);
+        b.putInt("reward",reward);
+        b.putInt("until",until);
+        b.putInt("clear",clear);
+        post(HUD,level|(percent<<12)|(flags<<20),score,b);
+    }
     @Override public void request(int id,int cost,String title,String text){
         Bundle b=new Bundle();b.putString("title",title);b.putString("text",text);
         post(OFFER,id,cost,b);
@@ -341,6 +353,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             mark(RESUME);
             if(settled){
                 player.game.qualityChanged(hz,gain);
+                player.game.hudReady(0);
                 player.game.homeMayChange();
             }
             if(monitor)measure(true);
@@ -409,6 +422,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             if(!settled&&playing&&row!=null&&row.length==6&&row[5]>0){
                 settled=true;
                 player.game.qualityChanged(hz,gain);
+                player.game.hudReady(0);
                 // The first visible host frame and Unity scene are confirmed.
                 // Never change the window during the bootstrap surface gate.
                 if(renderReported&&first==null&&window!=null)window.exposeHostControls();
@@ -491,6 +505,9 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                 case TRIM:if(playing)player.lowMemory();break;
                 case MEASURE:measure(m.arg1==1);break;
                 case WALLET:wallet(m.arg1,m.arg2,m.getData().getIntArray("args"));break;
+                case HUD_READY:
+                    if(playing&&settled&&m.arg1>=0&&m.arg1<=2500)player.game.hudReady(m.arg1,m.arg2);
+                    break;
                 case RANK:
                     if(playing&&settled&&(m.arg1==0||m.arg1==1))player.game.rank(m.arg1==1);
                     break;

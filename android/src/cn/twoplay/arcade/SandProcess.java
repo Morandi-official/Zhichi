@@ -21,8 +21,8 @@ import java.util.function.Consumer;
 final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHolder.Callback {
     static final String SERVICE="cn.twoplay.arcade.SandPlayerService";
     static final int OPEN=1,ATTACH=2,DETACH=3,PLAY=4,PAUSE=5,FOCUS=6,QUALITY=7,
-        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14,BACK_TARGET=15,ABORT_SCENE=16,ALBUM=17,RANK=18;
-    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31,BOOT_BACK=32,KEY_FOCUS=33,MENU=34;
+        TRIM=8,MEASURE=9,INPUT=10,WALLET=11,ANSWER=12,CONFIG=13,RETRY=14,BACK_TARGET=15,ABORT_SCENE=16,ALBUM=17,RANK=18,HUD_READY=19;
+    static final int READY=21,FAILED=22,RESULT=23,OFFER=24,NOTE=25,BUZZ=26,FPS=27,WINDOW=28,GL_READY=29,RENDERED_ONCE=30,BOOT=31,BOOT_BACK=32,KEY_FOCUS=33,MENU=34,HUD=35;
     private static final int GAME_WINDOW=5815;
     private final MainActivity owner;
     private final SandHost host;
@@ -157,12 +157,30 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
             send(BACK_TARGET,1,0,null);
         },500);
     }
+    private int ackLevel,ackPopup;
+    private void acknowledge(int level,int popup){
+        if(level==ackLevel&&popup==ackPopup)return;
+        send(HUD_READY,level,popup,null);
+        ackLevel=level;ackPopup=popup;
+    }
     private boolean reply(Message m){
         if(closed||fault||m.sendingUid!=android.os.Process.myUid())return true;
         switch(m.what){
+            case HUD:{
+                if(!run||!ready||!attached)break;
+                int level=m.arg1&4095, percent=(m.arg1>>>12)&255, flags=m.arg1>>>20;
+                Bundle b=m.getData();
+                int popup=b.getInt("panel"),fine=b.getInt("fine");
+                if(level>2500||percent>100||fine<0||fine>10000||flags>7){acknowledge(0,0);break;}
+                boolean drawn=host.hud(this,level,percent,m.arg2,b.getInt("combo"),flags,fine,
+                        popup,b.getInt("reward"),b.getInt("until"),b.getInt("clear")==1);
+                acknowledge(drawn?level:0,drawn?popup:0);
+                break;
+            }
             case MENU:
                 if(run&&ready&&attached&&(m.arg1&~0x1f03)==0&&m.arg2>=0&&m.arg2<=2500)
-                    host.menu(this,m.arg1&3,m.arg2,m.arg1>>>8);
+                    {host.menu(this,m.arg1&3,m.arg2,m.arg1>>>8);
+                     if(m.arg1!=0)acknowledge(0,0);}
                 break;
             case WINDOW:
                 if(!opening&&!ready){launch=m.arg1;openWindow();}

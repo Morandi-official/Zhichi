@@ -85,6 +85,8 @@ def append(source,root):
         if 'classes6.dex' in out.namelist():
             raise ValueError('Unexpected DEX count')
         out.writestr('classes6.dex',engine,compress_type=ZIP_DEFLATED)
+        for clip in sorted(Path('private/story').glob('*')):
+            out.write(clip,'assets/sand_story/'+clip.name,compress_type=ZIP_DEFLATED)
         out.write(adapter,'lib/arm64-v8a/'+adapter.name,compress_type=ZIP_DEFLATED)
         content.add(source,out,edits)
     content.verify(source,apk,edits)

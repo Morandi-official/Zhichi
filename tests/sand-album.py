@@ -403,6 +403,32 @@ public class Check{
 }
 }
 """,
+    "cn.twoplay.arcade.SandBoard": """
+import android.view.View;
+import android.graphics.Canvas;
+class SandBoard{
+ SandBoard(View v){}
+ boolean update(int l,int p,int s,int c,int f,int fine){return true;}
+ void draw(Canvas c){}
+ void clear(){}
+ void release(){}
+}
+class SandStory{
+ SandStory(View v){}
+ boolean warm(){return true;}
+ void release(){}
+ void drawTransition(Canvas c,long ms,float exit){}
+}
+class SandEnd{
+ SandEnd(View v){}
+ boolean active;
+ boolean warm(){return true;}
+ void show(int n,int p,int r,int u,boolean clear){active=true;}
+ boolean visible(){return active;}
+ void draw(Canvas c){}
+ void hide(){active=false;}
+}
+""",
     "cn.twoplay.arcade.SandBeach": """
 import java.util.function.IntConsumer;
 import android.view.*;

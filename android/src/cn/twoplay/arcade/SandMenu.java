@@ -21,6 +21,11 @@ final class SandMenu extends View {
     private final Actions actions;
     private final SandAlbum album;
     private final SandBeach beach;
+    private final SandBoard board;
+    private final SandStory story;
+    private final SandEnd ending;
+    private boolean boardVisible,launchDown;
+    private long transition=-1,leaveAt=-1;
     private int page, mask, progress;
     private boolean active, stream, tabDown;
     // A dismissing Unity modal can hide the Android layer for the
@@ -34,6 +39,9 @@ final class SandMenu extends View {
     SandMenu(Context context,Actions actions){
         super(context);
         this.actions=actions;
+        board=new SandBoard(this);
+        story=new SandStory(this);
+        ending=new SandEnd(this);
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -51,6 +59,10 @@ final class SandMenu extends View {
     }
     void scene(int next,int cleared,int bits){
         if(page!=next&&!album.previewing())actions.layer(null);
+        if(next!=0||bits!=0){
+            if(next!=1||page!=1||bits!=0)transition=-1;
+            boardVisible=false;board.clear();ending.hide();
+        }
         page=next;mask=bits;
         if(page==0&&mask!=0){tabDown=false;pendingAlbumUntil=0;}
         if(next>0){
@@ -68,17 +80,49 @@ final class SandMenu extends View {
             if(!album.previewing()||page==0&&mask!=0)album.hide();
             if(page==1||page==3)album.warm(progress);
         }
-        if(page==1)beach.show(bits);else beach.hide();
+        if(page==1){beach.show(bits);postDelayed(prime,240);}
+        else{beach.hide();removeCallbacks(prime);}
         present();
     }
+    private final Runnable prime=this::primeAssets;
+    private void primeAssets(){if(active&&page==1)story.warm();}
+    boolean hud(int level,int percent,int score,int combo,int flags,int fine,
+                int popup,int reward,int until,boolean cleared){
+        if(page!=0||mask!=0)return false;
+        boolean live=level>0&&active;
+        boolean over=live&&(popup==7||popup==12)&&ending.warm();
+        if(over)ending.show(popup,percent,reward,until,cleared);else ending.hide();
+        if(live&&(flags&6)==0&&popup==0){
+            boardVisible=board.update(level,percent,score,combo,flags,fine);
+        }else{
+            boardVisible=false;board.clear();
+        }
+        if(transition>=0&&live){
+            if(over||(flags&6)!=0)transition=-1;
+            else if(leaveAt<0)leaveAt=Math.max(transition+495,SystemClock.uptimeMillis());
+        }
+        present();
+        return boardVisible||over;
+    }
+    private boolean startHit(MotionEvent e){
+        float w=getWidth(),h=getHeight(),k=Math.min(w/750f,h/1334f);
+        return page==1&&mask==0&&!album.previewing()&&
+            Math.abs(e.getX()-w*.5f)<179*k&&Math.abs(e.getY()-h*.5f-273*k)<85*k;
+    }
+    private void animatedLaunch(){
+        if(!story.warm())return;
+        transition=SystemClock.uptimeMillis();leaveAt=-1;
+        present();
+    }
+    private boolean hasBoardLayer(){return boardVisible||ending.visible()||transition>=0;}
     void display(boolean on,boolean cast){
         active=on;
-        if(!on){tabDown=false;pendingAlbumUntil=0;if(album.previewing())album.hide();}
+        if(!on){transition=-1;launchDown=false;tabDown=false;pendingAlbumUntil=0;if(album.previewing())album.hide();}
         if(stream!=cast){stream=cast;lastMirror=0;}
         present();
     }
     private void present(){
-        boolean on=active&&(page>0||album.previewing());
+        boolean on=active&&(page>0||album.previewing()||hasBoardLayer());
         if(!on||!stream){
             actions.layer(null);layers[0]=layers[1]=null;
             removeCallbacks(update);pending=false;
@@ -88,6 +132,7 @@ final class SandMenu extends View {
     }
     void close(){
         tabDown=false;album.hide();scene(0,0,0);display(false,false);
+        removeCallbacks(prime);board.release();story.release();ending.hide();
     }
     boolean back(){
         if(!active)return false;
@@ -100,6 +145,10 @@ final class SandMenu extends View {
     }
     // Observe the real Unity tab press without taking ownership of it.
     void observeUp(MotionEvent event){
+        if(launchDown){
+            launchDown=false;
+            if(event.getActionMasked()==MotionEvent.ACTION_UP&&startHit(event))animatedLaunch();
+        }
         if(!tabDown)return;
         tabDown=false;
         if(event.getActionMasked()==MotionEvent.ACTION_UP&&onAlbum(event)){
@@ -112,6 +161,7 @@ final class SandMenu extends View {
         if(!active||getWidth()<=0||getHeight()<=0)return false;
         if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
             pendingAlbumUntil=0;
+            launchDown=startHit(event);
             tabDown=onAlbum(event);
             if(tabDown){
                 if(page==1||page==3)album.preview(progress);
@@ -142,14 +192,26 @@ final class SandMenu extends View {
     private void paintMenu(Canvas c){
         if(page==2||album.previewing())album.draw(c);
         else if(page==1)beach.draw(c);
+        else if(ending.visible())ending.draw(c);
+        else if(boardVisible)board.draw(c);
+        if(transition>=0){
+            long now=SystemClock.uptimeMillis();
+            long exit=leaveAt>=0?leaveAt:transition+(page==1?630:2550);
+            story.drawTransition(c,now-transition,Math.max(0,(now-exit)/367f));
+        }
     }
     @Override protected void onDraw(Canvas c){
         if(!active||getWidth()==0||getHeight()==0)return;
+        if(transition>=0){
+            long exit=leaveAt>=0?leaveAt:transition+(page==1?630:2550);
+            if(SystemClock.uptimeMillis()>=exit+367){transition=-1;present();}
+            else postInvalidateOnAnimation();
+        }
         paintMenu(c);
         // Spectators receive the isolated in-game artwork only, composited
         // onto their existing game stream. No extra stream in solo sessions.
         if(!stream)return;
-        if((page==3||page==0)&&!album.previewing()){actions.layer(null);return;}
+        if((page==3||page==0)&&!hasBoardLayer()&&!album.previewing()){actions.layer(null);return;}
         long now=SystemClock.uptimeMillis(),wait=40-(now-lastMirror);
         if(wait>0){if(!pending){pending=true;postDelayed(update,wait);}return;}
         lastMirror=now;

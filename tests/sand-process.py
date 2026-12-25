@@ -59,6 +59,8 @@ cls('android.os.Handler','''
  public void removeCallbacksAndMessages(Object x){Looper.q.removeIf(j->j.h==this);}
 ''')
 cls('android.os.Bundle','''
+ public void putInt(String k,int n){put(k,n);}
+ public int getInt(String k){return (Integer)getOrDefault(k,0);}
  public void putIntArray(String k,int[] a){put(k,a==null?null:a.clone());}
  public int[] getIntArray(String k){return (int[])get(k);}
  public void putString(String k,String v){put(k,v);}
@@ -330,6 +332,7 @@ cls(pkg+'SandHost',iface+'''
   // Match SandLaunch.mark's one-way progression while retaining raw reports.
   if(code>phase&&code<=39)phase=code;
  }
+ boolean hud(Engine s,int level,int percent,int score,int combo,int flags,int fine,int panel,int reward,int until,boolean clear){return level>0;}
  void menu(Engine s,int tab,int passed,int mask){assert tab>=0 && tab<=3 && passed>=0 && passed<=2500 && mask>=0 && mask<=31;}
  void detail(Engine s,int bits,int state){details.add(new int[]{bits,state});}
  void engineFailed(Engine source,int reason){errors.add(reason);source.dispose();}
@@ -461,7 +464,8 @@ cls(unity+'UnityPlayer','''
  }
 ''',extends='extends ViewGroup',imports=imp)
 cls(unity+'LocalGame','''
- public interface Host{void menu(int tab,int passed,int mask);void haptic();void note(String text);void request(int id,int cost,String title,String text);}
+ public void hudReady(int level){} public void hudReady(int level,int panel){}
+ public interface Host{void hud(int level,int percent,int score,int combo,int flags,int fine,int panel,int reward,int until,int clear);void menu(int tab,int passed,int mask);void haptic();void note(String text);void request(int id,int cost,String title,String text);}
  public LocalGame(UnityPlayer p,Host h){}
  public int localReadiness(){return 9;}
  public void active(boolean v){}

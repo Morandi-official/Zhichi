@@ -12,6 +12,8 @@ public final class LocalGame {
         void note(String text);
         void haptic();
         void menu(int tab,int cleared,int nativeMask);
+        default void hud(int level,int percent,int score,int combo,int flags,int fine,
+                         int panel,int reward,int until,int clear){}
         void request(int id,int price,String title,String text);
     }
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -73,6 +75,71 @@ public final class LocalGame {
             });
         });
     }
+    // The service opts in only after the first visible scene and surface
+    // handoff. A home, rank dialog, background player or loading screen must
+    // never keep a 60/120 Hz Java or Binder loop running.
+    private static native long boardSnapshot(int acknowledged);
+    private static native long boardDetail();
+    private static native long boardPopup();
+    private boolean hudEnabled,hudQueued;
+    private int hudAck,hudLevel;
+    private long lastBoard,lastDetail,lastPopup;
+    private final Runnable pollBoard=this::queueBoard;
+    public void hudReady(int level){hudReady(level,0);}
+    public void hudReady(int level,int panel){
+        if(!sceneReady||!live()||level<0||level>2500)return;
+        if(panel!=0&&(level==0||panel!=7&&panel!=12))return;
+        if(level!=0&&(level!=hudLevel||panel!=((int)lastPopup&127)||
+           panel==0&&((lastBoard>>>52)&6)!=0))return;
+        int ack=level|(panel<<12);
+        if(hudEnabled&&hudAck==ack)return;
+        hudEnabled=true;
+        hudAck=ack;
+        scheduleBoard(0);
+    }
+    private void scheduleBoard(long delay){
+        if(!hudEnabled||hudQueued||!live()||lastTab>0||lastMask>0)return;
+        main.removeCallbacks(pollBoard);
+        main.postDelayed(pollBoard,delay);
+    }
+    private void queueBoard(){
+        if(!hudEnabled||hudQueued||!live()||lastTab>0||lastMask>0)return;
+        hudQueued=true;
+        final int epoch=walletEpoch, ack=hudAck;
+        player.queueGLThreadEvent(()->{
+            if(epoch!=walletEpoch||!live())return;
+            long value=0,detail=0,popup=0;
+            try{
+                value=boardSnapshot(ack);
+                if(value!=0){
+                    detail=boardDetail();
+                    if(((value>>>52)&4)!=0)popup=boardPopup();
+                }
+            }catch(LinkageError unsupported){value=detail=popup=0;}
+            final long sample=value, extra=detail, state=popup;
+            main.post(()->{
+                if(epoch!=walletEpoch||!live())return;
+                hudQueued=false;
+                if(lastTab>0||lastMask>0)return;
+                publishBoard(sample,extra,state);
+                // Throttle idle/covered scenes. Never enqueue a second
+                // sample if the previous Unity job has not returned.
+                scheduleBoard(sample==0?420:((sample>>>52)&6)!=0?96:66);
+            });
+        });
+    }
+    private void publishBoard(long board,long detail,long popup){
+        if(board==lastBoard&&detail==lastDetail&&popup==lastPopup)return;
+        lastBoard=board;
+        lastDetail=detail;
+        lastPopup=popup;
+        int packed=(int)(board>>>32),flags=packed>>>20;
+        hudLevel=packed&4095;
+        int panel=(int)popup&127,clear=((int)popup>>>7)&1;
+        if(hudLevel!=(hudAck&4095)||panel!=(hudAck>>>12)||panel==0&&(flags&6)!=0)hudAck=0;
+        home.hud(hudLevel,(packed>>>12)&255,(int)board,(int)(detail>>>32),flags,(int)detail,
+                 panel,panel==0?-1:(int)(popup>>32),panel==0?-1:((int)popup>>>8)-1,clear);
+    }
     private volatile int selection;
     public void album(int chapter){
         if(!sceneReady||!live()||lastTab!=2||chapter<0||chapter>=5||chapter*500>lastCleared)return;
@@ -95,6 +162,7 @@ public final class LocalGame {
     public void homeMayChange(){
         if(!sceneReady||!live())return;
         ++selection;
+        if(hudEnabled&&hudLevel!=0)scheduleBoard(22);
         if(homeBusy){homeAgain=true;return;}
         main.removeCallbacks(checkHome);
         homeRetries=0;
@@ -135,6 +203,12 @@ public final class LocalGame {
             if(tab!=2)++selection;
             lastMask=mask;
             home.menu(tab,passed,mask);
+        }
+        if(hudEnabled){
+            if(tab!=0||mask!=0){
+                main.removeCallbacks(pollBoard);
+                publishBoard(0,0,0);
+            }else if(hudLevel==0)scheduleBoard(0);
         }
         if(state>=0)state&=3;
         if(quickMenu&&(state==1||state==2)){
@@ -231,7 +305,11 @@ public final class LocalGame {
         current=null;
         walletEpoch++;
         ++selection;
-        lastTab=-1;rankPending=0;
+        lastTab=-1;lastMask=0;rankPending=0;
+        main.removeCallbacks(pollBoard);
+        hudEnabled=hudQueued=false;
+        hudLevel=hudAck=0;
+        lastBoard=lastDetail=lastPopup=0;
         main.removeCallbacks(checkHome);
         homeBusy=homeAgain=false;
         generation++;

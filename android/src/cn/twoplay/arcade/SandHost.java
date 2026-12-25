@@ -75,6 +75,11 @@ final class SandHost implements SandFrames.Listener {
         panel.scene(tab,cleared,mask);
         panel.display(visible()&&rendered&&!blocked,sharing);
     }
+    boolean hud(Engine source,int level,int percent,int score,int combo,int flags,int fine,
+                int popup,int reward,int until,boolean cleared){
+        return active()&&source==engine&&live()&&panel!=null&&
+            panel.hud(level,percent,score,combo,flags,fine,popup,reward,until,cleared);
+    }
     boolean menuBack(){
         return panel!=null&&visible()&&!blocked&&panel.back();
     }

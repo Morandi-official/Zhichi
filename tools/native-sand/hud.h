@@ -1,0 +1,227 @@
+// Plain numbers only. Written and consumed synchronously by UnityMain.
+// We deliberately keep neither scene object pointers nor screen coordinates.
+static struct {
+    unsigned score, combo, fine;
+    int panel, reward, until, clear;
+} board_hud;
+
+static int hud_bool(void *value, void *boolean) {
+    if (!value || il2cpp_object_get_class(value)!=boolean) return -1;
+    const unsigned char *p=il2cpp_object_unbox(value);
+    return p ? *p!=0 : -1;
+}
+
+// SandLevelConfig.id is a content key (101 for the first level), and a
+// replay does not advance the user's pass count. Use the actual displayed
+// level from the current BeachGameHUD, including during a replay.
+static int hud_level(void *title, void *string) {
+    if (!title || il2cpp_object_get_class(title)!=string) return 0;
+    int n=il2cpp_string_length(title);
+    if (n<1 || n>16) return 0;
+    const unsigned short *p=il2cpp_string_chars(title);
+    if (!p) return 0;
+    int value=0, done=0;
+    for (int i=0; i<n; ++i) {
+        if (p[i] >= '0' && p[i] <= '9') {
+            if (done) return 0;
+            value=value*10+p[i]-'0';
+            if (value>2500) return 0;
+        } else {
+            if (p[i]!=' ' && p[i]!=0x7b2c && p[i]!=0x5173) return 0;
+            if (value) done=1;
+        }
+    }
+    return value;
+}
+
+static int hud_playing(void *value, void *string) {
+    if (!value || il2cpp_object_get_class(value)!=string || il2cpp_string_length(value)!=6) return 0;
+    const unsigned short *p=il2cpp_string_chars(value);
+    if (!p) return 0;
+    for (int i=0;i<6;i++) if (p[i]!=u"InGame"[i]) return 0;
+    return 1;
+}
+
+// Match PortGameUI.Init's call on the live level. The field called
+// "reward" in the level table is NOT the amount of gold granted.
+static int hud_reward(void *assembly,void *config,void *integer) {
+    if (!config) return -1;
+    int hard=number(field(il2cpp_object_get_class(config),config,"level_prompt"),integer);
+    if (hard<0) return -1;
+    int key=9,base=25,index=(hard==1);
+    void *constant=method(il2cpp_class_from_name(assembly,UI,"PortConfig"),"Constant",3,1);
+    if (!constant) return -1;
+    void *error=0;
+    void *result=il2cpp_runtime_invoke(constant,0,(void *[]){&key,&base,&index},&error);
+    int coins=error?-1:number(result,integer);
+    return coins>0 ? coins : -1;
+}
+
+// Paired guideSHCfg entries from the supplied 1.0.2 package: type 1
+// references a content id, type 2 its user-visible onboarding level.
+// Do not promise an unlock on a replay or assume anything beyond the table.
+static int hud_until(void *assembly,void *config,void *integer,int level) {
+    static const int next[]={6,9,13,18,26};
+    if (!config || level<1 || level>=26 ||
+        number(field(il2cpp_object_get_class(config),config,"id"),integer)!=100+level ||
+        menu_progress(assembly,integer)!=level-1) return -1;
+    for (int i=0;i<5;i++) if (next[i]>level) return next[i]-level;
+    return -1;
+}
+
+// Only the four generated, purely visual children. Never deactivate the
+// header, BeachPauseButton, slot controls, native combo animations or hints.
+static int hud_widgets(void **widgets, void *boolean, int show) {
+    int ok=1;
+    for (int i=0;i<4;i++) {
+        void *widget=widgets[i];
+        void *obj=read_property(widget,"get_gameObject");
+        int enabled=hud_bool(read_property(obj,"get_activeSelf"),boolean);
+        if (enabled<0 || (enabled!=show && !(show?reveal_node(widget):conceal_node(widget))))
+            ok=0;
+    }
+    // If any part fails to hide, retain the complete stock display.
+    if (!ok && !show) hud_widgets(widgets,boolean,1);
+    return ok;
+}
+
+// Use CanvasGroup only for display. Never call Close, unbind a listener,
+// stop PortGuideUI's lesson state machine or disable an actual popup.
+static void *hud_canvas(void *panel,void *group,int create) {
+    if (!panel || !group) return 0;
+    void *root=read_property(panel,"get_transform");
+    void *canvas=component_of(root,group);
+    if (!canvas && create) {
+        void *obj=read_property(root,"get_gameObject");
+        void *type=il2cpp_class_get_type(group);
+        void *boxed=type ? il2cpp_type_get_object(type) : 0;
+        void *add=obj ? method(il2cpp_object_get_class(obj),"AddComponent",1,0) : 0;
+        if (!boxed || !add) return 0;
+        void *error=0;
+        canvas=il2cpp_runtime_invoke(add,obj,(void *[]){boxed},&error);
+        if (error) return 0;
+    }
+    return canvas && il2cpp_object_get_class(canvas)==group ? canvas : 0;
+}
+
+static float hud_alpha(void *canvas,void *single) {
+    void *v=read_property(canvas,"get_alpha");
+    if (!v || il2cpp_object_get_class(v)!=single) return -1;
+    const float *a=il2cpp_object_unbox(v);
+    return a?*a:-1;
+}
+
+// Exactly representable sub-pixel alpha avoids native alpha-zero culling
+// on the still interactive popup. The two guide marks retain its previous
+// raycast setting without caching object identities across scene changes.
+static int hud_fade(void *panel,void *group,void *single,void *boolean,int guide,int hide) {
+    void *canvas=hud_canvas(panel,group,hide);
+    if (!canvas) return 0;
+    float a=hud_alpha(canvas,single);
+    const float passive=1.f/4096,blocking=2.f/4096,card=3.f/4096;
+    int ours=guide?(a==passive || a==blocking):a==card;
+    if (hide && ours) return 1;
+    if ((!hide && !ours) || (hide && a!=1.f)) return 0;
+    int ray=guide?hud_bool(read_property(canvas,"get_blocksRaycasts"),boolean):0;
+    if (ray<0) return 0;
+    float next=!hide?1.f:!guide?card:ray?blocking:passive;
+    unsigned char hit=(!hide && a==blocking),old=ray!=0;
+    if (guide && hit!=old && !home_call(canvas,"set_blocksRaycasts",1,(void *[]){&hit})) return 0;
+    if (!home_call(canvas,"set_alpha",1,(void *[]){&next}) || hud_alpha(canvas,single)!=next) {
+        if (guide && hit!=old) home_call(canvas,"set_blocksRaycasts",1,(void *[]){&old});
+        home_call(canvas,"set_alpha",1,(void *[]){&a});
+        return 0;
+    }
+    return hide;
+}
+
+// This path runs on the game queue, after scene readiness and outside
+// purchasing/boot probes. The Java side allows at most one pending sample.
+static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
+                       void *instance,void *get,int acknowledged,void *group) {
+    int id=2;
+    void *error=0;
+    void *game=il2cpp_runtime_invoke(get,instance,(void *[]){&id},&error);
+    if (error || !game || il2cpp_object_get_class(game)!=il2cpp_class_from_name(assembly,UI,"PortGameUI")
+        || !active(game,"get_isActiveAndEnabled",boolean)) return 0;
+    void *header=at_path(read_property(game,"get_transform"),"BeachGameHeader");
+    if (!header) header=visible_child(assembly,game,"BeachGameHeader",boolean);
+    if (!header) return 0;
+    void *widgets[]={at_path(header,"LevelBadge"),at_path(header,"ScoreBadge"),
+                     at_path(header,"ProgressTrack"),at_path(header,"ProgressPercent")};
+    void *popup=0,*guide=0,*single=il2cpp_class_from_name(system,"System","Single");
+    if (!tmp || !widgets[0] || !widgets[1] || !widgets[2] || !widgets[3]) goto original;
+    void *string=il2cpp_class_from_name(system,"System","String");
+    void *integer=il2cpp_class_from_name(system,"System","Int32");
+    void *label=component_of(at_path(widgets[0],"Level"),il2cpp_class_from_name(tmp,"TMPro","TMP_Text"));
+    int level=hud_level(read_property(label,"get_text"),string);
+    void *session=read_property(game,"get_Session");
+    if (!level || !session || il2cpp_object_get_class(session)!=
+        il2cpp_class_from_name(assembly,"Game.Port.Gameplay","SandGameSession") ||
+        !read_property(session,"get_Level")) goto original;
+    // Keep exactly the score and floor(progress * 100) used in BeachGameHUD.Refresh.
+    int score=number(read_property(session,"get_Score"),integer);
+    int combo=number(read_property(session,"get_ComboCount"),integer);
+    int paused=hud_bool(read_property(session,"get_IsPaused"),boolean);
+    void *p=read_property(session,"get_Progress");
+    if (score<0 || combo<0 || paused<0 || !p || il2cpp_object_get_class(p)!=single) goto original;
+    const float *raw=il2cpp_object_unbox(p);
+    if (!raw || !(*raw>=0 && *raw<=1)) goto original;
+    float progress=*raw;
+    int flags=paused?2:0,modal=0,cover=0;
+    if (!hud_playing(read_property(session,"get_State"),string)) flags|=4;
+    // PanelGuide is a child of the first lesson, not a modal. All other
+    // open panels outrank the HUD, even before IsPaused changes.
+    for (id=3;id<=24;id++) {
+        void *panel=il2cpp_runtime_invoke(get,instance,(void *[]){&id},&error);
+        if (error) goto original;
+        if (!panel) continue;
+        if (id!=16) {
+            flags|=4;
+            if ((id==4 || id==7 || id==12) && active(panel,"get_isActiveAndEnabled",boolean))
+                cover=1;
+            // A pending ExitLevel can retain Settings behind it.
+            // Report only a real, initialized, unambiguous card. The
+            // original Unity buttons remain the only source of actions.
+            if (id!=4) {
+                if (!modal && (id==7 || id==12) &&
+                    il2cpp_object_get_class(panel)==il2cpp_class_from_name(assembly,UI,"PortPopupUI") &&
+                    active(panel,"get_isActiveAndEnabled",boolean) &&
+                    visible_child(assembly,panel,id==7?"BeachFailureCard":"BeachExitCard",boolean)) {
+                    modal=id;
+                    popup=panel;
+                } else modal=-1;
+            }
+            continue;
+        }
+        if (il2cpp_object_get_class(panel)==il2cpp_class_from_name(assembly,UI,"PortGuideUI") &&
+            active(panel,"get_isActiveAndEnabled",boolean)) {
+            guide=panel;
+            if (level==1 && !score && !progress &&
+                number(read_property(session,"get_UsedSlots"),integer)==0) flags|=1;
+        }
+    }
+    if (flags&6) flags&=~1;
+    // Keep Unity visible until the exact level has a live Android renderer.
+    // Restore it beneath the game's own modals; no overlay covers a dialog.
+    if (!hud_widgets(widgets,boolean,acknowledged!=level || (flags&6))) goto original;
+    hud_fade(guide,group,single,boolean,1,cover);
+    board_hud.panel=modal>0?modal:0;
+    board_hud.clear=hud_fade(popup,group,single,boolean,0,
+                             modal>0 && acknowledged==(level|(modal<<12)));
+    board_hud.reward=board_hud.until=-1;
+    if (modal>0) {
+        void *config=read_property(session,"get_Level");
+        board_hud.reward=hud_reward(assembly,config,integer);
+        board_hud.until=hud_until(assembly,config,integer,level);
+    }
+    board_hud.score=(unsigned)score;
+    board_hud.combo=(unsigned)combo;
+    board_hud.fine=(unsigned)(progress*10000.f);
+    return level | ((int)(progress*100.f)<<12) | (flags<<20);
+original:
+    hud_fade(guide,group,single,boolean,1,0);
+    hud_fade(popup,group,single,boolean,0,0);
+    hud_widgets(widgets,boolean,1);
+    return 0;
+}

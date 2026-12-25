@@ -152,8 +152,9 @@ int Java_com_unity3d_player_LocalGame_sceneStage(void *env, void *klass) {
 #include "library.h"
 #include "album.h"
 #include "gutters.h"
+#include "hud.h"
 
-enum scan { OFFER, READINESS, REVISIT, RANK_OPEN, RANK_CLOSE };
+enum scan { OFFER, READINESS, REVISIT, RANK_OPEN, RANK_CLOSE, BOARD_HUD };
 enum { RANK_SHOWN=(1<<16)|2, RANK_PRESSED=3 };
 static int inspect_ui(enum scan purpose, int chapter) {
     int readiness = purpose == READINESS;
@@ -175,7 +176,8 @@ static int inspect_ui(enum scan purpose, int chapter) {
         else if (equal(s, "Unity.TextMeshPro.dll")) tmp = image;
         else if (equal(s, "UnityEngine.CoreModule.dll")) core = image;
         else if (equal(s, "UnityEngine.UI.dll")) ui = image;
-        else if ((purpose == REVISIT || purpose == RANK_OPEN) && equal(s,"UnityEngine.UIModule.dll"))
+        else if ((purpose == REVISIT || purpose == RANK_OPEN || purpose == BOARD_HUD) &&
+                 equal(s,"UnityEngine.UIModule.dll"))
             group = il2cpp_class_from_name(image,"UnityEngine","CanvasGroup");
     }
     if (!assembly || !system) return -1;
@@ -200,7 +202,9 @@ static int inspect_ui(enum scan purpose, int chapter) {
         unsigned char *blocked = il2cpp_object_unbox(state);
         if (!blocked) return 0;
         if (readiness) status = 14;
-        if (*blocked) return readiness ? 0 : 2;
+        if (*blocked) return (readiness || purpose==BOARD_HUD) ? 0 : 2;
+        if (purpose==BOARD_HUD)
+            return inspect_hud(assembly,system,tmp,boolean,instance,get,chapter,group);
         if (readiness) status = 15;
         static const int ids[] = {2, 0, 17};
         for (unsigned index = 0; index < sizeof(ids) / sizeof(ids[0]); ++index) {
@@ -343,4 +347,26 @@ int Java_com_unity3d_player_LocalGame_pressRank(void *env, void *klass, int clos
     (void)env; (void)klass;
     if (close!=0 && close!=1) return 0;
     return inspect_ui(close ? RANK_CLOSE : RANK_OPEN,-1)==RANK_PRESSED;
+}
+
+// Local calls on the same GL job preserve full-width score and combo
+// counters. Gameplay data never enters the wallet or diagnostic messages.
+__attribute__((visibility("default")))
+long long Java_com_unity3d_player_LocalGame_boardSnapshot(void *env,void *klass,int acknowledged) {
+    (void)env; (void)klass;
+    int packed=inspect_ui(BOARD_HUD,acknowledged);
+    return packed>0 ? ((long long)packed<<32)|board_hud.score : 0;
+}
+
+__attribute__((visibility("default")))
+long long Java_com_unity3d_player_LocalGame_boardDetail(void *env,void *klass) {
+    (void)env; (void)klass;
+    return ((long long)board_hud.combo<<32)|board_hud.fine;
+}
+
+__attribute__((visibility("default")))
+long long Java_com_unity3d_player_LocalGame_boardPopup(void *env,void *klass) {
+    (void)env; (void)klass;
+    return ((unsigned long long)(unsigned)board_hud.reward<<32) |
+           ((board_hud.until+1)<<8) | (board_hud.clear<<7) | board_hud.panel;
 }
