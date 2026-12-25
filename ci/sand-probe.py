@@ -567,6 +567,10 @@ def probe():
     launcher()
     time.sleep(3)
     screenshot("initial")
+    if os.getenv("SAND_FULLSCREEN")=="1":
+        signal.alarm(OBSERVE)
+        pid,raw=full_enter(1)
+        return full_panels(pid)
     return repeat()
 
 
@@ -1917,6 +1921,94 @@ def enter(trial):
         if raw and visual_trial(trial,raw,pid,accessible) is not None:
             return
     stage("native-start-unconfirmed")
+
+
+
+def full_home(raw):
+    c=pixels(raw)
+    if not c:
+        return False
+    sky=lambda r,g,b:b>124 and g>105 and b>r+40
+    sand=lambda r,g,b:r>196 and g>105 and b<182
+    lime=lambda r,g,b:g>154 and g>r+43 and g>b+68
+    return (c(28,114,72,168,lime)>95 and c(0,20,100,150,sand)>2100
+            and c(0,179,100,200,sky)>390 and c(0,0,100,3,lambda r,g,b:max(r,g,b)>96)>125)
+
+
+def full_enter(n):
+    nodes=detail()
+    stage("full-detail-%d"%n)
+    screenshot("detail-%d"%n)
+    tap(find(nodes,"单人游玩"))
+    start=time.monotonic()
+    for sec in (20,27,35,45,55):
+        time.sleep(max(0,start+sec-time.monotonic()))
+        pid=adb("shell","pidof",PKG+":sand").strip()
+        if not re.fullmatch(rb"[0-9]+",pid):
+            screenshot("entry-failed-%d"%n)
+            raise RuntimeError()
+        raw=snap("entry-%d-%d"%(n,sec),pid)
+        if full_home(raw):
+            stage("full-native-home-%d"%n)
+            return pid,raw
+    raise RuntimeError()
+
+
+def full_panels(pid):
+    W,H=WIDTH,HEIGHT
+    k=min(W/750,H/1334)
+    def press(tag,x,y,delay=3):
+        if not owner("before-"+tag,pid):
+            raise RuntimeError()
+        tap((round(x),round(y)))
+        raw=snap(tag,pid,delay)
+        if not raw:
+            raise RuntimeError()
+        stage("panel-"+tag)
+        return raw
+    def tab(name,x):
+        return press(name,W*x,H-82*k)
+    snap("home",pid,3)
+    for i in range(3):
+        rank=press("rank-%d"%i,W/2-290*k,H/2+267*k,4)
+        if full_home(rank):
+            stage("rank-unconfirmed")
+            break
+        if i==1:
+            adb("shell","input","keyevent","BACK")
+            raw=snap("rank-back",pid,3)
+        else:
+            raw=press("rank-x-%d"%i,W/2+271*k,H/2-463*k)
+        if not full_home(raw):
+            stage("rank-close-unconfirmed")
+            return False
+    gear=press("settings",60*k,65*k,4)
+    if not full_home(gear):
+        raw=press("settings-close",W/2+263*k,H/2-436*k)
+        if not full_home(raw):
+            stage("settings-close-unconfirmed")
+            return False
+    for source in ("home","shop"):
+        if source=="shop":
+            tab("shop",.845)
+        if not owner("before-album",pid):
+            return False
+        tap((W//6,round(H-82*k)))
+        for n in range(6):
+            screenshot(source+"-transition-%d"%n)
+        raw=snap(source+"-album",pid,3)
+        if not raw:
+            return False
+        if source=="home":
+            press("chapter",W/2,345*k,3)
+            tab("album-return",.155)
+        if not full_home(tab("return-"+source,.5)):
+            stage("home-return-unconfirmed")
+            return False
+    stage("panel-roundtrip")
+    raw=press("level",W/2,H/2+273*k,9)
+    snap("lesson",pid,9)
+    return False  # Calibration only. Never count manual evidence as a passed lesson.
 
 
 if __name__ == "__main__":

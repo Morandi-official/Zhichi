@@ -20,6 +20,9 @@ if [[ "${SAND_PROBE_SECONDS:-545}" == 1350 ]] && ! command -v ffmpeg >/dev/null;
     sudo -n apt-get -o Acquire::Retries=2 -y -qq --no-install-recommends install ffmpeg
     command -v ffmpeg >/dev/null
 fi
+if unzip -p "$base/unsigned.apk" assets/app.js | grep -F 'sandShortcut/' >/dev/null; then
+    export SAND_FULLSCREEN=1
+fi
 install_image() {
     image="system-images;android-$1;google_apis;x86_64"
     echo "Preparing Android $1"
@@ -29,10 +32,15 @@ install_image() {
       > "$base/evidence/avd.log" 2>&1 <<<no
     test -s "$dst/config.ini"
     # A wm size override leaves the compositor and virtual GPU at 1080x2400.
-    # Change the virtual panel itself, with the same dp bounds in both tests.
+    # Change the virtual panel itself, including the 2120:3000 portrait tablet ratio.
     case "${AVD_SCREEN:-}" in
       normal) panel_w=540; panel_h=1200; panel_dpi=228 ;;
-      compact) panel_w=380; panel_h=844; panel_dpi=160 ;;
+      compact)
+        if [[ "${SAND_FULLSCREEN:-}" == 1 ]]; then
+          panel_w=530; panel_h=750; panel_dpi=160
+        else
+          panel_w=380; panel_h=844; panel_dpi=160
+        fi ;;
       *) exit 1 ;;
     esac
     sed -i -E '/^(hw[.]lcd[.](width|height|density)|skin[.](name|path|dynamic))[[:space:]]*=/d' "$dst/config.ini"
