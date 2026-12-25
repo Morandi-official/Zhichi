@@ -83,20 +83,25 @@ static void *visible_child(void *assembly, void *panel, const char *name, void *
         ? child : 0;
 }
 
+static void *component_of(void *node, void *klass) {
+    if (!node || !klass) return 0;
+    // On this assembly Transform retains only GetComponent(System.Type).
+    void *m = method(il2cpp_object_get_class(node),"GetComponent",1,0);
+    void *type = il2cpp_class_get_type(klass), *error = 0;
+    if (!m || !type) return 0;
+    void *args[] = {il2cpp_type_get_object(type)};
+    if (!args[0]) return 0;
+    void *component = il2cpp_runtime_invoke(m,node,args,&error);
+    return error ? 0 : component;
+}
+
 // PortPopupUI.Props sets a visible title. The three tools share their panel;
 // never infer which one the user selected from inventory or the last click.
 static int tool(void *assembly, void *panel, void *boolean, void *text, void *string) {
     void *title = visible_child(assembly, panel, "titleLabel", boolean);
     if (!title || !text) return 0;
-    // Component.GetComponent(System.Type) is the sole 1-argument overload
-    // retained on Transform. GameObject also has a string overload.
-    void *get = method(il2cpp_object_get_class(title), "GetComponent", 1, 0);
-    void *type = il2cpp_class_get_type(text), *error = 0;
-    if (!get || !type) return 0;
-    void *args[] = {il2cpp_type_get_object(type)};
-    if (!args[0]) return 0;
-    void *label = il2cpp_runtime_invoke(get, title, args, &error);
-    if (error || !active(label, "get_isActiveAndEnabled", boolean)) return 0;
+    void *label = component_of(title,text);
+    if (!active(label, "get_isActiveAndEnabled", boolean)) return 0;
     void *value = read_property(label, "get_text");
     if (!value || il2cpp_object_get_class(value) != string || il2cpp_string_length(value) != 4)
         return 0;
@@ -144,6 +149,7 @@ int Java_com_unity3d_player_LocalGame_sceneStage(void *env, void *klass) {
 }
 
 #include "home.h"
+#include "library.h"
 
 enum scan { OFFER, READINESS, REVISIT };
 static int inspect_ui(enum scan purpose) {
@@ -156,7 +162,7 @@ static int inspect_ui(enum scan purpose) {
     usize n = 0;
     void **list = il2cpp_domain_get_assemblies(domain, &n);
     if (!list || n > 4096) return -1;
-    void *assembly = 0, *system = 0, *tmp = 0, *core = 0;
+    void *assembly = 0, *system = 0, *tmp = 0, *core = 0, *ui = 0;
     for (usize i = 0; i < n; ++i) {
         void *image = il2cpp_assembly_get_image(list[i]);
         if (!image) continue;
@@ -165,6 +171,7 @@ static int inspect_ui(enum scan purpose) {
         else if (equal(s, "mscorlib.dll")) system = image;
         else if (equal(s, "Unity.TextMeshPro.dll")) tmp = image;
         else if (equal(s, "UnityEngine.CoreModule.dll")) core = image;
+        else if (equal(s, "UnityEngine.UI.dll")) ui = image;
     }
     if (!assembly || !system) return -1;
     if (readiness) status = 12;
@@ -213,6 +220,7 @@ static int inspect_ui(enum scan purpose) {
                     continue;
                 }
                 home_style(assembly,view,boolean,core);
+                library_style(view,boolean,core,system,tmp,assembly,ui);
                 return 1;
             }
         }
