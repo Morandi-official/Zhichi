@@ -2588,7 +2588,11 @@ def disposable_menu_test():
             if not owner(prefix+tag+'-before',pid):raise RuntimeError()
             tap((round(x),round(y)))
             return snap(prefix+tag,pid,wait)
-        if n==1:check(_Lesson(*_lesson_pixels(raw)).wallet()==520,"new-wallet")
+        if n==1:
+            for i in range(5):
+                if _Lesson(*_lesson_pixels(raw)).wallet()==520:break
+                raw=snap("idle-"+str(i),pid,.77)
+            check(_Lesson(*_lesson_pixels(raw)).wallet()==520,"new-wallet")
         def gear():
             g=press("settings",w/2-313*k,65*k)
             check(g and pixels(g)(30,65,70,119,lambda r,g,b:min(r,g,b)>213)>1340,"settings")
@@ -2604,10 +2608,13 @@ def disposable_menu_test():
         if n==1:
             store=press("shop",w*.84,h-80*k,5)
             check(store and not full_home(store) and tile(store,w/2-239*k,523*k,green,67)>46,"daily-coin-control")
-            # The top left slot is a bundled in-game offer with a 500-coin
-            # price. Read both wallet screens afterwards for human review.
+            # The first slot is a rotating offer. Check its price, reward
+            # and final balance on both saved screens during review.
             paid=press("spend",w/2-239*k,523*k,5)
-            check(paid and not full_home(paid),"daily-result-recorded")
+            def reward(r,g,b):return r>241 and g>225 and b>181
+            check(paid and pixels(paid)(15,14,85,166,reward)>5800,"daily-reward")
+            store=press("continue",w/2,h/2+465*k,4)
+            check(store and tile(store,w/2,h-82*k,lambda r,g,b:b-r>80,108)>64,"store-restored")
             home=press("wallet",w/2,h-82*k,5)
             check(full_home(home),"home-after-offer")
             check(_Lesson(*_lesson_pixels(home)).wallet()!=520,"wallet-changed")
@@ -2635,6 +2642,14 @@ def full_round():
         (OUT/"visual-home.png").write_bytes(raw)
         entry=_Lesson(*_lesson_pixels(raw))
         level,balance=entry.home_level(),entry.wallet()
+        # The number on the animated pail can rotate past the stroke
+        # detector during a bounce. Observe again without any input.
+        for i in range(4):
+            if level is not None and balance is not None:break
+            another=snap("idle-"+str(i),pid,.77)
+            if not another or not full_home(another):break
+            entry=_Lesson(*_lesson_pixels(another))
+            level,balance=entry.home_level(),entry.wallet()
         stage("home-level-%s-wallet-%s"%(level,balance))
         if n==1:
             panels=full_panels(pid)
