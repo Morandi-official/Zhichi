@@ -2043,7 +2043,7 @@ def full_panels(pid):
         if not owner("before-album",pid):
             return False
         tap((W//6,round(H-82*k)))
-        frames=[screenshot(source+"-transition-%d"%n) for n in range(6)]
+        frames=[screenshot(source+"-transition-%d"%n) for n in range(14)]
         raw=snap(source+"-album",pid,3)
         if not raw or not edge(raw):
             stage("album-bounds-unconfirmed")
