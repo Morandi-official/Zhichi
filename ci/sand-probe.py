@@ -572,14 +572,7 @@ def probe():
     screenshot("initial")
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
-        pid,raw=full_enter(1)
-        if not full_panels(pid):
-            return False
-        if owner("check-exit",pid):
-            adb("shell","input","keyevent","BACK")
-            time.sleep(1.3)
-            screenshot("pause")
-        return True
+        return full_round()
     return repeat()
 
 
@@ -1409,6 +1402,19 @@ def menu_target(raw,confirmation):
                    for j in range(HEIGHT*(mid-3)//200,HEIGHT*(mid+3)//200))
     if ink(40,y,60)<WIDTH//5:
         return None
+    if os.getenv('SAND_FULLSCREEN')=='1':
+        # Exit uses two buttons per row and the compact sand shortcuts.
+        # Locate it from the highlighted footer, label and size of the sheet.
+        if confirmation:
+            if (not 101<=y<=119 or ink(12,y-(31 if WIDTH/HEIGHT>.55 else 25),55)<WIDTH//9 or
+                ink(38,y+(16 if WIDTH/HEIGHT>.55 else 14),62)<WIDTH//8):
+                return None
+            return WIDTH//2,HEIGHT*y//200
+        gap=15 if WIDTH/HEIGHT<.55 else 17
+        if (not 125<=y<=148 or ink(57,y-gap,85)<WIDTH//8 or
+            ink(16,y-gap,43)<WIDTH//8 or ink(16,y-2*gap,85)<WIDTH//4):
+            return None
+        return WIDTH*70//100,HEIGHT*(y-gap)//200
     if confirmation:
         if not 107<=y<=124 or ink(9,y-28,36)<WIDTH//4 or ink(40,y+14,60)<WIDTH//6:
             return None
@@ -1420,7 +1426,7 @@ def menu_target(raw,confirmation):
 
 
 def leave_by_picture(pid):
-    for tag in ("pause-menu", "pause-menu-retry"):
+    for tag in ("pause-menu","pause-menu-retry","pause-menu-retry"):
         target=menu_target(menu_snapshot(tag,pid),False)
         if target:
             break
@@ -1940,7 +1946,7 @@ def full_home(raw):
     sky=lambda r,g,b:b>124 and g>105 and b>r+40
     sand=lambda r,g,b:r>196 and g>105 and b<182
     lime=lambda r,g,b:g>154 and g>r+43 and g>b+68
-    return (c(28,114,72,168,lime)>95 and c(0,20,100,150,sand)>2100
+    return (_Lesson(*_lesson_pixels(raw)).start() and c(28,114,72,168,lime)>95 and c(0,18,100,51,sand)>480 and c(0,20,100,150,sand)>2100
             and c(0,179,100,200,sky)>390 and c(0,0,100,14,lambda r,g,b:max(r,g,b)>108)>290)
 
 
@@ -1977,50 +1983,624 @@ def full_panels(pid):
         return raw
     def tab(name,x):
         return press(name,W*x,H-82*k)
-    snap("home",pid,3)
+    checked=True
+    home=snap("home",pid,3)
+    def edge(raw):
+        c=pixels(raw)
+        return c and all(c(x,0,x+1,200,lambda r,g,b:max(r,g,b)>42)>185 for x in (1,98))
+    def detail_grid(raw):
+        c=pixels(raw)
+        if not c:return False
+        # The original 3-column blue flat grid should first appear only
+        # after choosing a chapter. Chapters use multicoloured thumbnails.
+        return c(15,55,85,141,lambda r,g,b:b>195 and b-r>150)>3100
+    if not edge(home):
+        stage("home-gutters")
+        checked=False
     for i in range(3):
         rank=press("rank-%d"%i,W/2-290*k,H/2+267*k,4)
-        if full_home(rank):
+        if full_home(rank) or pixels(rank)(25,57,75,144,lambda r,g,b:r>245 and g>230 and b>192)<3200:
             stage("rank-unconfirmed")
+            checked=False
             break
         if i==1:
             adb("shell","input","keyevent","BACK")
-            raw=snap("rank-back",pid,3)
+            raw=snap("rank-back",pid,4)
         else:
             raw=press("rank-x-%d"%i,W/2+271*k,H/2-463*k)
         if not full_home(raw):
             stage("rank-close-unconfirmed")
             return False
-    gear=press("settings",60*k,65*k,4)
-    if not full_home(gear):
+    gear=press("settings",W/2-313*k,65*k,4)
+    if full_home(gear):
+        stage("gear-unconfirmed")
+        checked=False
+    else:
         raw=press("settings-close",W/2+263*k,H/2-436*k)
         if not full_home(raw):
             stage("settings-close-unconfirmed")
             return False
     for source in ("home","shop"):
         if source=="shop":
-            tab("shop",.845)
+            shop=tab("shop",.845)
+            if not edge(shop) or full_home(shop):
+                stage("shop-unconfirmed")
+                checked=False
         if not owner("before-album",pid):
             return False
         tap((W//6,round(H-82*k)))
-        for n in range(6):
-            screenshot(source+"-transition-%d"%n)
+        frames=[screenshot(source+"-transition-%d"%n) for n in range(6)]
         raw=snap(source+"-album",pid,3)
-        if not raw:
-            return False
+        if not raw or not edge(raw):
+            stage("album-bounds-unconfirmed")
+            checked=False
+        if any(not f or detail_grid(f) for f in frames+[raw]):
+            stage(source+"-grid-before-selection")
+            checked=False
         if source=="home":
-            press("chapter",W/2,345*k,3)
-            tab("album-return",.155)
+            chapter=press("chapter",W/2,345*k,3)
+            if not detail_grid(chapter):
+                stage("chapter-unconfirmed")
+                checked=False
+            returned=tab("album-return",.155)
+            if detail_grid(returned):
+                stage("album-return-unconfirmed")
+                checked=False
         if not full_home(tab("return-"+source,.5)):
             stage("home-return-unconfirmed")
             return False
     stage("panel-roundtrip")
-    raw=press("level",W/2,H/2+273*k,9)
-    snap("lesson",pid,9)
-    if not raw or full_home(raw):
+    return checked
+
+
+
+
+
+"""Isolated fullscreen Unity lesson check. No launch, exit, wallet or game APIs.
+
+The caller has already checked the hosted AVD, the fresh level-1 home
+and the native game PID. Every tap below needs foreground ownership and
+a new matching frame. Only the four observed buckets and Start are tapped.
+"""
+import json
+import struct
+import time
+import zlib
+from pathlib import Path
+
+
+def _lesson_pixels(raw):
+    if (not raw or raw[:8]!=b"\x89PNG\r\n\x1a\n" or raw[12:16]!=b'IHDR' or
+            raw[24:29] not in (b'\x08\x06\0\0\0', b'\x08\x02\0\0\0')):
+        return
+    w,h=struct.unpack_from('>II',raw,16)
+    if (w,h) not in ((540,1200),(530,750)):
+        return
+    try:
+        from PIL import Image
+    except ImportError:
+        # Unpaletted, non-interlaced Android PNG only. Bound the output.
+        n=4 if raw[25]==6 else 3
+        stride=n*w
+        pos,compressed=8,bytearray()
+        while pos+12<=len(raw):
+            length=int.from_bytes(raw[pos:pos+4],'big')
+            if pos+length+12>len(raw):
+                return
+            if raw[pos+4:pos+8]==b'IDAT':
+                compressed.extend(raw[pos+8:pos+8+length])
+            pos+=length+12
+        d=zlib.decompressobj()
+        buf=d.decompress(compressed,h*(stride+1)+1)
+        if not d.eof or len(buf)!=h*(stride+1):
+            return
+        rows=[]
+        prev=bytes(stride)
+        for y in range(h):
+            p=y*(stride+1)
+            kind=buf[p]
+            if kind>4:
+                return
+            row=bytearray(buf[p+1:p+1+stride])
+            if kind:
+                for i in range(stride):
+                    left=row[i-n] if i>=n else 0
+                    above=prev[i]
+                    if kind==4:
+                        corner=prev[i-n] if i>=n else 0
+                        pred=left+above-corner
+                        a,b,c=abs(pred-left),abs(pred-above),abs(pred-corner)
+                        add=left if a<=b and a<=c else above if b<=c else corner
+                    else:
+                        add=left if kind==1 else above if kind==2 else (left+above)//2
+                    row[i]=(row[i]+add)&255
+            rows.append(row)
+            prev=row
+        return w,h,lambda x,y:rows[y][x*n:x*n+3]
+    else:
+        from io import BytesIO
+        with Image.open(BytesIO(raw),formats=['PNG']) as im:
+            pixels=im.convert('RGB').load()
+        return w,h,lambda x,y:pixels[x,y]
+
+
+def _lesson_runs(rows):
+    result=[]
+    for v in rows:
+        if result and v==result[-1][1]+1:
+            result[-1][1]=v
+        else:
+            result.append([v,v])
+    return result
+
+
+class _Lesson:
+    # Coordinates for art measurements use the known 528px-wide Unity
+    # raster as a ruler. The tall and tablet layouts need independent
+    # anchors for HUD, belt and shelf. Do not stretch Y or assume a header.
+    def __init__(self,w,h,rgb):
+        self.w,self.h,self.rgb=w,h,rgb
+        self.k=min(w/750,h/1334)
+        self.scale=self.k*750/528
+        self.cx=w/2
+        self.cy=h/2
+
+    def p(self,x,y,base=None):
+        return (round(self.cx+x*self.scale),round((self.cy if base is None else base)+y*self.scale))
+
+    def px(self,x,y,base=None):
+        a,b=self.p(x,y,base)
+        return self.rgb(a,b) if 0<=a<self.w and 0<=b<self.h else (0,0,0)
+
+    def area(self,base,x,y,right,bottom,color,step=2):
+        return sum(color(*self.px(i,j,base)) for i in range(x,right,step)
+                   for j in range(y,bottom,step))
+
+    def home_level(self):
+        # Only read the white number on the current gold bucket. The
+        # animated bucket itself bobs vertically and rotates slightly.
+        if not self.start():
+            return
+        dots={(x,y) for x in range(-31,32) for y in range(-55,22)
+              if min(self.px(x,y))>210}
+        if len(dots)<260:
+            return
+        l,t=map(min,zip(*dots))
+        r,b=map(max,zip(*dots))
+        if not 19<=r-l<=47 or not 36<=b-t<=54:
+            return
+        def ink(u,v):
+            x,y=l+round((r-l)*u),t+round((b-t)*v)
+            return sum((i,j) in dots for i in range(x-2,x+3)
+                       for j in range(y-2,y+3))>=14
+        if not ink(.50,.94) or not ink(.50,.1):
+            return
+        if ink(.55,.45) and ink(.55,.65) and not ink(.88,.32) and not ink(.17,.70):
+            return 1
+        if ink(.82,.30) and ink(.80,.43) and ink(.45,.79) and not ink(.50,.33) and not ink(.88,.71):
+            return 2
+
+    @staticmethod
+    def _digit(ink):
+        # The only expected orange HUD labels are 520 and 545. Match
+        # their individual strokes. Any unrecognised label needs review.
+        l,t=map(min,zip(*ink))
+        r,b=map(max,zip(*ink))
+        if not (8<=r-l<=15 and 13<=b-t<=21):
+            return
+        def row(frac):
+            y=round(t+(b-t)*frac)
+            return [(x-l)/(r-l) for x in range(l,r+1) if (x,y) in ink]
+        def blocked(point):
+            return len(row(point))>=.58*(r-l)
+        def left(point):
+            xs=row(point)
+            return xs and max(xs)<.55
+        def right(point):
+            xs=row(point)
+            return xs and min(xs)>.49
+        def split(point):
+            xs=row(point)
+            return xs and min(xs)<.27 and max(xs)>.72 and not any(.42<x<.58 for x in xs)
+        if split(.3) and split(.50) and split(.69) and blocked(.08) and blocked(.92):
+            return '0'
+        if (blocked(.06) and left(.29) and blocked(.45)
+                and right(.67) and blocked(.91)):
+            return '5'
+        xs=row(.72)
+        if (blocked(.09) and right(.30) and right(.41)
+                and xs and min(xs)<.41 and max(xs)<.8 and blocked(.94)):
+            return '2'
+        if (any(blocked(n/100) for n in range(60,79,3))
+                and len(row(.05))<=.65*(r-l) and right(.90)
+                and any(split(n/100) for n in range(35,60,4))):
+            return '4'
+
+    def wallet(self):
+        if self.home_level() not in (1,2):
+            return
+        cream=lambda r,g,b:r>233 and g>223 and b>194 and r-b<53
+        gold=lambda r,g,b:r>232 and 117<g<242 and b<91
+        ys=[y for y in range(18,94) if cream(*self.px(30,y,0))
+            and cream(*self.px(90,y,0)) and gold(*self.px(-10,y,0))]
+        if not ys or not (21<=max(ys)-min(ys)<=39 and len(ys)>19):
+            return
+        mid=(max(ys)+min(ys))//2
+        if self.area(0,-15,mid-13,15,mid+13,gold)<115:
+            return
+        brown=lambda r,g,b:r-g>=61 and 140<r<245 and 45<g<139 and b<88
+        dots={(x,y) for x in range(28,98) for y in range(mid-13,mid+14)
+              if brown(*self.px(x,y,0))}
+        glyphs=_lesson_runs(sorted(set(x for x,y in dots)))
+        if len(glyphs)!=3 or not (35<=glyphs[0][0]<=44 and 79<=glyphs[-1][1]<=88):
+            return
+        digits=''.join(self._digit({(x,y) for x,y in dots if l<=x<=r}) or '?'
+                       for l,r in glyphs)
+        if digits in ('520','545'):
+            return int(digits)
+
+    def start(self):
+        x,y=round(self.cx),round(self.cy+273*self.k)
+        # Guard against a stale home, popup or late handoff. The caller
+        # independently verifies wallet, level and activity before entry.
+        if (self.area(None,-125,-120,125,122,lambda r,g,b:r>215 and g>120 and b<155)>3600
+                and self.area(None,-92,-53,92,95,lambda r,g,b:r>140 and 45<g<155 and b<45)>350
+                and self.area(y,-87,-26,87,26,lambda r,g,b:g>150 and g-r>50 and g-b>85)>575
+                and self.area(y,-84,-22,84,22,lambda r,g,b:min(r,g,b)>195)>22):
+            return x,y
+
+    @staticmethod
+    def blue(r,g,b):
+        return r<133 and b-r>45 and b-g>19 and b>100
+
+    def read(self):
+        deck=lambda r,g,b:50<r<133 and 62<g<145 and b>g+20 and b>r+32
+        yellow=lambda r,g,b:r>168 and g>129 and b<91 and g-b>105
+        orange=lambda r,g,b:r>170 and 56<g<155 and b<66 and r-g>81
+        brown=lambda r,g,b:40<r<126 and g<74 and b<64 and r-g>17
+        lavender=lambda r,g,b:143<r<205 and abs(r-g)<19 and b>184 and b-r>31
+        sand=lambda r,g,b:74<=r<=95 and abs(g-r)<4 and abs(b-r)<4
+        # The segmented blue deck runs across most of the centre, even
+        # with one pail on it. Once two or more are on board the fixed
+        # anchor from the verified starting frame is retained by the caller.
+        if not hasattr(self,'belt'):
+            bands=_lesson_runs(y for y in range(round(self.h*.31),round(self.h*.72))
+                if sum(deck(*self.px(x,0,y)) for x in range(-170,171,6))>=38)
+            bands=[(a,b) for a,b in bands if 30<=(b-a+1)/self.scale<=75]
+            if len(bands)!=1:
+                return
+            self.belt=sum(bands[0])/2
+        belt=self.belt
+        if self.area(belt,-187,-20,187,20,deck)<910:
+            return
+        stars=[y for y in range(8,round(self.h*.28))
+               if min(self.px(111,0,y))>216 and min(self.px(196,0,y))>216
+               and sum(yellow(*self.px(x,0,y)) for x in range(78,103))>5]
+        if len(stars)<5 or max(stars)-min(stars)>30*self.scale:
+            return
+        hud=(min(stars)+max(stars))/2
+        if self.area(hud,-73,-11,-9,12,self.blue)<16:
+            return
+        score=[x for x in range(108,210)
+               if any(self.blue(*self.px(x,y,hud)) for y in range(-10,10))]
+        # A gold star, separate level label, banana colours and shelf
+        # must all be present. The tutorial glove may cover part of a pail.
+        if not hasattr(self,'shelf'):
+            depths=[y for y in range(65,174)
+                    if sum(brown(*self.px(x,y,belt)) for x in range(123,181,3))>=12
+                    and sum(yellow(*self.px(x,y,belt)) for x in range(21,79,3))>=12]
+            if not depths or max(depths)-min(depths)<28:
+                return
+            self.shelf=belt+(min(depths)+max(depths))*.5*self.scale
+        shelf=[self.area(self.shelf,x-32,-27,x+32,26,color)
+               for x,color in zip((-153,-52,50,152),(lavender,orange,yellow,brown))]
+        xs=[x for x in range(-201,196,2)
+            if sum(lavender(*self.px(x,y,belt)) for y in range(-35,4,2))>6]
+        body=(min(xs)+max(xs))//2 if len(xs)>8 else None
+        # Observe the digit before /4 independently. A 0 has two outer
+        # strokes and a 1 has one central stroke on the same rows.
+        badge=self._badge()
+        art=self.area(belt,-52,-149,52,-52,orange)>155 and self.area(belt,-52,-149,52,-52,yellow)>70
+        holes=self.area(belt,-154,-367,154,-237,sand)
+        return dict(belt=round(belt),hud=round(hud),shelfY=round(self.shelf),
+                    shelf=shelf,body=body,occupancy=badge,art=art,
+                    score=max(score)-min(score)+1 if score else 0,holes=holes,
+                    progress=self._progress(hud))
+
+    def _badge(self):
+        # Read /4 as a positioning reference. A shifted zero must never
+        # be accepted as a landed bucket. A two has a diagonal, not the
+        # same continuous vertical stroke as the one.
+        blue=lambda r,g,b:r<115 and 60<g<153 and b>100 and b-r>65 and b>g+30
+        ink={(x,y) for y in range(29,75) for x in range(-226,-160)
+             if blue(*self.px(x,y,self.belt))}
+        if not ink:
+            return
+        left,top=map(min,zip(*ink))
+        right,bottom=map(max,zip(*ink))
+        cx=right-23
+        cy=(top+bottom)//2
+        if not (33<cy<67 and -195<=right<=-168 and 10<=bottom-top<=24
+                and 23<=right-left<=31):
+            return
+        def columns(lo,hi):
+            return {x-cx for x,y in ink if lo<=x-cx<=hi and abs(y-cy)<=2}
+        if len(columns(7,12))<1 or len(columns(14,23))<4:
+            return
+        xs=_lesson_runs(sorted(columns(-6,5)))
+        if len(xs)==2 and xs[0][0]<=-2 and xs[1][1]>=2 and xs[1][0]-xs[0][1]>=3:
+            return 0
+        if (len(xs)==1 and 1<=xs[0][1]-xs[0][0]<=3 and -2<=xs[0][0]<=1
+                and any(all((x,y) in ink for y in range(cy-2,cy+4))
+                        for x in range(cx-1,cx+3))):
+            return 1
+
+    def _progress(self,hud):
+        fill=[]
+        for y in range(37,42):
+            row=[self.px(x,y,hud) for x in range(-152,112)]
+            blue=[i for i,(r,g,b) in enumerate(row) if r<115 and b-r>126 and b>214 and b-g>39]
+            white=sum(r>238 and g>235 and b>217 for r,g,b in row)
+            if len(blue)+white>=251 and (not blue or (min(blue)<=5 and max(blue)-len(blue)<=7)):
+                fill.append(len(blue))
+        # A one-row blue outline can round into the sample on tablets.
+        # Require a majority of neighbouring rows, never the longest row.
+        return round(sorted(fill)[len(fill)//2]*100/264) if len(fill)>=3 else None
+
+    def victory(self):
+        # Independent evidence: completed art card, blue title, gold pile,
+        # green continue button and the three blue +25 glyphs, all centred.
+        if (self.area(None,-100,-318,80,-267,self.blue)<333
+                or self.area(None,0,102,40,140,lambda r,g,b:r>214 and 90<g<225 and b<74)<167
+                or self.area(None,-50,-154,80,-1,lambda r,g,b:r>210 and 80<=g<190 and b<80)<1250
+                or self.area(None,20,259,197,307,lambda r,g,b:g>184 and g-r>65 and g-b>118)<1708):
+            return False
+        ink={(x,y) for x in range(61,116) for y in range(110,140)
+             if self.blue(*self.px(x,y))}
+        runs=_lesson_runs(sorted(set(x for x,y in ink)))
+        if len(runs)!=3:
+            return False
+        for (lo,hi),glyph in zip(runs,('+','2','5')):
+            ys=[y for x,y in ink if lo<=x<=hi]
+            top,bot=min(ys),max(ys)
+            if not (8<=hi-lo<=16 and 8<=bot-top<=22):
+                return False
+            def mark(u,v):
+                a=round(lo+(hi-lo)*u)
+                b=round(top+(bot-top)*v)
+                return any((x,y) in ink for x in range(a-1,a+2) for y in range(b-1,b+2))
+            if glyph=='+':
+                if not all(mark(*p) for p in ((.5,.08),(.5,.9),(.08,.5),(.9,.5))):
+                    return False
+                if any(mark(*p) for p in ((.0,.0),(1.,1.))):
+                    return False
+            else:
+                if not all(mark(*p) for p in ((.5,.06),(.5,.9),(.9,.3 if glyph=='2' else .7))):
+                    return False
+                for y,high in ((.29,glyph=='2'),(.70,glyph=='5')):
+                    row=round(top+(bot-top)*y)
+                    cols=[(x-lo)/(hi-lo) for x in range(lo,hi+1) if (x,row) in ink]
+                    if not cols or (sum(cols)/len(cols)>.50)!=high:
+                        return False
+        return True
+
+
+def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
+                burst=None,restore=None):
+    """Check a single run. A failed check never triggers an automatic retap.
+
+    Pass the probe's existing callbacks, including an optional PID-fenced
+    capture burst. If supplied, restore(pid) must perform the real Android
+    HOME/return and confirm that the original process still owns the window.
+    """
+    out=Path(out)
+    state=dict(started=False,pickup=False,travel=False,absorption=False,motion=False,
+               restored=None,four=False,progress=0,victory=False,passed=False)
+    started=time.monotonic()
+    deadline=started+timeout
+    def stop(reason):
+        state['status']=reason
+        stage('level1-'+reason)
+        with (out/'level1.jsonl').open('a') as stream:
+            print(json.dumps(dict(state,elapsed=round(time.monotonic()-started,2))),file=stream)
+        return state
+
+    if not pid or not raw or timeout<=0:
+        return stop('missing-entry')
+    home=_lesson_pixels(raw)
+    if not home:
+        return stop('unexpected-panel')
+    w,h,_=home
+    target=_Lesson(*home).start()
+    if not target or not owner('level1-start',pid):
+        return stop('start-unconfirmed')
+    anchors={}
+    def inspect(tag,frame):
+        if not frame:
+            raise RuntimeError('no-frame')
+        raster=_lesson_pixels(frame)
+        if not raster or raster[:2]!=(w,h):
+            raise RuntimeError('unexpected-panel')
+        view=_Lesson(*raster)
+        for name,value in anchors.items():
+            setattr(view,name,value)
+        m=view.read()
+        victory=False if m else view.victory()
+        if m and not anchors and m['art'] and m['occupancy']==0 and min(m['shelf'])>70:
+            anchors.update(belt=view.belt,shelf=view.shelf)
+        with (out/'level1-frames.jsonl').open('a') as log:
+            print(json.dumps(dict(tag=tag,elapsed=round(time.monotonic()-started,2),
+                                  reading=m,victory=victory)),file=log)
+        return m,victory
+    def capture(tag,wait):
+        if time.monotonic()+wait>=deadline:
+            raise RuntimeError('deadline')
+        frame=snap(tag,pid,wait)
+        return (*inspect(tag,frame),frame)
+    def hit(index,m):
+        # The four starters are fixed until the first lesson ends. Only the
+        # observed leftmost remaining pail can be selected. Never press where
+        # a previous bucket used to be, a tooltip or a reward might be.
+        if (not m or not m['art'] or min(m['shelf'][index:])<=75
+                or any(v>=25 for v in m['shelf'][:index])):
+            return
+        pos=(-153,-52,50,152)[index]
+        return round(w/2+pos*min(w/750,h/1334)*750/528),m['shelfY']
+    def track(samples):
+        placed=[m for m in samples if m and m['occupancy']==1 and m['shelf'][0]<15
+                and min(m['shelf'][1:])>70 and m['art']]
+        bodies=[m['body'] for m in placed if m['body'] is not None]
+        return dict(pickup=bool(bodies),travel=len(bodies)>=2 and max(bodies)-min(bodies)>=25,
+                    absorption=any(m['score']>=20 and m['holes']>=6 for m in placed))
+    def movement(tag,frames):
+        for n in range(12):
+            flags=track(frames)
+            if all(flags.values()):
+                break
+            sample,_,_=capture(tag+'-%02d'%n,.33 if n<5 else 1.2)
+            frames.append(sample)
+        return track(frames)
+
+    try:
+        tap(target)
+        stage('green-start-tap')
+        for i,delay in enumerate((3,3,3,3,2,2,2,2),1):
+            before,_,_=capture('level1-board-%d'%i,delay)
+            target=hit(0,before)
+            if (target and before['occupancy']==0 and before['body'] is None
+                    and 5<=before['score']<=15 and before['holes']<4
+                    and before['progress']==0):
+                break
+        else:
+            return stop('banana-tutorial-unconfirmed')
+        state['started']=True
+        if not owner('throw',pid):
+            return stop('lost-before-throw')
+        stage('banana-bucket-tap')
+        frames=[]
+        if burst:
+            images=burst(pid,target,finish,[None])
+            if not images or not owner('landed',pid):
+                return stop('burst-unconfirmed')
+            frames.extend(inspect(tag,image)[0] for tag,image in images)
+        else:
+            tap(target)
+        state.update(movement('level1-bucket',frames))
+        state['motion']=all(state[k] for k in ('travel','pickup','absorption'))
+        for k in ('pickup','travel','absorption'):
+            stage(k+('-observed' if state[k] else '-unconfirmed'))
+        if not state['motion']:
+            return stop('motion-unconfirmed')
+        # Mid-air proof is separate from motion. Preserve captured evidence
+        # for analysis; do not infer flight from the shelf or the moving belt.
+        if restore:
+            state['restored']=False
+            if not restore(pid):
+                return stop('restore-window-unconfirmed')
+            restored,_,_=capture('level1-resumed',3.5)
+            if not restored or not all(movement('level1-restored',[restored]).values()):
+                return stop('restored-motion-unconfirmed')
+            stage('restored-and-moving')
+            state['restored']=True
+        if not finish:
+            state['passed']=True
+            return stop('motion-observed')
+        for i,color in enumerate(('orange','yellow','brown'),1):
+            for j in range(6):
+                m,_,_=capture('level1-%s-before-%d'%(color,j),.65)
+                target=hit(i,m)
+                if target:
+                    break
+            if not target or not owner(color+'-tap',pid):
+                return stop(color+'-target-unconfirmed')
+            stage(color+'-tap')
+            tap(target)
+        for i in range(5):
+            m,_,_=capture('level1-fourth-%d'%i,1.2)
+            if m and max(m['shelf'])<25 and m['holes']>=6:
+                state['four']=True
+                stage('four-shelf-departures-observed')
+                break
+        if not state['four']:
+            return stop('fourth-unconfirmed')
+        gaps=0
+        won=None
+        for i in range(200):
+            delay=(1.1 if gaps else 14 if state['progress']<82 else
+                   5 if state['progress']<95 else 2.5)
+            m,victory,frame=capture('level1-progress-%03d'%i,delay)
+            if m and m['progress'] is not None:
+                pct=m['progress']
+                if pct//10>state['progress']//10:
+                    stage('progress-bar-estimate-%d'%pct)
+                state['progress']=max(state['progress'],pct)
+                gaps=0
+            else:
+                gaps+=1
+                if victory and state['progress']>=90:
+                    if won is not None and frame!=won:
+                        state['victory']=True
+                        state['passed']=True
+                        stage('banana-victory-panel-confirmed')
+                        return stop('victory-plus-25')
+                    won=frame
+                    stage('base-reward-plus-25-read')
+                if gaps>=7:
+                    return stop('settlement-unconfirmed')
+        return stop('victory-unconfirmed')
+    except (RuntimeError,ValueError,OSError,zlib.error) as exc:
+        return stop(str(exc) if str(exc) in {'deadline','no-frame','unexpected-panel'} else 'capture-error')
+
+
+def full_round():
+    global OUT
+    base=OUT
+    host=adb("shell","pidof",PKG).strip()
+    if not re.fullmatch(rb"[0-9]+",host):
         return False
-    stage("fullscreen-calibration-captured")
-    return True
+    exits=games=0
+    panels=saved=won=False
+    for n in (1,2,3,4):
+        OUT=base/("trial-%d"%n if n<4 else "save-reopen")
+        OUT.mkdir(mode=0o700)
+        stage("native-run-%d"%n)
+        pid,raw=full_enter(n)
+        (OUT/"visual-home.png").write_bytes(raw)
+        entry=_Lesson(*_lesson_pixels(raw))
+        level,balance=entry.home_level(),entry.wallet()
+        stage("home-level-%s-wallet-%s"%(level,balance))
+        if n==1:
+            panels=full_panels(pid)
+            stage("menus-confirmed" if panels else "menus-unconfirmed")
+        elif n==4:
+            second=snap('wallet-confirm',pid,2)
+            if second and full_home(second):
+                confirm=_Lesson(*_lesson_pixels(second))
+                saved=(level==2==confirm.home_level() and balance==545==confirm.wallet())
+                stage("wallet-545-level-2" if saved else "verify-save-manually")
+        if n<4 and level==1 and balance==520:
+            raw=snap("game-home",pid,1)
+            if full_home(raw):
+                finish=n==3 and OBSERVE==1350
+                test=play_level1(raw,pid,snap=snap,tap=tap,stage=stage,owner=owner,out=OUT,
+                    finish=finish,timeout=max(1,OBSERVE-(time.monotonic()-START)-85) if finish else 145,
+                    burst=burst,restore=home_and_back)
+                if test['motion'] and test['restored']:
+                    games+=1
+                if finish:
+                    won=test['victory']
+        if not leave(pid,host):
+            stage("exit-unconfirmed")
+            break
+        exits+=1
+        if n==3 and not won:
+            break
+        time.sleep(1)
+    OUT=base
+    stage("movement-and-restore-%d-exits-%d"%(games,exits))
+    ok=panels and games==3 and (exits==3 if OBSERVE==545 else exits==4 and saved and won)
+    stage("full-round-passed" if ok else "full-round-incomplete")
+    return ok
 
 
 if __name__ == "__main__":
