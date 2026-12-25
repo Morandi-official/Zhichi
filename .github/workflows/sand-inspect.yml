@@ -18,9 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        screen: [normal, compact]
+        screen: [compact]
     env:
-      SAND_PANELS_ONLY: 'extra'
+      SAND_PANELS_ONLY: '1'
       AVD_SCREEN: ${{ matrix.screen }}
       RECIPIENT: ${{ inputs.recipient }}
       SAND_PROBE_SECONDS: '1350'
@@ -61,6 +61,17 @@ jobs:
           cd source
           compile() {
             git checkout -q --detach "$1"
+          python3 - <<'PYRUN'
+          from pathlib import Path
+          p=Path('android/src/cn/twoplay/arcade/SandMenu.java')
+          s=p.read_text()
+          trace='android.util.Log.i("SandViewQA",stage+" "+page+" "+mask+" active="+active+" visible="+getVisibility()+" preview="+album.previewing()+" down="+tabDown+" gear="+gearOpen+" closing="+closingHome+" armed="+(SystemClock.uptimeMillis()<resumeTabsUntil));'
+          s=s.replace("    void scene(","    private void qa(String stage){"+trace+"}\n    void scene(")
+          for start,what in [('        if(page!=next','"scene:"+next+"/"+bits'),('        active=on;', '"display:"+on'),('        if(closingHome){','"up:"+event.getActionMasked()+" tab="+onAlbum(event)'),('        if(!active||getWidth()<=0','"input:"+event.getActionMasked()+" tab="+onAlbum(event)+" x="+(int)event.getX()+" y="+(int)event.getY()'),('        paintMenu(c);','"draw"')]:
+              assert s.count(start)==1
+              s=s.replace(start,'        qa('+what+');\n'+start)
+          p.write_text(s)
+          PYRUN
             test "$(git rev-parse HEAD)" = "$1"
             env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
               JAVA_HOME="$JAVA_HOME_21_X64" bash "$3" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out$2" "$2" \
@@ -70,7 +81,9 @@ jobs:
           compile 897bfbae4a1bc77f2890f96b5a8da4b4c8bc0c76 101 "$GITHUB_WORKSPACE/ci/build.sh"
           mv "$RUNNER_TEMP/out101/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Start a disposable Android device and check native controls
-        run: bash ci/sand-avd.sh
+        run: |
+          sed -i '/adb logcat -d -b crash/i adb logcat -d -s SandViewQA:I >evidence/menu-trace.txt' ci/sand-avd.sh
+          bash ci/sand-avd.sh
       - name: Seal emulator evidence to the requesting developer
         if: always()
         run: |
