@@ -25,6 +25,9 @@ COUNT = 0
 START = time.monotonic()
 # Optional, explicitly bounded observation time for an already interactive
 # first level on slow hosted ARM translation. Never extends Unity startup.
+FIXED_COINS=os.getenv("SAND_FIXED_COINS")=="1"
+OPENING,PRIZE=(5200,100) if FIXED_COINS else (520,25)
+AFTER_WIN=OPENING+PRIZE
 CARDS=os.getenv("SAND_CARDS")=="1"
 OBSERVE = 1350 if os.getenv("SAND_PROBE_SECONDS")=="1350" else 545
 
@@ -2362,7 +2365,7 @@ class _Lesson:
 
     @staticmethod
     def _digit(ink):
-        # The only expected orange HUD labels are 520 and 545. Match
+        # For both the original three digits and new four digits, match
         # their individual strokes. Any unrecognised label needs review.
         l,t=map(min,zip(*ink))
         r,b=map(max,zip(*ink))
@@ -2401,22 +2404,56 @@ class _Lesson:
             return
         cream=lambda r,g,b:r>233 and g>223 and b>194 and r-b<53
         gold=lambda r,g,b:r>232 and 117<g<242 and b<91
-        ys=[y for y in range(18,94) if cream(*self.px(30,y,0))
-            and cream(*self.px(90,y,0)) and gold(*self.px(-10,y,0))]
+        # A four-digit total can touch x=30 and x=90. Anchor the cream
+        # pill outside both text bounds, independently of its contents.
+        ys=[y for y in range(18,94) if cream(*self.px(26,y,0))
+            and cream(*self.px(99,y,0)) and gold(*self.px(-10,y,0))]
         if not ys or not (21<=max(ys)-min(ys)<=39 and len(ys)>19):
             return
         mid=(max(ys)+min(ys))//2
         if self.area(0,-15,mid-13,15,mid+13,gold)<115:
             return
         brown=lambda r,g,b:r-g>=61 and 140<r<245 and 45<g<139 and b<88
-        dots={(x,y) for x in range(28,98) for y in range(mid-13,mid+14)
+        dots={(x,y) for x in range(23,102) for y in range(mid-13,mid+14)
               if brown(*self.px(x,y,0))}
         glyphs=_lesson_runs(sorted(set(x for x,y in dots)))
-        if len(glyphs)!=3 or not (35<=glyphs[0][0]<=44 and 79<=glyphs[-1][1]<=88):
+        if len(glyphs) not in (3,4):
             return
-        digits=''.join(self._digit({(x,y) for x,y in dots if l<=x<=r}) or '?'
-                       for l,r in glyphs)
-        if digits in ('520','545'):
+        # Centres are ~16 units apart. Never accept a clipped 5200 as 520.
+        def read(i,l,r):
+            centre=62+16*(i-(len(glyphs)-1)/2)
+            if abs((l+r)/2-centre)>3 or not 8<=r-l<=15:
+                return '?'
+            ink={(x,y) for x,y in dots if l<=x<=r}
+            t=min(y for x,y in ink)
+            b=max(y for x,y in ink)
+            if not (13<=b-t<=21 and abs((b+t)/2-mid)<=5):
+                return '?'
+            known=self._digit(ink)
+            if known:
+                return known
+            def row(f):
+                y=round(t+(b-t)*f)
+                return [(x-l)/(r-l) for x in range(l,r+1) if (x,y) in ink]
+            # On a 530x750 surface the round bottom of a 0 can fall
+            # one pixel above the usual sample. Check both cap bands.
+            def split(xs):
+                return xs and min(xs)<.27 and max(xs)>.72 and not any(.42<x<.58 for x in xs)
+            caps=all(max(len(row(f)) for f in band)>=.58*(r-l)
+                     for band in ((.06,.11,.16),(.84,.89,.94)))
+            if caps and all(split(row(f)) for f in (.28,.4,.5,.6,.72)):
+                return '0'
+            # 3 has two right-hand curves and a short middle stroke.
+            # A 2 descends left, a 5 has an upper-left stem.
+            waist=row(.48)
+            if (caps
+                    and all(min(row(f),default=0)>.5 for f in (.29,.70))
+                    and waist and .15<min(waist)<.48 and max(waist)>.62
+                    and len(waist)>=.35*(r-l)):
+                return '3'
+            return '?'
+        digits=''.join(read(i,l,r) for i,(l,r) in enumerate(glyphs))
+        if digits in ('520','545','5200','5300'):
             return int(digits)
 
     def start(self):
@@ -2594,12 +2631,40 @@ class _Lesson:
 
     def victory(self):
         # Independent evidence: completed art card, blue title, gold pile,
-        # green continue button and the three blue +25 glyphs, all centred.
+        # green continue button and the blue reward glyphs, all centred.
         if (self.area(None,-100,-318,80,-267,self.blue)<333
                 or self.area(None,0,102,40,140,lambda r,g,b:r>214 and 90<g<225 and b<74)<167
                 or self.area(None,-50,-154,80,-1,lambda r,g,b:r>210 and 80<=g<190 and b<80)<1250
                 or self.area(None,20,259,197,307,lambda r,g,b:g>184 and g-r>65 and g-b>118)<1708):
             return False
+        if FIXED_COINS:
+            # Gold pile to the left; avoid both coin glints and isolated confetti.
+            ink={(x,y) for x in range(46,135) for y in range(109,141)
+                 if self.blue(*self.px(x,y))}
+            glyphs=_lesson_runs(sorted({x for x,y in ink}))
+            glyphs=[(l,r) for l,r in glyphs if r-l>=3]
+            if len(glyphs)!=4 or not 76<sum(glyphs[0]+glyphs[-1])/4<103:
+                return False
+            for (l,r),digit in zip(glyphs,"+100"):
+                ys=[y for x,y in ink if l<=x<=r]
+                t,b=min(ys),max(ys)
+                if not (8<=b-t<=24 and 3<=r-l<=18):return False
+                def row(frac):
+                    y=round(t+(b-t)*frac)
+                    return [(x-l)/(r-l) for x in range(l,r+1) if (x,y) in ink]
+                if digit=='+':
+                    if len(row(.5))<.62*(r-l) or len(row(.11))>.64*(r-l):return False
+                if digit=='1':
+                    if r-l>12 or len(row(.55))>8 or not row(.87):return False
+                if digit=='0':
+                    if r-l<9 or min(len(row(.09)),len(row(.91)))<.49*(r-l):return False
+                    gap=0
+                    for f in (.35,.4,.45,.5,.55,.6,.65):
+                        xs=row(f)
+                        if xs and min(xs)<.27 and max(xs)>.73 and not any(.43<u<.57 for u in xs):
+                            gap+=1
+                    if gap<4:return False
+            return True
         ink={(x,y) for x in range(61,116) for y in range(110,140)
              if self.blue(*self.px(x,y))}
         runs=_lesson_runs(sorted(set(x for x,y in ink)))
@@ -2801,9 +2866,9 @@ def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
                         state['victory']=True
                         state['passed']=True
                         stage('banana-victory-panel-confirmed')
-                        return stop('victory-plus-25')
+                        return stop('victory-plus-%d'%PRIZE)
                     won=frame
-                    stage('base-reward-plus-25-read')
+                    stage('base-reward-plus-%d-read'%PRIZE)
                 if gaps>=7:
                     return stop('settlement-unconfirmed')
         return stop('victory-unconfirmed')
@@ -2835,9 +2900,9 @@ def disposable_menu_test():
             return snap(prefix+tag,pid,wait)
         if n==1:
             for i in range(5):
-                if _Lesson(*_lesson_pixels(raw)).wallet()==520:break
+                if _Lesson(*_lesson_pixels(raw)).wallet()==OPENING:break
                 raw=snap("idle-"+str(i),pid,.77)
-            check(_Lesson(*_lesson_pixels(raw)).wallet()==520,"new-wallet")
+            check(_Lesson(*_lesson_pixels(raw)).wallet()==OPENING,"new-wallet")
             # First click after a cold launch. Capture the entire transition,
             # including between the separate high-resolution PNG samples.
             from concurrent.futures import ThreadPoolExecutor
@@ -2898,7 +2963,7 @@ def disposable_menu_test():
             check(store and tile(store,w/2,h-82*k,lambda r,g,b:b-r>80,108)>64,"store-restored")
             home=press("wallet",w/2,h-82*k,5)
             check(full_home(home),"home-after-offer")
-            check(_Lesson(*_lesson_pixels(home)).wallet()!=520,"wallet-changed")
+            check(_Lesson(*_lesson_pixels(home)).wallet()!=OPENING,"wallet-changed")
             raw=home
         (OUT/"visual-home.png").write_bytes(raw)
         if not leave(pid,host):return False
@@ -2925,6 +2990,11 @@ def card_round(pid,initial):
     def check(pass_,name):
         stage(name+("-ok" if pass_ else "-unconfirmed"))
         if not pass_:raise RuntimeError()
+    before=snap("before-shop",pid,2)
+    def balance_text(frame):
+        view=_Lesson(*_lesson_pixels(frame))
+        return {(x,y) for y in range(18,94) for x in range(23,102)
+                if (lambda r,g,b:r-g>=61 and 140<r<245 and 45<g<139 and b<88)(*view.px(x,y,0))}
     store=press("shop",w*.84,h-80*k,5)
     check(store and not full_home(store) and tile(store,w/2-239*k,523*k,green,67)>46,"daily-coin-control")
     # A daily draw can put a 950-coin bundle in the first slot.
@@ -2939,27 +3009,43 @@ def card_round(pid,initial):
             cyan=lambda r,g,b:g>164 and b>169 and r<98 and abs(b-g)<50
             lime=lambda r,g,b:g>154 and r<174 and b<76 and g>r+34
             score=tile(store,x-29*k,y-13*k,cyan,41)+tile(store,x-29*k,y-13*k,lime,41)
+            # Heart or magnet can occupy *all* six cells. Their red
+            # icons are also affordable on the new 5,200-coin ledger.
+            if FIXED_COINS:
+                red=lambda r,g,b:r>182 and r-g>102 and b<162
+                score+=tile(store,x,y+24*k,red,68)
             if score>22 and tile(store,x,price,green,67)>46:
                 candidates.append((score,column,row,x,price))
     check(candidates,"affordable-item")
     _,col,row,x,price=max(candidates)
     stage("slot-"+str(1+col+3*row))
     paid=press("spend",x,price,5)
-    check(paid and tile(paid,w/2,h/2-420*k,lambda r,g,b:r>225 and g>129 and b<104,120)>115
-          and tile(paid,w/2,h/2+468*k,green,94)>60,"daily-reward")
+    # Check both gold ends of the ribbon, white title and green
+    # continue control separately. Text occupies most of the middle.
+    gold=lambda r,g,b:r>225 and g>129 and b<104
+    check(paid and min(tile(paid,w/2+d*k,h/2-420*k,gold,52) for d in (-226,226))>96
+          and tile(paid,w/2,h/2-420*k,lambda r,g,b:min(r,g,b)>213,106)>19
+          and tile(paid,w/2,h/2+468*k,green,94)>92,"daily-reward")
     store=press("continue",w/2,h/2+465*k,4)
     check(store and tile(store,w/2,h-82*k,lambda r,g,b:b-r>80,108)>64,"store-restored")
     home=press("wallet",w/2,h-82*k,5)
     check(full_home(home),"home-after-offer")
-    check(_Lesson(*_lesson_pixels(home)).wallet()!=initial,"wallet-changed")
+    old,new=balance_text(before),balance_text(home)
+    check(len(old)>180 and len(new)>110 and len(old^new)>75 and
+          _Lesson(*_lesson_pixels(home)).wallet()!=initial,"wallet-changed")
 
     daily=press("daily",w/2+290*k,h/2+104*k,4)
     check(daily and not full_home(daily) and tile(daily,w/2,h/2+350*k,green,90)>60,"sign-can-claim")
     claimed=press("claimed",w/2,h/2+350*k,5)
-    check(claimed and not full_home(claimed) and tile(claimed,w/2,h/2+350*k,green,90)<60,"sign-claimed")
+    def claimed_state(frame):
+        slate=lambda r,g,b:8<b-g<28 and 14<g-r<40 and 115<g<222
+        return (frame and not full_home(frame)
+                and tile(frame,w/2,h/2+350*k,green,90)<60
+                and tile(frame,w/2,h/2+350*k,slate,104)>55)
+    check(claimed_state(claimed),"sign-claimed")
     check(full_home(press("close",w/2+271*k,h/2-463*k,4)),"sign-close")
     again=press("again",w/2+290*k,h/2+104*k,4)
-    check(again and not full_home(again) and tile(again,w/2,h/2+350*k,green,90)<60,"sign-reopen")
+    check(claimed_state(again),"sign-reopen")
     check(full_home(press("finish",w/2+271*k,h/2-463*k,4)),"sign-home")
     return True
 
@@ -2996,14 +3082,14 @@ def full_round():
             second=snap('wallet-confirm',pid,2)
             if second and full_home(second):
                 confirm=_Lesson(*_lesson_pixels(second))
-                saved=(level==2==confirm.home_level() and balance==545==confirm.wallet())
-                stage("wallet-545-level-2" if saved else "verify-save-manually")
-        if n<4 and level==1 and balance==520:
+                saved=(level==2==confirm.home_level() and balance==AFTER_WIN==confirm.wallet())
+                stage("wallet-%d-level-2"%AFTER_WIN if saved else "verify-save-manually")
+        if n<4 and level==1 and balance==OPENING:
             raw=snap("game-home",pid,1)
             if full_home(raw):
                 finish=n==3 and OBSERVE==1350
                 test=play_level1(raw,pid,snap=snap,tap=tap,stage=stage,owner=owner,out=OUT,
-                    finish=finish,timeout=max(1,OBSERVE-(time.monotonic()-START)-85) if finish else 145,
+                    finish=finish,timeout=max(1,OBSERVE+(90 if CARDS else 0)-(time.monotonic()-START)-85) if finish else 145,
                     burst=burst,restore=home_and_back)
                 if test['motion'] and test['restored']:
                     games+=1
@@ -3024,7 +3110,7 @@ def full_round():
         OUT.mkdir(mode=0o700)
         pid,raw=full_enter(5)
         (OUT/"visual-home.png").write_bytes(raw)
-        ok=card_round(pid,545 if saved else 520) and leave(pid,host)
+        ok=card_round(pid,AFTER_WIN if saved else OPENING) and leave(pid,host)
         OUT=base
         stage("card-round-passed" if ok else "card-round-failed")
     stage("full-round-passed" if ok else "full-round-incomplete")
@@ -3133,9 +3219,9 @@ def exit_story_test():
         return (cx+x*k,cy+y*k)
     for j in range(5):
         m=_Lesson(*_lesson_pixels(home))
-        if m.home_level()==1 and m.wallet()==520:break
+        if m.home_level()==1 and m.wallet()==OPENING:break
         home,m=see('idle-'+str(j),.8)
-    check(m.home_level()==1 and m.wallet()==520,'fresh-level')
+    check(m.home_level()==1 and m.wallet()==OPENING,'fresh-level')
     press('play',m.start())
     gear=board('start')
     for key in ('keep','retry','home'):
@@ -3156,8 +3242,8 @@ def exit_story_test():
             press('back-home',point(0,406))
             for j in range(7):
                 final,m=see('home-return-'+str(j),3)
-                if full_home(final) and m.home_level()==1 and m.wallet()==520:break
-            check(full_home(final) and m.home_level()==1 and m.wallet()==520,'home-level-1-wallet-520')
+                if full_home(final) and m.home_level()==1 and m.wallet()==OPENING:break
+            check(full_home(final) and m.home_level()==1 and m.wallet()==OPENING,'home-level-1-wallet-%d'%OPENING)
             (OUT/'visual-home.png').write_bytes(final)
     check(leave(pid,host),'lobby')
     stage('exit-story-passed')

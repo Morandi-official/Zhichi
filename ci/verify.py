@@ -8,6 +8,8 @@ ALLOWED = re.compile(r'(android/src/.+\.java|android/res/.+\.xml|android/Android
 TV_PINS = {'tools/bt/CinemaApplication.java': '53fd2c5aefbbac5c875d38522515fa4b9a5703a5', 'tools/xt/XtRuntime.java': '17d77ed37266c40e165b28d3d1b6f3ce3eb42aaf'}
 # Reviewed Christmas sky, landscape and cover media plus the package manifest.
 TREE_PINS = {
+    # Exact reviewed classic Sand settlement adapter.
+    "tools/sand.py": "e80d47f3b569d1018663e750268fadb14ef76016",
     "tools/app-build.mjs": "f52dc48fcd3981e054b2f239b82d73469d4e40df",
     "web/christmas/cover.jpg": "6c623ab4795d3253667c018ee2e1683eec0e98f1",
     "web/christmas/publicationjpg0907.jpg": "54430bf3e99066407962f23da70acc09ae6011f3",

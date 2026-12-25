@@ -27,6 +27,11 @@ fi
 # feature without relying on a version number or altering older probes.
 if unzip -p "$base/unsigned.apk" classes.dex | LC_ALL=C grep -aF 'cn/twoplay/arcade/SandPrize;' >/dev/null; then
     export SAND_CARDS=1
+    # Bind expected rewards to the reviewed package version, never to the
+    # result of the OCR check itself.
+    version=$("$sdk/aapt2" dump badging "$base/unsigned.apk" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
+    [[ "$version" =~ ^[0-9]+$ ]]
+    if ((version>=115)); then export SAND_FIXED_COINS=1; fi
 fi
 install_image() {
     image="system-images;android-$1;google_apis;x86_64"
