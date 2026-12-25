@@ -1638,12 +1638,43 @@ def visit_tabs(pid,home,wallet):
                     continue
             elif green_start(raw):
                 continue
+            if index==2:
+                raw=snap("nav-shop-loaded",pid,6)
+                if not raw or selected_tab(raw)!=2:
+                    stage("shop-transition-unconfirmed")
+                    return None
+            if index==0:
+                # Keep the first frame as well. A short-lived placeholder
+                # must not be mistaken for the final virtualised grid.
+                for seconds,pause in ((6,3),(12,5)):
+                    raw=snap(tag+"-after-%d"%seconds,pid,pause)
+                    if not raw or selected_tab(raw)!=0:
+                        stage("collection-transition-unconfirmed")
+                        return None
             stage(tag+"-observed")
             break
         else:
             stage(tag+"-unconfirmed")
             return None
     return raw
+
+
+def saved_album(raw,pid):
+    # Compare the 0/2500 grid to a fresh process after a verified victory.
+    # Stay inside the collection. No blind swipes, item clicks or purchases.
+    if selected_tab(raw)!=1 or not owner("album-before",pid):
+        return
+    tap(point(TAB_X[0],1090))
+    for delay,name in ((2,"first"),(8,"loaded")):
+        frame=snap("saved-album-"+name,pid,delay)
+        if selected_tab(frame)!=0:
+            stage("saved-album-unconfirmed")
+            return
+    if not owner("saved-album-scroll",pid):
+        return
+    adb("shell","input","swipe",*point(270,906),*point(270,545),525)
+    frame=snap("saved-album-scroll",pid,2.2)
+    stage("saved-album-sampled" if selected_tab(frame)==0 else "album-scroll-unconfirmed")
 
 
 def check_settings(raw,pid):
@@ -1697,6 +1728,8 @@ def visual_trial(trial,raw,pid,accessible=False):
         # of any fluctuations in the score/particles or transient overlays.
         trial.saved=home_level(raw)==home_level(check)==2
         stage("stage-two-observed" if trial.saved else "saved-level-unconfirmed")
+        if trial.index==4 and trial.saved and amount==545 and OBSERVE==1350:
+            saved_album(check,pid)
         if trial.index==5 and trial.saved and amount==545:
             check_settings(check,pid)
         return trial.saved
