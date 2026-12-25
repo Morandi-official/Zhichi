@@ -135,10 +135,36 @@ static int hud_fade(void *panel,void *group,void *single,void *boolean,int guide
     return hide;
 }
 
+// The two Spine SkeletonGraphic children in guideUI.prefab also have
+// additive passes. CanvasGroup fades the text, but those passes can still
+// draw white silhouettes above Settings. Shrink *only* their artwork.
+// Preserve the layout roots, animator, typewriter and finger positioning.
+// Both marker scales are non-zero, reversible binary shifts. Never change
+// an unrecognized transform or undo a scale authored by another animation.
+static void hud_lesson_ink(void *panel,void *core,int hide) {
+    if (!panel || !core) return;
+    void *root=read_property(panel,"get_transform");
+    void *vector=il2cpp_class_from_name(core,"UnityEngine","Vector3");
+    if (!root || !vector) return;
+    static const char *paths[]={"tips/ydaot","fingerRoot/finger/shouz"};
+    static const float original[]={1.f,.8f};
+    for (int i=0;i<2;i++) {
+        void *leaf=at_path(root,paths[i]);
+        void *box=read_property(leaf,"get_localScale");
+        if (!box || il2cpp_object_get_class(box)!=vector) continue;
+        const Point3 *v=il2cpp_object_unbox(box);
+        float marker=original[i]/4096.f;
+        if (!v || v->z!=1.f || v->x!=v->y || v->x!=(hide?original[i]:marker)) continue;
+        float size=hide?marker:original[i];
+        Point3 next={size,size,1.f};
+        home_call(leaf,"set_localScale",1,(void *[]){&next});
+    }
+}
+
 // This path runs on the game queue, after scene readiness and outside
 // purchasing/boot probes. The Java side allows at most one pending sample.
 static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
-                       void *instance,void *get,int acknowledged,void *group) {
+                       void *instance,void *get,int acknowledged,void *group,void *core) {
     int id=2;
     void *error=0;
     void *game=il2cpp_runtime_invoke(get,instance,(void *[]){&id},&error);
@@ -205,7 +231,8 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     // Keep Unity visible until the exact level has a live Android renderer.
     // Restore it beneath the game's own modals; no overlay covers a dialog.
     if (!hud_widgets(widgets,boolean,acknowledged!=level || (flags&6))) goto original;
-    hud_fade(guide,group,single,boolean,1,cover);
+    int covered=hud_fade(guide,group,single,boolean,1,cover);
+    hud_lesson_ink(guide,core,covered);
     board_hud.panel=modal>0?modal:0;
     board_hud.clear=hud_fade(popup,group,single,boolean,0,
                              modal>0 && acknowledged==(level|(modal<<12)));
@@ -220,6 +247,7 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     board_hud.fine=(unsigned)(progress*10000.f);
     return level | ((int)(progress*100.f)<<12) | (flags<<20);
 original:
+    hud_lesson_ink(guide,core,0);
     hud_fade(guide,group,single,boolean,1,0);
     hud_fade(popup,group,single,boolean,0,0);
     hud_widgets(widgets,boolean,1);

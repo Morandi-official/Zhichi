@@ -204,7 +204,7 @@ static int inspect_ui(enum scan purpose, int chapter) {
         if (readiness) status = 14;
         if (*blocked) return (readiness || purpose==BOARD_HUD) ? 0 : 2;
         if (purpose==BOARD_HUD)
-            return inspect_hud(assembly,system,tmp,boolean,instance,get,chapter,group);
+            return inspect_hud(assembly,system,tmp,boolean,instance,get,chapter,group,core);
         if (readiness) status = 15;
         static const int ids[] = {2, 0, 17};
         for (unsigned index = 0; index < sizeof(ids) / sizeof(ids[0]); ++index) {

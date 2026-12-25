@@ -25,6 +25,9 @@ final class SandEnd {
     private final Rect src=new Rect();
     private final RectF dst=new RectF();
     private final Paint art=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    // Adjacent slices have a shared, axis-aligned edge. Anti-aliasing each
+    // rectangle separately leaves a translucent line at fractional scales.
+    private final Paint slice=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final RadialGradient dusk=new RadialGradient(0,-95,675,
             0xff463a49,0xff151625,Shader.TileMode.CLAMP);
@@ -118,7 +121,7 @@ final class SandEnd {
                 float dw=i==1?w-2*edge:edge;
                 src.set(sx,sy,sx+ww,sy+hh);
                 dst.set(left,dy,left+dw,dy+dh);
-                c.drawBitmap(b,src,dst,art);
+                c.drawBitmap(b,src,dst,slice);
                 left+=dw;
             }
             dy+=dh;
@@ -220,7 +223,7 @@ final class SandEnd {
         c.translate(w*.5f,h*.5f);
         c.scale(k,k);
         if(!cleared)ink.setShader(dusk);
-        ink.setColor(cleared?0x4a120e21:0xffffffff);
+        ink.setColor(cleared?0x9c100e21:0xffffffff);
         c.drawRect(-w/(2*k),-h/(2*k),w/(2*k),h/(2*k),ink);
         ink.setShader(null);
         if(panel==EXIT)warning(c);else failure(c);
