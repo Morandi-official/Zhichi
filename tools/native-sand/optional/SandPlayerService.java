@@ -234,9 +234,14 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         Surface prev=surface;
         surface=next;
         hostWidth=width;hostHeight=height;
+        // The nearly transparent original window needs just one native
+        // swap. Its pixel budget is independent of the visible host queue.
+        float scale=Math.min(1f,(float)BOOTSTRAP_EDGE/Math.max(width,height));
+        int bootWidth=Math.max(2,Math.round(width*scale));
+        int bootHeight=Math.max(2,Math.round(height*scale));
         if(!started){
             started=true;
-            first=SandFirstWindow.tryMount(window,player,width,height,this::ownSurfaceReady);
+            first=SandFirstWindow.tryMount(window,player,bootWidth,bootHeight,this::ownSurfaceReady);
             if(first!=null){
                 // A resumed non-focusable Activity is not a focused Unity window.
                 // Only the internal bootstrap surface needs this transition.
@@ -249,7 +254,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         if(first!=null){
             // Only retain the newest host handle; none has reached Unity yet.
             if(prev!=null)prev.release();
-            window.mount(player,width,height);
+            window.mount(player,bootWidth,bootHeight);
             if(wantsPlay&&firstReady){
                 if(!playing)play(appFocus);
                 else observeFirstRender(false);
@@ -274,7 +279,9 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private void showExternal(Surface prev,boolean handoff){
         try{
             if(!player.showOutput(surface,handoff)){fail(23);return;}
-            window.mount(player,hostWidth,hostHeight);
+            // A resize of the still-attached original SurfaceView could
+            // enqueue another display change during the external swap.
+            if(!player.handoffPending())window.mount(player,hostWidth,hostHeight);
             player.game.surfaceChanged();
             mark(MOUNT);
         }finally{
@@ -406,7 +413,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         // The host only starts wallet reads after its independent PixelCopy
         // confirms the game is visible on the replacement output.
         if(mode==0&&renderReported){
-            player.releaseBootstrap();
+            if(player.handoffPending()){
+                player.releaseBootstrap();
+                window.mount(player,hostWidth,hostHeight);
+            }
             if(!settled){
                 int step=player.game.localReadiness();
                 if(step>=9&&step<=17){spot=step;mark(0);}

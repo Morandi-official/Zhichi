@@ -380,6 +380,7 @@ public class SandProcessCheck {
   SandFirstWindow.enabled=true;start();
   SandFirstWindow initial=SandFirstWindow.current;
   assert initial!=null && initial.closes==0 && app.window.content.child instanceof LocalPlayer;
+  assert app.window.content.child.getWidth()==252 && app.window.content.child.getHeight()==448;
   assert flagged(WINDOW_START) && (markers()&(DISPLAY_ACK|WINDOW_READY|WINDOW_HANDOFF))==0;
   proc.retrySurface();tick(20);
   assert SandFirstWindow.current==initial && initial.closes==0;
@@ -408,8 +409,10 @@ public class SandProcessCheck {
   if(pause){
    holder.change(true,990,1830);tick(200);
    assert old.getParent()==owner:"resize released the pending queue";
+   assert owner.getWidth()==252 && owner.getHeight()==448:"relayout of retained GL child";
    proc.sync(false,ignored->{});tick(200);
    assert old.getParent()==null:"confirmed output retained original queue";
+   assert owner.getWidth()==990 && owner.getHeight()==1830:"stale host size after handoff";
   }
   Surface active=surface;
   proc.dispose();tick(20000);
@@ -476,7 +479,9 @@ public class SandProcessCheck {
   assert host.phase==39 && flagged(WINDOW_HANDOFF):"resize burst exhausted render polling after "+reads+" reads";
   assert reads==15:"expected one initial check plus fourteen timed polls, got "+reads;
   assert Collections.frequency(events,"resume")==1 && Collections.frequency(events,"attach")==1;
-  assert app.window.content.child.getHeight()==1746 && surface.isValid();
+  assert app.window.content.child.getHeight()==448 && surface.isValid();
+  proc.sync(false,rows::add);tick(0);
+  assert app.window.content.child.getWidth()==1080 && app.window.content.child.getHeight()==1746;
   proc.dispose();tick(20000);released();assert host.errors.isEmpty();
  }
  void renderProgress(){
@@ -646,7 +651,7 @@ public class SandProcessCheck {
   // A valid low-resolution row reaches the engine, but never reaches the
   // client. The full-resolution resize may outlast the host's scene budget.
   proc.bootSize(1080,2400);ready=true;renderCount=1;proc.resumePlay();proc.focus(true);
-  holder.change(true,202,448);tick(200);
+  holder.change(true,922,2048);tick(200);
   assert flagged(RENDER_ACK);
   root=1;proc.sync(false,rows::add);tick(0);
   assert rows.size()==1&&rows.get(0)==null&&holder.restores==1;
@@ -671,15 +676,50 @@ public class SandProcessCheck {
   }
   assert app.unbound==1&&app.window.isDestroyed();
  }
+ void hdWindowBoot(boolean tablet){
+  int width=tablet?1620:1080,height=tablet?2880:1920;
+  int loadingWidth=tablet?1152:width,loadingHeight=tablet?2048:height;
+  SandFirstWindow.enabled=true;
+  proc.bootSize(width,height);ready=true;proc.resumePlay();proc.focus(true);
+  holder.change(true,loadingWidth,loadingHeight);tick(0);
+  View player=app.window.content.child;
+  assert player.getWidth()==252 && player.getHeight()==448;
+  app.window.resume();app.window.onWindowFocusChanged(true);
+  SandFirstWindow.current.signal();tick(100);
+  renderCount=1;tick(100);
+  assert flagged(RENDER_ACK|WINDOW_HANDOFF) && player.getHeight()==448;
+  proc.sync(false,rows::add);tick(16);
+  assert player.getWidth()==loadingWidth && player.getHeight()==loadingHeight;
+  proc.view().touch(30);tick(0);assert !events.contains("touch30");
+  root=1;proc.sync(false,rows::add);tick(0);
+  if(tablet){
+   assert rows.get(1)==null && holder.restores==1;
+   proc.view().touch(31);tick(0);assert !events.contains("touch31");
+   holder.change(true,width,height);tick(16);
+   proc.sync(false,rows::add);tick(0);
+  }else assert holder.restores==0;
+  assert rows.get(rows.size()-1)[5]==1;
+  assert player.getWidth()==width && player.getHeight()==height;
+  proc.view().touch(32);tick(0);assert events.contains("touch32");
+  proc.dispose();tick(20000);released();assert host.errors.isEmpty();
+ }
  void startupSize(){
   proc.bootSize(300,444);
   assert holder.fixedWidth==0 && holder.restores==0;
+  proc.bootSize(720,1600);
+  assert holder.fixedWidth==0 && holder.restores==0;
+  proc.bootSize(1080,1920);
+  assert holder.fixedWidth==0 && holder.restores==0;
   proc.bootSize(380,622);
   assert holder.fixedWidth==274 && holder.fixedHeight==448;
+  proc.bootSize(2120,3000);
+  assert holder.fixedWidth==1447 && holder.fixedHeight==2048;
+  proc.bootSize(1620,2880);
+  assert holder.fixedWidth==1152 && holder.fixedHeight==2048;
   proc.bootSize(1080,2400);
-  assert holder.fixedWidth==202 && holder.fixedHeight==448;
+  assert holder.fixedWidth==922 && holder.fixedHeight==2048;
   ready=true;proc.resumePlay();proc.focus(true);
-  holder.change(true,202,448);tick(0);
+  holder.change(true,922,2048);tick(0);
   proc.sync(false,rows::add);tick(0);
   assert holder.restores==0 && rows.size()==1;
   proc.view().touch(0);tick(0);assert !events.contains("touch0");
@@ -697,6 +737,9 @@ public class SandProcessCheck {
  }
  public static void main(String[] args)throws Exception{
   new SandProcessCheck().startupSize();
+  new SandProcessCheck().hdWindowBoot(false);
+  new SandProcessCheck().hdWindowBoot(true);
+  System.out.println("HD phone/tablet loading, retained bootstrap, final board size and touch guards passed.");
   new SandProcessCheck().sceneTimeout(false,false,false,false);
   new SandProcessCheck().sceneTimeout(true,false,false,false);
   new SandProcessCheck().sceneTimeout(false,true,false,false);
