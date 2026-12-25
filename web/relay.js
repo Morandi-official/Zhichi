@@ -42,7 +42,7 @@ export class Link {
      if(sock!==this.ws)return;
      this.last=t();
      const {name,key,avatar}=this.profile;
-     this.send('hello',{v:2,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1});
+     this.send('hello',{v:2,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,tree:1,follow:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1});
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;
@@ -243,7 +243,7 @@ export class Link {
        performance.now()-(this.releaseAt??-Infinity)>=125&&
        Object.keys(data.a).every(k=>k==='k'||k==='slow')&&
        Object.keys(data).every(k=>k==='round'||k==='q'||k==='a');
-     const stop=t==='leave'||t==='returnLobby'||t==='hide'&&data?.on===true||
+     const stop=t==='follow'&&data?.op==='end'||t==='leave'||t==='returnLobby'||t==='hide'&&data?.on===true||
        t==='call'&&(data?.op==='end'||data?.op==='decline')||
        (t==='cinema'||t==='spectate')&&data?.op==='end';
      if(!(stop||release)||data?.t!==undefined)return false;
@@ -254,7 +254,7 @@ export class Link {
        // At the hard limit a matching cancellation must still revoke
        // consent. Retire this control socket and its capture resources.
        // A failed ordinary return to lobby must not tear down a call.
-       if(r&&(t==='leave'||t==='hide'||t==='call'&&this.callId&&this.callId===data.id||
+       if(r&&(t==='follow'||t==='leave'||t==='hide'||t==='call'&&this.callId&&this.callId===data.id||
           t==='spectate'&&this.watchId&&this.watchId===data.sid||
           t==='cinema'&&this.cinemaId&&this.cinemaId===data.sid)){
          this.ws=null;this.hello=false;this.closeVideo();s.close(1000,'stop');

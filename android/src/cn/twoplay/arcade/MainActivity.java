@@ -65,6 +65,7 @@ public final class MainActivity extends Activity {
     private final SandHost sand=new SandHost(this);
     private final SandReport sandReport=new SandReport(this);
     private final CallMedia calls = new CallMedia(this);
+    private final TreePhotos photos = new TreePhotos(this);
     private Runnable removeBackHandler;
     private long lastBuzz, lastCopy;
     // Only a fresh, unobscured interaction on the foreground app can arm
@@ -243,7 +244,7 @@ public final class MainActivity extends Activity {
                 return false;
             }
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> reply, FileChooserParams params) {
-                reply.onReceiveValue(null);
+                photos.choose(view,reply,params);
                 return true;
             }
             @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
@@ -254,8 +255,8 @@ public final class MainActivity extends Activity {
             @Override public void onDownloadStart(String url, String agent, String disposition, String type, long size) {}
         });
         w.setWebViewClient(new WebViewClient() {
-            // The app starts the main document with loadUrl. Only its local
-            // emulator child may navigate, and only to the packaged runtime.
+            // The app starts the main document with loadUrl. Only the
+            // allowlisted, packaged child documents may navigate.
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 return !trusted(view) || !LocalSite.isRuntimeFrame(req);
             }
@@ -265,6 +266,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
                 if (game!=v)return;
+                photos.cancel();
                 storageOwner=null;
                 mediaReady=false;
                 endCall();
@@ -300,6 +302,7 @@ public final class MainActivity extends Activity {
     private void failed(final WebView broken) {
         if (game==broken){sand.stop();cinema.close();}
         if (game!=broken)return;
+        photos.cancel();
         storageOwner=null;
         endCall();
         game=null;
@@ -324,6 +327,14 @@ public final class MainActivity extends Activity {
     }
     boolean visibleApp(WebView owner) {
         return (foreground || cinema.visible()) && trusted(owner);
+    }
+    boolean mayPickPhotos(WebView owner) {
+        return foreground && hasWindowFocus() && trusted(owner) && owner.getParent()==stage
+                && !cinema.active() && !sand.active() && !calls.prompting();
+    }
+    boolean choosingPhotos(){return photos.prompting();}
+    @Override protected void onActivityResult(int code,int result,Intent data) {
+        if(!photos.result(code,result,data))super.onActivityResult(code,result,data);
     }
     boolean atHome() {return foreground;}
     boolean captureFocus(){return hasWindowFocus()||cinema.visible()||sand.keyFocus();}
@@ -362,6 +373,9 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=29)obscured|=MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED;
         if((event.getFlags()&obscured)!=0 || action==MotionEvent.ACTION_CANCEL)storageOwner=null;
         else if(action==MotionEvent.ACTION_UP)storageInteraction();
+        boolean userTap=action==MotionEvent.ACTION_UP && (event.getFlags()&obscured)==0;
+        photos.interaction(userTap);
+        calls.entryTap(userTap);
         if ((action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP)
                 && (event.getFlags() & MotionEvent.FLAG_WINDOW_IS_OBSCURED)==0)calls.interaction();
         return sand.dispatch(event)||super.dispatchTouchEvent(event);
@@ -397,7 +411,9 @@ public final class MainActivity extends Activity {
         int code=event.getKeyCode();
         if (event.getAction()==KeyEvent.ACTION_UP &&
                 (code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_CENTER
-                ||code==KeyEvent.KEYCODE_SPACE)){calls.interaction();storageInteraction();}
+                ||code==KeyEvent.KEYCODE_SPACE)){
+            calls.interaction();storageInteraction();photos.interaction(true);calls.entryTap(true);
+        }
         return super.dispatchKeyEvent(event);
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] results) {
@@ -483,6 +499,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        photos.cancel();
         sand.destroy();vitals.close();
         cinema.dispose();
         endCall();
@@ -623,6 +640,12 @@ public final class MainActivity extends Activity {
                     stage.requestApplyInsets();
                 }
             });
+        }
+        @JavascriptInterface public void arrivalConsent(final boolean on){
+            runOnUiThread(()->{if(trusted(owner))calls.arrivalConsent(owner,on);});
+        }
+        @JavascriptInterface public void prepareArrival(){
+            runOnUiThread(()->{if(trusted(owner))calls.prepareArrival(owner);});
         }
         @JavascriptInterface public void prepareCapture(final boolean mic,final boolean camera){
             runOnUiThread(new Runnable(){

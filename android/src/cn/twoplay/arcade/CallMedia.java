@@ -24,6 +24,7 @@ final class CallMedia {
     private final MainActivity activity;
     private final ArrayDeque<Grant> queue=new ArrayDeque<>();
     private long interactedUntil,micUntil,cameraUntil;
+    private long entryTapUntil,arrivalUntil;
     private volatile boolean prompt;
     private int nextCode=3100,activeCode;
     private Grant waiting;
@@ -59,11 +60,36 @@ final class CallMedia {
 
     CallMedia(MainActivity activity){this.activity=activity;}
 
-    boolean prompting(){return prompt;}
+    // A translucent system photo sheet can pause the Activity as well.
+    // A real onStop still tears down capture under the existing policy.
+    boolean prompting(){return prompt || activity.choosingPhotos();}
 
     void interaction(){interactedUntil=SystemClock.uptimeMillis()+ARM_MS;}
 
+    // Only an unobscured release in the local activity can mark an explicit
+    // join. A host may wait for a partner longer than the normal tap window.
+    // Store only the intent, never devices, permissions or open tracks.
+    void entryTap(boolean clear){
+        entryTapUntil=clear?SystemClock.elapsedRealtime()+1800:0;
+    }
+    void arrivalConsent(WebView owner,boolean on){
+        arrivalUntil=0;
+        long now=SystemClock.elapsedRealtime();
+        if(!on||now>=entryTapUntil||captured||prompting()||!queue.isEmpty()
+                ||!activity.atHome()||!activity.trusted(owner)||!activity.hasWindowFocus())return;
+        entryTapUntil=interactedUntil=0;
+        arrivalUntil=now+300000;
+    }
+    void prepareArrival(WebView owner){
+        long deadline=arrivalUntil;
+        arrivalUntil=0;
+        if(SystemClock.elapsedRealtime()>=deadline||captured||prompting()||!queue.isEmpty()
+                ||!activity.visibleApp(owner)||!activity.captureFocus())return;
+        micUntil=cameraUntil=SystemClock.uptimeMillis()+ARM_MS;
+    }
+
     void arm(WebView owner,boolean mic,boolean camera) {
+        arrivalUntil=0;
         long now=SystemClock.uptimeMillis();
         if((!mic&&!camera)||!activity.visibleApp(owner)||!activity.captureFocus()
                 ||now>=interactedUntil)return;
@@ -218,6 +244,7 @@ final class CallMedia {
 
     void end() {
         activeCode=0;waiting=null;prompt=false;
+        entryTapUntil=arrivalUntil=0;
         interactedUntil=micUntil=cameraUntil=0;
         while(!queue.isEmpty())queue.removeFirst().finish(false);
         captured=false;

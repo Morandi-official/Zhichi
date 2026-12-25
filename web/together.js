@@ -1,0 +1,252 @@
+import {native,now} from './platform.js';
+import {StarLink} from './star-link.js';
+import {Mirror} from './mirror.js';
+import {arrivalCheck} from './views.js';
+
+function element(tag,id){
+ const el=document.createElement(tag);el.id=id;el.hidden=true;document.body.appendChild(el);return el
+}
+// One switch per pair. Calls, app following and the currently selected activity
+// have different lifetimes. The main screen never runs gameplay for the guest.
+export class Together{
+ constructor(deps){
+  Object.assign(this,deps);
+  this.surface=element('div','sharedSurface');
+  this.shield=element('div','sharedShield');
+  this.stopKey=element('button','stopFollow');
+  this.stopKey.textContent='跟随房主 · 退出同步';
+  this.stopKey.onclick=()=>this.stop(true);
+  this.shell=element('section','starShell');
+  this.inset=()=>this.scene?.insets(window.duoSafeInsets);
+  addEventListener('duoInsets',this.inset)
+ }
+ get active(){return !!this.sid}
+ get tree(){return !this.shell.hidden}
+ get sharing(){return this.active&&this.owner}
+ get following(){return this.active&&!this.owner}
+ get viewing(){return this.following&&!this.surface.hidden}
+ get busy(){return this.live.sid||this.live.offered||this.cinema.sid||this.cinema.offered||!this.cinema.el.hidden}
+ get pair(){const r=this.room();return r&&r.phase==='lobby'&&r.players.every(p=>p?.online)}
+ toggle(){
+  if(this.active){this.stop(true);return}
+  const r=this.room();
+  if(!this.pair)return this.notice('等搭档进房后开启同步');
+  if(r.seat!==r.host)return this.notice('请房主开启同步');
+  if(!r.players.every(p=>p.follow))return this.notice('请两人都更新到新版智齿组合');
+  if(!this.starting&&this.link.send('follow',{op:'start'})){
+   this.starting=true;this.pending=setTimeout(()=>{this.starting=false},6000)
+  }
+ }
+ refresh(){
+  this.state.follow=this.sharing;
+  for(const node of document.querySelectorAll('#pages .syncKey')){
+   node.setAttribute('aria-pressed',String(this.sharing));
+   node.querySelector('span').textContent=this.sharing?'停止同步':'同步画面'
+  }
+ }
+ event(m){
+  if(m.op==='error'){this.starting=false;this.notice(m.text);return}
+  if(m.op==='start'){
+   const r=this.room(),owner=r?.host===r?.seat;
+   if(!this.pair||this.active||this.session()||this.busy||(owner&&!this.starting)||document.hidden){
+    this.link.send('follow',{op:'end',sid:m.sid});return
+   }
+   this.starting=false;clearTimeout(this.pending);
+   this.owner=owner;this.sid=m.sid;this.refresh();
+   this.mirror=new Mirror(this.surface,this.state,this.dialog);
+   this.lastView=null;this.sent=0;this.lastPulse=now();
+   if(this.phone.ready)this.phone.action('close');
+   this.clearDialog();
+   if(owner){
+    if(this.tree)this.offerTree();
+    else if(this.state.page==='lobby')this.home();
+    this.notice('画面同步中，搭档将跟随你')
+   }else{
+    if(this.tree)this.closeTree();
+    this.notice('正在跟随房主，可随时退出同步')
+   }
+   this.timer=setInterval(()=>this.update(),82);
+   this.update();return
+  }
+  if(!this.sid||m.sid!==this.sid)return;
+  if(m.op==='end'){this.stop();return}
+  if(m.op==='view'&&this.following&&!this.busy&&!this.tree&&!this.session()){
+   this.lastPulse=now();this.mirror.apply(m.d);this.showMirror(true)
+  }
+ }
+ showMirror(flag){
+  this.surface.hidden=this.shield.hidden=this.stopKey.hidden=!flag
+ }
+ update(){
+  const r=this.room(),session=this.session();
+  if(!this.active)return;
+  if(!r||r.players.some(p=>!p?.online)||r.seat===r.host!==this.owner){this.stop(true);return}
+  if(this.following){
+   const free=r.phase==='lobby'&&!this.tree&&!this.busy&&!session;
+   this.showMirror(free);
+   this.stopKey.textContent=now()-this.lastPulse>4200?'等待同步 · 退出':'跟随房主 · 退出同步';
+   if(!free)this.lastPulse=now();
+   return
+  }
+  // Sand enters through a separate Unity window. Wait for that renderer
+  // to own its surface before requesting its existing spectator stream.
+  if(session?.solo){
+   if(this.solo!==session&&!this.busy&&!session.finished){
+    const sand=session.fx?.sand;
+    if(sand?.native&&(!sand.ready||sand.initializing))return;
+    this.solo=session;this.live.action('invite')
+   }
+   return
+  }
+  this.solo=null;
+  if(r.phase!=='lobby'||this.tree||this.busy||session||this.link.ws?.bufferedAmount>14000){this.lastView=null;return}
+  const d=this.mirror.read();if(!d)return;
+  const view=JSON.stringify(d),t=now();
+  if(view===this.lastView&&t-this.sent<1100)return;
+  if(new TextEncoder().encode(view).length<=1090&&this.link.send('follow',{op:'view',sid:this.sid,d})){
+   this.lastView=view;this.sent=t
+  }
+ }
+ stop(send=false){
+  const id=this.sid;this.sid=null;this.starting=false;this.autoPair=false;
+  clearTimeout(this.pending);clearInterval(this.timer);
+  if(!id)return;
+  this.showMirror(false);this.refresh();this.mirror?.close();this.mirror=null;
+  if(this.treeSid||this.offering)this.endStream(true);
+  if(this.live.sid||this.live.offered)this.live.end(true);
+  if(this.cinema.sid&&!this.cinema.local||this.cinema.offered)this.cinema.end('',true);
+  if(send&&!this.link.send('follow',{op:'end',sid:id})&&this.link.hello)this.link.ws?.close();
+  this.solo=null;this.notice('已停止画面同步')
+ }
+ roomEvent(m){
+  if(m.phase!=='lobby'){
+   if(this.tree)this.closeTree(true);
+   this.showMirror(false);return
+  }
+  if(this.active&&m.players.some(x=>!x?.online))this.stop();
+  if(this.tree){
+   if(this.panel&&!this.panel.hidden)this.drawPanel();
+   if(this.autoPair&&this.pair&&m.seat===m.host){
+    this.autoPair=false;this.panel.hidden=true;this.toggle()
+   }
+  }
+  // Both clients still submit their own ready signal. A stale selection
+  // or a spectator invitation cannot launch a game in another room.
+  if(this.following&&m.players[m.host]?.ready&&!m.players[m.seat]?.ready&&!this.busy&&!this.tree){
+   this.link.send('ready',{on:true})
+  }
+ }
+ play(game){
+  if(!this.sharing||!game||!this.pair||this.busy)return;
+  if(game.single){this.practice(game.id);return}
+  if(this.link.send('choose',{game:game.id}))this.link.send('ready',{on:true})
+ }
+ watch(xt){
+  const c=this.cinema;
+  if(!this.sharing||!native?.cinema||xt&&!native.xtReady)return c.intro(xt);
+  c.xt=xt;
+  if(!c.prepared())return c.firstVisit();
+  c.command('invite')
+ }
+ openTree(){
+  if(this.tree||this.busy||this.session())return;
+  const r=this.room();
+  if(r?.players[r.seat]?.ready)this.link.send('ready',{on:false});
+  this.shell.hidden=false;this.refreshScene(true);
+  const frame=this.frame=document.createElement('iframe');
+  frame.id='christmas-scene';frame.title='星愿圣诞';frame.src='christmas/index.html';
+  frame.allow="camera 'none'; microphone 'none'; geolocation 'none'";
+  frame.onload=()=>{
+   if(frame!==this.frame)return;
+   const scene=this.scene=frame.contentWindow.starScene;
+   if(!scene){this.closeTree(true);this.notice('圣诞场景加载失败');return}
+   this.inset();
+   scene.bind((op,value)=>{
+    if(scene!==this.scene)return;
+    if(op==='exit')this.closeTree(true);
+    if(op==='pair'){
+     if(this.active)this.stop(true);
+     else if(this.pair)this.toggle();
+     else this.drawPanel()
+    }
+    if(op==='share'||op==='clear')this.stream?.publish(value)
+   });
+   this.connectScene()
+  };
+  const exit=document.createElement('button');
+  exit.textContent='‹ 返回';exit.onclick=()=>this.closeTree(true);
+  this.panel=document.createElement('div');this.panel.id='starPair';this.panel.hidden=true;
+  this.shell.replaceChildren(exit,frame,this.panel);
+  if(this.sharing&&!this.treeSid)this.offerTree()
+ }
+ drawPanel(){
+  const r=this.room(),p=this.panel;
+  p.hidden=false;
+  p.innerHTML='<div><h2>一起看星空</h2>'+(r?
+   '<p>房间码　<strong>'+Number(r.code)+'</strong></p><p class="muted">搭档加入后自动同步画面和照片预览</p><button class="button primary" id="copyStar">复制房间码</button>':
+   arrivalCheck()+'<button class="button primary" id="createStar">创建双人房</button>')+
+   '<button class="button" id="soloStar">返回星空</button></div>';
+  if(r){this.autoPair=true;p.querySelector('#copyStar').onclick=this.copy}
+  else p.querySelector('#createStar').onclick=()=>this.create(p);
+  p.querySelector('#soloStar').onclick=()=>p.hidden=true
+ }
+ offerTree(){
+  if(this.treeSid||this.offering)return;
+  this.offering=this.link.send('cinema',{op:'invite',app:'tree'})
+ }
+ treeEvent(m){
+  if(m.op==='error'){
+   this.offering=false;this.notice(m.text);
+   if(this.active)this.stop(true);return
+  }
+  if(m.op==='invite'){
+   if(!this.active||!this.pair||this.busy||this.session()||
+     (this.sharing&&(!this.tree||!this.offering))){
+    this.link.send('cinema',{op:'end',sid:m.sid});return
+   }
+   this.offering=false;this.treeSid=m.sid;
+   if(this.following){
+    this.showMirror(false);
+    this.link.send('cinema',{op:'accept',app:'tree',sid:m.sid})
+   }
+   return
+  }
+  if(!this.treeSid||this.treeSid!==m.sid)return;
+  if(m.op==='start'){
+   this.connected=true;
+   if(!this.tree)this.openTree();
+   this.connectScene()
+  }else if(m.op==='end')this.endStream(false);
+  else if(m.op==='data')this.stream?.receive(m.d)
+ }
+ connectScene(){
+  if(this.stream||!this.scene||!this.connected||!this.treeSid||!this.active)return;
+  const sid=this.treeSid;
+  this.stream=new StarLink(this.owner,this.scene,d=>sid===this.treeSid&&this.link.send('cinema',{op:'data',sid,d}),
+    ()=>this.cinema.clock.at(now())??Date.now(),()=>this.link.ws?.bufferedAmount??Infinity,this.notice)
+ }
+ endStream(send){
+  const guest=this.stream&&!this.owner||this.treeSid&&!this.owner;
+  if(send&&this.treeSid)this.link.send('cinema',{op:'end',sid:this.treeSid});
+  this.stream?.stop();this.stream=null;
+  this.treeSid=null;this.offering=this.connected=false;
+  if(guest&&this.tree)this.closeTree()
+ }
+ closeTree(send=false){
+  if(!this.tree)return;
+  if(send&&this.following)this.stop(true);
+  if(!this.tree)return;
+  this.shell.hidden=true;this.autoPair=false;this.endStream(send);
+  this.scene?.close();this.frame=this.scene=this.panel=null;this.shell.replaceChildren();
+  this.refreshScene(false)
+ }
+ back(){
+  if(this.tree){
+   if(!this.panel.hidden){this.panel.hidden=true;return true}
+   if(!this.scene?.dismissLayer())this.closeTree(true);
+   return true
+  }
+  if(this.viewing){this.stop(true);return true}
+  return false
+ }
+}

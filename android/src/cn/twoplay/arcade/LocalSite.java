@@ -21,8 +21,10 @@ final class LocalSite {
     private static final String RUNTIME = FLASH + "runtime.html";
     private static final String SAND = "https://" + HOST + "/ui/sand/";
     private static final String SAND_RUNTIME = SAND + "runtime.html";
+    private static final String CHRISTMAS = "https://" + HOST + "/ui/christmas/";
+    static final String CHRISTMAS_RUNTIME = CHRISTMAS + "index.html";
     private static final String CSP = "default-src 'none'; base-uri 'none'; "
-            + "frame-ancestors 'none'; object-src 'none'; frame-src " + RUNTIME + " " + SAND_RUNTIME + "; "
+            + "frame-ancestors 'none'; object-src 'none'; frame-src " + RUNTIME + " " + SAND_RUNTIME + " " + CHRISTMAS_RUNTIME + "; "
             + "worker-src 'none'; form-action 'none'; "
             + "script-src 'self'; style-src 'self' 'unsafe-inline'; "
             + "font-src 'self' data:; img-src 'self' data: blob:; "
@@ -46,6 +48,15 @@ final class LocalSite {
             + "script-src " + SAND + " 'unsafe-eval'; style-src " + SAND + " 'unsafe-inline'; "
             + "font-src " + SAND + " data: blob:; img-src " + SAND + " data: blob:; "
             + "media-src " + SAND + " data: blob:; connect-src " + SAND;
+    // The star field only needs packaged assets and object URLs. The lobby
+    // owns the room and all capture devices, including during a scene change.
+    private static final String CHRISTMAS_CSP = "default-src 'none'; base-uri 'none'; "
+            + "frame-ancestors 'self'; object-src 'none'; frame-src 'none'; "
+            + "worker-src 'none'; form-action 'none'; "
+            + "script-src " + CHRISTMAS + "; style-src " + CHRISTMAS + " 'unsafe-inline'; "
+            + "font-src " + CHRISTMAS + " data:; img-src " + CHRISTMAS + " data: blob:; "
+            + "connect-src blob:";
+    private static final Map<String,String> CHRISTMAS_HEADERS = headers(CHRISTMAS_CSP, "SAMEORIGIN", false);
     private static final Map<String,String> SAND_HEADERS = headers(SAND_CSP, "SAMEORIGIN", false);
     private static final Map<String,String> HEADERS = headers(CSP, "DENY", false);
     private static final Map<String,String> LOBBY_HEADERS = headers(CSP, "DENY", true);
@@ -82,7 +93,8 @@ final class LocalSite {
         if (uri == null) return false;
         String url=uri.toString();
         return RUNTIME.equals(url) || url.startsWith(RUNTIME + "#")
-                || SAND_RUNTIME.equals(url) || url.startsWith(SAND_RUNTIME + "#");
+                || SAND_RUNTIME.equals(url) || url.startsWith(SAND_RUNTIME + "#")
+                || CHRISTMAS_RUNTIME.equals(url) || url.startsWith(CHRISTMAS_RUNTIME + "#");
     }
 
     private static String typeOf(String file) {
@@ -155,7 +167,8 @@ final class LocalSite {
             headers=LOBBY_HEADERS;
         } else if (isRuntimeFrame(request)) {
             type="text/html";
-            headers=name.startsWith("sand/") ? SAND_HEADERS : RUNTIME_HEADERS;
+            headers=name.startsWith("christmas/") ? CHRISTMAS_HEADERS :
+                    name.startsWith("sand/") ? SAND_HEADERS : RUNTIME_HEADERS;
         } else {
             type=typeOf(name);
             if (type == null) return deny();

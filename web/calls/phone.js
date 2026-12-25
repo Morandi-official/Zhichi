@@ -57,9 +57,10 @@ function stopCamera(s){
  if(reader?.stopTrack)return reader.stopTrack(camera);
  camera.stop()
 }
-const reason={busy:'对方正在通话，请稍后再试',offline:'伙伴不在线',unsupported:'搭档暂时无法接听',timeout:'对方未接听'};
-function getTracks(mic,video){
- native?.prepareCapture?.(mic,!!video);
+const reason={busy:'对方正在通话，请稍后再试',offline:'伙伴不在线',unsupported:'搭档暂时无法接听',timeout:'对方未接听',consent:'未自动接通，可在房间内手动发起通话'};
+function getTracks(mic,video,arrival=false){
+ if(arrival)native?.prepareArrival?.();
+ else native?.prepareCapture?.(mic,!!video);
  return navigator.mediaDevices.getUserMedia({audio:mic?audio:false,video})
 }
 // Prefer Android's interactive AVC path in both offer and answer. Reorder
@@ -190,14 +191,15 @@ export class Phone{
   if(s){this.insetState(s);s.videoPath=this.videoPath(s)}
   this.view.draw(s)
  }
- open(incoming){
+ open(incoming,arrival=false){
   const peer=this.peer(),r=this.room();
   if(!peer?.online){if(!incoming)this.notice('请先等伙伴进入房间');return}
   if(this.s){this.s.mini=false;this.draw();return}
   const tier=selectedTier();
   const s=this.s={phase:incoming?'incoming':'start',id:incoming?.id||key().slice(0,16),name:peer.name,code:r.code,game:r.game,playing:['play','count'].includes(r.phase),
-   peer:incoming?.data||{},front:true,caller:!incoming,quality:2,tier,warming:true,since:performance.now(),candidates:[]};
-  if(incoming)s.timer=setTimeout(()=>this.expire(s),45000);
+   peer:incoming?.data||{},front:true,caller:!incoming,arrival,quality:2,tier,warming:true,since:performance.now(),candidates:[]};
+  if(incoming||arrival)s.timer=setTimeout(()=>this.expire(s),incoming?45000:40000);
+  if(arrival){this.request(s,true);return}
   this.draw()
  }
  expire(s){if(this.s===s&&!this.ready)this.finish('通话邀请已超时',true)}
@@ -208,19 +210,25 @@ export class Phone{
   try{
    s.ctx=new AudioContext({latencyHint:'interactive'});
    s.ctx.resume().catch(()=>{});
-   const input=await getTracks(true,video?face(true,s.captureHeight=captureHeight(s)):false);
+   const input=await getTracks(true,video?face(true,s.captureHeight=captureHeight(s)):false,s.arrival);
    if(this.s!==s){input.getTracks().forEach(hangup);return}
    s.mic=input.getAudioTracks()[0];s.camera=input.getVideoTracks()[0];
-   if(!s.mic)throw Error('mic');
+   if(!s.mic||s.arrival&&(!s.camera||document.hidden||this.room()?.code!==s.code||!this.peer()?.online))throw Error('capture');
    s.mic.onended=()=>{if(this.s===s)this.finish('麦克风已断开',true)};
    this.preview(s);
-   if(!this.send(s,answering?'accept':'invite',info(s)))throw Error('offline');
+   const data=info(s);
+   if(s.arrival&&!answering)data.arrival=1;
+   if(!this.send(s,answering?'accept':'invite',data))throw Error('offline');
    if(answering)this.connect(s);
    else {
+    clearTimeout(s.timer);
     s.phase='wait';s.timer=setTimeout(()=>this.expire(s),46000);this.draw()
    }
   }catch{
    if(this.s!==s)return;
+   if(s.arrival){
+    this.finish('视频通话未开启，可检查权限后手动发起',true);return
+   }
    if(video&&!s.mic){
     s.ctx?.close().catch(()=>{});s.ctx=null;
     s.phase=answering?'incoming':'start';this.draw();
@@ -369,7 +377,7 @@ export class Phone{
  connect(s){
   clearTimeout(s.timer);
   s.output=speechOutput(s.ctx);s.output.gain.value=volume('call');
-  s.phase='talk';s.since=performance.now();s.mini=s.playing;
+  s.phase='talk';s.since=performance.now();s.mini=s.playing||!!s.arrival;
   this.mix(true);native?.callActive?.(true);native?.cameraActive?.(!!s.camera);this.draw();
   this.tune(s,true);s.tick=setInterval(()=>this.tune(s),1000);
   this.rtc(s).catch(()=>this.fallback(s))

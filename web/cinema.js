@@ -1,3 +1,4 @@
+import {arrivalCheck} from './views.js';
 import {key,esc,native,now,icon as I} from './platform.js';
 import {BrowseViewport} from './browse-viewport.js';
 import {BrowseVideo} from './browse-video.js';
@@ -145,7 +146,7 @@ export class Cinema {
    desc=this.xt?'对方将看到你浏览的公开页面和搜索结果。随时可以暂停共享。':'对方接受后可看到推荐、动态、收藏和搜索。可随时暂停共享。请在单独打开 BT 时登录。';
    actions=btn('invite','邀请并共享 '+app,'bt-main')
   }
-  this.modal(box(app,title,desc,actions,'<div class="bt-notes">'+btn('local','单独打开 '+app)+btn('close','返回')+'</div>'+this.terms))
+  this.modal(box(app,title,desc,actions,(r?'':arrivalCheck())+'<div class="bt-notes">'+btn('local','单独打开 '+app)+btn('close','返回')+'</div>'+this.terms))
  }
  command(op){
   const r=this.room();
@@ -177,8 +178,10 @@ export class Cinema {
    case 'call':
     if(this.active)this.expand(false);else this.end();
     this.phone.open();return;
-   case 'create':case 'join':case 'copy':
-    this.end();this.action(op,op==='create'?'blade':undefined);return;
+   case 'create':case 'join':case 'copy':{
+    const box=this.el.querySelector('.bt-actions');
+    this.end();this.action(op,op==='create'?'blade':undefined,box);return
+   }
    case 'menu':this.expand(!this.expanded);return;
    case 'fold':this.dock?.fold();this.expand(false);return;
    case 'shrink':this.expand(false);return;

@@ -35,7 +35,7 @@ assert set(asset).issuperset(['app.js','style.css','index.html'])
 assert dest.encode() in release.read(asset['app.js'])
 if direct:csp=csp.replace(dest.removesuffix('/v1/play'),relay)
 assert 'wss://' in csp and base in csp
-assert 'frame-src '+base+'flash/runtime.html '+base+'sand/runtime.html;' in csp and 'unsafe-eval' not in csp
+assert 'frame-src '+base+'flash/runtime.html '+base+'sand/runtime.html '+base+'christmas/index.html;' in csp and 'unsafe-eval' not in csp
 assert "script-src "+base+"sand/ 'unsafe-eval';" in sand_csp and sand_csp.endswith('connect-src '+base+'sand/')
 assert all(x not in sand_csp for x in ('wss://','/flash/'))
 assert "frame-src 'none'" in sand_csp and "worker-src 'none'" in sand_csp
@@ -57,7 +57,7 @@ mime={'.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm
 async def load(route):
  url=route.request.url.partition('#')[0]
  name=unquote(url[len(base):].partition('?')[0]) if url.startswith(base) else ''
- runtime={constants['RUNTIME']:flash_csp,constants['SAND_RUNTIME']:sand_csp}.get(url.partition('#')[0])
+ runtime={constants['RUNTIME']:flash_csp,constants['SAND_RUNTIME']:sand_csp,constants['CHRISTMAS_RUNTIME']:constants['CHRISTMAS_CSP']}.get(url.partition('#')[0])
  if route.request.method!='GET' or name not in asset or (name.endswith('.html') and name!='index.html' and not runtime):
   fault('unexpected request',url[:100]);await route.abort();return
  h={'Content-Security-Policy':runtime or csp,'X-Frame-Options':'SAMEORIGIN' if runtime else 'DENY',

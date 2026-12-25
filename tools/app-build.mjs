@@ -31,7 +31,9 @@ fs.writeFileSync(dest+'/app.js',code);
 const html=fs.readFileSync('web/index.html','utf8').replace('type="module" ','');
 fs.writeFileSync(dest+'/index.html',html);
 await build({entryPoints:['web/style.css'],minify:true,charset:'utf8',bundle:false,target:'chrome73',outfile:dest+'/style.css'});
-const media=['flash-layout.css','game-keyboard.css','cinema.css','calls/phone.css','calls/audio-worklet.js','art/duo.webp','art/sand-sky.svg',
+const media=['mirror.css',...fs.readdirSync('web/christmas')
+ .filter(f=>/^[a-z0-9_-]+[.](?:html|js|webp|jpg)$/.test(f)).map(f=>'christmas/'+f),
+ 'flash-layout.css','game-keyboard.css','cinema.css','calls/phone.css','calls/audio-worklet.js','art/duo.webp','art/sand-sky.svg',
  ...fs.readdirSync('web/art/air').filter(f=>/^[a-z0-9_]+\.(png|wav)$/.test(f)).map(f=>'art/air/'+f),
  'portraits/friends.webp',
  'art/studio/0.webp'

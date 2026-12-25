@@ -1,3 +1,5 @@
+import {Together} from './together.js';
+import {Arrival} from './arrival.js';
 import {PairedPerformance} from './performance.js';
 import {storage,mountStorage} from './storage.js';
 import {Spectate} from './spectate.js';
@@ -82,7 +84,7 @@ function resize(){
  const pad=tablet();
  document.documentElement.classList.toggle('tablet',pad);
  const stage=id('stage'),game=stage&&games[s.room?.game];
- const edge=!!game;
+ const edge=!!game||!!document.querySelector('#starShell:not([hidden])');
  if(edge!==fullGame){
    fullGame=edge;
    native?.edgeToEdge?.(edge)
@@ -146,7 +148,7 @@ function goto(page,keep=false){
  pages.classList.toggle('playing',page==='play');
  const g=games[s.room?.game];
  orient(g,page==='play');
- native?.gameRefresh?.(page==='play'&&!prefs.fps30);
+ native?.gameRefresh?.((page==='play'||party.tree)&&!prefs.fps30);
  pages.innerHTML=page==='storage'?storage(s):ui[page](s);
  if(page==='home'&&(keep||scroll))pages.firstChild.scrollTop=scroll;
  if(page!=='play')desk.scene('menu');
@@ -167,7 +169,7 @@ function refreshPause(){
  }
 }
 function signal(life,ping){
- if(life==='offline'){creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end('房间连接已断开，请重新邀请一起看')}
+ if(life==='offline'){arrival.cancel();party.stop();creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end('房间连接已断开，请重新邀请一起看')}
  s.net=life;s.ping=ping;
  if(life!=='online'){session?.fx.sand?.offline?.();diagnostics.ready=false;diagnostics.check()}
  document.querySelectorAll('[data-net]').forEach(n=>{n.innerHTML=ui.linkText(s)});
@@ -244,6 +246,7 @@ function leaveRoom(exit=false){
  goodbye()
 }
 function goodbye(){
+ arrival.cancel();party.stop();
  live.end();lobby=null;creating=false;
  together();
  phone.finish();
@@ -256,10 +259,10 @@ function refreshSeats(previous,current){
     ['code','seat','game','round','host','save','restore'].some(k=>previous[k]!==current[k]))return false;
  const view=document.createElement('template');
  view.innerHTML=ui.lobby(s);
- for(const sel of ['.lineup','.statusline','.cw-entry','.cinema-entry']){
+ for(const sel of ['.lineup','.statusline','.pair-actions','.cinema-entry']){
    const old=pages.querySelector(sel),fresh=view.content.querySelector(sel);
    if(!old||!fresh)return false;
-   if(old.innerHTML!==fresh.innerHTML)old.replaceWith(fresh)
+   if(old.hidden!==fresh.hidden||old.innerHTML!==fresh.innerHTML)old.replaceWith(fresh)
  }
  const action='[data-action="ready"]';
  const label=pages.querySelector(action)?.lastChild,updated=view.content.querySelector(action)?.lastChild;
@@ -280,13 +283,26 @@ function frame(m){
  finally{if(['room','left','replace','spectate','call','cinema'].includes(m.t)&&m.op!=='data')diagnostics.check()}
 }
 function dispatchFrame(m){
- if(m.t==='spectate'){live.event(m);return}
+ if(m.t==='follow'){party.event(m);return}
+ if(m.t==='cinema'&&m.app==='tree'){party.treeEvent(m);return}
+ if(m.t==='call'&&m.op==='invite'&&arrival.invite(m))return;
+ if(m.t==='spectate'){
+  live.event(m);
+  if(party.following&&m.op==='invite'&&m.seat===sharedRoom()?.host&&live.sid===m.sid)live.action('accept');
+  if(m.op!=='data')party.update();
+  return
+ }
  if(m.t==='room'&&m.phase!=='lobby'&&(live.sid||live.offered||!live.el.hidden))live.end(true);
  if(s.room?.solo&&['replace','left'].includes(m.t)&&!offlineLeave){
    live.end();lobby=null;creating=false;saveCode(null);phone.finish();
    return notice('好友房间已断开，练习可以继续')
  }
- if(m.t==='cinema'){cinema.event(m);return}
+ if(m.t==='cinema'){
+  cinema.event(m);
+  if(party.following&&m.op==='invite'&&cinema.sid===m.sid&&!cinema.local)cinema.command('accept');
+  if(m.op==='invite'||m.op==='end')party.update();
+  return
+ }
  if((!cinema.local&&(m.t==='left'||m.t==='replace'))||(m.t==='room'&&m.phase!=='lobby'))cinema.end();
  if(m.t==='call'){phone.event(m);return}
  if(m.t==='hello'){
@@ -295,6 +311,7 @@ function dispatchFrame(m){
    return
  }
  if(m.t==='err'){
+   arrival.cancel();
    creating=false;
    if(s.room?.solo&&attempting&&['expired','missing','full'].includes(m.code)){
     live.end();lobby=null;attempting=false;saveCode(null);return notice('房间已结束，练习可以继续')
@@ -315,6 +332,7 @@ function dispatchFrame(m){
  if(m.t==='snap'){if(session&&!session.solo)session.snap(m);return}
  if((m.t==='pad'||m.t==='refresh')&&session&&!session.solo&&session.room.round===m.round){session.fx.mem.netInput?.(m);return}
  if(m.t!=='room')return;
+ if(m.phase!=='lobby'){arrival.reset();party.roomEvent(m)}
  if(offlineLeave){link.send('leave');return}
  if(s.room?.solo){
    if(!creating&&!lobby){link.send('leave');return}
@@ -329,7 +347,7 @@ function dispatchFrame(m){
      link.send('leave');phone.finish();return notice('练习期间已退出双人对局')
    }
    const joined=lobby&&!lobby.players[1-lobby.seat]?.online&&m.players[1-m.seat]?.online;
-   creating=attempting=false;lobby=m;saveCode(m.code);phone.sync();live.roomChanged();
+   creating=attempting=false;lobby=m;arrival.room(m);party.roomEvent(m);saveCode(m.code);phone.sync();live.roomChanged();
    if(joined)notice('好友已加入，点右上角邀请观战');
    return
  }
@@ -345,7 +363,7 @@ function dispatchFrame(m){
      return
    }
    s.dispatch=false;s.nextRoom=null;
-   closeRunner();s.room=m;
+   closeRunner();s.room=m;arrival.room(m);party.roomEvent(m);
    if(refreshSeats(r,m))return;
    if(wasMatch&&m.players.some(x=>!x))notice('伙伴已离开，房间仍可使用');
    if(!r||wasMatch||s.page==='lobby'||m.game!==r.game||m.round!==r.round||r.phase!=='lobby'||m.players[m.seat]?.ready!==r.players[m.seat]?.ready)goto('lobby');
@@ -384,9 +402,9 @@ const cinema=new Cinema(link,()=>s.room,phone,notice,handle,on=>{
 });
 const live=new Spectate(link,desk,phone,{
  session:()=>session,room:sharedRoom,phoneRoom,notice,
- blocked:()=>hidden||cinema.active||cinema.sid||cinema.offered,
- create:()=>{
-  if(!creating&&session?.solo&&!lobby)creating=transmit('create',{game:session.g.id})
+ blocked:()=>hidden||party.tree||cinema.active||cinema.sid||cinema.offered,
+ create:el=>{
+  if(!creating&&session?.solo&&!lobby)creating=enterRoom('create',{game:session.g.id},el)
  },
  copy:code=>{
   if(native?.copy){native.copy(code);notice('房间码已复制')}
@@ -400,6 +418,26 @@ const live=new Spectate(link,desk,phone,{
   native?.edgeToEdge?.(on||fullGame);
   native?.gameRefresh?.(on&&!prefs.fps30);
   if(!on&&s.room&&!s.room.solo&&s.room.phase==='lobby')goto('lobby')
+ }
+});
+const arrival=new Arrival(phone);
+function enterRoom(kind,data,container){
+ const auto=!!container?.querySelector('[data-arrival]')?.checked;
+ if(!auto)arrival.cancel();
+ const video=auto&&arrival.arm();
+ const sent=transmit(kind,{...data,...(video?{autoVideo:1}:{})});
+ if(!sent)arrival.cancel();
+ return sent
+}
+const party=new Together({
+ state:s,link,phone,live,cinema,notice,room:sharedRoom,dialog:()=>dialog,session:()=>session,
+ clearDialog,practice:k=>startPractice(k,0,false),
+ home:()=>{scroll=0;goto('home');pages.firstChild.scrollTop=0},
+ create:el=>enterRoom('create',{game:'blade'},el),copy:()=>handle('copy'),
+ refreshScene:on=>{
+  if(on&&phone.ready)phone.action('close');
+  if(on)clearDialog();
+  native?.appOrientation?.(0);native?.gameRefresh?.(on&&!prefs.fps30);resize()
  }
 });
 const diagnostics=new PairedPerformance({
@@ -441,12 +479,14 @@ function startPractice(k,h=0,restore=false){
  activate(practiceRoom(g,self,restore,h));
  if(lobby)phone.sync();diagnostics.check()
 }
-function handle(a,arg){
+function handle(a,arg,source){
  const r=s.room;
  if(!['close','avatar','toggle'].includes(a))desk.play('tap');
  switch(a){
- case 'cinema':clearDialog();cinema.intro(arg==='xt');break;
- case 'call':clearDialog();phone.open();break;
+ case 'follow':party.toggle();break;
+ case 'tree':party.openTree();break;
+ case 'cinema':clearDialog();party.watch(arg==='xt');break;
+ case 'call':clearDialog();arrival.reset();phone.open();break;
  case 'home':if(session)return modal('leave');goto('home');break;
  case 'friends':if(r)goto('lobby');else goto('friends');break;
  case 'storage':goto('storage');break;
@@ -458,13 +498,13 @@ function handle(a,arg){
  case 'favorite':
    s.fav=s.fav.includes(arg)?s.fav.filter(k=>k!==arg):[arg,...s.fav];
    buzz(10);store('favorites',s.fav);goto(s.page,true);break;
- case 'detail':s.detail=arg;goto('detail');break;
+ case 'detail':if(party.sharing){party.play(games[arg]);break}s.detail=arg;goto('detail');break;
  case 'table':if(s.nextRoom){s.dispatch=true;frame(s.nextRoom)}break;
  case 'chooseNew':
    if(session&&r.phase==='end'){transmit('choose',{game:r.game});closeRunner();r.phase='lobby';r.outcome=null}
    s.cat='all';goto('home');pages.firstChild.scrollTop=0;break;
- case 'choose':if(transmit('choose',{game:arg}))goto('lobby');break;
- case 'create':transmit('create',{game:arg});break;
+ case 'choose':if(party.sharing){party.play(games[arg]);break}if(transmit('choose',{game:arg}))goto('lobby');break;
+ case 'create':enterRoom('create',{game:arg},source?.parentElement);break;
  case 'picture':if(s.page==='detail'){modal('picture',arg);if(native&&games[s.detail].landscape&&!tablet())native.landscape(true)}break;
  case 'keyboard':{
    const m=session?.fx.mem;
@@ -573,6 +613,7 @@ function handle(a,arg){
 function back(){
  if(closeKeys){closeKeys();return}
  if(phone.s&&!phone.s.mini){phone.action('close');return}
+ if(party.back())return;
  if(live.back())return;
  if(cinema.back())return;
  if(dialog)return closeDialog();
@@ -589,7 +630,7 @@ function back(){
 }
 document.addEventListener('click',e=>{
  const a=e.target.closest('[data-action]');
- if(a){e.preventDefault();const [action,arg]=a.dataset.action.split('/');handle(action,arg)}
+ if(a){e.preventDefault();const [action,arg]=a.dataset.action.split('/');handle(action,arg,a)}
  else if(e.target.id==='scrim')closeDialog()
 });
 document.addEventListener('submit',e=>{
@@ -597,7 +638,7 @@ document.addEventListener('submit',e=>{
  if(e.target.id==='enter'){
    const code=id('code').value.trim().match(/(?:^|\D)([1-9][0-9]{5})(?:\D|$)/)?.[1];
    if(!code)return notice('请输入 6 位房间码');
-   transmit('join',{code});
+   enterRoom('join',{code},e.target);
  }else if(e.target.id==='profile-form'){
    const name=Array.from(id('name').value.normalize('NFC').replace(/[^\p{L}\p{N}_. -]/gu,'').trim()).slice(0,10).join('');
    if(!name)return notice('请输入中文、字母或数字昵称');
@@ -625,7 +666,7 @@ document.addEventListener('pointerup',e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='GoBack'){e.preventDefault();back()}});
 function visibility(on){
  if(hidden===!!on)return;hidden=!!on;
- if(hidden){closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
+ if(hidden){arrival.cancel();party.stop(true);closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();
  link.visibility(hidden,!!sharedRoom());diagnostics.check();
@@ -649,4 +690,4 @@ window.addEventListener('pageshow',()=>{if(!nativeVisibility)visibility(false)})
 window.duoVisibility=on=>{nativeVisibility=!!native;visibility(on)};
 window.duoBack=back;
 goto('home',false);link.connect();
-if(typeof __PLAY_HOST__==='undefined')window.arcadeQA={live,cinema,get phone(){return phone},get session(){return session},get room(){return s.room},get game(){return session?.g},get page(){return s.page},link,frame,handle,visibility,startPractice,go:goto};
+if(typeof __PLAY_HOST__==='undefined')window.arcadeQA={party,live,cinema,get phone(){return phone},get session(){return session},get room(){return s.room},get game(){return session?.g},get page(){return s.page},link,frame,handle,visibility,startPractice,go:goto};

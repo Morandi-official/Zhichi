@@ -1,3 +1,4 @@
+import {arrivalCheck} from './views.js';
 import {Uplink,GameStats} from './games/flash/media.js';
 import {BoardCaster,GameViewer,NativeSandCaster} from './spectate-media.js';
 import {catalog} from './catalog.js';
@@ -133,7 +134,7 @@ export class Spectate{
   const action=this.sid?btn('stop',this.cast?'结束直播':'取消邀请'):
    !r?btn('create','创建观战房','primary'):online?btn('invite','邀请观战','primary'):'';
   this.show('<div class="panel live-card"><small>'+icon('cast',18)+' '+s.g.name+'</small><h2>'+caption+'</h2><p>'+hint+(unity?' 仅共享游戏画面，通话声音独立。':'')+'</p>'+
-   (r&&!this.sid?btn('copy','房间码　<b>'+r.code+'</b>　'+icon('copy',16),'full live-code'):'')+
+   (r?'':arrivalCheck())+(r&&!this.sid?btn('copy','房间码　<b>'+r.code+'</b>　'+icon('copy',16),'full live-code'):'')+
    '<div>'+btn('back','继续游戏')+(online?btn('call','通话'):'')+action+'</div></div>','manage');
   s.hold(true);
   this.paused(true)
@@ -157,7 +158,7 @@ export class Spectate{
  action(a){
   const r=this.ui.room();
   switch(a){
-   case 'create':this.ui.create();break;
+   case 'create':this.ui.create(this.el);break;
    case 'copy':if(r)this.ui.copy(r.code);break;
    case 'back':this.dismiss();break;
    case 'invite':

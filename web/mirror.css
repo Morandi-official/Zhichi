@@ -1,0 +1,12 @@
+.mi-shell,.mi-view{position:absolute;inset:0;overflow:hidden;pointer-events:none;user-select:none;isolation:isolate;background:radial-gradient(ellipse 105% 50% at 75% 0%,#262151,transparent 80%),var(--bg)}
+.mi-view *{pointer-events:none!important}
+.mi-view .mi-focus{outline:2px solid #86f8e4a0;outline-offset:-2px}
+.mi-view .mi-pointer{position:absolute;z-index:30;left:0;top:0;width:23px;height:23px;margin:-11.5px 0 0 -11.5px;border-radius:50%;background:#d9fff271;box-shadow:0 0 0 1px #28414b7d,0 0 16px #86ffe69c;border:2px solid #eefffc;transition:transform 75ms linear}
+.mi-view .mi-pointer+.mi-pointer{background:#c3b4ff96;box-shadow:0 0 16px #c3b4ffac}
+.mi-view .mi-pointer.mi-lift{animation:mi-lift 210ms ease-out forwards}
+@keyframes mi-lift{to{opacity:0;box-shadow:0 0 0 10px #8bffe325}}
+.mi-view .mi-pad{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+.mi-view .mi-pad.mi-turned{transform:translate(-50%,-50%) rotate(90deg)}
+.mi-view .mi-pad canvas{display:block;width:100%;height:100%}
+.mi-view .device-store dialog[open]{position:fixed;inset:0;margin:auto;z-index:10;box-shadow:0 0 0 200vmax #09091e99}
+@media(prefers-reduced-motion:reduce){.mi-view .mi-pointer{transition:none;animation:none}}
