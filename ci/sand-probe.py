@@ -122,7 +122,7 @@ def stream_frames(source,pid,count,lane):
     return [] if reader.read(1) else frames
 
 
-def movie(pid,clip):
+def movie(pid,clip,album=False):
     # Private disposable emulator only. screenrecord captures the visible
     # display without audio. Independent review source for fast parabolic
     # throws that may be missed between two discrete ADB screenshots.
@@ -132,12 +132,12 @@ def movie(pid,clip):
     try:
         if adb("shell","pidof",PKG+":sand").strip()!=pid:
             return
-        adb("shell","screenrecord","--bit-rate","6000000","--time-limit","5",clip,timeout=12)
+        adb("shell","screenrecord","--bit-rate","6000000","--time-limit","12" if album else "5",clip,timeout=19)
         if adb("shell","pidof",PKG+":sand").strip()!=pid:
             return
         blob=adb("exec-out","cat",clip,timeout=12)
         if len(blob)<12_000_000 and blob[4:8]==b"ftyp":
-            (OUT/"throw.mp4").write_bytes(blob)
+            (OUT/("album.mp4" if album else "throw.mp4")).write_bytes(blob)
     except subprocess.TimeoutExpired:
         pass
     finally:
@@ -2593,6 +2593,20 @@ def disposable_menu_test():
                 if _Lesson(*_lesson_pixels(raw)).wallet()==520:break
                 raw=snap("idle-"+str(i),pid,.77)
             check(_Lesson(*_lesson_pixels(raw)).wallet()==520,"new-wallet")
+            # First click after a cold launch. Capture the entire transition,
+            # including between the separate high-resolution PNG samples.
+            from concurrent.futures import ThreadPoolExecutor
+            check(owner("album-cold",pid),"cold-entry")
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                record=pool.submit(movie,pid,"/data/local/tmp/throw-"+os.urandom(12).hex()+".mp4",True)
+                time.sleep(1.45)
+                tap((w//6,round(h-82*k)))
+                record.result()
+            check((OUT/"album.mp4").is_file(),"transition-recorded")
+            settled=snap("cold-chapters",pid,1)
+            check(settled and not full_home(settled) and
+                  pixels(settled)(16,40,85,150,lambda r,g,b:r>180 and g<170 and b<132)>75,"chapter-thumbnails")
+            check(full_home(press("home",w/2,h-82*k,5)),"close-album")
         def gear():
             g=press("settings",w/2-313*k,65*k)
             check(g and pixels(g)(30,65,70,119,lambda r,g,b:min(r,g,b)>213)>(1250 if w==530 else 1340),"settings")

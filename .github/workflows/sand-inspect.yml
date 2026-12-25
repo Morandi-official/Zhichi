@@ -20,7 +20,7 @@ jobs:
       matrix:
         screen: [normal, compact]
     env:
-      SAND_PANELS_ONLY: '1'
+      SAND_PANELS_ONLY: 'extra'
       AVD_SCREEN: ${{ matrix.screen }}
       RECIPIENT: ${{ inputs.recipient }}
       SAND_PROBE_SECONDS: '1350'
@@ -57,7 +57,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin 77cda6cf6ed1f7ab50e5a41fd839803106c93738
+          git -C source fetch --quiet --no-tags --filter=blob:none origin 873c20776bb87c8a5cebcb94556269328c091613
           cd source
           compile() {
             git checkout -q --detach "$1"
@@ -67,7 +67,7 @@ jobs:
               > "$RUNNER_TEMP/build$2.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build$2.log" | tail -1; exit 1; }
             echo "Built version code $2"
           }
-          compile 77cda6cf6ed1f7ab50e5a41fd839803106c93738 102 "$GITHUB_WORKSPACE/ci/build.sh"
+          compile 873c20776bb87c8a5cebcb94556269328c091613 102 "$GITHUB_WORKSPACE/ci/build.sh"
           mv "$RUNNER_TEMP/out102/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Start a disposable Android device and check native controls
         run: bash ci/sand-avd.sh
