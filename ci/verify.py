@@ -4,6 +4,8 @@ from pathlib import Path
 
 BASE = 'a12dae3b8e0d27c0cc6bbfce77223558563c6370'
 ALLOWED = re.compile(r'(android/src/.+\.java|android/res/.+\.xml|android/AndroidManifest\.xml|tools/native-sand/.+\.(java|py|c|h)|web/.+\.(js|css|html)|tests/.+\.(java|py|mjs|js|c|json)|tools/bt-shell\.sh|tools/(bt|xt)/package\.py)')
+# Reviewed tablet rotation hooks. All other TV runtime edits require a new review.
+TV_PINS = {'tools/bt/CinemaApplication.java': '53fd2c5aefbbac5c875d38522515fa4b9a5703a5', 'tools/xt/XtRuntime.java': '17d77ed37266c40e165b28d3d1b6f3ce3eb42aaf'}
 def check(condition):
     if not condition:
         raise SystemExit('Source or recipient rejected')
@@ -38,7 +40,7 @@ def source(sha,branch,request_id):
         result=re.fullmatch(r':[0-7]{6} 100(?:644|755) [0-9a-f]{40} ([0-9a-f]{40}) [AM]\t([a-zA-Z0-9_./-]+)',line)
         check(result)
         path=result[2]
-        check(ALLOWED.fullmatch(path) and not re.search(r'(^|/)\.|(^|/)(private|secrets|credentials|keystore)(/|\.)',path,re.I))
+        check((ALLOWED.fullmatch(path) or TV_PINS.get(path)==result[1]) and not re.search(r'(^|/)\.|(^|/)(private|secrets|credentials|keystore)(/|\.)',path,re.I))
     git('sparse-checkout','set','--no-cone','/android/','/web/','/tools/','/tests/','/server/','/package.json')
     git('checkout','--quiet','--detach',sha)
     check(git('rev-parse','HEAD')==sha)
