@@ -108,6 +108,12 @@ for second in range(1,91):
 PYCPU
 adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
 echo "Installed disposable copy"
+if [[ "${PROFILE_UPGRADE_ONLY:-}" == 1 ]]; then
+    "$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26 \
+        --v1-signing-enabled false --v4-signing-enabled false --out updated.apk updated-unsigned.apk
+    timeout 300 python3 -IB "$GITHUB_WORKSPACE/ci/profile-avd.py"
+    exit 0
+fi
 adb logcat -c
 rc=0
 # This sets only the emulator QA observation budget for the full first
