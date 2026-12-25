@@ -1018,8 +1018,12 @@ header .syncKey{min-height:39px;font-size:13px;border-radius:14px}
 #starPair .button{width:100%;margin:9px 0 0}
 #starPair h2{margin:0 0 7px}
 
-/* Keep the three short lobby rows on separate compositor surfaces. Android
-   WebView can reuse the preceding scroll tile under a masked carousel on
-   return from a WebGL document. Avoid promoting the long scrolling grid. */
-.library>header,.library>.apps,.library>.spot{isolation:isolate;transform:translateZ(0)}
-.library>.apps{contain:layout}
+/* Give each small app tile its own texture. One large layer covering
+   several masked illustrations can repeat a raster tile after WebGL.
+   Keep the game catalogue on the ordinary scrolling surface. */
+.library>header,.library>.spot,.library>.collection,.library>.apps>h2{
+ isolation:isolate;transform:translateZ(0)
+}
+.library>.apps>h2{align-self:flex-start}
+.library>.apps .cinema-pick{transform:translateZ(0);contain:paint}
+.library>.apps .cinema-pick:active{transform:translateZ(0) scale(.963)}
