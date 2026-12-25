@@ -572,6 +572,7 @@ def probe():
     screenshot("initial")
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
+        if os.getenv("SAND_PANELS_ONLY")=="extra":return disposable_menu_test()
         if os.getenv("SAND_PANELS_ONLY")=="1":
             pid,raw=full_enter(1)
             passed=full_panels(pid)
@@ -2563,6 +2564,59 @@ def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
         return stop('victory-unconfirmed')
     except (RuntimeError,ValueError,OSError,zlib.error) as exc:
         return stop(str(exc) if str(exc) in {'deadline','no-frame','unexpected-panel'} else 'capture-error')
+
+
+def disposable_menu_test():
+    """Additional offline-only, disposable profile checks. Never touch the row
+    with the account/data controls, user storage or a real payment surface."""
+    if not SAFE or (WIDTH,HEIGHT) not in ((530,750),(540,1200)):return False
+    w,h=WIDTH,HEIGHT
+    k=min(w/750,h/1334)
+    host=adb("shell","pidof",PKG).strip()
+    def green(r,g,b):return g>174 and r+29<g and b+55<g
+    def tile(raw,x,y,predicate,r=17):
+        if not raw:return 0
+        c=pixels(raw)
+        return c(max(0,int((x-r*k)*100/w)),max(0,int((y-r*k)*200/h)),min(100,int((x+r*k)*100/w)+1),min(200,int((y+r*k)*200/h)+1),predicate)
+    def check(pass_,name):
+        stage(name+("-ok" if pass_ else "-unconfirmed"))
+        if not pass_:raise RuntimeError()
+    for n in (1,2):
+        pid,raw=full_enter(n)
+        prefix="extras-%d-"%n
+        def press(tag,x,y,wait=3):
+            if not owner(prefix+tag+'-before',pid):raise RuntimeError()
+            tap((round(x),round(y)))
+            return snap(prefix+tag,pid,wait)
+        if n==1:check(_Lesson(*_lesson_pixels(raw)).wallet()==520,"new-wallet")
+        def gear():
+            g=press("settings",w/2-313*k,65*k)
+            check(g and pixels(g)(30,65,70,119,lambda r,g,b:min(r,g,b)>213)>1340,"settings")
+            return g
+        on=gear()
+        x=w/2+187*k
+        y=h/2-82*k
+        check((tile(on,x,y,green,28)>8)==(n==1),"vibration-initial")
+        changed=press("toggle-vibration",x,y)
+        check(changed and (tile(changed,x,y,green,28)>8)==(n==2),"vibration-change")
+        home=press("return-beach",w/2,h/2+260*k)
+        check(full_home(home),"original-beach-button")
+        if n==1:
+            store=press("shop",w*.84,h-80*k,5)
+            check(store and not full_home(store) and tile(store,w/2-239*k,523*k,green,67)>46,"daily-coin-control")
+            # The top left slot is a bundled in-game offer with a 500-coin
+            # price. Read both wallet screens afterwards for human review.
+            paid=press("spend",w/2-239*k,523*k,5)
+            check(paid and not full_home(paid),"daily-result-recorded")
+            home=press("wallet",w/2,h-82*k,5)
+            check(full_home(home),"home-after-offer")
+            check(_Lesson(*_lesson_pixels(home)).wallet()!=520,"wallet-changed")
+            raw=home
+        (OUT/"visual-home.png").write_bytes(raw)
+        if not leave(pid,host):return False
+        stage(prefix+"exit")
+        time.sleep(2)
+    return True
 
 
 def full_round():

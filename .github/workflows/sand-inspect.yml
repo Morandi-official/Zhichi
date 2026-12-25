@@ -20,7 +20,7 @@ jobs:
       matrix:
         screen: [normal, compact]
     env:
-      SAND_PANELS_ONLY: '1'
+      SAND_PANELS_ONLY: 'extra'
       AVD_SCREEN: ${{ matrix.screen }}
       RECIPIENT: ${{ inputs.recipient }}
       SAND_PROBE_SECONDS: '1350'
