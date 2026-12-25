@@ -469,7 +469,14 @@ def diagnostic():
             tap(diag)
             time.sleep(1.3)
             screenshot("diagnosis")
-            ui("diagnosis")
+            rows=ui("diagnosis")
+            # Read the app's local summary only. Do not press Send,
+            # clipboard or the alternate one-shot rendering option.
+            text=" ".join(row[0] for row in rows)
+            code=re.search(r"最近启动阶段或故障码\s+(S\d{1,2})\b",text)
+            state=re.search(r"本机明细\s+(W\d{1,7})\s+(R[0-6])\s+(T\d{1,2})\b",text)
+            if code:stage("local-launch-"+code[1])
+            if state:stage("local-render-"+"-".join(state.groups()))
             adb("shell", "input", "keyevent", "BACK")
             time.sleep(.8)
             return
@@ -527,6 +534,11 @@ def owner(tag, pid):
 def snap(tag,pid,delay=0):
     time.sleep(delay)
     if not owner(tag,pid):
+        # No new capture, poll or activity dump before the normal first
+        # sample. Keep the lost-focus frame while its fault toast is live.
+        # This frame must never count as an accepted game view.
+        if SAFE and re.fullmatch(r"entry-[1-4]-\d+",tag) and resumed()==MAIN:
+            screenshot(tag+"-unowned")
         return None
     raw=screenshot(tag)
     if adb("shell","pidof",PKG+":sand").strip()!=pid:
@@ -1965,22 +1977,78 @@ def full_home(raw):
             and c(0,179,100,200,sky)>390 and c(0,0,100,14,lambda r,g,b:max(r,g,b)>108)>290)
 
 
+def failed_launch(n,last_pid):
+    """Read-only, post-failure evidence. Never replay a failed attempt."""
+    if not SAFE or not re.fullmatch("emulator-[0-9]+",SERIAL):
+        return
+    tag="entry-failed-%d"%n
+    raw=screenshot(tag)
+    stage(tag)
+    task_history(tag)
+    # Restrict diagnostics to this trial and this process. Filter in
+    # memory, retaining only the enumerated startup/exit milestones.
+    if re.fullmatch(rb"[0-9]+",last_pid):
+        pid=last_pid.decode("ascii")
+        logs=adb("logcat","-d","--pid="+pid,"-t","1200",timeout=5)
+        summary=timeline(logs)
+        if summary:(OUT/("timing-"+tag+".txt")).write_text(summary)
+        data=adb("shell","dumpsys","activity","exit-info",PKG,timeout=5).decode("utf-8","replace")
+        for row in re.split(r"ApplicationExitInfo\s*#\d+\s*:",data)[1:]:
+            if (not re.search(r"\bpid="+pid+r"\b",row)
+                    or not re.search(r"\bprocess="+re.escape(PKG+":sand")+r"(?:\s|$)",row)):
+                continue
+            reason=re.search(r"\breason=(\d{1,3})\b",row)
+            status=re.search(r"\bstatus=(-?\d{1,5})\b",row)
+            if reason and status:stage("sand-exit-reason-"+reason[1]+"-status-"+status[1])
+            break
+    # Never navigate away from an active or unconfirmed native game.
+    # A matching WebView, menu, beach, pail, green button and sea are
+    # required before opening the existing local-only diagnostic sheet.
+    host=adb("shell","pidof",PKG).strip()
+    if (not re.fullmatch(rb"[0-9]+",host) or adb("shell","pidof",PKG+":sand").strip()
+            or resumed()!=MAIN or not raw or full_home(raw)):
+        return
+    view=_lesson_pixels(raw)
+    c=pixels(raw)
+    if (not view or not c or not _Lesson(*view).start()
+            or c(39,42,65,62,lambda r,g,b:b>114 and b-r>=32)<45
+            or c(28,125,72,158,lambda r,g,b:g>153 and g-r>52 and g-b>99)<200
+            or c(10,166,93,177,lambda r,g,b:b>170 and b-r>110)<240):
+        return
+    nodes=ui("fallback-check")
+    if (not find(nodes,"菜单") or not find(nodes,"沙画消消消") or
+            any("正在准备沙画" in t or "正在载入进度" in t for t,*_ in nodes)
+            or resumed()!=MAIN or adb("shell","pidof",PKG+":sand").strip()):
+        return
+    stage("web-home-without-unity")
+    if leave(None,host):
+        diagnostic()
+
+
 def full_enter(n):
     nodes=detail()
     stage("full-detail-%d"%n)
     screenshot("detail-%d"%n)
     tap(find(nodes,"单人游玩"))
     start=time.monotonic()
+    last_pid=b""
     for sec in (20,27,35,45,55):
         time.sleep(max(0,start+sec-time.monotonic()))
         pid=adb("shell","pidof",PKG+":sand").strip()
         if not re.fullmatch(rb"[0-9]+",pid):
-            screenshot("entry-failed-%d"%n)
-            raise RuntimeError()
+            break
+        if last_pid and pid!=last_pid:
+            stage("entry-unexpected-process-replacement")
+            break
+        last_pid=pid
         raw=snap("entry-%d-%d"%(n,sec),pid)
         if full_home(raw):
             stage("full-native-home-%d"%n)
             return pid,raw
+    try:
+        failed_launch(n,last_pid)
+    except (RuntimeError,ValueError,OSError,subprocess.TimeoutExpired):
+        stage("launch-diagnostic-incomplete")
     raise RuntimeError()
 
 
