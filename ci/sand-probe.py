@@ -572,6 +572,7 @@ def probe():
     screenshot("initial")
     if os.getenv("SAND_FULLSCREEN")=="1":
         signal.alarm(OBSERVE)
+        if os.getenv("SAND_PANELS_ONLY")=="exit":return exit_story_test()
         if os.getenv("SAND_PANELS_ONLY")=="extra":return disposable_menu_test()
         if os.getenv("SAND_PANELS_ONLY")=="1":
             pid,raw=full_enter(1)
@@ -2720,6 +2721,147 @@ def full_round():
     stage("full-round-passed" if ok else "full-round-incomplete")
     return ok
 
+
+def exit_story_test():
+    """Exercise a *fresh* emulator's level-one pause and loss routes.
+
+    Uses real Android input and the original Unity game. No account controls,
+    no direct callback invocation, no storage tweaks or reward purchases.
+    Each decision has a PNG; do not infer a pass from process liveness.
+    """
+    if not SAFE or (WIDTH,HEIGHT) not in ((530,750),(540,1200)):
+        return False
+    w,h=WIDTH,HEIGHT
+    k=min(w/750,h/1334)
+    cx,cy=w/2,h/2
+    host=adb('shell','pidof',PKG).strip()
+    if not re.fullmatch(rb'[0-9]+',host):return False
+    pid,home=full_enter(1)
+    def check(ok,key):
+        stage('exit-'+key+('-ok' if ok else '-unconfirmed'))
+        if not ok:raise RuntimeError()
+    def press(key,point):
+        if not point or not owner('exit-'+key+'-before',pid):raise RuntimeError()
+        x,y=map(round,point)
+        if not (0<x<w and 0<y<h):raise RuntimeError()
+        stage('exit-tap-%s-%d-%d'%(key,x,y))
+        tap((x,y))
+    def see(key,delay):
+        raw=snap('exit-'+key,pid,delay)
+        image=_lesson_pixels(raw)
+        if not image:raise RuntimeError()
+        return raw,_Lesson(*image)
+    def settings_anchor(m):
+        # Gear centre lies 304 design units left of the portrait centre.
+        # The same blue circular artwork appears on both aspect ratios.
+        best=None
+        for y in range(28,100,5):
+            score=0
+            for i in range(-30,31,4):
+                for j in range(-30,31,4):
+                    x0,y0=round(cx+(-304+i)*k),round((y+j)*k)
+                    if y0<0:continue
+                    r,g,b=m.rgb(x0,y0)
+                    score+=int((b>212 and b-g>93 and b-r>146) or min(r,g,b)>224)
+            if best is None or score>best[0]:best=(score,(cx-304*k,y*k))
+        return best[1] if best and best[0]>118 else None
+    def board(key):
+        for i,d in enumerate((4,3,3,3,3,3,3)):
+            raw,m=see(key+'-board-'+str(i),d)
+            data=m.read()
+            if (data and data['art'] and data['occupancy']==0 and data['body'] is None
+                    and min(data['shelf'])>70 and data['progress']==0):
+                pos=settings_anchor(m)
+                if pos:
+                    stage('exit-'+key+'-banana-ready')
+                    return pos
+        check(False,key+'-banana')
+    def hue(r,g,b):
+        if g>135 and g-r>36 and g-b>59:return 'lime'
+        if r>183 and r-g>17 and r-b>72 and g<210:return 'orange'
+        if b>135 and b-r>45 and b-g>12 and g>69:return 'blue'
+        if r>180 and g>195 and b>204 and b>r+13:return 'pale'
+        return ''
+    def controls(m,key,low=70,high=510):
+        # Find real coloured button faces on either side of the centre.
+        # The supplied Unity 'beach' theme reflows the prefab's controls.
+        rows=[]
+        for dy in range(low,high,5):
+            row=[]
+            for side in (-1,1):
+                colors={}
+                for dx in range(45,247,4):
+                    rgb=m.rgb(round(cx+side*dx*k),round(cy+dy*k))
+                    col=hue(*rgb)
+                    if col:colors[col]=colors.get(col,0)+1
+                row.append(max([(n,col) for col,n in colors.items()]+[(0,'')]))
+            rows.append((dy,*row))
+        def groups(test):
+            runs=[]
+            for y,l,r in rows:
+                if not test(l,r):continue
+                if runs and y-runs[-1][-1]<=15:runs[-1].append(y)
+                else:runs.append([y])
+            return [r for r in runs if r[-1]-r[0]>=20]
+        pair=groups(lambda l,r:l[0]>=20 and r[0]>=22 and l[1] in ('orange','blue','pale') and r[1]=='lime')
+        middle=groups(lambda l,r:min(l[0],r[0])>=12 and l[1]==r[1]=='lime')
+        stage('exit-'+key+'-controls-'+str([(r[0],r[-1]) for r in pair+middle]))
+        if pair:
+            ys=max(pair,key=len)
+            y=cy+(ys[0]+ys[-1])*k/2
+            return ((cx-139*k,y),(cx+139*k,y))
+        if middle:
+            ys=max(middle,key=len)
+            return (None,(cx,cy+(ys[0]+ys[-1])*k/2))
+        return None,None
+    def pop(key):
+        raw,m=see(key,4)
+        if full_home(raw) or (m.read() or {}).get('art'):
+            raw,m=see(key+'-settled',3)
+        check(not full_home(raw) and not (m.read() or {}).get('art'),key+'-modal')
+        return raw,m
+    for j in range(5):
+        m=_Lesson(*_lesson_pixels(home))
+        if m.home_level()==1 and m.wallet()==520:break
+        home,m=see('idle-'+str(j),.8)
+    check(m.home_level()==1 and m.wallet()==520,'fresh-level')
+    press('play',m.start())
+    gear=board('start')
+    for key in ('keep','retry','home'):
+        press(key+'-settings',gear)
+        raw,m=pop(key+'-settings')
+        left,right=controls(m,key+'-settings',80,435)
+        check(left and right,key+'-settings-actions')
+        press(key+'-give-up',left)
+        raw,m=pop(key+'-warning')
+        left,right=controls(m,key+'-warning',50,425)
+        check(left and right,key+'-warning-actions')
+        if key=='keep':
+            press('continue',right)
+            gear=board('resumed')
+            continue
+        press(key+'-confirm',left)
+        raw,m=pop(key+'-over')
+        left,right=controls(m,key+'-over',140,530)
+        if not right:
+            raw,m=see(key+'-over-settled',4)
+            left,right=controls(m,key+'-over-settled',140,530)
+        check(right,key+'-result-actions')
+        if key=='retry':
+            press('restart',right)
+            gear=board('restarted')
+        else:
+            if not left:left=settings_anchor(m)
+            check(left,'home-action')
+            press('back-home',left)
+            for j in range(7):
+                final,m=see('home-return-'+str(j),3)
+                if full_home(final) and m.home_level()==1 and m.wallet()==520:break
+            check(full_home(final) and m.home_level()==1 and m.wallet()==520,'home-level-1-wallet-520')
+            (OUT/'visual-home.png').write_bytes(final)
+    check(leave(pid,host),'lobby')
+    stage('exit-story-passed')
+    return True
 
 if __name__ == "__main__":
     try:
