@@ -25,6 +25,8 @@ class Check{
         Runnable commit,timeout;
         boolean active=true;
         ArrayList<Runnable> frames=new ArrayList<>();
+        int starts;
+        void albumReleased(){starts++;}
         boolean enteringAlbum(){return active;}
         boolean isHardwareAccelerated(){return true;}
         SandMenu getViewTreeObserver(){return this;}
@@ -60,13 +62,13 @@ class Check{
         assert engine.taps==0;
         Runnable old=panel.timeout;
         panel.commit.run();old.run();
-        assert engine.taps==1&&releasing==null&&r.event.recycled;
+        assert engine.taps==1&&panel.starts==1&&releasing==null&&r.event.recycled;
         begin();panel.timeout.run();panel.commit.run();
         assert engine.taps==2;
         begin();blocked=true;panel.commit.run();blocked=false;
         assert engine.cancels==1;
         begin();panel.active=false;panel.commit.run();panel.active=true;
-        assert engine.cancels==2;
+        assert engine.cancels==2&&panel.starts==2;
         r=begin();r.finish(true);begin();r.run();
         assert engine.taps==2&&engine.cancels==3;
         panel.commit.run();assert engine.taps==3;

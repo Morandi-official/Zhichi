@@ -46,7 +46,13 @@ final class SandAlbum {
     private int selected,cleared=-1,pressed=-1,up=-1,pointer=-1;
     private float offset,downX,downY,startOffset;
     private long releaseAt,previewUntil,opening;
-    private int paintFrames;
+    // A cold GPU path for the first clip, shaders and typefaces can take
+    // longer than a native menu transition. Submit one immutable texture for
+    // the static index. Never rasterise a frame of the game or the host app.
+    private Bitmap index;
+    private int cachedW,cachedH;
+    private boolean interactive;
+    private final Paint sampler=new Paint(Paint.FILTER_BITMAP_FLAG);
     private int waitingChapter=-1;
     private boolean committed;
     private final String[] counts=new String[TITLES.length], unlocks=new String[TITLES.length];
@@ -100,6 +106,7 @@ final class SandAlbum {
             owner.post(()->{
                 System.arraycopy(images,0,covers,0,images.length);
                 lock=key;
+                index=null;
                 if(shown||previewing())owner.invalidate();
             });
         },"SandAlbumArt").start();
@@ -112,6 +119,7 @@ final class SandAlbum {
     private void prepare(int n){
         if(cleared==n)return;
         cleared=n;
+        index=null;
         loadArt();
         total="总收藏进度:"+n+"/"+TOTAL;
         for(int i=0;i<TITLES.length;i++)counts[i]=earned(i)+"/"+PER;
@@ -133,7 +141,7 @@ final class SandAlbum {
         if(!previewing())waitingChapter=-1;
         prepare(count);
         committed=delay==CONFIRM_MS;
-        paintFrames=4;
+
         previewUntil=SystemClock.uptimeMillis()+delay;
         owner.invalidate();
         owner.postInvalidateDelayed(delay);
@@ -153,6 +161,7 @@ final class SandAlbum {
         owner.invalidate();
     }
     void hide(){
+        index=null;interactive=false;
         if(!shown&&previewUntil==0)return;
         shown=false;waitingChapter=-1;committed=false;
         previewUntil=opening=0;
@@ -236,6 +245,7 @@ final class SandAlbum {
             float x=e.getX()/s-g,y=e.getY()/s;
             if(y<HEADER||y>=bottom(x,h))return false;
             if(selected!=0&&y>=235&&x+g>=(W+2*g)*covered(SystemClock.uptimeMillis()))return false;
+            interactive=true;index=null;
             handling=true;
             dragged=false;
             scroll.forceFinished(true);
@@ -421,11 +431,33 @@ final class SandAlbum {
     }
     void draw(Canvas c){
         if((!shown&&!previewing())||owner.getWidth()==0||owner.getHeight()==0)return;
+        if(!interactive&&selected==0&&offset==0&&c.isHardwareAccelerated()){
+            int w=owner.getWidth(),h=owner.getHeight();
+            if(index==null||cachedW!=w||cachedH!=h){
+                // At most 8 MiB, preserving aspect ratio. The surface itself
+                // and subsequent scrolling/detail artwork remain native size.
+                float ratio=Math.min(1f,(float)Math.sqrt(2097152d/((double)w*h)));
+                int bw=Math.max(1,(int)(w*ratio)),bh=Math.max(1,(int)(h*ratio));
+                index=null;
+                try{
+                    Bitmap next=Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888);
+                    Canvas layer=new Canvas(next);
+                    layer.scale((float)bw/w,(float)bh/h);
+                    paintCards(layer);
+                    cachedW=w;cachedH=h;index=next;
+                }catch(OutOfMemoryError noCache){interactive=true;}
+            }
+            if(index!=null){
+                bounds.set(0,0,w,h);
+                c.drawBitmap(index,null,bounds,sampler);
+                return;
+            }
+        }
+        paintCards(c);
+    }
+    private void paintCards(Canvas c){
         float s=scale(),h=owner.getHeight()/s,g=gutter(s),width=W+2*g;
         long now=SystemClock.uptimeMillis();
-        // Repaint the short transition, including the first cold render
-        // when the atlas and fonts are first submitted to the compositor.
-        if(!shown&&paintFrames>0){--paintFrames;owner.postInvalidateOnAnimation();}
         int save=c.save();
         c.scale(s,s);
         c.translate(g,0);

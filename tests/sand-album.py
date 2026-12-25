@@ -45,6 +45,9 @@ import java.util.*;
  public class Canvas{
 public Set<String> texts=new HashSet<>();
  private Bitmap target;
+ public boolean gpu;
+ public Bitmap cached;
+ public boolean isHardwareAccelerated(){return gpu;}
  public Canvas(){}
  public Canvas(Bitmap b){target=b;}
  public int level;
@@ -52,7 +55,7 @@ public Set<String> texts=new HashSet<>();
 public void restore(){--level;assert level>=0;}
  public void restoreToCount(int n){assert level>=n;level=n-1;}
 public void drawText(String s,float x,float y,Paint p){assert s!=null;texts.add(s);}
-public void drawBitmap(Bitmap b,Object src,RectF dst,Paint p){assert b!=null;}
+public void drawBitmap(Bitmap b,Object src,RectF dst,Paint p){assert b!=null;cached=b;}
 public void drawPath(Path p,Paint a){}
  public void drawColor(int c){if(target!=null)target.covered=true;}
  public void clipRect(float a,float b,float c,float d){}
@@ -266,6 +269,12 @@ public class Check{
    // Hold the same cover through the 400 ms boundary on both rendering paths.
    tabDown();tabUp();
    assert index(40);
+   Canvas hardware=new Canvas();hardware.gpu=true;
+   menu.onDraw(hardware);Bitmap original=hardware.cached;
+   assert original!=null&&original.covered;
+   assert original.getWidth()*original.getHeight()<=2097152;
+   menu.onDraw(hardware);assert hardware.cached==original;
+   menu.albumReleased();
    menu.scene(1,500,0);
    assert index(150);
    menu.scene(0,0,0);

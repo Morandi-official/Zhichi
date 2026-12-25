@@ -134,6 +134,11 @@ final class SandMenu extends View {
     boolean enteringAlbum(){
         return active&&(page==1||page==3)&&album.previewing();
     }
+    void albumReleased(){
+        // Budget Unity's load from the actual release, excluding time spent
+        // submitting the first frame on Android's render thread.
+        if(enteringAlbum())album.confirm(progress);
+    }
     private void paintMenu(Canvas c){
         if(page==2||album.previewing())album.draw(c);
         else if(page==1)beach.draw(c);

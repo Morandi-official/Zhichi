@@ -291,6 +291,7 @@ final class SandHost implements SandFrames.Listener {
             try{
                 if(target!=engine||panel!=menu)return;
                 if(cancel||!resumed||blocked||!menu.enteringAlbum())event.setAction(MotionEvent.ACTION_CANCEL);
+                else menu.albumReleased();
                 target.view().dispatchTouchEvent(event);
             }finally{event.recycle();}
         }
