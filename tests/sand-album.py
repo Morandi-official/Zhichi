@@ -239,14 +239,22 @@ public class Check{
    menu.scene(0,0,0);
    assert !down(closeX,closeY);finish(MotionEvent.ACTION_UP,closeX,closeY);
    tabDown();tabUp();
-   assert index(100):"lost tab while returning from settings";
+   assert !index(100):"never paint before the menu is known";
    menu.scene(1,500,0);
    assert index(170);
    menu.scene(2,500,0);
    assert index(50);
    menu.scene(0,0,0);
    tabDown();tabUp();assert !index(50):"bottom of board intercepted";
-   menu.scene(1,500,0);
+   menu.scene(1,500,0);assert index(0):"missing first post-modal frame";
+   menu.scene(2,500,0);menu.scene(1,500,0);
+   assert !down(gearX,gearY);finish(MotionEvent.ACTION_UP,gearX,gearY);
+   assert !down(closeX,closeY);finish(MotionEvent.ACTION_UP,closeX,closeY);
+   menu.scene(0,0,0);tabDown();tabUp();menu.scene(1,500,0);assert index(0);
+   menu.scene(2,500,0);menu.scene(0,0,0);
+   tabDown();tabUp();assert !index(2800);menu.scene(1,500,0);assert !index(0);
+   menu.scene(0,0,0);tabDown();tabUp();assert !down(gearX,gearY);
+   menu.scene(1,500,0);assert !index(0);
    // A canceled press or drag off the tab must remove a provisional layer.
    tabDown();
    assert index(0):"no cover on DOWN at width/6";

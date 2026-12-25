@@ -23,10 +23,9 @@ final class SandMenu extends View {
     private final SandBeach beach;
     private int page, mask, progress;
     private boolean active, stream, tabDown;
-    // A modal removes the Android overlay. Unity can close it one or more
-    // frames before the GL callback announces the underlying home again.
-    private boolean gearOpen,closingHome;
-    private long resumeTabsUntil;
+    // A dismissing Unity modal can hide the Android layer for the
+    // entire next tap. Keep only an intent, never swallow a board touch.
+    private long pendingAlbumUntil;
     private long lastMirror;
     private final Bitmap[] layers=new Bitmap[2];
     private int write;
@@ -53,11 +52,14 @@ final class SandMenu extends View {
     void scene(int next,int cleared,int bits){
         if(page!=next&&!album.previewing())actions.layer(null);
         page=next;mask=bits;
-        if(page==0&&mask!=0)tabDown=false;
+        if(page==0&&mask!=0){tabDown=false;pendingAlbumUntil=0;}
         if(next>0){
             progress=cleared;
-            resumeTabsUntil=0;
-            if(next!=1)gearOpen=false;
+            if(next!=2){
+                if(SystemClock.uptimeMillis()<pendingAlbumUntil)album.confirm(progress);
+                else if(tabDown)album.preview(progress);
+            }
+            pendingAlbumUntil=0;
         }
         if(page==2)album.show(cleared);
         else{
@@ -71,7 +73,7 @@ final class SandMenu extends View {
     }
     void display(boolean on,boolean cast){
         active=on;
-        if(!on){tabDown=gearOpen=closingHome=false;resumeTabsUntil=0;if(album.previewing())album.hide();}
+        if(!on){tabDown=false;pendingAlbumUntil=0;if(album.previewing())album.hide();}
         if(stream!=cast){stream=cast;lastMirror=0;}
         present();
     }
@@ -89,7 +91,7 @@ final class SandMenu extends View {
     }
     boolean back(){
         if(!active)return false;
-        if(page==0&&mask==1){resumeTabsUntil=SystemClock.uptimeMillis()+15000;actions.rank(true);return true;}
+        if(page==0&&mask==1){actions.rank(true);return true;}
         return page==2&&album.back();
     }
     private boolean onAlbum(MotionEvent e){
@@ -98,43 +100,21 @@ final class SandMenu extends View {
     }
     // Observe the real Unity tab press without taking ownership of it.
     void observeUp(MotionEvent event){
-        if(closingHome){
-            closingHome=false;
-            if(event.getActionMasked()==MotionEvent.ACTION_UP&&closeButton(event)){
-                gearOpen=false;
-                resumeTabsUntil=SystemClock.uptimeMillis()+15000;
-            }
-        }
         if(!tabDown)return;
         tabDown=false;
         if(event.getActionMasked()==MotionEvent.ACTION_UP&&onAlbum(event)){
-            if(page==2)album.back();else album.confirm(progress);
+            if(page==2)album.back();
+            else if(page>0||album.previewing())album.confirm(progress);
+            else pendingAlbumUntil=SystemClock.uptimeMillis()+2400;
         }else if(album.previewing())album.hide();
-    }
-    private boolean closeButton(MotionEvent event){
-        float k=Math.min(getWidth()/750f,getHeight()/1334f);
-        return Math.abs(event.getX()-getWidth()*.5f-267*k)<67*k&&
-               Math.abs(event.getY()-getHeight()*.5f+450*k)<72*k;
     }
     boolean touch(MotionEvent event){
         if(!active||getWidth()<=0||getHeight()<=0)return false;
         if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
-            tabDown=false;
-            float k=Math.min(getWidth()/750f,getHeight()/1334f);
-            if(page==1||page==0&&SystemClock.uptimeMillis()<resumeTabsUntil){
-                gearOpen=Math.abs(event.getX()-getWidth()*.5f+313*k)<63*k&&event.getY()<134*k;
-            }
-            closingHome=(gearOpen||page==0&&mask==1)&&closeButton(event);
-            // Only a verified home modal close may bridge an invisible page.
-            // Never treat the same bottom-left coordinates on a board as tabs.
-            boolean returning=SystemClock.uptimeMillis()<resumeTabsUntil;
-            resumeTabsUntil=0;
-            if(onAlbum(event)){
-                tabDown=page>0||returning;
-                if(page==1||page==3||returning&&page==0){
-                    album.preview(progress);
-                    present();
-                }
+            pendingAlbumUntil=0;
+            tabDown=onAlbum(event);
+            if(tabDown){
+                if(page==1||page==3)album.preview(progress);
                 return false;
             }
             if(getVisibility()!=VISIBLE)return false;
