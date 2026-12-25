@@ -1,5 +1,7 @@
 # 沙画消消消 · 安卓实机测试
 
+[云端打包、安卓回归、私人网盘交付与加密 Release 草稿](SHIP.md)
+
 [构建记录](https://github.com/Morandi-official/Zhichi/actions/workflows/android.yml) · [游戏基线](https://github.com/Morandi-official/Zhichi/tree/zhichi-184) · [实机检查](https://github.com/Morandi-official/Zhichi/blob/zhichi-184/DEVICE-CHECK.md) · [启动诊断](https://github.com/Morandi-official/Zhichi/blob/zhichi-184/DIAGNOSTICS.md)
 
 本地 PC 用现有的 64 位 PowerShell、Git、GitHub CLI 和 ADB。Android 编译、对齐、签名及证书校验都在 GitHub 托管的 Linux 机器上完成。PC 可以没有 Android SDK、JDK、Gradle 和 Unity。游戏源码目录与存放这套脚本的目录分开，避免把构建脚本提交到候选分支。
