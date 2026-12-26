@@ -3,6 +3,7 @@ package cn.twoplay.arcade;
 // Compile with SandBoard.java and android.jar. Only geometry runs, no device.
 public final class SandLayerCheck {
     // Last nonempty row (exclusive) of each original 718x368 texture.
+    private static final int[] FIRST={105,100,93,89,88,0,79,110,78,83};
     private static final int[] END={334,331,328,350,357,322,316,358,344,368};
     private static void check(int w, int h, int gate, int bucket, int belt) {
         float k=Math.min(w/750f,h/1334f);
@@ -13,7 +14,11 @@ public final class SandLayerCheck {
         // Only the opaque animal and its title can overlap the upper part
         // of the picture. The lower three edges are entirely in the scene.
         for(int theme=1;theme<=10;theme++){
-            float last=top+Math.max(0,SandBoard.headTop(theme)+END[theme-1])*unit;
+            float ratio=SandBoard.headScale(theme,top/unit);
+            float first=top+(SandBoard.headTop(theme)+FIRST[theme-1])*ratio*unit;
+            if(first<5.99f*unit || ratio>1 || ratio<.63f)
+                throw new AssertionError("Cropped decoration "+theme+" at "+w+"x"+h);
+            float last=top+Math.max(0,SandBoard.headTop(theme)+END[theme-1])*unit*ratio;
             if(last>top+24*unit || last>=h*.5f-96*k)
                 throw new AssertionError("Header crosses picture: "+w+"x"+h);
             if(gate>0 && (Math.ceil(last)>=gate || last>=bucket || last>=belt))

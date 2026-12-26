@@ -25,6 +25,12 @@ final class SandBoard {
     // This is independent of the album's much larger unlock chapters.
     static int themeFor(int level){return 1+(level-1)/5%10;}
     static float headTop(int theme){return theme==1?-313:theme==10?-356:-343;}
+    // First row with any alpha in ding1..10. Transparent padding can extend
+    // off screen. Keep the visible silhouette inside, anchored to the rim.
+    private static final int[] FIRST={105,100,93,89,88,0,79,110,78,83};
+    static float headScale(int theme,float room){
+        return Math.min(1f,Math.max(0f,room-6f)/(-headTop(theme)-FIRST[theme-1]));
+    }
     private static final int[] CUT={0,33,85,118};
     private static final float[] X={-290,-257,257,290};
     private final View owner;
@@ -168,7 +174,7 @@ final class SandBoard {
     // The original, complete nine-sliced di node lives in Unity, below
     // all moving objects. Only extend the top edge up to the title bar.
     // Never draw over the sides or lower part of the native picture.
-    private void crown(Canvas c){
+    private void crown(Canvas c,float room){
         for(int col=0;col<3;col++){
             src.set(CUT[col],0,CUT[col+1],30);
             dst.set(X[col],-89,X[col+1],-59);
@@ -177,7 +183,10 @@ final class SandBoard {
             dst.set(X[col],-59,X[col+1],0);
             c.drawBitmap(frame,src,dst,sprite);
         }
-        image(c,head,-359,headTop(chapter),718,368);
+        // Scale the decoration only. The nine-slice, sand and hit areas keep
+        // their original geometry even on compact screens with tall ears.
+        float ratio=headScale(chapter,room);
+        image(c,head,-359*ratio,headTop(chapter)*ratio,718*ratio,368*ratio);
     }
 
     private void points(Canvas c){
@@ -268,7 +277,7 @@ final class SandBoard {
         else badge(c,h*.5f/k);
         c.translate(0,innerTop/k);
         c.scale(unit/k,unit/k);
-        crown(c);
+        crown(c,innerTop/unit);
         image(c,levelPlate,-165.5f,-88,331,64);
         c.drawText(label,0,-64,title);
         if(fine>0){
