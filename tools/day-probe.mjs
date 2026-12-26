@@ -46,10 +46,21 @@ try{
  const date=new Date().toISOString().slice(0,10)
  const entry={date,sky:3,end:1,items:[{text:'QA',time:'13:05',done:false,keep:false}],note:'',after:[]}
  await a.ask('put',{pair,entry})
- check((await a.take('change')).mine)
+ const pub=await a.take('change');check(pub.mine)
  check(!(await b.take('change')).mine)
  await b.ask('put',{pair,entry:{...entry,sky:2}})
  check(!(await a.take('change')).mine)
+ async function desk(key,patches=[]){
+   const r=await fetch(endpoint.replace('wss:','https:')+'/widget',{method:'POST',
+      headers:{'content-type':'application/json'},body:JSON.stringify({key,pair,patches})})
+   check(r.ok);return r.json()
+ }
+ const panel=await desk(aKey,[{date,index:0,done:true,at:pub.at}])
+ check(panel.rows[0].entry.sky===2&&panel.applied.length===1)
+ check((await a.take('change')).entry.items[0].done)
+ check((await desk(bKey)).rows[0].entry.items[0].done)
+ check(!(await desk(key())).pair)
+ console.log('PASS Day HTTPS widget, owner, partner, unrelated identity')
  b.close();b=await login(bKey)
  check(b.state.entries.length===2&&b.state.entries.some(x=>x.mine&&x.entry.sky===2))
  await b.ask('remove',{pair,date})
