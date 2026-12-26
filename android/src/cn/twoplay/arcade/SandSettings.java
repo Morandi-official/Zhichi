@@ -72,6 +72,7 @@ final class SandSettings {
 
     Bitmap frame(){return tiles[0];}
     Bitmap cross(){return tiles[1];}
+    Bitmap amber(){return tiles[8];}
     Bitmap green(){return tiles[9];}
 
     void release(){

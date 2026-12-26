@@ -37,6 +37,18 @@ final class SandMenu extends View {
     private final SandEnd ending;
     private final SandSettings settings;
     private final SandPrize prize;
+    final SandOffer offer;
+    private boolean boardPaused;
+    // A modal over a level is still part of that level. Only an actual
+    // scene change replaces the animal frame and its last live counters.
+    private boolean gameSettings(){return page==0&&(mask&24)==24;}
+    void offerChanged(){
+        if(offer.blocking()){
+            tabDown=launchDown=false;pendingAlbumUntil=0;
+            prize.cancel();passport.cancel();
+        }
+        present();
+    }
     private boolean card;
     private boolean boardVisible,launchDown;
     private long transition=-1,leaveAt=-1;
@@ -45,7 +57,7 @@ final class SandMenu extends View {
         // The safety limit is presentation only. Never alter the engine's
         // startup deadline, activate a scene, or fabricate a ready event.
         if(leaveAt>=0)return leaveAt;
-        return transition+((page==1||modal==7)?1390:6500);
+        return transition+((page==1||modal==6||modal==7)?1390:6500);
     }
     private int page, mask, progress;
     private boolean active, stream, tabDown;
@@ -64,6 +76,7 @@ final class SandMenu extends View {
         story=new SandStory(this);
         ending=new SandEnd(this);
         settings=new SandSettings(this,actions);
+        offer=new SandOffer(this,settings);
         prize=new SandPrize(this,settings,actions);
         setClickable(false);
         setFocusable(false);
@@ -86,7 +99,8 @@ final class SandMenu extends View {
         if(next!=0||bits!=0){
             if(next!=1||page!=1)transition=-1;
             modal=0;
-            boardVisible=false;board.clear();ending.hide();
+            if(next!=0||(bits&24)!=24)clearBoard();
+            ending.hide();
         }
         if(next!=2)passport.hide();
         page=next;mask=bits;
@@ -117,20 +131,37 @@ final class SandMenu extends View {
     private void primeAssets(){
         if(active&&page==1){story.warm();settings.warm();}
     }
+    private void clearBoard(){
+        boardVisible=boardPaused=false;
+        board.clear();
+    }
     boolean hud(int level,int percent,int score,int combo,int flags,int fine,
                 int popup,int reward,int until,boolean cleared){
+        // Settings also owns a MENU message. Do not let its HUD reset
+        // packet or a delayed board sample erase or move the paused layer.
+        if(gameSettings()&&active&&popup==0&&level>0){
+            // A newly attached surface can first see an already paused
+            // session. Only seed a missing layer from its paused sample.
+            if(!boardVisible&&(flags&6)!=0){
+                boardVisible=board.update(level,percent,score,combo,flags,fine);
+                present();
+            }
+            return board.showing(level);
+        }
         if(page!=0||mask!=0)return false;
         boolean live=level>0&&active;
-        boolean over=live&&(popup==7||popup==12)&&ending.warm();
+        boolean over=live&&(popup==6||popup==7||popup==12)&&ending.warm();
         modal=over?popup:0;
-        if(over)ending.show(popup,percent,reward,until,cleared);else ending.hide();
-        if(live&&(((flags&6)==0&&popup==0)||over&&cleared)){
-            boardVisible=board.update(level,percent,score,combo,over?0:flags,fine);
-        }else{
-            boardVisible=false;board.clear();
-        }
+        if(over)ending.show(popup,percent,reward,until,cleared,level);else ending.hide();
+        // Repaint immediately with the last reported values, including
+        // the winning score. 'cleared' only means Unity has finished hiding
+        // its old popup. It must never control the level artwork beneath it.
+        if(live&&(popup==0||over)){
+            boardPaused=(flags&6)!=0||over;
+            boardVisible=board.update(level,percent,score,combo,flags,fine);
+        }else clearBoard();
         if(transition>=0&&live){
-            if(over&&popup==7&&launchPage==7)return true;
+            if(over&&(popup==6||popup==7)&&launchPage==popup)return true;
             if(over||(flags&6)!=0)transition=-1;
             else if(leaveAt<0)leaveAt=Math.max(transition+495,SystemClock.uptimeMillis());
         }
@@ -144,15 +175,16 @@ final class SandMenu extends View {
         if(album.previewing()||k<=0)return false;
         float x=Math.abs((e.getX()-w*.5f)/k),y=(e.getY()-h*.5f)/k;
         return page==1&&x<179&&Math.abs(y-273)<85
+            ||page==0&&modal==6&&x<140&&Math.abs(y-405)<49
             ||page==0&&modal==7&&x<190&&Math.abs(y-290)<49;
     }
     private void animatedLaunch(){
         if(!story.warm())return;
-        launchPage=modal==7?7:1;
+        launchPage=modal==6||modal==7?modal:1;
         transition=SystemClock.uptimeMillis();leaveAt=-1;
         present();
     }
-    private boolean hasBoardLayer(){return card||boardVisible||ending.visible()||transition>=0;}
+    private boolean hasBoardLayer(){return offer.visible()||card||boardVisible||ending.visible()||transition>=0;}
     void display(boolean on,boolean cast){
         active=on;
         if(!on)prize.cancel();
@@ -161,6 +193,7 @@ final class SandMenu extends View {
         present();
     }
     private void present(){
+        board.freeze(boardVisible&&(!active||boardPaused||gameSettings()||offer.blocking()));
         boolean on=active&&(page>0||album.previewing()||hasBoardLayer());
         if(!on||!stream){
             actions.layer(null);layers[0]=layers[1]=null;
@@ -170,11 +203,12 @@ final class SandMenu extends View {
         invalidate();
     }
     void close(){
-        tabDown=false;album.hide();scene(0,0,0);display(false,false);
+        offer.cancel();tabDown=false;album.hide();scene(0,0,0);display(false,false);
         removeCallbacks(prime);board.release();story.release();ending.release();settings.release();
     }
     boolean back(){
         if(!active)return false;
+        if(offer.back())return true;
         if(card)return mask>=16?settings.back():prize.back();
         if(page==0&&mask==1){actions.rank(true);return true;}
         return page==2&&(passport.back()||album.back());
@@ -199,6 +233,7 @@ final class SandMenu extends View {
     }
     boolean touch(MotionEvent event){
         if(!active||getWidth()<=0||getHeight()<=0)return false;
+        if(offer.touch(event))return true;
         // Keep the reward sheet's whole-screen listener and any unrelated
         // Unity gestures intact. Never dispatch both a raw and a mapped tap.
         if(card)return mask>=16?settings.touch(event):prize.touch(event);
@@ -237,6 +272,10 @@ final class SandMenu extends View {
         if(enteringAlbum())album.confirm(progress);
     }
     private void paintMenu(Canvas c){
+        // Draw the exact same layers in this order on the host and mirror.
+        // Unity dims the whole Surface behind native Settings and prompts.
+        // Only tint our sprites in those cases. SandEnd draws its own scrim.
+        if(boardVisible)board.draw(c,gameSettings()||boardPaused&&!ending.visible());
         if(card){
             if(mask>=16)settings.draw(c);else prize.draw(c);
         }else if(page==2||album.previewing()){
@@ -245,7 +284,6 @@ final class SandMenu extends View {
         }
         else if(page==1)beach.draw(c);
         else{
-            if(boardVisible)board.draw(c);
             if(ending.visible())ending.draw(c);
         }
         if(transition>=0){
@@ -253,6 +291,7 @@ final class SandMenu extends View {
             long exit=exitTime();
             story.drawTransition(c,now-transition,Math.max(0,(now-exit)/367f));
         }
+        offer.draw(c);
     }
     @Override protected void onDraw(Canvas c){
         if(!active||getWidth()==0||getHeight()==0)return;

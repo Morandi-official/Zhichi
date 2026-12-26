@@ -113,17 +113,19 @@ public final class LocalGame {
     public void hudReady(int level){hudReady(level,0);}
     public void hudReady(int level,int panel){
         if(!sceneReady||!live()||level<0||level>2500)return;
-        if(panel!=0&&(level==0||panel!=7&&panel!=12))return;
-        if(level!=0&&(level!=hudLevel||panel!=((int)lastPopup&127)||
-           panel==0&&((lastBoard>>>52)&6)!=0))return;
+        if(panel!=0&&(level==0||panel!=6&&panel!=7&&panel!=12))return;
+        if(level!=0&&(level!=hudLevel||panel!=((int)lastPopup&127)))return;
         int ack=level|(panel<<12);
         if(hudEnabled&&hudAck==ack)return;
         hudEnabled=true;
         hudAck=ack;
         scheduleBoard(0);
     }
+    private boolean boardBlocked(){
+        return !hudEnabled||hudQueued||!live()||lastTab>0||(lastMask>0&&lastMask<24);
+    }
     private void scheduleBoard(long delay){
-        if(!hudEnabled||hudQueued||!live()||lastTab>0||lastMask>0)return;
+        if(boardBlocked()||lastMask>=24&&delay!=0)return;
         main.removeCallbacks(pollBoard);
         main.postDelayed(pollBoard,delay);
     }
@@ -136,7 +138,7 @@ public final class LocalGame {
     private long visiblePopup(long state,int ack,int epoch){
         int panel=(int)state&127;
         long opaque=state&~128L;
-        if((panel!=7&&panel!=12)||(state&128L)==0||(ack>>>12)!=panel){
+        if((panel!=6&&panel!=7&&panel!=12)||(state&128L)==0||(ack>>>12)!=panel){
             coverAck=0;
             return opaque;
         }
@@ -155,7 +157,7 @@ public final class LocalGame {
         return submitted?state:opaque;
     }
     private void queueBoard(){
-        if(!hudEnabled||hudQueued||!live()||lastTab>0||lastMask>0)return;
+        if(boardBlocked())return;
         hudQueued=true;
         final int epoch=walletEpoch, ack=hudAck;
         player.queueGLThreadEvent(()->{
@@ -172,7 +174,16 @@ public final class LocalGame {
             main.post(()->{
                 if(epoch!=walletEpoch||!live())return;
                 hudQueued=false;
-                if(lastTab>0||lastMask>0)return;
+                if(boardBlocked())return;
+                if(lastMask>=24){
+                    // On restore, Settings may be detected before any board
+                    // sample. Bootstrap the paused frame once, then freeze.
+                    // Only the bounded menu retries and the level ACK can
+                    // schedule a new probe while this dialog is on screen.
+                    if(hudLevel==0&&((sample>>>52)&6)!=0&&(state&127)==0)
+                        publishBoard(sample,extra,state);
+                    return;
+                }
                 publishBoard(sample,extra,state);
                 // Throttle idle/covered scenes. Never enqueue a second
                 // sample if the previous Unity job has not returned.
@@ -188,7 +199,7 @@ public final class LocalGame {
         int packed=(int)(board>>>32),flags=packed>>>20;
         hudLevel=packed&4095;
         int panel=(int)popup&127,clear=((int)popup>>>7)&1;
-        if(hudLevel!=(hudAck&4095)||panel!=(hudAck>>>12)||panel==0&&(flags&6)!=0)hudAck=0;
+        if(hudLevel!=(hudAck&4095)||panel!=(hudAck>>>12))hudAck=0;
         home.hud(hudLevel,(packed>>>12)&255,(int)board,(int)(detail>>>32),flags,(int)detail,
                  panel,panel==0?-1:(int)(popup>>32),panel==0?-1:((int)popup>>>8)-1,clear);
     }
@@ -249,6 +260,7 @@ public final class LocalGame {
         if(tab!=1 && !(tab==0 && (state&3)==2 && (mask<=11||mask>=16)))mask=0;
         if(passed>2500){tab=0;passed=mask=0;}
         if((rankPending==1&&tab==0&&mask==1)||(rankPending==2&&tab==1))rankPending=0;
+        boolean wasInLevelSettings=lastTab==0&&lastMask>=24;
         if(lastTab!=tab||lastCleared!=passed||lastMask!=mask){
             lastTab=tab;
             lastCleared=passed;
@@ -259,8 +271,11 @@ public final class LocalGame {
         if(hudEnabled){
             if(tab!=0||mask!=0){
                 main.removeCallbacks(pollBoard);
-                publishBoard(0,0,0);
-            }else if(hudLevel==0)scheduleBoard(0);
+                // Unity has already paused the session behind Settings.
+                // Keep the confirmed score and frame for this exact level.
+                if(tab!=0||mask<24)publishBoard(0,0,0);
+                else if(!wasInLevelSettings||hudLevel==0)scheduleBoard(0);
+            }else if(wasInLevelSettings||hudLevel==0)scheduleBoard(0);
         }
         if(state>=0)state&=3;
         if(quickMenu&&(state==1||state==2)){
@@ -473,7 +488,7 @@ public final class LocalGame {
                 if(offer<=0){
                     buying=false;
                     if(offer==-1)unavailable();
-                    if(live())home.note("暂时无法兑换，未扣金币");
+                    if(live()&&offer!=-6)home.note("暂时无法兑换，未扣金币");
                     return;
                 }
                 question=offer;
@@ -494,17 +509,16 @@ public final class LocalGame {
             case 303:title="磁铁道具";price=380;break;
             case 401:title="恢复 5 点体力";price=240;break;
             case 501:title="刷新商店";price=40;break;
-            case 801:title="本关奖励加倍";price=20;break;
             case 3001:title="刷新方块";price=50;break;
             case 3002:title="方块复活";price=380;break;
             default:settle(ticket,0);return;
         }
         int gold=(int)offer;
         boolean enough=gold>=price;
-        String summary="需要 "+price+" 金币，现有 "+gold+" 金币。\n"+
-                (enough?"兑换后剩余 "+(gold-price)+" 金币。":"还差 "+(price-gold)+" 金币，可通过闯关获得。");
         offerPrice=enough?price:0;
-        home.request(ticket,offerPrice,title,summary);
+        // Only the activity draws copy. Keep the IPC offer a numeric pair
+        // so an unavailable purchase still displays its actual cost.
+        home.request(ticket,offerPrice,title,gold+","+price);
     }
     public void answer(int ticket,int cost){settle(ticket,cost==offerPrice?cost:0);}
     private void settle(int ticket,int cost){

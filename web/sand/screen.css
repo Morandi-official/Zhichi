@@ -14,14 +14,54 @@ body{display:flex;align-items:center;justify-content:center}
  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);white-space:nowrap;
  padding:10px 16px;background:#112148ed;border-radius:14px;font-size:15px;pointer-events:none
 }
-.sand-gifts{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:#101d42a8;touch-action:manipulation;overflow:auto;padding:14px}
-.sand-gifts form{width:min(365px,100%);box-sizing:border-box;padding:25px 21px;background:#fffcf4;color:#19355d;border:4px solid #203962;border-radius:28px;box-shadow:0 6px 0 #142c52}
-.sand-gifts h2{font-size:25px;text-align:center;margin:0 0 20px}
-.sand-gifts label,.sand-gifts p{font-size:14px;color:#47638c;line-height:1.6}
-.sand-gifts p{min-height:24px;margin:10px 0 20px}
-.sand-gifts input{width:100%;background:#edf4ff;box-sizing:border-box;border-radius:13px;border:2px solid #abc4e6;padding:15px 8px;text-align:center;color:#173669;font:700 17px monospace;text-transform:uppercase;touch-action:auto;user-select:text;-webkit-user-select:text;outline:none}
-.sand-gifts input:focus{border-color:#278bfc}
+/* Same rounded blue rim, gold header and two-colour controls as the
+   Unity settings panel. Also used in the isolated Classic frame. */
+.sand-gifts{
+ position:fixed;inset:0;z-index:10;display:flex;justify-content:center;
+ align-items:flex-start;background:rgba(26,15,21,.61);touch-action:manipulation;
+ overflow:auto;overscroll-behavior:contain;padding:clamp(16px,6vh,52px) 14px;
+ font-family:"Noto Sans SC",system-ui,sans-serif;color:#893f1a
+}
+.sand-gifts form{
+ position:relative;width:min(92%,430px);box-sizing:border-box;text-align:center;
+ margin:auto;padding:0 clamp(15px,5vw,30px) 25px;border:7px solid transparent;border-radius:40px;
+ background:linear-gradient(#fff6de,#fff0d5) padding-box,linear-gradient(#5bd2ff,#1599ff 48%,#196be7) border-box;
+ box-shadow:inset 0 2px 2px #fbf2c1,inset 0 -3px 4px #bc632755,0 4px 0 #154fa8,0 12px 20px #250c0944;
+ animation:sand-card-in .23s cubic-bezier(.2,.8,.34,1.25)
+}
+.sand-gifts h2{
+ width:fit-content;max-width:100%;min-width:55%;margin:-28px auto 21px;padding:7px 18px 9px;
+ border-radius:48% 48% 26px 26px / 16px 16px 28px 28px;box-sizing:border-box;
+ font-size:clamp(20px,6vw,28px);font-weight:950;line-height:1.35;color:white;
+ text-shadow:0 2px 0 #ac5302;paint-order:stroke fill;-webkit-text-stroke:2px #b65c02;
+ background:linear-gradient(#ffd93b,#ffa709 55%,#ff9212);border:3px solid #ffd438;
+ box-shadow:inset 0 2px 0 #fff3ac,0 3px 0 #a84600,0 6px 0 #15479455
+}
+.sand-gifts label,.sand-gifts p{display:block;font-size:16px;font-weight:800;color:#8a4823;line-height:1.55}
+.sand-gifts [hidden]{display:none}
+.sand-gifts p{min-height:23px;margin:10px 0 15px;font-size:15px;overflow-wrap:anywhere}
+.sand-gifts input{
+ display:block;width:100%;margin:13px 0 5px;color:#713c22;box-sizing:border-box;
+ background:#fffdf8;box-shadow:inset 0 3px 2px #d97b233b;border-radius:18px;
+ border:2px solid #ebc294;padding:14px 6px;text-align:center;
+ font:700 clamp(15px,4vw,18px) monospace;text-transform:uppercase;touch-action:auto;user-select:text;-webkit-user-select:text;outline:none
+}
+.sand-gifts input:focus{border-color:#279afa}
 .sand-gifts form div{display:flex;gap:12px}
-.sand-gifts button{flex:1;border:0;border-radius:24px;background:#d8ebff;color:#19355d;padding:12px;font-size:17px;font-weight:700}
-.sand-gifts button[type=submit]{background:#206fd5;color:#fff}
-.sand-gifts button:disabled{opacity:.6}
+.sand-gifts button{
+ --sand-edge:#be5300;--sand-light:#fff04d;--sand-base:#ff8e04;
+ flex:1;min-height:52px;border:3px solid #fffce9;border-radius:20px;
+ color:white;background:linear-gradient(var(--sand-light),var(--sand-base) 80%);
+ box-shadow:0 3px 0 var(--sand-edge),0 4px 5px #76311b66,inset 0 3px 2px #ffffff88,inset 0 -3px 2px #9a3b0033;
+ font-size:clamp(17px,4.9vw,22px);font-weight:900;paint-order:stroke fill;
+ -webkit-text-stroke:1.5px var(--sand-edge);text-shadow:0 2px var(--sand-edge);
+ padding:8px;transition:transform .13s ease-out
+}
+.sand-gifts button[type=submit]{--sand-edge:#3a8704;--sand-light:#baff2b;--sand-base:#56d30b}
+.sand-gifts button:disabled{filter:grayscale(.72);opacity:.78}
+.sand-gifts button:not(:disabled):active{transform:translateY(2px) scale(.94)}
+.sand-gifts.sand-checkout p,.sand-gifts input[hidden]+p{
+ padding:17px 8px;background:#fffdfa;border-radius:18px;font-size:clamp(16px,4.6vw,20px);margin:0 0 22px
+}
+@keyframes sand-card-in{from{transform:scale(.88);opacity:.35}to{transform:scale(1);opacity:1}}
+@media(prefers-reduced-motion:reduce){.sand-gifts form{animation:none}}

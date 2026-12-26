@@ -4,23 +4,25 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.RadialGradient;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.SystemClock;
+import android.util.JsonReader;
 import android.view.View;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 
 /**
- * Paint for the supplied game's existing PanelExitLevel and PanelFailure.
+ * Paint for the supplied game's existing victory, exit and failure panels.
  * Unity still owns button activation, rewards, lives, restart and exit. Keep
  * this helper independent of MotionEvent, storage and the economy.
  */
 final class SandEnd {
-    private static final int FAILURE=7, EXIT=12;
+    private static final int VICTORY=6, FAILURE=7, EXIT=12;
     private final View host;
     private final Rect src=new Rect();
     private final RectF dst=new RectF();
@@ -29,11 +31,15 @@ final class SandEnd {
     // rectangle separately leaves a translucent line at fractional scales.
     private final Paint slice=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
-    private final RadialGradient dusk=new RadialGradient(0,-95,675,
-            0xff463a49,0xff151625,Shader.TileMode.CLAMP);
+    private final Paint pixels=new Paint(0);
+    private final Path glint=new Path();
+    private Bitmap won,work;
+    private int level;
+    private volatile int request;
+    private String heading,caption;
     private Bitmap board,box,close,coin,pile,amber,green,cry,over,home,lock,track,fill;
     private int panel,progress=-1,reward=-1,until=-1;
-    private String percent,amount,loss,remaining;
+    private String percent,amount,remaining,forfeit;
     private long since;
     private boolean missing,cleared,framePending;
     private final Runnable animate=this::nextFrame;
@@ -44,6 +50,12 @@ final class SandEnd {
         ink.setTypeface(Typeface.DEFAULT_BOLD);
         ink.setFakeBoldText(true);
         ink.setStrokeJoin(Paint.Join.ROUND);
+        glint.moveTo(0,-1);
+        glint.quadTo(.09f,-.15f,.76f,0);
+        glint.quadTo(.09f,.15f,0,1);
+        glint.quadTo(-.09f,.15f,-.76f,0);
+        glint.quadTo(-.09f,-.15f,0,-1);
+        glint.close();
     }
 
     private Bitmap load(String name)throws IOException{
@@ -63,7 +75,7 @@ final class SandEnd {
             board=load("bg");box=load("box");close=load("cross");
             coin=load("coins");pile=load("pile");amber=load("orange");cry=load("cry");
             over=load("over");home=load("home");lock=load("padlock");
-            track=load("bar");fill=load("fill");green=load("green");
+            won=load("won");track=load("bar");fill=load("fill");green=load("green");
             return true;
         }catch(IOException|RuntimeException|OutOfMemoryError failed){
             missing=true;
@@ -75,23 +87,31 @@ final class SandEnd {
     void release(){
         hide();
         // A display list may still contain the last submitted frame.
-        board=box=close=coin=pile=amber=green=cry=over=home=lock=track=fill=null;
+        won=board=box=close=coin=pile=amber=green=cry=over=home=lock=track=fill=null;
     }
 
     /** Use -1 when the engine cannot supply a value. Never simulate payouts. */
-    void show(int id,int progress,int reward,int untilUnlock,boolean clear){
-        if(id!=EXIT&&id!=FAILURE){hide();return;}
+    void show(int id,int progress,int reward,int untilUnlock,boolean clear,int level){
+        if(id!=VICTORY&&id!=EXIT&&id!=FAILURE){hide();return;}
         if(!warm())return;
         if(progress<0||progress>100)progress=-1;
         if(reward<=0)reward=-1;
         if(untilUnlock<=0)untilUnlock=-1;
-        if(cleared==clear&&panel==id&&this.progress==progress&&this.reward==reward&&until==untilUnlock)return;
+        if(id!=VICTORY||level<1||level>2500)level=0;
+        if(this.level==level&&cleared==clear&&panel==id&&this.progress==progress&&this.reward==reward&&until==untilUnlock)return;
         if(panel!=id)since=SystemClock.uptimeMillis();
         panel=id;cleared=clear;
         this.progress=progress;this.reward=reward;until=untilUnlock;
         percent=progress<0?null:progress+"%";
-        amount=reward<0?null:Integer.toString(reward);
-        loss=amount==null?null:"-"+amount;
+        amount=reward<0?null:(id==VICTORY?"+":"")+reward;
+        if(this.level!=level){
+            this.level=level;
+            ++request;
+            work=null;caption=null;
+            if(level>0)fetch(level,request);
+        }
+        heading=level>0?"第 "+level+" 关":"沙画完成";
+        forfeit=amount==null?null:amount+" 金币";
         remaining=until<0?null:"玩法还剩"+until+"关";
         host.invalidate();
     }
@@ -100,12 +120,12 @@ final class SandEnd {
     void hide(){
         if(panel==0)return;
         if(framePending){host.removeCallbacks(animate);framePending=false;}
-        panel=0;
+        panel=level=0;++request;work=null;caption=null;
         host.invalidate();
     }
     private void nextFrame(){
         framePending=false;
-        if(panel==FAILURE&&host.isShown())host.invalidate();
+        if((panel==FAILURE||panel==VICTORY)&&host.isShown())host.invalidate();
     }
 
     private void image(Canvas c,Bitmap b,float x,float y,float w,float h){
@@ -157,19 +177,105 @@ final class SandEnd {
         text(c,s,x,y-3,sz,0xffffffff,primary?0xff358e00:0xffca6306,5);
     }
 
+    // Decode just the completed picture. Use the same palette and orientation
+    // as the album. Opening two phases of a single popup must not decode twice.
+    private void fetch(int target,int sequence){
+        final android.content.res.AssetManager assets=host.getContext().getAssets();
+        Thread loader=new Thread(()->{
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            String page="sand/levels/"+((target-1)/25)+".json";
+            try(JsonReader in=new JsonReader(new InputStreamReader(assets.open(page),StandardCharsets.UTF_8))){
+                int number=0;
+                String name=null,map=null;
+                in.beginArray();
+                for(int i=0;i<(target-1)%25;i++){
+                    if(sequence!=request)return;
+                    in.skipValue();
+                }
+                in.beginObject();
+                while(in.hasNext()){
+                    String key=in.nextName();
+                    if(key.equals("id"))number=in.nextInt();
+                    else if(key.equals("name"))name=in.nextString();
+                    else if(key.equals("map"))map=in.nextString();
+                    else in.skipValue();
+                }
+                in.endObject();
+                if(number!=target||map==null||sequence!=request)return;
+                final Bitmap picture=Bitmap.createBitmap(SandPassport.raster(map),80,80,Bitmap.Config.ARGB_8888);
+                final String title=name;
+                host.post(()->{
+                    if(sequence!=request||panel!=VICTORY||target!=level)return;
+                    work=picture;caption=title;
+                    host.invalidate();
+                });
+            }catch(IOException|RuntimeException|OutOfMemoryError unavailable){
+                // Reward and Unity hit areas remain usable without a preview.
+            }
+        },"SandWinArt");
+        loader.setDaemon(true);
+        loader.start();
+    }
+
+    private void sparkle(Canvas c,float x,float y,float size){
+        int state=c.save();
+        c.translate(x,y);c.scale(size,size);
+        ink.setColor(0xffffb120);c.drawPath(glint,ink);
+        c.scale(.59f,.69f);
+        ink.setColor(0xfffffee6);c.drawPath(glint,ink);
+        c.restoreToCount(state);
+    }
+
+    private void victory(Canvas c){
+        // Match BeachVictoryCard's real backBtn / nextBtn. No click proxy,
+        // ad, multiplier or second payout is attached to this presentation.
+        panel(c,board,0,0,656,1070,114,145,80);
+        text(c,heading,0,-482,47,0xffffffff,0xffc56304,6);
+        image(c,home,-268,-442,60,60);
+        image(c,won,0,-347,374,103);
+        ink.setColor(0xffeabe85);
+        c.drawRoundRect(-184,-267,184,104,32,32,ink);
+        panel(c,box,0,-86,368,368,30,27,27);
+        if(work!=null){
+            dst.set(-160,-246,160,74);
+            c.drawBitmap(work,null,dst,pixels);
+        }else image(c,pile,0,-86,186,150);
+        if(caption!=null&&!caption.isEmpty()){
+            ink.setTextSize(34);
+            float size=Math.min(34f,34f*496/Math.max(1,ink.measureText(caption)));
+            text(c,caption,0,143,size,0xff88431f,0,0);
+        }
+        float pulse=(float)Math.sin((SystemClock.uptimeMillis()-since)*.005);
+        sparkle(c,-229,-212,21+5*pulse);sparkle(c,221,-175,12-4*pulse);
+        sparkle(c,-248,-154,10-4*pulse);sparkle(c,238,31,24+5*pulse);
+        sparkle(c,214,76,10-4*pulse);sparkle(c,-219,54,15-5*pulse);
+        panel(c,box,0,247,490,115,30,27,27);
+        if(amount!=null){
+            text(c,"本关奖励",-139,246,32,0xff88431f,0,0);
+            image(c,pile,-1,245,92,74);
+            ink.setLetterSpacing(.09f);
+            text(c,amount,129,246,46,0xff175c99,0,0);
+            ink.setLetterSpacing(0);
+        }else{
+            image(c,pile,-172,245,92,74);
+            text(c,"通关奖励 100 金币",51,246,34,0xff88431f,0,0);
+        }
+        button(c,"下一关",0,405,280,98,39,true);
+    }
+
     private void warning(Canvas c){
         if(percent!=null||amount!=null){
             ink.setColor(0xff1464ad);
-            c.drawRoundRect(-173,-495,173,-417,40,40,ink);
+            c.drawRoundRect(-193,-495,193,-417,40,40,ink);
             ink.setColor(0xff0e92ee);
-            c.drawRoundRect(-170,-493,170,-422,37,37,ink);
+            c.drawRoundRect(-190,-493,190,-422,37,37,ink);
             if(percent!=null){
-                text(c,"关卡进度",amount!=null?-66:-41,-460,31,0xffffffff,0xff0065b5,3);
-                text(c,percent,amount!=null?48:77,-459,31,0xffffee3f,0xff0065b5,3);
+                text(c,"关卡进度",amount!=null?-86:-41,-460,31,0xffffffff,0xff0065b5,3);
+                text(c,percent,amount!=null?33:77,-459,31,0xffffee3f,0xff0065b5,3);
             }else text(c,"通关奖励",-36,-460,32,0xffffffff,0xff0065b5,3);
             if(amount!=null){
-                image(c,pile,123,-472,89,72);
-                text(c,amount,122,-440,29,0xffffffff,0xff9a4004,5);
+                image(c,pile,139,-472,89,72);
+                text(c,amount,138,-440,29,0xffffffff,0xff9a4004,5);
             }
         }
         panel(c,board,0,-40,640,706,114,145,80);
@@ -178,9 +284,9 @@ final class SandEnd {
         panel(c,box,0,-59,548,326,30,27,27);
         text(c,"退出会中断连胜！",0,-170,39,0xff783b21,0,0);
         if(amount!=null){
-            text(c,"你将失去",0,-98,32,0xff965334,0,0);
-            image(c,coin,-54,1,93,96);
-            text(c,loss,53,0,46,0xfff55c18,0xfff4d980,4);
+            text(c,"将放弃本关奖励",0,-100,32,0xff965334,0,0);
+            image(c,coin,-92,1,93,96);
+            text(c,forfeit,57,0,39,0xffffbd16,0xff994013,5);
         }else{
             text(c,"你将放弃本关奖励",0,-69,34,0xff965334,0,0);
             image(c,coin,0,16,94,97);
@@ -212,14 +318,13 @@ final class SandEnd {
             }
             text(c,percent,0,172,26,0xffffffff,0xff47698b,4);
         }
-        ink.setColor(0xfffef9df);
-        c.drawRoundRect(-166,197,166,239,20,20,ink);
-        text(c,"再试一次，这次一定可以",0,218,25,0xff87401e,0,0);
+        ink.setColor(0xfff2b34f);
+        c.drawRoundRect(-181,196,181,239,22,22,ink);
+        ink.setColor(0xfffff5dc);
+        c.drawRoundRect(-178,198,178,235,20,20,ink);
+        text(c,"再试一次，这次一定可以",0,216,25,0xff87401e,0,0);
         button(c,"重新开始",0,290,440,109,42,true);
         button(c,"返回主页",0,406,440,92,33,false);
-        // SandMenu paints once to the screen and again for a spectator.
-        // Share the existing 25 fps cadence and never queue a second timer.
-        if(!framePending)framePending=host.postDelayed(animate,40L);
     }
 
     void draw(Canvas c){
@@ -230,11 +335,14 @@ final class SandEnd {
         float k=Math.min(w/750f,h/1334f);
         c.translate(w*.5f,h*.5f);
         c.scale(k,k);
-        if(!cleared)ink.setShader(dusk);
-        ink.setColor(cleared?0x9c100e21:0xffffffff);
+        // Keep the board visible across the native/UI two-frame hand-off.
+        ink.setColor(0x9c100e21);
         c.drawRect(-w/(2*k),-h/(2*k),w/(2*k),h/(2*k),ink);
-        ink.setShader(null);
-        if(panel==EXIT)warning(c);else failure(c);
+        if(panel==EXIT)warning(c);
+        else if(panel==VICTORY)victory(c);
+        else failure(c);
         c.restoreToCount(save);
+        // The screen and the spectator share one animation clock.
+        if(panel!=EXIT&&!framePending)framePending=host.postDelayed(animate,40L);
     }
 }

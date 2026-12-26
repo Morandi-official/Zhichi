@@ -1,6 +1,5 @@
 package cn.twoplay.arcade;
 
-import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -9,7 +8,6 @@ import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.os.*;
 import android.view.*;
-import android.widget.Toast;
 import java.util.HashMap;
 import java.util.function.Consumer;
 
@@ -63,7 +61,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     private int ticket,hz=60,gain=100;
     private volatile int fps=-1;
     private volatile long sampled;
-    private AlertDialog dialog;
+    private int offerTicket;
     private final HashMap<Integer,Consumer<int[]>> pending=new HashMap<>();
 
     static boolean installed(Context home){
@@ -153,7 +151,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         int epoch=++focusCheck;
         target.postDelayed(()->{
             if(epoch!=focusCheck||!run||!opening||!ready||!attached||closed||fault||
-                    dialog!=null||owner.isFinishing()||owner.isDestroyed()||owner.hasWindowFocus())return;
+                    owner.isFinishing()||owner.isDestroyed()||owner.hasWindowFocus())return;
             send(BACK_TARGET,1,0,null);
         },500);
     }
@@ -180,7 +178,9 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
             case MENU:
                 if(run&&ready&&attached&&(m.arg1&~0x1f03)==0&&m.arg2>=0&&m.arg2<=2500)
                     {host.menu(this,m.arg1&3,m.arg2,m.arg1>>>8);
-                     if(m.arg1!=0)acknowledge(0,0);}
+                     // An in-level settings sheet pauses the board, it does
+                     // not replace it. Keep the rendered layer acknowledged.
+                     if(m.arg1!=0&&((m.arg1&3)!=0||(m.arg1>>>8)<24||ackLevel==0))acknowledge(0,0);}
                 break;
             case WINDOW:
                 if(!opening&&!ready){launch=m.arg1;openWindow();}
@@ -190,7 +190,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
                 if(focusedGame)owner.sandFocused();
                 break;
             case BOOT_BACK:
-                if(run&&opening&&ready&&attached&&dialog==null&&!host.cancelLoading())owner.onBackPressed();
+                if(run&&opening&&ready&&attached&&!host.cancelLoading())owner.onBackPressed();
                 break;
             case BOOT:host.detail(this,m.arg1,m.arg2);break;
             case GL_READY:host.progress(this,37);break;
@@ -214,29 +214,32 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
                 break;
             case FPS:fps=m.arg1;sampled=SystemClock.uptimeMillis();break;
             case BUZZ:if(run&&(owner.hasWindowFocus()||keyFocus()))target.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);break;
-            case NOTE:if(run)Toast.makeText(owner,m.getData().getString("text"),Toast.LENGTH_SHORT).show();break;
+            case NOTE:if(run)host.purchaseNote(this,m.getData().getString("text"));break;
             case OFFER:
                 confirm(m.arg1,m.arg2,m.getData());break;
         }
         return true;
     }
     private void confirm(int id,int price,Bundle data){
-        if(!run||!attached||dialog!=null||owner.isFinishing()||owner.isDestroyed()){
+        if(id<=0||id==offerTicket)return;
+        if(!run||!attached||offerTicket!=0||owner.isFinishing()||owner.isDestroyed()){
             send(ANSWER,id,0,null);return;
         }
-        boolean enough=price>0;
-        AlertDialog.Builder box=new AlertDialog.Builder(owner,android.R.style.Theme_Material_Light_Dialog_Alert)
-                .setTitle(data.getString("title")).setMessage(data.getString("text"))
-                .setNegativeButton(enough?"取消":"知道了",(d,w)->send(ANSWER,id,0,null))
-                .setOnCancelListener(d->send(ANSWER,id,0,null));
-        if(enough)box.setPositiveButton("确认兑换",(d,w)->send(ANSWER,id,price,null));
-        try{
-            dialog=box.show();
-            dialog.setOnDismissListener(d->{if(dialog==d)dialog=null;});
-        }catch(RuntimeException unavailable){dialog=null;send(ANSWER,id,0,null);}
+        offerTicket=id;
+        boolean shown=host.confirmOffer(this,data.getString("title"),data.getString("text"),price,amount->{
+            if(offerTicket!=id)return;
+            offerTicket=0;
+            send(ANSWER,id,run&&attached&&amount==price?amount:0,null);
+        });
+        if(!shown){offerTicket=0;send(ANSWER,id,0,null);}
     }
     private void hideDialog(){
-        if(dialog!=null){dialog.dismiss();dialog=null;}
+        // Never replay a purchase after switching apps or resizing a Surface.
+        if(offerTicket!=0){
+            int id=offerTicket;offerTicket=0;
+            host.dismissOffer(this);
+            if(!closed)send(ANSWER,id,0,null);
+        }
     }
     @Override public void surfaceCreated(SurfaceHolder holder){}
     @Override public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
@@ -321,7 +324,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         if(ready&&run)send(QUALITY,hz,gain,null);
     }
     void rank(boolean close){
-        if(run&&ready&&attached&&!reduced&&!restoring&&dialog==null)
+        if(run&&ready&&attached&&!reduced&&!restoring&&offerTicket==0)
             send(RANK,close?1:0,0,null);
     }
     void album(int chapter){

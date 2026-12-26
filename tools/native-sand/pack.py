@@ -50,6 +50,21 @@ def local_game(source):
         assets,catalog=prices.build(z.read(prices.BUNDLE),z.read(prices.CATALOG),lib,source=z)
     return {DATA:game,prices.BUNDLE:assets,prices.CATALOG:catalog,rank_config.DATA:rank}
 
+def victory_title(bundle):
+    """Decode only the supplied game's win title. Keep its alpha and pixels."""
+    from io import BytesIO
+    import UnityPy
+    for obj in UnityPy.load(bundle).objects:
+        if obj.path_id != 986549925800181643 or obj.type.name != 'Texture2D':
+            continue
+        title=obj.read()
+        if (title.m_Name,title.m_Width,title.m_Height)!=('settlement_gxtg',498,137):
+            raise ValueError('Unexpected Unity victory title')
+        png=BytesIO()
+        title.image.save(png,format='PNG')
+        return png.getvalue()
+    raise ValueError('Missing Unity victory title')
+
 def bridge(source,root):
     # Build a small ARM64 adapter. Neither an NDK sysroot nor libc is required.
     base=Path(__file__).resolve().parent
@@ -87,6 +102,11 @@ def append(source,root):
         out.writestr('classes6.dex',engine,compress_type=ZIP_DEFLATED)
         for clip in sorted(Path('private/story').glob('*')):
             out.write(clip,'assets/sand_story/'+clip.name,compress_type=ZIP_DEFLATED)
+        # local_game has loaded UnityPy from the pinned private SDK. The
+        # original title texture is unmodified by the offline shop edits.
+        import prices
+        out.writestr('assets/sand_story/sand_end_won.png',victory_title(edits[prices.BUNDLE]),
+                     compress_type=ZIP_DEFLATED)
         out.write(adapter,'lib/arm64-v8a/'+adapter.name,compress_type=ZIP_DEFLATED)
         content.add(source,out,edits)
     content.verify(source,apk,edits)

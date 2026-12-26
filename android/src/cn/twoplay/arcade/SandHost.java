@@ -119,6 +119,17 @@ final class SandHost implements SandFrames.Listener {
         panel.display(visible()&&rendered&&!blocked,sharing);
         if(tab==2){passRetries=0;checkPasses();}
     }
+    boolean confirmOffer(Engine source,String title,String data,int cost,java.util.function.IntConsumer answer){
+        return engine==source&&panel!=null&&active()&&live()&&resumed&&!blocked&&rendered&&
+            panel.offer.show(title,data,cost,answer);
+    }
+    void dismissOffer(Engine source){
+        if(engine==source&&panel!=null)panel.offer.cancel();
+    }
+    void purchaseNote(Engine source,String message){
+        if(engine==source&&panel!=null&&active()&&live()&&resumed&&!blocked&&rendered)
+            panel.offer.note(message);
+    }
     boolean hud(Engine source,int level,int percent,int score,int combo,int flags,int fine,
                 int popup,int reward,int until,boolean cleared){
         return active()&&source==engine&&live()&&panel!=null&&

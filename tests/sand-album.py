@@ -22,7 +22,13 @@ public class Resources{public static class NotFoundException extends RuntimeExce
  public int getIdentifier(String x,String y,String z){return x.startsWith("sand_chapter")?1:0;}}
 """,
     "android.content.res.AssetManager": """
-public class AssetManager{public java.io.InputStream open(String s)throws java.io.IOException {
+public class AssetManager{
+ public static class Sprite extends java.io.ByteArrayInputStream{
+  public final String id;
+  Sprite(String path){super(new byte[0]);id=path.substring(path.lastIndexOf('/')+1,path.indexOf('.'));}
+ }
+ public java.io.InputStream open(String s)throws java.io.IOException {
+ if(s.startsWith("sand_story/"))return new Sprite(s);
  if(s.startsWith("sand/levels/"))return new java.io.ByteArrayInputStream(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
  return null;}}
 """,
@@ -48,18 +54,38 @@ public class JSONArray{
 public class Bitmap{
  public enum Config{ARGB_8888}
  int w=64,h=64;
+ public static final int DENSITY_NONE=0;
+ public String id;
+ public String head;
+ public boolean dim;
+ public final java.util.Set<String> text=new java.util.HashSet<>();
+ public void setDensity(int n){}
  public boolean covered;
  public static Bitmap createBitmap(int w,int h,Config c){Bitmap b=new Bitmap();b.w=w;b.h=h;return b;}
  public static Bitmap createBitmap(int[] colors,int w,int h,Config c){
   assert colors.length==6400&&w==80&&h==80;return createBitmap(w,h,c);}
  public int getWidth(){return w;}
  public int getHeight(){return h;}
- public void eraseColor(int color){covered=false;}
+ public void eraseColor(int color){covered=false;text.clear();head=null;dim=false;}
 }
 """,
     "android.graphics.BitmapFactory": """
 import android.content.res.*;
- public class BitmapFactory{public static Bitmap decodeStream(java.io.InputStream i){return new Bitmap();}
+ public class BitmapFactory{public static Bitmap decodeStream(java.io.InputStream i){
+  if(!(i instanceof AssetManager.Sprite))return new Bitmap();
+  String id=((AssetManager.Sprite)i).id;
+  int w,h;
+  switch(id){
+   case "titou": w=331;h=64;break;
+   case "titou2_prefab": w=322;h=28;break;
+   case "xin101": w=258;h=58;break;
+   case "combo1": w=540;h=57;break;
+   case "text_combo1":w=89;h=35;break;
+   default: if(id.startsWith("ding")){w=718;h=368;}else{assert id.startsWith("di");w=h=118;}
+  }
+  Bitmap b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+  b.id=id;return b;
+ }
  public static Bitmap decodeResource(Resources r,int i){return new Bitmap();}}
 """,
     "android.graphics.Canvas": """
@@ -76,8 +102,18 @@ public Set<String> texts=new HashSet<>();
  public int save(){return ++level;}
 public void restore(){--level;assert level>=0;}
  public void restoreToCount(int n){assert level>=n;level=n-1;}
-public void drawText(String s,float x,float y,Paint p){assert s!=null;texts.add(s);}
-public void drawBitmap(Bitmap b,Object src,RectF dst,Paint p){assert b!=null;cached=b;}
+public String head;
+ public boolean dim;
+ public float lastScale,pulse;
+ public void drawText(String s,float x,float y,Paint p){assert s!=null;texts.add(s);if(target!=null)target.text.add(s);}
+public void drawBitmap(Bitmap b,Object src,RectF dst,Paint p){
+ assert b!=null;cached=b;
+ if("text_combo1".equals(b.id))pulse=lastScale;
+ if(b.id!=null&&b.id.startsWith("ding")){
+  head=b.id;dim=p.shade;
+  if(target!=null){target.head=head;target.dim=dim;}
+ }
+}
 public void drawPath(Path p,Paint a){}
  public void drawColor(int c){if(target!=null)target.covered=true;}
  public void clipRect(float a,float b,float c,float d){}
@@ -87,7 +123,8 @@ public java.awt.geom.Path2D clip;
  public void clipPath(Path p){if(clip==null)clip=(java.awt.geom.Path2D)p.line.clone();}
  public void clipOutPath(Path p){}
  public void scale(float a,float b,float x,float y){}
- public void scale(float a,float b){}
+ public void scale(float a,float b){lastScale=a;}
+ public void clipOutRect(float x,float y,float w,float h){}
  public void translate(float a,float b){}
 }
 """,
@@ -100,7 +137,11 @@ public class Paint{public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=
  public Paint(int flags){}
  public void setStyle(Style s){}
  public void setColor(int c){}
- public void setColorFilter(ColorMatrixColorFilter filter){}
+ public boolean shade;
+ public void setColorFilter(ColorMatrixColorFilter filter){shade=filter!=null;}
+ public void setTextSkewX(float n){}
+ public void setTextScaleX(float n){}
+ public float measureText(String s){return s.length()*20;}
  public float ascent(){return 0;}
  public float descent(){return 0;}
  public void setShader(Shader s){}
@@ -119,13 +160,14 @@ public class Paint{public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=
 public class RectF{public void set(float a,float b,float c,float d){}}
 """,
     "android.graphics.Typeface": """
-public class Typeface{public static final Typeface DEFAULT_BOLD=new Typeface();}
+public class Typeface{public static final int NORMAL=0;public static Typeface create(String s,int t){return new Typeface();}public static final Typeface DEFAULT_BOLD=new Typeface();}
 """,
     "android.graphics.Path": """
 public class Path{final java.awt.geom.Path2D.Float line=new java.awt.geom.Path2D.Float();
  public enum Direction{CW}
  public void addRoundRect(RectF a,float b,float c,Direction d){}
  public void addRoundRect(float l,float t,float r,float b,float x,float y,Direction d){}
+ public void addCircle(float x,float y,float r,Direction d){}
  public void moveTo(float a,float b){line.moveTo(a,b);}
  public void lineTo(float a,float b){line.lineTo(a,b);}
  public void rewind(){line.reset();}
@@ -328,6 +370,114 @@ public class Check{
    assert signPress==2&&!frame(0).texts.contains("选关券 ×1");
    menu.close();
   }
+  Canvas board(String head,int level,int score,boolean dim){
+   Canvas c=frame(60);
+   assert head.equals(c.head)&&dim==c.dim:c.head;
+   assert c.texts.contains("关卡 "+level)&&c.texts.contains(Integer.toString(score)):c.texts;
+   assert layer!=null&&head.equals(layer.head)&&layer.dim==dim;
+   assert layer.text.contains("关卡 "+level)&&layer.text.contains(Integer.toString(score));
+   return c;
+  }
+  void checkOffers(){
+   final List<Integer> replies=new ArrayList<>();
+   float k=Math.min(menu.w/750f,menu.h/920f),y=menu.h/2f+188*k;
+   float yes=menu.w/2f+145*k,no=menu.w/2f-145*k;
+   menu.scene(0,0,0);
+   assert !menu.offer.show("本关奖励加倍","520,20",20,replies::add);
+   assert !menu.offer.show("本关奖励加倍","520,160",160,replies::add);
+   assert !menu.offer.show("消除道具","520,20",20,replies::add);
+   assert !menu.offer.show("消除道具","520,160",0,replies::add);
+   assert !menu.offer.show("消除道具","5,160",160,replies::add);
+   assert !menu.offer.blocking()&&frame(60).texts.isEmpty();
+   assert menu.offer.show("消除道具","520,160",160,replies::add);
+   assert menu.offer.blocking()&&menu.offer.visible();
+   assert !menu.offer.show("磁铁道具","8,380",0,replies::add);
+   Canvas c=frame(60);
+   assert c.texts.containsAll(Arrays.asList("确认兑换","消除道具","160 金币","已有 520 金币","兑换后剩余 360 金币"));
+   assert layer.text.containsAll(c.texts);
+   assert down(yes,y)&&menu.touch(new MotionEvent(yes,y,3))&&replies.isEmpty();
+   assert down(yes,y)&&menu.touch(new MotionEvent(no,y,1))&&replies.isEmpty();
+   assert down(yes,y)&&menu.touch(new MotionEvent(yes,y,1));
+   assert replies.equals(Arrays.asList(160))&&!menu.offer.visible()&&!menu.back();
+   assert !menu.touch(new MotionEvent(yes,y,1))&&replies.size()==1;
+   assert !menu.offer.blocking()&&frame(60).texts.isEmpty()&&layer==null;
+   assert menu.offer.show("消除道具","520,160",160,replies::add);
+   assert down(no,y)&&menu.touch(new MotionEvent(no,y,1));
+   assert replies.equals(Arrays.asList(160,0));
+   assert menu.offer.show("消除道具","520,160",160,replies::add);
+   assert menu.back()&&!menu.offer.visible();
+   assert menu.offer.show("磁铁道具","8,380",0,replies::add);
+   c=frame(60);
+   assert c.texts.containsAll(Arrays.asList("金币不足","磁铁道具","还差 372 金币","知道了"));
+   assert !c.texts.contains("确认兑换");
+   assert down(menu.w/2f,y)&&menu.touch(new MotionEvent(menu.w/2f,y,1));
+   assert replies.equals(Arrays.asList(160,0,0,0));
+   menu.offer.note("操作完成");
+   assert !menu.offer.blocking()&&frame(60).texts.contains("操作完成");
+   assert frame(2100).texts.isEmpty()&&layer==null;
+   menu.scene(3,0,0); // A shop offer must be visible to the viewer too.
+   assert menu.offer.show("消除道具","520,160",160,replies::add);
+   assert frame(60).texts.contains("确认兑换")&&layer.text.contains("确认兑换");
+   menu.offer.cancel();menu.offer.cancel();frame(60);
+   assert replies.size()==5&&layer==null;
+   menu.scene(0,0,0);
+   assert menu.hud(17,50,150,4,0,5000,0,-1,-1,false);
+   assert menu.offer.show("消除道具","520,160",160,replies::add);
+   assert board("ding1",17,150,false).texts.contains("确认兑换")&&layer.text.contains("确认兑换");
+   menu.close();
+   assert replies.size()==6&&replies.get(5)==0;
+  }
+  void checkPause(){
+   menu.scene(0,0,24);
+   assert menu.hud(67,16,770,0,6,1630,0,-1,-1,false);
+   assert board("ding1",67,770,true).texts.contains("settings24");
+   menu.scene(0,0,0);
+   assert menu.hud(501,23,998,3,0,2399,0,-1,-1,false);
+   board("ding2",501,998,false);
+   assert menu.hud(501,23,999,4,0,2399,0,-1,-1,false);
+   frame(64);
+   menu.scene(0,0,24);
+   Canvas pause=board("ding2",501,999,true);
+   assert pause.texts.contains("settings24");
+   // Ignore an out-of-order reset, a later unpaused event and a stale popup.
+   assert !menu.hud(0,0,0,0,0,0,0,0,0,false);
+   assert menu.hud(501,24,1010,5,0,2400,0,-1,-1,false);
+   assert !menu.hud(500,24,2,1,4,2400,12,100,2,false);
+   menu.scene(0,0,31);frame(9000);
+   Canvas changed=board("ding2",501,999,true);
+   assert changed.texts.contains("settings31")&&changed.pulse==pause.pulse;
+   menu.display(false,true);assert layer==null;
+   menu.display(true,true);board("ding2",501,999,true);
+   menu.scene(0,0,0);
+   for(int flags:new int[]{2,4,6}){
+    assert menu.hud(501,23,999,4,flags,2399,0,-1,-1,false);
+    board("ding2",501,999,true);
+   }
+   for(int id:new int[]{12,7,6}){
+    for(boolean clear:new boolean[]{false,true}){
+     assert menu.hud(501,100,1511,12,4,10000,id,100,2,clear);
+     assert board("ding2",501,1511,false).texts.contains("end"+id);
+    }
+    if(id==6){
+     float x=menu.w/2f,y=menu.h/2f+405*s;
+     int before=SandStory.starts;
+     assert !down(x,y);finish(MotionEvent.ACTION_UP,x,y);frame(36);
+     assert SandStory.starts>before;
+    }
+    assert menu.hud(501,24,1582,15,0,2400,0,-1,-1,false);
+    assert !board("ding2",501,1582,false).texts.contains("end"+id);
+   }
+   menu.scene(1,500,0);
+   assert frame(80).head==null&&layer.head==null;
+   menu.scene(0,0,16);
+   assert frame(80).head==null&&layer.head==null:"no old frame behind beach settings";
+   menu.scene(0,0,0);
+   assert menu.hud(2500,0,0,0,0,0,0,-1,-1,false);
+   board("ding5",2500,0,false);
+   assert !menu.hud(0,0,0,0,0,0,0,-1,-1,false);
+   assert frame(80).head==null&&layer==null;
+   menu.close();
+  }
   void checkSign(){
    for(int mode:new int[]{3,4}){
     menu.scene(0,0,mode);
@@ -508,6 +658,8 @@ public class Check{
   int w=view.w=wh[0];view.h=wh[1];s=Math.min(w/750f,view.h/1334f);g=(w/s-750)/2;h=view.h/s;
   new MenuCase().check();
   new MenuCase().checkPasses();
+  new MenuCase().checkPause();
+  new MenuCase().checkOffers();
   assert !tap(300,300);
   a.warm(499);assert !a.previewing()&&draw().texts.isEmpty()&&!tap(300,300);
   a.preview(499);assert a.previewing()&&draw().texts.contains("499/500")&&!tap(300,300);
@@ -564,21 +716,14 @@ public class Check{
   }
  }
  assert fail.isEmpty():fail;
- System.out.println("Sand album: 12 phone/tablet viewports, 5 chapter boundaries, ticket preview / spend / cancel / double taps, late Unity confirmation,"
+ System.out.println("Sand album: 12 phone/tablet viewports, 5 chapter boundaries, ticket preview / spend / cancel / double taps, paused board / settle / spectator, offers and insufficient gold, late Unity confirmation,"
   +" sign-in edges, cancellation, stale claims, observer cover, cancel/back, scroll and tab routing passed.");
 }
 }
 """,
-    "cn.twoplay.arcade.SandBoard": """
+    "cn.twoplay.arcade.SandSettings": """
 import android.view.View;
 import android.graphics.Canvas;
-class SandBoard{
- SandBoard(View v){}
- boolean update(int l,int p,int s,int c,int f,int fine){return true;}
- void draw(Canvas c){}
- void clear(){}
- void release(){}
-}
 class SandSettings{
  int mask;
  SandSettings(View v,SandMenu.Actions a){}
@@ -592,6 +737,7 @@ class SandSettings{
  android.graphics.Bitmap frame(){return new android.graphics.Bitmap();}
  android.graphics.Bitmap cross(){return frame();}
  android.graphics.Bitmap green(){return frame();}
+ android.graphics.Bitmap amber(){return frame();}
 }
 class SandStory{
  SandStory(View v){}
@@ -602,12 +748,12 @@ class SandStory{
 }
 class SandEnd{
  SandEnd(View v){}
- boolean active;
+ boolean active;int id;
  boolean warm(){return true;}
- void show(int n,int p,int r,int u,boolean clear){active=true;}
+ void show(int n,int p,int r,int u,boolean clear,int level){active=true;id=n;}
  void release(){hide();}
  boolean visible(){return active;}
- void draw(Canvas c){}
+ void draw(Canvas c){assert c.head!=null;c.texts.add("end"+id);}
  void hide(){active=false;}
 }
 """,
@@ -640,6 +786,6 @@ with TemporaryDirectory(prefix="sand-album-") as folder:
         files.append(src)
     run(["java", "-Xmx128m", "-Djava.io.tmpdir=" + str(temp), "-jar", root / "tools/ecj.jar",
          "-source", "8", "-target", "8", "-warn:none", "-proc:none", "-encoding", "UTF-8",
-         "-d", out, android / "SandAlbum.java", android / "SandMenu.java", android / "SandPrize.java", android / "SandPassport.java",
+         "-d", out, android / "SandAlbum.java", android / "SandBoard.java", android / "SandMenu.java", android / "SandOffer.java", android / "SandPrize.java", android / "SandPassport.java",
          *files], check=True)
     run(["java", "-ea", "-Djava.awt.headless=true", "-cp", out, "cn.twoplay.arcade.Check"], check=True)

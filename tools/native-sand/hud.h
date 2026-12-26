@@ -188,6 +188,34 @@ static void hud_lesson_ink(void *panel,void *core,int hide) {
     }
 }
 
+// In the bundled BeachPopupSkin.Victory, btnLayout has no automatic
+// layout after ResizeAction. Preserve its real next/home buttons and
+// handlers. The 100 coins were already saved in CompleteSandLevel.
+// There is no second claim, purchase or video action in this edition.
+static int victory_controls(void *assembly,void *panel,void *boolean,void *core) {
+    void *row=visible_child(assembly,panel,"btnLayout",boolean);
+    void *video=at_path(row,"videoBtn");
+    if (video && active(read_property(video,"get_gameObject"),"get_activeSelf",boolean)
+            && !conceal_node(video)) return 0;
+    void *wheel=visible_child(assembly,panel,"multiplier",boolean);
+    if (wheel && !conceal_node(wheel)) return 0;
+    void *next=at_path(row,"nextBtn");
+    if (!next || !active(read_property(next,"get_gameObject"),"get_activeInHierarchy",boolean)
+        || !visible_child(assembly,panel,"backBtn",boolean)) return 0;
+    void *vector=il2cpp_class_from_name(core,"UnityEngine","Vector2");
+    for (int i=0; i<2; ++i) {
+        void *p=read_property(next,"get_anchoredPosition");
+        if (!p || il2cpp_object_get_class(p)!=vector) return 0;
+        const float *v=il2cpp_object_unbox(p);
+        if (!v || !(v[1]>-.5f && v[1]<.5f)) return 0;
+        if (v[0]>-.5f && v[0]<.5f) return 1;
+        if (i || !(v[0]>153.5f && v[0]<154.5f)) return 0;
+        float center[]={0.f,0.f};
+        if (!home_call(next,"set_anchoredPosition",1,(void *[]){center})) return 0;
+    }
+    return 0;
+}
+
 // This path runs on the game queue, after scene readiness and outside
 // purchasing/boot probes. The Java side allows at most one pending sample.
 static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
@@ -231,16 +259,18 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
         if (!panel) continue;
         if (id!=16) {
             flags|=4;
-            if ((id==4 || id==7 || id==12) && active(panel,"get_isActiveAndEnabled",boolean))
+            if ((id==4 || id==6 || id==7 || id==12) && active(panel,"get_isActiveAndEnabled",boolean))
                 cover=1;
             // A pending ExitLevel can retain Settings behind it.
             // Report only a real, initialized, unambiguous card. The
             // original Unity buttons remain the only source of actions.
             if (id!=4) {
-                if (!modal && (id==7 || id==12) &&
+                if (!modal && (id==6 || id==7 || id==12) &&
                     il2cpp_object_get_class(panel)==il2cpp_class_from_name(assembly,UI,"PortPopupUI") &&
                     active(panel,"get_isActiveAndEnabled",boolean) &&
-                    visible_child(assembly,panel,id==7?"BeachFailureCard":"BeachExitCard",boolean)) {
+                    visible_child(assembly,panel,id==6?"BeachVictoryCard":
+                                  id==7?"BeachFailureCard":"BeachExitCard",boolean) &&
+                    (id!=6 || (core && victory_controls(assembly,panel,boolean,core)))) {
                     modal=id;
                     popup=panel;
                 } else modal=-1;
@@ -255,14 +285,20 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
         }
     }
     if (flags&6) flags&=~1;
+    if (modal==6) {
+        // Completion has already advanced the profile to the next board.
+        // The collection artwork belongs to the just-finished session.
+        void *config=read_property(session,"get_Level");
+        int id=config?number(field(il2cpp_object_get_class(config),config,"id"),integer):-1;
+        if (id>=101 && id<=2600) level=id-100;
+    }
     // Keep Unity visible until the exact level has a live Android renderer.
-    // Keep the same score and frame behind our confirmed popup skins.
-    // Use the native header in Settings or when the replacement is absent.
-    int inset=(modal>0 && acknowledged==(level|(modal<<12)));
+    // Keep that same header behind the in-level settings and other
+    // overlays. The popup itself still needs its own exact acknowledgement.
     // Piggyback on the live LevelBadge transition. No scene-object cache
     // and no extra frame lookup on subsequent score/animation samples.
     int replaced=0;
-    if (!hud_widgets(widgets,boolean,!inset && (acknowledged!=level || (flags&6)),&replaced)) goto original;
+    if (!hud_widgets(widgets,boolean,(acknowledged&4095)!=level,&replaced)) goto original;
     if (replaced) hud_frame(game,assembly,core);
     int covered=hud_fade(guide,group,single,boolean,1,cover);
     hud_lesson_ink(guide,core,covered);

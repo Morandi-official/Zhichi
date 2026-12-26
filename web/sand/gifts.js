@@ -47,7 +47,7 @@ export function giftWindow(state,persist,active,close){
  layer.innerHTML='<form role="dialog" aria-modal="true" aria-labelledby="giftTitle">'+
   '<h2 id="giftTitle">福利兑换</h2><label for="giftInput">输入 16 位兑换码</label>'+
   '<input id="giftInput" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="32" autocapitalize="characters" enterkeyhint="done">'+
-  '<p role="status">每个码仅限领取一次，奖励存入本机。</p>'+
+  '<p role="status">每码限领一次，奖励存入本机。</p>'+
   '<div><button type="button">返回</button><button type="submit">兑换</button></div></form>';
  document.body.append(layer);
  const form=layer.querySelector('form'),input=layer.querySelector('input'),msg=layer.querySelector('p');

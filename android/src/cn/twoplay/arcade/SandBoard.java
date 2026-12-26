@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -36,7 +37,16 @@ final class SandBoard {
     private int chapter,level,fine,score,combo;
     private String label,value;
     private boolean visible,unavailable;
-    private long lastHit;
+    private long lastHit,pausedAt=-1;
+    private boolean tinted;
+    // Unity's backdrop already covers the board, belt and pails. Apply
+    // a matching shade to our artwork only. No screenshot or offscreen
+    // framebuffer, so a guest sees the same game with no call UI in it.
+    // Approximate Unity's linear-light dimmer from the sand, sky and
+    // belt colours on either side of the Settings card. Leave alpha alone.
+    private final ColorMatrixColorFilter shade=new ColorMatrixColorFilter(new float[]{
+        .455f,0,0,0,8, 0,.350f,0,0,47, 0,0,.307f,0,61, 0,0,0,1,0
+    });
 
     SandBoard(View owner){
         this.owner=owner;
@@ -88,7 +98,7 @@ final class SandBoard {
     /** Return true only once a complete header can replace the Unity labels. */
     boolean update(int level,int percent,int score,int combo,int flags,int fine){
         if(level<1||level>2500||percent<0||percent>100||score<0||combo<0||
-                (flags&6)!=0||owner.getWidth()<=0||owner.getHeight()<=0||
+                flags<0||flags>7||owner.getWidth()<=0||owner.getHeight()<=0||
                 !ready(1+(level-1)/500)){
             clear();
             return false;
@@ -97,7 +107,7 @@ final class SandBoard {
         if(fresh){
             this.level=level;
             label="关卡 "+level;
-            lastHit=0;
+            lastHit=0;pausedAt=-1;
         }
         if(fresh||this.score!=score){
             this.score=score;
@@ -105,15 +115,27 @@ final class SandBoard {
             points.setTextScaleX(1);
             points.setTextScaleX(Math.min(1f,177f/points.measureText(value)));
         }
-        if(!fresh&&combo>this.combo)lastHit=SystemClock.uptimeMillis();
+        if(!fresh&&pausedAt<0&&combo>this.combo)lastHit=SystemClock.uptimeMillis();
         this.combo=combo;
         this.fine=fine>=percent*100&&fine<=Math.min(10000,percent*100+100)?fine:percent*100;
         visible=true;
         return true;
     }
 
+    boolean showing(int id){return visible&&level==id;}
+
+    // Freeze the combo bounce in its current phase; it may be repainted
+    // while a native modal animates, the screen resizes, or the cast starts.
+    void freeze(boolean pause){
+        if(pause&&pausedAt<0)pausedAt=SystemClock.uptimeMillis();
+        else if(!pause&&pausedAt>=0){
+            if(lastHit>0)lastHit+=SystemClock.uptimeMillis()-pausedAt;
+            pausedAt=-1;
+        }
+    }
     void clear(){
         visible=false;
+        pausedAt=-1;
         lastHit=0;
     }
 
@@ -166,7 +188,7 @@ final class SandBoard {
         // Use exactly the session counter where the opaque animal replaces
         // Unity's original combo banner. No extrapolation of scores or hits.
         int save=c.save();
-        long age=SystemClock.uptimeMillis()-lastHit;
+        long age=(pausedAt>=0?pausedAt:SystemClock.uptimeMillis())-lastHit;
         float pulse=age>=0&&age<155?.10f*(float)Math.sin(age*Math.PI/155):0f;
         int divisor=1,count=1;
         while(divisor<=combo/10){ divisor*=10;count++; }
@@ -187,8 +209,14 @@ final class SandBoard {
         c.restoreToCount(save);
     }
 
-    void draw(Canvas c){
+    void draw(Canvas c,boolean dim){
         if(!visible)return;
+        if(dim!=tinted){
+            tinted=dim;
+            sprite.setColorFilter(dim?shade:null);
+            title.setColorFilter(dim?shade:null);
+            points.setColorFilter(dim?shade:null);
+        }
         float w=owner.getWidth(),h=owner.getHeight();
         if(w<=0||h<=0)return;
         float k=Math.min(w/750f,h/1334f);

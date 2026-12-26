@@ -11,9 +11,12 @@ static struct {
     int id, busy, inactive, hidden, prefab, beach, header, title, gold;
     int session, level, simulation, failed, wrong, cold, detached, no_manager;
     int rank, disabled, clicks, other;
+    int hiddenVideo, hiddenWheel, missingBack, moved, refuse;
+    float xy[2];
 } ui;
 static char manager, view, root, button, header, title, coin, session, level;
 static char social, popup, close_button, clicked, cls_button;
+static char victory, row, next, video, wheel, back, vector;
 static unsigned char yes = 1, no;
 static void *truth(int v) { return v ? &yes : &no; }
 void *il2cpp_get_corlib(void) { return ui.cold ? NULL : &ui; }
@@ -32,6 +35,7 @@ const char *il2cpp_image_get_name(void *image) { return image; }
 static char mgr, loading, binding, main_ui, game_ui, other_ui, boolean, uid, component;
 void *il2cpp_class_from_name(void *image, const char *ns, const char *name) {
     if (equal(image,"mscorlib.dll")) return equal(ns,"System") && equal(name,"Boolean") ? &boolean : NULL;
+    if (equal(ns,"UnityEngine") && equal(name,"Vector2")) return &vector;
     if (equal(ns,"UnityEngine.UI") && equal(name,"Button")) return &cls_button;
     if (equal(ns,"Core.Mgr") && equal(name,"UIMgr")) return &mgr;
     if (equal(ns,"SandArtMatch.Port") && equal(name,"PortLoading")) return &loading;
@@ -45,6 +49,7 @@ void *il2cpp_class_from_name(void *image, const char *ns, const char *name) {
     return NULL;
 }
 void *il2cpp_object_get_class(void *obj) {
+    if (obj == ui.xy) return &vector;
     if (obj == &popup) return &social;
     if (obj == &manager) return &mgr;
     if (obj == &view && !ui.wrong) return ui.id == 0 ? &main_ui : ui.id == 2 ? &game_ui : &other_ui;
@@ -66,7 +71,9 @@ void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
     if (equal(name,"get_IsTransitioning")) assert(cls == &loading && !argc);
     else if (equal(name,"GetViewById")) assert(cls == &mgr && argc == 1);
     else if (equal(name,"GetComponent")) assert(cls == &component && argc==1);
+    else if (equal(name,"Find") && cls==&component && argc==1) return "Path";
     else if (equal(name,"Find")) assert(cls == &binding && argc == 2);
+    else if (equal(name,"SetActive") || equal(name,"set_anchoredPosition")) assert(argc==1);
     else assert(!argc);
     return (void *)name;
 }
@@ -99,11 +106,35 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
     if (equal(m,"get_isActiveAndEnabled")) return truth(!ui.inactive);
     if (equal(m,"get_transform")) return obj == &view ? &root : obj;
     if (equal(m,"get_gameObject")) return obj;
-    if (equal(m,"get_activeInHierarchy")) return truth(!ui.hidden);
+    if (equal(m,"get_activeInHierarchy") || equal(m,"get_activeSelf"))
+        return truth(obj==&video?!ui.hiddenVideo:obj==&wheel?!ui.hiddenWheel:!ui.hidden);
+    if (equal(m,"get_anchoredPosition")) { assert(obj==&next); return ui.xy; }
+    if (equal(m,"set_anchoredPosition")) {
+        assert(obj==&next && !((float *)args[0])[0] && !((float *)args[0])[1]);
+        if(!ui.refuse)ui.xy[0]=0;
+        ui.moved++;
+        return NULL;
+    }
+    if (equal(m,"Path")) {
+        assert(obj==&row);
+        if(equal(args[0],"videoBtn"))return &video;
+        assert(equal(args[0],"nextBtn"));return &next;
+    }
+    if (equal(m,"SetActive")) {
+        assert(!*(unsigned char *)args[0]);
+        if(obj==&video)ui.hiddenVideo++;
+        else {assert(obj==&wheel);ui.hiddenWheel++;}
+        return NULL;
+    }
     if (equal(m,"get_Session")) return ui.session ? &session : NULL;
     if (equal(m,"get_Level")) return obj == &session && ui.level ? &level : NULL;
     if (equal(m,"get_Simulation")) return ui.simulation ? &session : NULL;
     assert(equal(m,"Find"));
+    if (args[0] == &victory) {
+        if (equal(args[1],"btnLayout"))return &row;
+        if (equal(args[1],"multiplier"))return &wheel;
+        assert(equal(args[1],"backBtn"));return ui.missingBack?NULL:&back;
+    }
     if (args[0] == &popup && equal(args[1],"SocialCloseButton")) return &close_button;
     if (args[0] == &header) return ui.title && equal(args[1],"PageTitle") ? &title : NULL;
     assert(args[0] == &root);
@@ -165,5 +196,18 @@ int main(void) {
     ui.id = 17; assert(!sand_ready());
     ui.simulation = 1; assert(sand_ready() == 2);
     ui.id = 1; assert(!sand_ready());
+    // Never hide the original menu under a mismatched touch target.
+    // Retire the extra action even while next/back are still animating.
+    ui.xy[0]=154;ui.missingBack=1;
+    assert(!victory_controls(&ui,&victory,&boolean,&ui));
+    assert(ui.hiddenWheel==1 && ui.hiddenVideo==1 && !ui.moved);
+    ui.missingBack=0;ui.xy[0]=50;
+    assert(!victory_controls(&ui,&victory,&boolean,&ui) && !ui.moved);
+    ui.xy[0]=154;ui.refuse=1;
+    assert(!victory_controls(&ui,&victory,&boolean,&ui) && ui.moved==1);
+    ui.refuse=0;
+    assert(victory_controls(&ui,&victory,&boolean,&ui) && ui.moved==2 && !ui.xy[0]);
+    assert(victory_controls(&ui,&victory,&boolean,&ui) && ui.moved==2);
+    assert(ui.hiddenWheel==1 && ui.hiddenVideo==1 && ui.clicks==3);
     puts("sand readiness: home, tabs, boards, transitions and incomplete views passed");
 }

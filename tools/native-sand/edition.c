@@ -178,7 +178,6 @@ static int offer_price(int offer){
   case 301:return 160;
   case 401:return 240;
   case 501:return 40;
-  case 801:return 20;
   case 3001:return 50;
   default:return 0;
  }
@@ -211,7 +210,7 @@ JNI jlong Java_com_unity3d_player_LocalGame_exchange(void *env,void *clazz,jlong
  void *flow=lookup("Assembly-CSharp.dll","SandArtMatch.Port.UI","PortUIFlow");
  void *klass=lookup("Assembly-CSharp.dll","Game.Datas","UserData"),*user=0;
  int offer=sand_offer(),gold=-1;
- if(offer>0&&flow&&klass&&invoke(flow,0,"get_User",0,&user)&&user&&il2cpp_object_get_class(user)==klass)
+ if(offer_price(offer)>0&&flow&&klass&&invoke(flow,0,"get_User",0,&user)&&user&&il2cpp_object_get_class(user)==klass)
     gold=amount(klass,user);
  jlong now=gold<0?-1:((jlong)offer<<32)|(unsigned)gold;
  if(!quote&&!price&&now>0){
@@ -239,7 +238,9 @@ JNI jlong Java_com_unity3d_player_LocalGame_exchange(void *env,void *clazz,jlong
     if(amount(klass,user)==gold-price)invoke(klass,user,"set_Gold",&gold,0);
     return -2;
  }
- return bought?now:-2;
+ // A late tap on the retired victory multiplier is a cancellation.
+ // CompleteSandLevel already saved the ordinary reward. No second grant.
+ return bought?now:offer==-6?-6:-2;
 }
 JNI int Java_com_unity3d_player_LocalGame_quality(void *env,void *clazz,int hz,int volume){
  // Load.Awake already initializes localization. Never re-enter it from

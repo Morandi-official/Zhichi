@@ -304,7 +304,7 @@ static int inspect_ui(enum scan purpose, int chapter) {
         (popup && il2cpp_object_get_class(popup) != il2cpp_class_from_name(assembly, UI, "PortPopupUI")))
         return 0;
     switch (modal) {
-        case 6: return 801;  // Victory multiplier
+        case 6: return -6;  // No checkout on the already-settled victory.
         case 8: return revive(game, il2cpp_class_from_name(system, "System", "Int32"));
         case 9: return game ? 101 : 0;
         case 10:

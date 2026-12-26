@@ -366,8 +366,18 @@ int main(void) {
     check_startup();
     check_wallet();
     check_progress();
-    int offers[]={101,201,202,301,302,303,401,501,801,3001,3002};
-    int costs[]={120,200,380,160,200,380,240,40,20,50,380};
+    // No purchase or extra grant for a late victory action, including
+    // a stale version's quote. The engine has already credited +100.
+    start(630);ui.offer=-6;
+    assert(exchange(0,0)==-6 && !ui.root && !ui.request && ui.cancelled==1);
+    assert(ui.gold==630 && !ui.writes && !ui.items);
+    start(630);ui.offer=801;
+    assert(exchange(0,0)<0 && !pending && !ui.writes && ui.cancelled==1);
+    assert(exchange(((jlong)801<<32)|630,20)<0 && !ui.writes && !ui.items);
+    jlong stale=ask(630);ui.offer=-6;
+    reject(stale,160,630);
+    int offers[]={101,201,202,301,302,303,401,501,3001,3002};
+    int costs[]={120,200,380,160,200,380,240,40,50,380};
     for (unsigned i=0;i<sizeof(offers)/sizeof(*offers);i++) {
         start(costs[i]);ui.offer=offers[i];
         jlong quote=exchange(0,0);

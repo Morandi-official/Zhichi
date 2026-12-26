@@ -333,6 +333,9 @@ cls(pkg+'SandHost',iface+'''
   // Match SandLaunch.mark's one-way progression while retaining raw reports.
   if(code>phase&&code<=39)phase=code;
  }
+ boolean confirmOffer(Engine s,String label,String data,int cost,java.util.function.IntConsumer result){return false;}
+ void dismissOffer(Engine s){}
+ void purchaseNote(Engine s,String text){}
  boolean hud(Engine s,int level,int percent,int score,int combo,int flags,int fine,int panel,int reward,int until,boolean clear){return level>0;}
  void menu(Engine s,int tab,int passed,int mask){assert tab>=0 && tab<=3 && passed>=0 && passed<=2500 && mask>=0 && mask<=31;}
  void detail(Engine s,int bits,int state){details.add(new int[]{bits,state});}
@@ -628,7 +631,7 @@ public final class SandHudCheck implements LocalGame.Host {
         check(1,1,25602004,5124,0,179,0,-1,-1,0);
         assert reads==0:"ordinary gameplay must not query the frame clock";
         board|=6L<<52;
-        for(int id:new int[]{12,7}){
+        for(int id:new int[]{6,12,7}){
             // The prompt and live values arrive immediately. Only its
             // transparent background waits for two real rendered frames.
             popup=(25L<<32)|(6<<8)|id;
@@ -656,8 +659,38 @@ public final class SandHudCheck implements LocalGame.Host {
         player.drain();tick(5000);
         assert player.jobs.isEmpty() && updates==before;
     }
+    void restoreUnderSettings(){
+        android.os.Looper.reset();
+        game.active(true);
+        UnityPlayer.root=2;
+        game.sync(-1,-1,-1,-1,-1,row->{assert row[5]==2;});
+        player.drain();tick(0);
+        // The in-game settings frame reaches the host first after a rebind.
+        UnityPlayer.state=(24<<16)|2;
+        game.homeMayChange();tick(96);player.drain();tick(0);
+        board=(1L<<32)|(2L<<52)|81;
+        detail=51;popup=0;
+        game.hudReady(0);tick(0);player.drain();tick(0);
+        check(1,0,81,0,2,51,0,-1,-1,0);
+        game.hudReady(1);tick(0);player.drain();tick(0);assert ack==1;
+        // Never clear a paused board or keep polling HUD under Settings.
+        board=detail=0;tick(120);assert player.jobs.isEmpty()&&updates==1;
+        // Closing the dialog restarts normal sampling for the same level.
+        UnityPlayer.state=0;game.homeMayChange();tick(16);player.drain();tick(0);
+        board=(1L<<32)|92;player.drain();tick(0);
+        check(1,0,92,0,0,0,0,-1,-1,0);assert ack==1;
+        // Reopening settings must suppress transient 0 and keep that frame.
+        UnityPlayer.state=(31<<16)|2;
+        game.homeMayChange();tick(22);player.drain();tick(0);
+        tick(66);player.drain();tick(0);tick(8);player.drain();tick(0);
+        board=0;player.drain();tick(0);
+        assert updates==2&&ack==1;
+        tick(120);assert player.jobs.isEmpty();
+        game.active(false);
+    }
     public static void main(String[] args){
         new SandHudCheck().exercise();
+        new SandHudCheck().restoreUnderSettings();
         System.out.println("HUD: score, combo, progress, matched ACK, rendered frames, pause and reset passed.");
     }
 }
