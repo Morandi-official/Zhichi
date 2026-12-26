@@ -282,6 +282,14 @@ static void check_themes(void) {
 
 int main(void) {
     check_themes();
+    for (int j=0; j<=1; ++j) for(int x=-291;x<=-256;x++) for(int y=-112;y<=-70;y++){
+        SlotDock dock=slot_dock(x,y,j);
+        float w=dock.scale.x*154,h=dock.scale.y*77;
+        float left=x-w*dock.pivot.x,bot=y-h*dock.pivot.y;
+        assert(left>=-373 && left+w<=-293);
+        assert(bot>=96 && bot+h<=(j?212:162));
+        assert(left< -333 && left+w> -333 && bot<129 && bot+h>129);
+    }
     assert(prop_inverted(4,5,6) && prop_inverted(0,1,2));
     assert(!prop_inverted(4,6,5) && !prop_inverted(-1,0,1));
     assert(!prop_inverted(4,5,7) && !prop_inverted(4,6,7));

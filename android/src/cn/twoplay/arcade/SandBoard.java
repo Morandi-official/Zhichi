@@ -219,20 +219,33 @@ final class SandBoard {
         c.restoreToCount(state);
     }
 
-    // Unity owns the whole unlockSlot button and its existing hitbox.
-    // Anchor to its belt, which scales independently of the picture.
+    // Same centre and state as the Unity unlockSlot rect in hud.h. Only
+    // draw when that original control is anchored; Unity owns every tap.
     private void badge(Canvas c,float center){
         if(quantity==null)return;
         boolean more=(capacity&256)!=0;
-        image(c,more?slotPlus:slotFull,-356,center+50,164,84);
-        float x=more?-299:-277;
+        float x=-333,mid=center-(more?179:129);
+        if(more){
+            // Reuse the original framed plus at full aspect. Fill its left
+            // bevel from the left edge of sp instead of including the label.
+            src.set(0,0,12,80);
+            dst.set(x-39,center-161,x-27,center-96);
+            c.drawBitmap(slotPlus,src,dst,sprite);
+            src.set(91,0,156,80);
+            dst.set(x-27,center-161,x+39,center-96);
+            c.drawBitmap(slotPlus,src,dst,sprite);
+        }
+        // The native artwork's side bevels keep their width even on the
+        // compact control. The brown inset has room for all 0/4..8/8 labels.
+        image(c,slotFull,x-40,mid-33,80,66);
+        points.setTextSize(quantity.length()>3?22:32);
         points.setColor(0xff733724);
         points.setStyle(Paint.Style.STROKE);
         points.setStrokeWidth(3);
-        c.drawText(quantity,x,center+103,points);
+        c.drawText(quantity,x,mid+11,points);
         points.setStyle(Paint.Style.FILL);
         points.setColor(0xffffffff);
-        c.drawText(quantity,x,center+102,points);
+        c.drawText(quantity,x,mid+10,points);
     }
 
     private void counter(Canvas c){

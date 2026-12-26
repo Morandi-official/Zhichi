@@ -256,6 +256,44 @@ static void selection_stack(void *root,void *integer,void *boolean){
         home_call(board,"SetSiblingIndex",1,(void *[]){&fg});
 }
 
+// UpdateSlotPosition places the pivot on the belt every LateUpdate.
+// Move the rect relative to this pivot so the whole Unity control (including
+// its raycast, stock face and plus) stays in the rail ABOVE the left gate.
+// The original four- and five-column throw paths never enter this rail.
+typedef struct {float x,y;} SlotPair;
+typedef struct {SlotPair pivot;Point3 scale;} SlotDock;
+static SlotDock slot_dock(float x,float y,int more) {
+    float w=64,h=more?94:50;
+    float cy=more?154:129;
+    return (SlotDock){{.5f+(x+333)/w,.5f+(y-cy)/h},{w/154,h/77,1}};
+}
+
+static int dock_capacity(void *root,void *core,int more) {
+    if (!root || !core) return 0;
+    void *slot=at_path(root,"unlockSlot");
+    if (!slot) return 0;
+    Point3 anchor,prior;
+    void *vector=il2cpp_class_from_name(core,"UnityEngine","Vector3");
+    if (!vector || !local_point(slot,vector,&anchor) ||
+        !(anchor.x>=-291 && anchor.x<=-256 && anchor.y>=-112 && anchor.y<=-70)) return 0;
+    void *size=read_property(slot,"get_rect");
+    if (!size || il2cpp_object_get_class(size)!=il2cpp_class_from_name(core,"UnityEngine","Rect")) return 0;
+    const float *r=il2cpp_object_unbox(size);
+    if (!r || r[2]!=154 || r[3]!=77) return 0;
+    void *v=read_property(slot,"get_localScale");
+    if (!v || il2cpp_object_get_class(v)!=vector || !il2cpp_object_unbox(v)) return 0;
+    prior=*(Point3*)il2cpp_object_unbox(v);
+    SlotDock dock=slot_dock(anchor.x,anchor.y,more);
+    SlotPair pivot={-r[0]/154,-r[1]/77};
+    if (prior.x==dock.scale.x && prior.y==dock.scale.y &&
+        pivot.x>dock.pivot.x-.005f && pivot.x<dock.pivot.x+.005f &&
+        pivot.y>dock.pivot.y-.005f && pivot.y<dock.pivot.y+.005f) return 1;
+    if (!home_call(slot,"set_pivot",1,(void *[]){&dock.pivot})) return 0;
+    if (home_call(slot,"set_localScale",1,(void *[]){&dock.scale})) return 1;
+    home_call(slot,"set_pivot",1,(void *[]){&pivot});
+    return 0;
+}
+
 // GameUI has its own non-interactive, sliced frame (di). PortGameTheme
 // binds its chapter sprite asynchronously, but BeachGameHUD.Build hides
 // the object when it creates BeachSandFrame. Show di in its existing slot,
@@ -541,7 +579,8 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     board_hud.fine=(unsigned)(progress*10000.f);
     // Use the same packet as the progress sample. If the slot binding
     // isn't valid leave the Unity label intact, including its touch area.
-    if (used>=0 && used<=slots && slots>0 && slots<=limit && limit<=15)
+    if (used>=0 && used<=slots && slots>0 && slots<=limit && limit<=15 &&
+        dock_capacity(root,core,slots<limit))
         board_hud.fine|=(unsigned)(used | (slots<<4) | (slots<limit?256:0))<<16;
     return level | ((int)(progress*100.f)<<12) | (flags<<20);
 original:
