@@ -235,6 +235,27 @@ static void hud_controls(void *game,void *header,void *assembly,void *core,void 
     }
 }
 
+// PortGameUI temporarily lifts the board out of ui3d when picking a
+// bucket. Only fix the exact inverted sibling run; do not touch the
+// dimmer, input, hints, or the original parent/index restored by Unity.
+static int prop_inverted(int mask,int lit,int board) {
+    return mask>=0 && board>lit && lit>mask && board-lit==1 && lit-mask==1;
+}
+static void selection_stack(void *root,void *integer,void *boolean){
+    void *board=at_path(root,"targetController");
+    if (!board || !integer) return;
+    void *lit=at_path(root,"Original3DHighlight");
+    void *mask=at_path(root,"maskTouch");
+    if (!lit || !mask ||
+        !active(read_property(mask,"get_gameObject"),"get_activeInHierarchy",boolean) ||
+        !active(read_property(lit,"get_gameObject"),"get_activeInHierarchy",boolean)) return;
+    int dim=number(read_property(mask,"GetSiblingIndex"),integer);
+    int fg=number(read_property(lit,"GetSiblingIndex"),integer);
+    int bg=number(read_property(board,"GetSiblingIndex"),integer);
+    if (prop_inverted(dim,fg,bg))
+        home_call(board,"SetSiblingIndex",1,(void *[]){&fg});
+}
+
 // GameUI has its own non-interactive, sliced frame (di). PortGameTheme
 // binds its chapter sprite asynchronously, but BeachGameHUD.Build hides
 // the object when it creates BeachSandFrame. Show di in its existing slot,
@@ -401,7 +422,9 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     void *game=il2cpp_runtime_invoke(get,instance,(void *[]){&id},&error);
     if (error || !game || il2cpp_object_get_class(game)!=il2cpp_class_from_name(assembly,UI,"PortGameUI")
         || !active(game,"get_isActiveAndEnabled",boolean)) return 0;
-    void *header=at_path(read_property(game,"get_transform"),"BeachGameHeader");
+    void *root=read_property(game,"get_transform");
+    selection_stack(root,il2cpp_class_from_name(system,"System","Int32"),boolean);
+    void *header=at_path(root,"BeachGameHeader");
     if (!header) header=visible_child(assembly,game,"BeachGameHeader",boolean);
     if (!header) return 0;
     void *widgets[]={at_path(header,"LevelBadge"),at_path(header,"ScoreBadge"),

@@ -282,6 +282,9 @@ static void check_themes(void) {
 
 int main(void) {
     check_themes();
+    assert(prop_inverted(4,5,6) && prop_inverted(0,1,2));
+    assert(!prop_inverted(4,6,5) && !prop_inverted(-1,0,1));
+    assert(!prop_inverted(4,5,7) && !prop_inverted(4,6,7));
     // Only the GameUI's non-interactive decorative image may be restored.
     for(int i=0; i<32; i++){
         disabled=i&1; absent=i&2; intercept=i&4; other_kind=i&8; failed=i&16;
