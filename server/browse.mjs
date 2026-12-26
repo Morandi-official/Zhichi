@@ -1,3 +1,4 @@
+import {videoClient} from './video.mjs';
 import {randomBytes} from 'node:crypto';
 
 // A separate TLS socket for each seat keeps a large screen update from
@@ -40,6 +41,17 @@ export function checkBrowse(r,now) {
  }
 }
 
+// A final dropped reference can leave a static page stale until the next
+// scroll. Tell only the original publisher, on the same authenticated pipe.
+// A hint has no media/room data and must not create a second packet flood.
+function missed(lane,buf) {
+ if(buf[0]!==86)return;
+ const src=lane.sockets[lane.host],now=Date.now();
+ if(!writable(src)||src.bufferedAmount>4096||now<(lane.hintAfter||0))return;
+ lane.hintAfter=now+240;
+ src.send('lost/'+buf.readUInt32BE(17)+'/'+buf.readUInt32BE(21))
+}
+
 function forward(lane,s,buf) {
  if (!lane.ready || buf.length<22 || buf.length>browseLimit || buf.toString('hex',1,17)!==s.sid) return;
  // V | sid(16) | generation(4) | seq(4) | IDR(1) | w(2) | h(2) | Hz(1) | Annex B.
@@ -53,7 +65,8 @@ function forward(lane,s,buf) {
   if(Math.max(w,h)>1920||Math.min(w,h)<64||Math.min(w,h)>1280)return;
  }else if(buf[0]!==87||buf[17]!==255||buf[18]!==216||buf[19]!==255||buf.readUInt16BE(buf.length-2)!==0xffd9)return;
  const dst=lane.sockets[1-lane.host];
- if (!writable(dst) || dst.bufferedAmount>(video?48:16)*1024) return;
+ if (!writable(dst)) return;
+ if (dst.bufferedAmount>(video?48:16)*1024) return missed(lane,buf);
  // Limit sustained throughput to 20 Mbit/s. No queue of old pictures.
  const now=Date.now(),dt=Math.max(0,now-(lane.at??now)),cap=384*1024;
  lane.at=now;
@@ -61,7 +74,7 @@ function forward(lane,s,buf) {
  lane.video=Math.min(5,(lane.video??5)+dt*.124);
  const kind=video?'video':'frames';
  lane.bytes=Math.min(cap,(lane.bytes??cap)+dt*2500);
- if (lane[kind]<1||lane.bytes<buf.length) return;
+ if (lane[kind]<1||lane.bytes<buf.length) return missed(lane,buf);
  lane[kind]--;lane.bytes-=buf.length;
  dst.send(buf,{binary:true,compress:false});
 }
@@ -71,6 +84,7 @@ export function browseClient(hub,ws) {
  ws.on('error',()=>ws.terminate());
  ws.once('close',()=>clearTimeout(expiry));
  ws.once('message',(token,binary)=>{
+  if (!binary&&token.length===49){clearTimeout(expiry);return videoClient(hub,ws,token.toString('utf8'))}
   if (binary||token.length!==48) return ws.close(1008);
   const ticket=token.toString('utf8');
   for (const r of hub.rooms.values()) {
