@@ -3447,9 +3447,24 @@ def exit_story_test():
                 and region(m,0,-102,191,220,amber)>280
                 and region(m,0,-437,452,127,violet)>280
                 and (region(m,92,406,180,58,amber)>82 or region(m,92,406,180,58,pale)>82))
+    def whole_badge(m):
+        # During a delayed opening, a dim left edge must never border a
+        # rectangular slice of the bright stock slot label. A fully opened
+        # sheet has a blue rail in this position and passes separately.
+        hits=0
+        for y in range(74,111,3):
+            r,g,b=m.px(-327,y)
+            right=m.px(-309,y)
+            if max(r,g,b)<132 and max(r,g,b)-min(r,g,b)<38 and min(right)>205:
+                hits+=1
+        return hits<8
     def pop(key,kind):
+        if kind=='settings':
+            early,opening=see(key+'-opening',.35)
+            check(whole_badge(opening),key+'-whole-badge')
         for i,d in enumerate((4,3,4,4)):
             raw,m=see(key+('' if i==0 else '-settled-'+str(i)),d)
+            if kind=='settings' and not whole_badge(m):check(False,key+'-whole-badge')
             if match(m,kind) and not banana(m) and not full_home(raw):
                 check(True,key+'-modal')
                 return
