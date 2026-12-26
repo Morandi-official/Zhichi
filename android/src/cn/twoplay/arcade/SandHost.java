@@ -116,7 +116,7 @@ final class SandHost implements SandFrames.Listener {
             layoutPanel();
         }
         panel.scene(tab,cleared,mask);
-        panel.display(visible()&&rendered&&!blocked,sharing);
+        displayPanel();
         if(tab==2){passRetries=0;checkPasses();}
     }
     boolean confirmOffer(Engine source,String title,String data,int cost,java.util.function.IntConsumer answer){
@@ -356,10 +356,17 @@ final class SandHost implements SandFrames.Listener {
             }finally{event.recycle();}
         }
     }
+    private void displayPanel(){
+        // The WebView pause/leave sheet is transparent. Keep the same
+        // board under it while Unity is paused, never during a transfer
+        // to another game, loss of the foreground, or a detached surface.
+        boolean shown=rendered&&!blocked&&foreground&&laidOut&&live();
+        panel.display(shown&&!held,sharing,shown&&held);
+    }
     private void sync() {
         boolean start=visible();
         if(releasing!=null&&(!start||blocked))releasing.finish(true);
-        if(panel!=null)panel.display(start&&rendered&&!blocked,sharing);
+        if(panel!=null)displayPanel();
         if(capture!=null)capture.configure(start,start&&sharing&&rendered,calling);
         if(engine!=null)engine.measure(start&&sampling&&sharing&&rendered);
         if(engine==null||start==resumed)return;

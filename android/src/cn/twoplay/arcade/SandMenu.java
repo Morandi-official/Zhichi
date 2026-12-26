@@ -60,7 +60,7 @@ final class SandMenu extends View {
         return transition+((page==1||modal==6||modal==7)?1390:6500);
     }
     private int page, mask, progress;
-    private boolean active, stream, tabDown;
+    private boolean active, stream, tabDown, heldBoard;
     // A dismissing Unity modal can hide the Android layer for the
     // entire next tap. Keep only an intent, never swallow a board touch.
     private long pendingAlbumUntil;
@@ -137,6 +137,7 @@ final class SandMenu extends View {
     }
     boolean hud(int level,int percent,int score,int combo,int flags,int fine,
                 int popup,int reward,int until,boolean cleared){
+        if(heldBoard)return level>0&&board.showing(level)&&popup==modal;
         // Settings also owns a MENU message. Do not let its HUD reset
         // packet or a delayed board sample erase or move the paused layer.
         if(gameSettings()&&active&&popup==0&&level>0){
@@ -187,7 +188,9 @@ final class SandMenu extends View {
         present();
     }
     private boolean hasBoardLayer(){return offer.visible()||card||boardVisible||ending.visible()||transition>=0;}
-    void display(boolean on,boolean cast){
+    void display(boolean on,boolean cast){display(on,cast,false);}
+    void display(boolean on,boolean cast,boolean held){
+        heldBoard=held&&!on&&boardVisible&&page==0;
         active=on;
         if(!on)prize.cancel();
         if(!on){passport.cancel();transition=-1;launchDown=false;tabDown=false;pendingAlbumUntil=0;if(album.previewing())album.hide();}
@@ -201,7 +204,7 @@ final class SandMenu extends View {
             actions.layer(null);layers[0]=layers[1]=null;
             removeCallbacks(update);pending=false;
         }
-        setVisibility(on?VISIBLE:INVISIBLE);
+        setVisibility(on||heldBoard&&boardVisible?VISIBLE:INVISIBLE);
         invalidate();
     }
     void close(){
@@ -286,7 +289,7 @@ final class SandMenu extends View {
         }
         else if(page==1)beach.draw(c);
         else{
-            if(ending.visible())ending.draw(c);
+            if(ending.visible())ending.draw(c,active);
         }
         if(transition>=0){
             long now=SystemClock.uptimeMillis();
@@ -296,7 +299,11 @@ final class SandMenu extends View {
         offer.draw(c);
     }
     @Override protected void onDraw(Canvas c){
-        if(!active||getWidth()==0||getHeight()==0)return;
+        if(getWidth()==0||getHeight()==0)return;
+        if(!active){
+            if(heldBoard&&boardVisible)paintMenu(c);
+            return;
+        }
         if(transition>=0){
             long exit=exitTime();
             if(SystemClock.uptimeMillis()>=exit+367){transition=-1;present();}

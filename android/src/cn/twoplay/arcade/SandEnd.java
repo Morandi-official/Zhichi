@@ -375,7 +375,7 @@ final class SandEnd {
         }
     }
 
-    void draw(Canvas c){
+    void draw(Canvas c,boolean running){
         if(!visible())return;
         int w=host.getWidth(),h=host.getHeight();
         if(w<=0||h<=0)return;
@@ -393,6 +393,6 @@ final class SandEnd {
         else failure(c);
         c.restoreToCount(save);
         // The screen and the spectator share one animation clock.
-        if(!missing&&panel!=EXIT&&!framePending)framePending=host.postDelayed(animate,40L);
+        if(running&&!missing&&panel!=EXIT&&!framePending)framePending=host.postDelayed(animate,40L);
     }
 }

@@ -26,6 +26,8 @@ class Check{
         void recycle(){assert !recycled;recycled=true;}
     }
     static final class SandMenu{
+        boolean enabled,frozen;
+        void display(boolean running,boolean casting,boolean paused){enabled=running;frozen=paused;}
         Runnable commit,timeout;
         boolean active=true;
         ArrayList<Runnable> frames=new ArrayList<>();
@@ -67,13 +69,18 @@ class Check{
     }
     boolean owns(String id){return "mounted".equals(id);}
     boolean live(){return foreground;}
-    boolean rendered=true,foreground=true;
+    boolean rendered=true,foreground=true,laidOut=true,held=false,sharing=false;
     SandMenu panel=new SandMenu();
     boolean resumed=true,blocked=false;
     Engine engine=new Engine();
 """ + release + ticket_gate + wallet_gate + """
     void grant(){wallet("mounted",0,"passes",2,0,0,0);}
     void exercisePasses(){
+        displayPanel();assert panel.enabled&&!panel.frozen;
+        held=true;displayPanel();assert !panel.enabled&&panel.frozen;
+        blocked=true;displayPanel();assert !panel.enabled&&!panel.frozen;
+        blocked=false;foreground=false;displayPanel();assert !panel.enabled&&!panel.frozen;
+        foreground=true;held=false;displayPanel();assert panel.enabled&&!panel.frozen;
         SandProcess process=new SandProcess();
         engine=process;
         checkPasses();assert process.reads==0;

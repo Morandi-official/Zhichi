@@ -473,7 +473,12 @@ public class Check{
    menu.scene(0,0,31);frame(9000);
    Canvas changed=board("ding1",501,999,true);
    assert changed.texts.contains("settings31")&&changed.pulse==pause.pulse;
-   menu.display(false,true);assert layer==null;
+   menu.display(false,true,true);
+   Canvas held=frame(80);
+   assert "ding1".equals(held.head)&&held.texts.contains("settings31")&&layer==null;
+   assert !menu.hud(0,0,0,0,0,0,0,0,0,false)&&!menu.back();
+   assert "ding1".equals(frame(60).head)&&layer==null;
+   menu.display(false,true);assert layer==null&&frame(40).head==null;
    menu.display(true,true);board("ding1",501,999,true);
    menu.scene(0,0,0);
    for(int flags:new int[]{2,4,6}){
