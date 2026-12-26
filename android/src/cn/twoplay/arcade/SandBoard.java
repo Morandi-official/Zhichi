@@ -229,10 +229,10 @@ final class SandBoard {
             // Reuse the original framed plus at full aspect. Fill its left
             // bevel from the left edge of sp instead of including the label.
             src.set(0,0,12,80);
-            dst.set(x-39,center-161,x-27,center-96);
+            dst.set(x-39,center-161,x-23,center-96);
             c.drawBitmap(slotPlus,src,dst,sprite);
-            src.set(91,0,156,80);
-            dst.set(x-27,center-161,x+39,center-96);
+            src.set(95,0,156,80);
+            dst.set(x-23,center-161,x+39,center-96);
             c.drawBitmap(slotPlus,src,dst,sprite);
         }
         // The native artwork's side bevels keep their width even on the

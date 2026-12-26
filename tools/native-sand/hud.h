@@ -500,10 +500,12 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
         if (!panel) continue;
         if (id!=16) {
             flags|=4;
-            // PanelProps (10) owns its title and content in the Unity
-            // surface. Bit 8 is otherwise used ONLY by unpaused staging
-            // (LocalGame.stagedHeader returns early for bits 2 or 4).
-            if (id==10 && active(panel,"get_isActiveAndEnabled",boolean) &&
+            // Revive (8), add slot (9) and tools (10) own their title
+            // and content in Unity. Keep HUD numbers behind all three,
+            // even when a tablet puts the combo right at title height.
+            // LocalGame.stagedHeader returns early for bits 2 or 4.
+            if ((id==8 || id==9 || id==10) &&
+                active(panel,"get_isActiveAndEnabled",boolean) &&
                 il2cpp_object_get_class(panel)==il2cpp_class_from_name(assembly,UI,"PortPopupUI"))
                 flags|=8;
             if ((id==4 || id==6 || id==7 || id==12) && active(panel,"get_isActiveAndEnabled",boolean))

@@ -44,7 +44,7 @@ def plate(path,art,plus=False):
     if plus:
         # Right portion of sp holds the real plus. Its top seam is covered
         # by the lower bevel of sp_2, which contains the count above it.
-        return match(im,art.crop((91,0,156,80)),-360,-161,66,65,lambda x,y:y<22)
+        return match(im,art.crop((95,0,156,80)),-356,-161,62,65,lambda x,y:y<22)
     return match(im,art,-373,-162,80,66,lambda x,y:17<x<139 and 18<y<62)
 
 
