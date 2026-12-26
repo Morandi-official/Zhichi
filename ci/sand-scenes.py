@@ -11,7 +11,7 @@ spec.loader.exec_module(p)
 out=p.OUT
 stage=p.stage
 level=int(os.environ['SAND_SCENE'])
-assert level in (51,56,61,66,71,76,81,86,91,96,2001,2046,2201,2219)
+assert level in (51,56,61,66,71,76,81,86,91,96,106,2001,2046,2201,2219)
 def check(ok,reason):
     if not ok:
         stage('failed-'+reason)
@@ -94,9 +94,9 @@ def run():
     still=see('still',3)
     check(scene(still)._board_header(),'settled')
     stage('board-visible')
-    # The level pack uses four front positions. Pick a front pail, not a
+    # Include level 106 with five columns. Pick a front pail, not a
     # specific colour, so shuffle and randomised layouts remain testable.
-    point=(round(cx+(210 if level==71 else -210)*k),round(cy+192*k))
+    point=(round(cx+(210 if level==71 else -280 if level==106 else -210)*k),round(cy+192*k))
     check(p.owner('first-bucket',pid),'tappable')
     shots=p.burst(pid,point,False)
     stage('recorded-%d-motion-frames'%len(shots))
@@ -106,6 +106,12 @@ def run():
     paused=action('paused',-304,44,4)
     see('paused-still',1.5)
     resumed=action('resumed',143,cy/k+198,4)
+    if level in (61,76,106):
+        # Check that the original Unity button, not just its image, moved.
+        # The disposable account may see the expansion dialog. Do not buy.
+        see('slot-before',1)
+        action('slot-pressed',-333,cy/k-129,3.5)
+        see('slot-after',1.4)
     if level in (2046,2201,2219):
         # Test only this empty, disposable profile's free starting items.
         # Preserve the original screenshots before trying a special pail.

@@ -139,7 +139,7 @@ def movie(pid,clip,album=False):
     try:
         if adb("shell","pidof",PKG+":sand").strip()!=pid:
             return
-        adb("shell","screenrecord","--bit-rate","6000000","--time-limit","12" if album else "5",clip,timeout=19)
+        adb("shell","screenrecord","--bit-rate","6000000","--time-limit","12" if album else ("10" if os.environ.get("SAND_THEME_PROBE")=="1" else "5"),clip,timeout=19)
         if adb("shell","pidof",PKG+":sand").strip()!=pid:
             return
         blob=adb("exec-out","cat",clip,timeout=12)
@@ -170,7 +170,7 @@ def burst(pid,target,finish=False,windows=None):
             # two immediate full-screen readbacks on the AVD compositor.
             # The board was already captured. Still collect every original
             # ADB motion sample, with both lanes and the same PID checks.
-            delays=(1.4,1.75) if SAFE and OBSERVE==1350 else (0,.22)
+            delays=((2.5,2.9) if os.environ.get("SAND_THEME_PROBE")=="1" else (1.4,1.75)) if SAFE and OBSERVE==1350 else (0,.22)
             lanes=[pool.submit(throw_stream,count,d) for d in delays]
             tap(target)
             payloads=[job.result() for job in lanes]
