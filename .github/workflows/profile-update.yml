@@ -37,8 +37,8 @@ jobs:
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
           git -C source fetch --quiet --no-tags --filter=blob:none origin \
             9cb281dbb8c8045fa6c888e73f6c6dae46db5c85 \
-            ca61e717807451f66b7946215c6861e23cb3a69b
-          git -C source merge-base --is-ancestor 9cb281dbb8c8045fa6c888e73f6c6dae46db5c85 ca61e717807451f66b7946215c6861e23cb3a69b
+            4828392f0ac5f77acec4c86790f797139597122e
+          git -C source merge-base --is-ancestor 9cb281dbb8c8045fa6c888e73f6c6dae46db5c85 4828392f0ac5f77acec4c86790f797139597122e
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -62,9 +62,9 @@ jobs:
             echo "Built version code $2"
           }
           compile 9cb281dbb8c8045fa6c888e73f6c6dae46db5c85 130
-          compile ca61e717807451f66b7946215c6861e23cb3a69b 136
+          compile 4828392f0ac5f77acec4c86790f797139597122e 137
           mv "$RUNNER_TEMP/out130/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
-          mv "$RUNNER_TEMP/out136/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
+          mv "$RUNNER_TEMP/out137/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
       - name: Verify native Sand progress, wallet, edited profile, volumes and opaque Blade slot after an in-place upgrade
         run: |
           set -euo pipefail

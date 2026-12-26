@@ -161,7 +161,9 @@ class Board:
                     if lavender(*p[x, round(self.cy+2*k)])]
             if not 58*k <= len(cols) <= 86*k:
                 continue  # in flight or half hidden behind one of the gates
-            x = (min(cols)+max(cols))/2
+            # A detached spray of matching grains can be far from the
+            # bucket. Keep the same color, row and coverage checks.
+            x = median(cols)
             if abs(x-self.cx) > 224*k:
                 continue
             rows = [(fraction(lavender(*p[i, y]) for i in range(round(x-20*k), round(x+20*k))), y)
