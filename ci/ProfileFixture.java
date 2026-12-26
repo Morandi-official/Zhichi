@@ -47,7 +47,8 @@ public final class ProfileFixture extends Instrumentation {
     private void check(Context c) throws Exception {
         boolean seed="seed".equals(phase);
         boolean cache="cache-five".equals(phase), cached="verify-five".equals(phase);
-        if(!seed && !"verify".equals(phase) && !cache && !cached) return;
+        boolean conflict="wrong-replica".equals(phase);
+        if(!seed && !"verify".equals(phase) && !cache && !cached && !conflict) return;
         SharedPreferences prefs=c.getSharedPreferences("lobby_profile_v1",0);
         SharedPreferences qa=c.getSharedPreferences("ephemeral_update_probe",0);
         if(seed) {
@@ -87,6 +88,10 @@ public final class ProfileFixture extends Instrumentation {
             +"localStorage.setItem('duo_sand-cloud-passes-v1',JSON.stringify({owner:s.key,count:5}));":"")
           +(cache||cached?"const extra=get('sand-cloud-passes-v1');"
             +"if(!extra||extra.owner!==s.key||extra.count!==5||extra.count+(t.granted?2:0)!==7)return false;":"")
+          // Deliberately diverge the disposable WebView only, after validating
+          // the exact test owner's id and the previously edited name.
+          +(conflict?"if(s.key==='1'.repeat(32))return false;"
+            +"localStorage.setItem('duo_self',JSON.stringify({key:'1'.repeat(32),avatar:3,name:'临时资料'}));":"")
           +"return localStorage.getItem(slot)===marker&&JSON.stringify(get('favorites'))===JSON.stringify(fav)"
           +"&&Object.entries(vol).every(([k,v])=>get(k)===v);})()";
         runOnMainSync(new Runnable(){ @Override public void run(){evaluate(c,js);} });

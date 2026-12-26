@@ -172,11 +172,15 @@ sand(2) # Confirm v130 persisted the changed state before applying the update.
 fixture('verify')
 print('AVD prepared and restarted ci.130',flush=True)
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(132)
+assert uid==version(133)
 assert open_editor()==b
 fixture('verify')
 # Offline scratch AVD only. Simulate an already delivered five-pass cache for this owner.
 sh('cmd','connectivity','airplane-mode','enable')
+fixture('wrong-replica')
+assert open_editor()==b
+fixture('verify')
+print('PASS Android 15 restored saved owner after a conflicting synthetic replica',flush=True)
 fixture('cache-five')
 fixture('verify-five')
 sand(3)
