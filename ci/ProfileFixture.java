@@ -154,13 +154,225 @@ public final class ProfileFixture extends Instrumentation {
                 +"btn('calendar').click();el('.dy-grid .dy-now').click();"
                 +"if(!el('[data-owner=mine]'))return false;"
                 +"el('nav [data-action=home]').click();return !el('#day');"))return;
+        if("day-write".equals(phase)&&!widget(c,a))return;
         answer="ok";
+    }
+    // API 35, scratch build only. Put the real RemoteViews through the launcher
+    // inflation / PendingIntent paths. Do not request launcher binding or write
+    // fake shared data into the user's journal.
+    private static final int QA_WIDGET_ID=131491;
+    private static JSONObject widgetSnapshot(Context c) throws Exception {
+        java.lang.reflect.Method snapshot=c.getClassLoader().loadClass("cn.twoplay.arcade.DayData")
+            .getDeclaredMethod("snapshot", Context.class);
+        snapshot.setAccessible(true);
+        return (JSONObject)snapshot.invoke(null,c);
+    }
+    private static JSONObject widgetToday(JSONObject data) throws Exception {
+        String now=java.time.LocalDate.now().toString();
+        org.json.JSONArray rows=data.getJSONArray("rows");
+        for(int i=0;i<rows.length();i++){
+            JSONObject r=rows.getJSONObject(i);
+            if(r.optBoolean("mine")&&now.equals(r.getJSONObject("entry").optString("date")))return r;
+        }
+        throw new IllegalStateException("missing today");
+    }
+    private android.view.View widgetView(final Context c,JSONObject data,final int height) throws Exception {
+        ClassLoader loader=c.getClassLoader();
+        Class<?> w=loader.loadClass("cn.twoplay.arcade.DayWidget");
+        Class<?> f=loader.loadClass("cn.twoplay.arcade.DayWidget$Feed");
+        java.lang.reflect.Constructor<?> constructor=f.getDeclaredConstructor(JSONObject.class);
+        constructor.setAccessible(true);
+        java.lang.reflect.Method page=w.getDeclaredMethod("page", Context.class,int.class,f,int.class,int.class);
+        page.setAccessible(true);
+        final android.widget.RemoteViews remote=(android.widget.RemoteViews)page.invoke(
+            null,c,QA_WIDGET_ID,constructor.newInstance(data),316,height);
+        final android.view.View[] result={null};
+        final Throwable[] error={null};
+        runOnMainSync(new Runnable(){
+            @Override public void run(){
+                try{
+                    android.widget.FrameLayout root=new android.widget.FrameLayout(c);
+                    android.view.View view=remote.apply(c,root);
+                    root.addView(view);
+                    float dp=c.getResources().getDisplayMetrics().density;
+                    root.measure(android.view.View.MeasureSpec.makeMeasureSpec(Math.round(316*dp),1073741824),
+                        android.view.View.MeasureSpec.makeMeasureSpec(Math.round(height*dp),1073741824));
+                    root.layout(0,0,root.getMeasuredWidth(),root.getMeasuredHeight());
+                    result[0]=view;
+                }catch(Throwable e){error[0]=e;}
+            }
+        });
+        if(error[0]!=null)throw new Exception(error[0]);
+        return result[0];
+    }
+    private static android.view.View widgetPart(android.view.View parent, String key) throws Exception {
+        Class<?> ids=parent.getContext().getClassLoader().loadClass("cn.twoplay.arcade.R$id");
+        android.view.View view=parent.findViewById(ids.getField("day_widget_"+key).getInt(null));
+        if(view==null)throw new IllegalStateException("widget ID "+key);
+        return view;
+    }
+    private static String widgetText(android.view.View parent,String key) throws Exception {
+        return ((android.widget.TextView)widgetPart(parent,key)).getText().toString();
+    }
+    private void widgetTap(android.view.View v,String key) throws Exception {
+        final android.view.View button=widgetPart(v,key);
+        final boolean[] clicked={false};
+        runOnMainSync(new Runnable(){@Override public void run(){clicked[0]=button.performClick();}});
+        if(!clicked[0])throw new IllegalStateException("no pending click "+key);
+    }
+    private static boolean awaitChecked(Context c,boolean expected) throws Exception {
+        for(int i=0;i<35;i++){
+            JSONObject first=widgetToday(widgetSnapshot(c)).getJSONObject("entry")
+                .getJSONArray("items").getJSONObject(0);
+            if(first.getBoolean("done")==expected)return true;
+            Thread.sleep(100);
+        }
+        return false;
+    }
+    private boolean widget(Context c,android.app.Activity a) throws Exception {
+        String key=Integer.toString(QA_WIDGET_ID);
+        SharedPreferences cursor=c.getSharedPreferences("day_widget_pages",0);
+        cursor.edit().remove(key).commit();
+        try{
+            answer="widget-source";
+            JSONObject copy=new JSONObject(widgetSnapshot(c).toString());
+            JSONObject own=widgetToday(copy);
+            if(!own.getJSONObject("entry").getJSONArray("items").getJSONObject(0).getBoolean("done"))return false;
+            answer="widget-empty";
+            android.view.View empty=widgetView(c,new JSONObject(),110);
+            if(widgetPart(empty,"empty").getVisibility()!=0||widgetPart(empty,"hint").getHeight()<1)return false;
+            answer="widget-pair";
+            org.json.JSONArray tasks=new org.json.JSONArray();
+            for(int i=1;i<=16;i++)tasks.put(new JSONObject().put("text","散步"+i).put("done",false));
+            own.getJSONObject("entry").put("items",tasks).put("note","").put("after",new org.json.JSONArray());
+            JSONObject peer=new JSONObject(own.toString()).put("mine",false).put("shared",true);
+            peer.getJSONObject("entry").put("items",new org.json.JSONArray().put(new JSONObject().put("text","看星星")));
+            copy.put("me",new JSONObject().put("name","云朵")).put("peer",new JSONObject().put("name","月光"))
+                .put("pair","fixture").put("rows",new org.json.JSONArray().put(own).put(peer));
+            android.view.View pair=widgetView(c,copy,110);
+            android.view.ViewGroup feed=(android.view.ViewGroup)widgetPart(pair,"feed");
+            if(feed.getChildCount()!=2||feed.getChildAt(1).getHeight()<8||
+                !"云朵".equals(widgetText(feed.getChildAt(0),"name"))||
+                !"月光".equals(widgetText(feed.getChildAt(1),"name"))||
+                !"看星星".equals(widgetText(feed.getChildAt(1),"text"))||
+                widgetPart(feed.getChildAt(1),"check").getVisibility()!=8||
+                !"1/9".equals(widgetText(pair,"page")))return false;
+            answer="widget-tablet";
+            android.content.res.Configuration config=new android.content.res.Configuration(c.getResources().getConfiguration());
+            config.uiMode=config.uiMode&~48|32;
+            android.view.View tablet=widgetView(c.createConfigurationContext(config),copy,280);
+            if(((android.view.ViewGroup)widgetPart(tablet,"feed")).getChildCount()!=8)return false;
+            answer="widget-pages";
+            widgetTap(pair,"prev");
+            for(int i=0;i<30&&cursor.getInt(key,-1)!=16;i++)Thread.sleep(100);
+            android.view.View last=widgetView(c,copy,110);
+            if(!"9/9".equals(widgetText(last,"page"))||!"散步16".equals(widgetText(last,"text")))return false;
+            widgetTap(last,"next");
+            for(int i=0;i<30&&cursor.getInt(key,-1)!=0;i++)Thread.sleep(100);
+            if(cursor.getInt(key,-1)!=0)return false;
+            answer="widget-uncheck";
+            android.view.View v=widgetView(c,widgetSnapshot(c),120);
+            if(!widgetPart(v,"toggle").getContentDescription().toString().startsWith("撤销完成："))return false;
+            widgetTap(v,"toggle");
+            if(!awaitChecked(c,false))return false;
+            answer="widget-stale";
+            widgetTap(v,"toggle");
+            Thread.sleep(350);
+            if(!awaitChecked(c,false))return false;
+            answer="widget-check";
+            v=widgetView(c,widgetSnapshot(c),120);
+            if(!widgetPart(v,"toggle").getContentDescription().toString().startsWith("完成："))return false;
+            widgetTap(v,"toggle");
+            if(!awaitChecked(c,true))return false;
+            answer="widget-weather";
+            widgetTap(v,"sky0");
+            for(int i=0;i<40;i++){
+                if(inPage(a,"return !!el('#day-layer [data-day=sky0][aria-pressed=true]');"))return true;
+                Thread.sleep(200);
+            }
+            return false;
+        }finally{
+            cursor.edit().remove(key).commit();
+        }
+    }
+    // Disposable AVD only, after pm grant ... android.permission.POST_NOTIFICATIONS.
+    // Test rows never enter DayData or leave this process. Use real Android services.
+    private boolean taskAlert(android.app.NotificationManager nm,boolean wanted) throws Exception {
+        for(int i=0;i<50;i++){
+            boolean found=false;
+            for(android.service.notification.StatusBarNotification s:nm.getActiveNotifications()){
+                if(!"day_reminders_v1".equals(s.getTag())||s.getId()!=27112)continue;
+                found=true;
+                android.app.Notification n=s.getNotification();
+                if(!"QA reminder".contentEquals(n.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+                        ||n.contentIntent==null||!n.contentIntent.isActivity()||!n.contentIntent.isImmutable()
+                        ||n.getSmallIcon()==null||n.visibility!=android.app.Notification.VISIBILITY_PRIVATE)return false;
+            }
+            if(found==wanted)return true;
+            Thread.sleep(100);
+        }
+        return false;
+    }
+    private void alarm(Context c) throws Exception {
+        if(Build.VERSION.SDK_INT!=35||!Build.HARDWARE.startsWith("ranchu")
+                ||!"cn.twoplay.arcade.unity".equals(c.getPackageName()))return;
+        answer="alarm-setup";
+        Class<?> receiver=c.getClassLoader().loadClass("cn.twoplay.arcade.DayReminders");
+        if(c.getPackageManager().getReceiverInfo(new android.content.ComponentName(c,receiver),0).exported)return;
+        java.lang.reflect.Method settings=receiver.getDeclaredMethod("settings",Context.class);
+        settings.setAccessible(true);
+        JSONObject cfg=(JSONObject)settings.invoke(null,c);
+        if(!cfg.getBoolean("granted")||cfg.getInt("lead")!=-1
+                ||!cfg.getString("morning").isEmpty()||!cfg.getString("evening").isEmpty())return;
+        java.lang.reflect.Method update=receiver.getDeclaredMethod("update",Context.class,SharedPreferences.class,
+                boolean.class,org.json.JSONArray.class);
+        update.setAccessible(true);
+        SharedPreferences p=c.getSharedPreferences("ephemeral_reminder_probe",0);
+        android.app.NotificationManager nm=c.getSystemService(android.app.NotificationManager.class);
+        org.json.JSONArray empty=new org.json.JSONArray();
+        try{
+            answer="alarm-rearm";
+            java.time.ZonedDateTime first=java.time.ZonedDateTime.now().plusMinutes(10).withSecond(0).withNano(0);
+            p.edit().clear().putString("morning",first.toLocalTime().toString()).apply();
+            update.invoke(null,c,p,true,empty);
+            if(p.getLong("next",0)!=first.toInstant().toEpochMilli())return;
+            java.time.ZonedDateTime second=first.plusMinutes(15);
+            p.edit().putString("morning",second.toLocalTime().toString()).apply();
+            update.invoke(null,c,p,true,empty);
+            if(p.getLong("next",0)!=second.toInstant().toEpochMilli())return;
+            answer="alarm-local";
+            p.edit().clear().putInt("lead",0).putLong("next",0).apply();
+            java.time.LocalDateTime now=java.time.LocalDateTime.now().withSecond(0).withNano(0);
+            JSONObject task=new JSONObject().put("text","QA reminder").put("time",now.toLocalTime().toString()).put("done",false);
+            JSONObject entry=new JSONObject().put("date",now.toLocalDate().toString())
+                .put("items",new org.json.JSONArray().put(task));
+            JSONObject row=new JSONObject().put("entry",entry).put("mine",false);
+            org.json.JSONArray rows=new org.json.JSONArray().put(row);
+            update.invoke(null,c,p,true,rows);
+            if(!p.getStringSet("sent",java.util.Collections.emptySet()).isEmpty()||p.contains("next"))return;
+            row.put("mine",true);
+            p.edit().putLong("next",0).apply();
+            update.invoke(null,c,p,true,rows);
+            if(!taskAlert(nm,true))return;
+            answer="alarm-done";
+            task.put("done",true);
+            update.invoke(null,c,p,true,rows);
+            if(!taskAlert(nm,false)||p.contains("next"))return;
+            task.put("done",false);
+            update.invoke(null,c,p,true,rows);
+            Thread.sleep(300);
+            if(!taskAlert(nm,false)||p.getStringSet("sent",java.util.Collections.emptySet()).size()!=1)return;
+            answer="ok";
+        }finally{
+            update.invoke(null,c,p,false,empty);
+            p.edit().clear().commit();
+        }
     }
     @Override public void onStart() {
         Context c=getTargetContext();
         if(Build.VERSION.SDK_INT==35 && Build.HARDWARE.startsWith("ranchu") &&
            "cn.twoplay.arcade.unity".equals(c.getPackageName())){
-            try {if("day-write".equals(phase)||"day-reopen".equals(phase))day(c);else check(c);}catch(Exception e){answer="failed";}
+            try {if("day-alarm".equals(phase))alarm(c);else if("day-write".equals(phase)||"day-reopen".equals(phase))day(c);else check(c);}catch(Exception e){answer+="-failed";}
         }
         Bundle result=new Bundle();
         result.putString("fixture",answer);

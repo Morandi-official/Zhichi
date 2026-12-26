@@ -81,7 +81,7 @@ def check(ok,reason):
 def fixture(phase):
     restart()
     result=sh('am','instrument','-w','-e','phase',phase,'cn.twoplay.updateprobe/.ProfileFixture')
-    check('fixture=ok' in result and 'INSTRUMENTATION_CODE: -1' in result,'fixture-'+phase)
+    check('fixture=ok' in result and 'INSTRUMENTATION_CODE: -1' in result,'fixture-'+phase+':'+str(re.findall(r'fixture=([a-z-]+)',result)))
     restart()
     print('AVD profile, local storage and synthetic slot '+phase+' passed',flush=True)
 
@@ -155,7 +155,7 @@ def sand(n):
     time.sleep(2)
     restart()
 
-uid=version(129)
+uid=version(130)
 fixture('seed')
 sand(1) # On a blank AVD, spend the real grant via the album, verify level 2 and 5,300.
 a=open_editor()
@@ -168,11 +168,11 @@ locate('profile')
 time.sleep(2)
 restart()
 assert open_editor()==b
-sand(2) # Confirm v129 persisted the changed state before applying the update.
+sand(2) # Confirm v130 persisted the changed state before applying the update.
 fixture('verify')
-print('AVD prepared and restarted ci.129',flush=True)
+print('AVD prepared and restarted ci.130',flush=True)
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(130)
+assert uid==version(131)
 assert open_editor()==b
 fixture('verify')
 sand(3)
@@ -181,7 +181,11 @@ fixture('verify')
 print('PASS Android 15 package replacement retained UID, edited nickname, identity, avatar, Blade marker, favorites, volumes, native Sand progression and coins',flush=True)
 # Disposable AVD only. The test never binds a partner or publishes an entry.
 sh('cmd','connectivity','airplane-mode','enable')
+sh('pm','grant',pkg,'android.permission.POST_NOTIFICATIONS')
+fixture('day-alarm')
 fixture('day-write')
 fixture('day-reopen')
 fixture('verify')
 print('PASS Android 15 offline Day tab, calendar, completion, cold restart and retained identity',flush=True)
+
+print('PASS Day widget, real RemoteViews, weather, two owners, toggles and notification lifecycle',flush=True)
