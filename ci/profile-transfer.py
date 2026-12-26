@@ -172,7 +172,7 @@ sand(2) # Confirm v130 persisted the changed state before applying the update.
 fixture('verify')
 print('AVD prepared and restarted ci.130',flush=True)
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(134)
+assert uid==version(135)
 assert open_editor()==b
 fixture('verify')
 # Offline scratch AVD only. Simulate an already delivered five-pass cache for this owner.
