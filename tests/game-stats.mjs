@@ -111,6 +111,49 @@ for(let i=0;i<10;i++){
 assert.equal(paints,10);
 assert.equal(hud.sample({rx:d}).gDrawFps,2);
 
+// Input -> host movie draw -> wire -> decode -> guest canvas. Deliberately
+// ACK the game state long before a game picture can be displayed.
+{
+ const who=make(false),packets=[];
+ const network={game:'blade',act(){},round:8,pending:()=>0,sync(){},
+  write:b=>{packets.push(b);return true}};
+ const tx=new Uplink(network,550,400),rx=new Downlink({...network},{});
+ who.fx.net=rx.net;who.fx.mem.downlink=rx;who.perfActive=true;
+ const f={...fx,mem:{...fx.mem,downlink:rx}};
+ who.opt.act=({a,q})=>{if(a.paint===1)tx.markInput(q);return true};
+ tx.codec(true);
+ who.action({k:260,paint:1});
+ time+=12;who.snap({s:{},q:1,n:1});
+ time+=18;tx.video({},time,0,true);
+ assert.equal(packets[0].byteLength,1004);
+ assert.equal(new DataView(packets[0].buffer).getUint32(4),0x80000001);
+ assert.equal(new DataView(packets[0].buffer).getUint32(1000),1);
+ const decode=rx.decoder.decode.bind(rx.decoder);
+ rx.decoder.decode=chunk=>{assert.equal(chunk.data.length,992);decode(chunk)};
+ time+=40;rx.receive(packets[0].buffer);
+ assert.equal(rx.seq,1);
+ const stats=who.perfSample();
+ assert.equal(stats.gAckMs,12);assert.equal(stats.gInputN,undefined);
+ time+=2;draw('blade',screen,{host:0},f);
+ const result=who.perfSample();
+ assert.deepEqual([result.gInputN,result.gInputMs,result.gInputP95,result.gInputMax],[1,86,86,86]);
+ time+=35;tx.video({},time,0,true);rx.receive(packets[1].buffer);
+ draw('blade',screen,{host:0},f);
+ assert.equal(who.perfSample().gInputN,undefined,'do not count a repeated tag twice');
+ time+=500;tx.video({},time,0,true);
+ assert.equal(packets[2].byteLength,1000,'ordinary packets retain the legacy wire format');
+ assert.equal(new DataView(packets[2].buffer).getUint32(4),3);
+ who.perfActive=false;tx.close();rx.close()
+}
+for(const game of ['ice','box']){
+ const peer={game,act(){},round:8,sync(){}};
+ const rx=new Downlink(peer,{}),tx=new Uplink(peer,550,550);
+ assert(tx.retryVp&&rx.interactive&&rx.decodeTickets);
+ rx.fallback();assert(rx.retryAt>time);
+ time+=40000;rx.serviceInteractive(time,time-40000);assert(rx.decoder);
+ rx.close();tx.close()
+}
+
 const watch=Object.create(Spectate.prototype);
 watch.perfActive=true;assert(!watch.perfActive);
 const ctx={drawImage(){},clearRect(){}};

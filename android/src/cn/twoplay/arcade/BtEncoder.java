@@ -31,7 +31,7 @@ final class BtEncoder {
     interface Listener {
         void ready();
         void redraw(long skipped);
-        void frame(String base64, boolean key, int w, int h, int fps, int age);
+        void frame(String base64, byte[] binary, boolean key, int w, int h, int fps, int age);
         void failed();
     }
 
@@ -54,7 +54,12 @@ final class BtEncoder {
     }
 
     private static volatile boolean camera;
-    static void setCallActive(boolean active) { camera = active; }
+    private static volatile int cameraFps = 30;
+    static void setCallActive(boolean active) {
+        camera = active;
+        if (!active) cameraFps = 30;
+    }
+    static void setCameraBudget(int requested) { cameraFps = requested >= 60 ? 60 : 30; }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final HandlerThread thread = new HandlerThread("BT-AVC");
@@ -62,11 +67,17 @@ final class BtEncoder {
     private final Listener listener;
     final int sourceWidth, sourceHeight;
     private final int initialRate, displayRate;
-    private volatile boolean closed, drawing;
+    private volatile boolean closed, drawing, binary;
+    void binary(boolean value) { binary = value; }
+    // Small deltas are cheaper to send inline than via a resource callback.
+    // Larger frames otherwise grow by 1/3 before JS parses the script.
+    static boolean useBinary(boolean available, int bytes) {
+        return available && bytes >= 12 * 1024 && bytes <= LIMIT;
+    }
     // Published once through the handler on ready().
     int width, height, capacity;
     private int pending;
-    private int concurrentRate;
+    private int concurrentRate, concurrentFast;
     private Path path;
     private boolean confirmed;
     private final Load load = new Load();
@@ -96,8 +107,11 @@ final class BtEncoder {
         return camera ? concurrentRate : capacity;
     }
 
+    static int budget(int capacity, int regular, int fast) {
+        return budget(capacity, cameraFps >= 60 ? fast : regular);
+    }
     int rate(int target) {
-        return Math.min(Math.min(budget(capacity, concurrentRate), target),
+        return Math.min(Math.min(budget(capacity, concurrentRate, concurrentFast), target),
                 load.ceiling(SystemClock.uptimeMillis()));
     }
 
@@ -112,7 +126,7 @@ final class BtEncoder {
         worker.post(() -> draw(picture, started, fps, force, queued));
     }
 
-    private void complete(Timing stamp, String data, boolean key) {
+    private void complete(Timing stamp, String data, byte[] raw, boolean key) {
         if (closed) return;
         long now = SystemClock.uptimeMillis();
         main.removeCallbacks(watchdog);
@@ -121,9 +135,9 @@ final class BtEncoder {
         }
         int age = (int)Math.max(0, Math.min(5000, now - stamp.started));
         load.observe(now, age, stamp.fps);
-        if (data != null) {
+        if (data != null || raw != null) {
             if (!confirmed) { path.started(); confirmed = true; }
-            listener.frame(data, key, width, height, stamp.fps, age);
+            listener.frame(data, raw, key, width, height, stamp.fps, age);
         }
     }
 
@@ -236,26 +250,28 @@ final class BtEncoder {
     // FHD150 as an individual supported frame rate.
     static final int UNKNOWN = 0, OUTSIDE = 1, SOLO = 2, DUAL = 3;
     private static int blocks(int w, int h) { return ((w+15)/16) * ((h+15)/16); }
-    static int combinedFps(int w, int h, int fps) {
+    static int combinedFps(int w, int h, int fps) { return combinedFps(w,h,fps,30); }
+    static int combinedFps(int w, int h, int fps, int cameraRate) {
         int bt = blocks(w, h), call = blocks(1920, 1080), size = Math.max(bt, call);
-        return (bt * fps + call * 30 + size - 1) / size;
+        return (bt * fps + call * cameraRate + size - 1) / size;
     }
 
-    static int combinedHeight(int w, int h, int fps) {
-        int work = blocks(w, h) * fps + blocks(1920, 1080) * 30;
-        int row = (1920 / 16) * fps;
+    static int combinedHeight(int w, int h, int fps) { return combinedHeight(w,h,fps,30); }
+    static int combinedHeight(int w, int h, int fps, int cameraRate) {
+        int work = blocks(w, h) * fps + blocks(1920, 1080) * cameraRate;
+        int row = (1920 / 16) * Math.max(fps,cameraRate);
         return ((work + row - 1) / row) * 16;
     }
 
-    private static int coverage(List<PerformancePoint> points, int w, int h, int fps) {
+    private static int coverage(List<PerformancePoint> points, int w, int h, int fps, int cameraRate) {
         if (points == null || points.isEmpty()) return UNKNOWN;
         try {
             PerformancePoint screen = new PerformancePoint(w, h, fps);
-            PerformancePoint cameraPoint = new PerformancePoint(1920, 1080, 30);
+            PerformancePoint cameraPoint = new PerformancePoint(1920, 1080, cameraRate);
             boolean larger = blocks(w, h) >= blocks(1920, 1080);
             PerformancePoint both = new PerformancePoint(larger ? w : 1920,
-                    larger ? h : 1080, combinedFps(w, h, fps));
-            PerformancePoint wider = new PerformancePoint(1920, combinedHeight(w, h, fps), fps);
+                    larger ? h : 1080, combinedFps(w, h, fps, cameraRate));
+            PerformancePoint wider = new PerformancePoint(1920, combinedHeight(w, h, fps, cameraRate), Math.max(fps,cameraRate));
             int result = OUTSIDE;
             for (PerformancePoint p : points) {
                 if (!p.covers(screen)) continue;
@@ -285,20 +301,27 @@ final class BtEncoder {
     private static final class Mode {
         final MediaCodecInfo info;
         final MediaCodecInfo.CodecCapabilities caps;
-        final int w, h, fps, priority, withCamera, score;
+        final int w, h, fps, priority, withCamera, withFastCamera, score;
         Mode(MediaCodecInfo info, MediaCodecInfo.CodecCapabilities caps, List<PerformancePoint> points,
-             int w, int h, int fps, int instances, boolean calling) {
+             int w, int h, int fps, int instances, boolean calling, boolean fast) {
             this.info = info; this.caps = caps;
             this.w = w; this.h = h; this.fps = fps;
-            int fit = coverage(points, w, h, fps);
+            int normal = coverage(points,w,h,fps,30);
+            int high = coverage(points,w,h,fps,60);
+            int fit = fast ? high : normal;
             priority = rank(fit, instances, fps, calling);
             // If the camera opens later, adjust submissions without draining
             // the current reference chain. Below 60 Hz require real pressure.
-            int limit = fps;
-            if (fps > 60 && (fit == SOLO || fit == OUTSIDE))
-                limit = fps > 90 && coverage(points, w, h, 90) == DUAL ? 90 : 60;
-            withCamera = limit;
-            score = quality(w, h, calling ? limit : fps);
+            withCamera = concurrent(points, normal, 30);
+            withFastCamera = concurrent(points, high, 60);
+            score = quality(w, h, calling ? (fast ? withFastCamera : withCamera) : fps);
+        }
+        private int concurrent(List<PerformancePoint> points, int fit, int cameraRate) {
+            if (fps <= 60 || fit == DUAL) return fps;
+            // Missing performance metadata is common. Under a 60 fps call
+            // avoid speculative 120 Hz work on a shared hardware engine.
+            if (fit == UNKNOWN && cameraRate == 30) return fps;
+            return fps > 90 && coverage(points,w,h,90,cameraRate) == DUAL ? 90 : 60;
         }
     }
 
@@ -306,7 +329,7 @@ final class BtEncoder {
         try {
             MediaCodecInfo[] list = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
             ArrayList<Mode> modes = new ArrayList<>();
-            boolean calling = camera;
+            boolean calling = camera, fast = calling && cameraFps >= 60;
             for (MediaCodecInfo info : list) {
                 if (closed) return;
                 if (!info.isEncoder() || !info.isHardwareAccelerated() || info.isAlias()) continue;
@@ -332,7 +355,7 @@ final class BtEncoder {
                             int w = Math.max(64, Math.round(sourceWidth * scale / 16f) * 16);
                             int h = Math.max(64, Math.round(sourceHeight * scale / 16f) * 16);
                             if (video.areSizeAndRateSupported(w, h, fps))
-                                modes.add(new Mode(info, caps, points, w, h, fps, instances, calling));
+                                modes.add(new Mode(info, caps, points, w, h, fps, instances, calling, fast));
                         }
                     }
                 } catch (RuntimeException unavailable) {
@@ -353,6 +376,7 @@ final class BtEncoder {
                             width = mode.w; height = mode.h;
                             capacity = mode.fps;
                             concurrentRate = mode.withCamera;
+                            concurrentFast = mode.withFastCamera;
                             path = new Path(label);
                             listener.ready();
                         });
@@ -426,7 +450,7 @@ final class BtEncoder {
             if (backlog.skip(delay, fps)) {
                 main.post(() -> {
                     if (closed) return;
-                    complete(new Timing(started, fps), null, false);
+                    complete(new Timing(started, fps), null, null, false);
                     listener.redraw(started);
                 });
                 return;
@@ -496,8 +520,10 @@ final class BtEncoder {
                     waitKey = false;
                     oversize = 0;
                 }
-                String text = waitKey ? null : Base64.encodeToString(frame, Base64.NO_WRAP);
-                main.post(() -> complete(stamp, text, key));
+                // The callback owns this byte array, not a MediaCodec buffer.
+                byte[] raw = !waitKey && useBinary(binary, frame.length) ? frame : null;
+                String text = waitKey || raw != null ? null : Base64.encodeToString(frame, Base64.NO_WRAP);
+                main.post(() -> complete(stamp, text, raw, key));
             } catch (RuntimeException | OutOfMemoryError invalid) {
                 main.post(BtEncoder.this::fail);
             }

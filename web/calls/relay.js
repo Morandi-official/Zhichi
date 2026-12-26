@@ -1,6 +1,7 @@
 // Media relay for peers behind incompatible NATs. Every packet is bound to
 // the accepted two-seat invitation by the server and by the receiving client.
 // Header C, kind, session[8], sequence[4], width/rate[2], height/samples[2].
+import {fastModes} from './rate.js';
 import {VoiceBuffer,VoiceCapture} from './audio-worklet.js';
 import {cameraPlan,encoderConfig,hardware,codecFromSps,CameraFrames,FrameMeter} from './hardware.js';
 const AVC='avc1.420028',VP='vp8',MAX=98304,HEADER=18;
@@ -187,7 +188,7 @@ export class CallRelay{
   if(!globalThis.VideoEncoder.isConfigSupported)return encoderConfig(this.avc?AVC:VP,w,h,p,!!this.avc);
   let path=this.path;
   if(!path||path.w!==w||path.h!==h||path.p!==p||path.avc!==avc){
-   const key=w+'x'+h+'-'+p.height+'-'+avc;
+   const key=w+'x'+h+'-'+p.height+'-'+p.fps+'-'+avc;
    path=this.path=this.paths.get(key);
    if(!path){
     path=this.path={w,h,p,avc,at:now,plans:null,index:0};
@@ -346,6 +347,9 @@ export class CallRelay{
    if(path.failures<=2)path.retryAt=performance.now()+24000;
    this.resetVideo();return
   }
+  if(path?.p?.fps===60){
+   this.fastOff=performance.now()+5000;this.o.rejectFast?.();this.resetVideo();return
+  }
   if(this.avc)return this.disableAvc();
   // Some devices expose VP8 only up to 720p. Preserve the working
   // hardware path on failure instead of jumping straight to JPEGs.
@@ -379,6 +383,7 @@ export class CallRelay{
  }
  writePicture(data,key,config,at){
   if(!this.o.send(data))return this.lost();
+  this.fastSent=(this.fastSent||0)+1;
   this.busyAt=undefined;
   const {width:w,height:h,hardwareAcceleration:hw}=config;
   const avc=config.codec!==VP;
@@ -431,6 +436,8 @@ export class CallRelay{
   const short=Math.min(vw,vh);
   const q=now<this.coolUntil||now<this.peerWait+3500?Math.min(this.o.quality(),1):this.o.quality();
   let p=profiles[q===4&&this.fullHD&&short>=1080&&!(now<this.avoidFullUntil)?4:Math.min(3,q)];
+  if(vp&&p.height>=720&&this.o.fast?.()&&VideoEncoder.isConfigSupported&&!(now<this.fastOff))
+   p=fastModes[p.height];
   // Both ends recover on nearly identical timer ticks. Offset only the
   // answerer's upward change, so each device need not start a new encoder
   // and decoder at once. Continue sending live frames at the working size.
@@ -438,20 +445,26 @@ export class CallRelay{
    if(this.upgrade!==p){this.upgrade=p;this.changeAt=now+320}
    if(now<this.changeAt)p=this.plan
   }else this.upgrade=null;
-  const factor=Math.min(1,p.height/short,(p===profiles[4]?1920:1280)/Math.max(vw,vh));
+  const factor=Math.min(1,p.height/short,(p.height===1080?1920:1280)/Math.max(vw,vh));
   let w=Math.max(2,Math.floor(vw*factor/2)*2),h=Math.max(2,Math.floor(vh*factor/2)*2);
   // Probe a higher mode without interrupting the existing stream. Only
   // reuse the old encoder on a genuine promotion with matching aspect.
   // Never prolong a downgrade, orientation change or rejected codec.
-  const keep=this.ve&&!playing&&p.height>this.plan.height&&
+  const keep=this.ve&&(!playing&&p.height>this.plan.height||
+   p.height===this.plan.height&&p.fps>this.plan.fps)&&
    w>=this.sheet.width&&h>=this.sheet.height&&Math.abs(this.sheet.width*vh-this.sheet.height*vw)<=vw*2;
   let config=vp&&this.select(w,h,p,now,keep);
+  // A high-rate software fallback can starve the concurrent share.
+  // Retry the normal hardware mode before resorting to software/JPEG.
+  if(vp&&config&&p.fps===60&&!config.hardwareAcceleration){
+   this.fastOff=now+5000;this.o.rejectFast?.();return
+  }
   if(vp&&!config){
    if(!keep||this.txPath?.avc!==this.path?.avc)return;
    this.path=this.txPath;config=this.txConfig;p=this.plan;
    w=this.sheet.width;h=this.sheet.height
   }
-  const full=p===profiles[4],resized=w!==this.sheet.width||h!==this.sheet.height;
+  const full=p.height===1080,resized=w!==this.sheet.width||h!==this.sheet.height;
   if(this.ve&&(resized||!vp||this.plan!==p||this.txPath!==this.path))this.resetVideo();
   if(resized){this.sheet.width=w;this.sheet.height=h}
   // encodeQueueSize excludes jobs that are already inside a codec.

@@ -43,7 +43,7 @@ import java.util.zip.CRC32;
 final class BtBrowse {
     interface Sink {
         void frame(String jpegBase64);
-        void video(String base64, boolean key, int width, int height, int fps, int ageMs);
+        void video(String base64, byte[] raw, boolean key, int width, int height, int fps, int ageMs);
         void fallback();
         void privacy(boolean blocked);
         void stall(boolean unavailable);
@@ -175,6 +175,12 @@ final class BtBrowse {
         lastHash = -1; lastSent = changed = slowUntil = 0;
         observe();
         schedule(0);
+    }
+
+    private boolean useBinary;
+    void binary(boolean enabled) {
+        useBinary=enabled;
+        if (encoder != null) encoder.binary(enabled);
     }
 
     void stream(int fps) {
@@ -439,7 +445,7 @@ final class BtBrowse {
                         }
                     }
                     @Override public void failed() { if (generation == rev) fallback(); }
-                    @Override public void frame(String data, boolean key, int w, int h, int fps, int age) {
+                    @Override public void frame(String data, byte[] raw, boolean key, int w, int h, int fps, int age) {
                         if (generation != rev || source == null) return;
                         if (key) warmFrames = 0;
                         if (!visible(source)) {
@@ -452,9 +458,10 @@ final class BtBrowse {
                         }
                         stall(false);
                         privacy(false);
-                        if (generation == rev) sink.video(data, key, w, h, fps, age);
+                        if (generation == rev) sink.video(data, raw, key, w, h, fps, age);
                     }
                 });
+                encoder.binary(useBinary);
                 encoder.bandwidth(bandwidthCut);
                 return;
             }

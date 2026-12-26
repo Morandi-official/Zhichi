@@ -12,7 +12,16 @@ function codecString(bytes){
    return 'avc1.'+Array.from(bytes.subarray(i+2,i+5),b=>b.toString(16).padStart(2,'0')).join('')
  }
 }
+function bridgeAllowed(){
+ return globalThis.location?.origin==='https://appassets.androidplatform.net'&&
+  typeof AbortController==='function'&&typeof fetch==='function'
+}
 function makePacket(s){
+ if(s instanceof Uint8Array){
+  if(s.length<5||s.length>MAX)return;
+  const out=new Uint8Array(HEADER+s.length);
+  out.set(s,HEADER);return out
+ }
  // Android supplies padded, unwrapped Base64. Write the payload straight
  // into the socket packet on WebViews with the typed-array decoder.
  if(s.length%4)return;
@@ -147,7 +156,8 @@ export class BrowseVideo {
   this.acknowledged=false;this.probeAt=0;this.ackSeq=this.lastIdr=this.lossSeq=0;
   this.waitKey=true;this.actualCut=0;this.actual=0;this.seq=0;this.keyAt=-Infinity;
   this.c.ack=this.c.uploaded='';
-  this.c.refreshHost();this.setRate()
+  this.c.refreshHost();this.setRate();
+  if(!this.binaryBlocked&&bridgeAllowed())this.c.call('binary','1')
  }
  setRate(){
   if(this.epoch&&this.actual!==this.pace.fps){
@@ -160,6 +170,7 @@ export class BrowseVideo {
   }
  }
  pause(){
+  this.cancelReads();
   if(this.epoch)this.c.call(this.c.host?'stream':'panel','0');
   this.cancelRepair();
   this.epoch=0;this.sent.clear();this.dropDecoder();this.pending=null;
@@ -280,6 +291,52 @@ export class BrowseVideo {
   if(!this.epoch)return;
   this.pace.pressure(clock(),this.busy());this.setRate()
  }
+ // Large frames take a one-use, same-origin path. Small deltas still
+ // arrive inline. Drain in native callback order even if fetch races a
+ // delta or earlier fetch. No read survives an epoch or a privacy pause.
+ cancelReads(){
+  const q=this.reads;
+  this.reads=null;
+  for(const row of q||[]){
+   clearTimeout(row.timer);row.abort?.abort()
+  }
+ }
+ readFailed(q){
+  if(q!==this.reads)return;
+  this.cancelReads();
+  this.binaryBlocked=true;
+  if(!this.epoch||!this.enabled||!this.c.host)return;
+  this.c.call('binary','0');this.requestKey()
+ }
+ ingest(packet,binary=false){
+  if(!this.enabled||!this.epoch||!this.c.host||this.c.stalled)return;
+  if(!binary&&!this.reads?.length)return this.send(packet);
+  const q=this.reads||(this.reads=[]);
+  if(q.length>=3)return this.readFailed(q);
+  const row={packet,ready:!binary};
+  q.push(row);
+  if(binary)this.readFrame(q,row)
+ }
+ async readFrame(q,row){
+  try{
+   const key=row.packet[0];
+   if(!bridgeAllowed()||this.binaryBlocked||typeof key!=='string'||!(/^[a-f0-9]{32}$/).test(key))
+    return this.readFailed(q);
+   row.abort=new AbortController();
+   row.timer=setTimeout(()=>this.readFailed(q),72);
+   const r=await fetch('/ui/_duo_frame/'+key,{mode:'same-origin',credentials:'omit',redirect:'error',
+    cache:'no-store',referrerPolicy:'no-referrer',signal:row.abort.signal});
+   if(this.reads!==q)return;
+   if(!r.ok)return this.readFailed(q);
+   const raw=new Uint8Array(await r.arrayBuffer());
+   if(this.reads!==q)return;
+   if(raw.length<5||raw.length>MAX||raw[0]||raw[1]||!(raw[2]===1||!raw[2]&&raw[3]===1))
+    return this.readFailed(q);
+   clearTimeout(row.timer);
+   row.packet=[raw,...row.packet.slice(1)];row.ready=true;
+   while(this.reads===q&&q[0]?.ready)this.send(q.shift().packet)
+  }catch{this.readFailed(q)}
+ }
  send(packet){
   const c=this.c,ws=c.pipe;
   if(!this.enabled||!this.epoch||!packet||c.stalled||ws?.readyState!==1)return;
@@ -303,12 +360,12 @@ export class BrowseVideo {
   // Keep the ordinary 48 KiB limit for sustained queues, slow links and
   // voice pressure. Permit at most 24 KiB of deltas for 40 ms only when
   // the total queue (including this frame) is demonstrably shrinking.
-  const bytes=HEADER+raw.length/4*3;
+  const binary=raw instanceof Uint8Array,bytes=HEADER+(binary?raw.length:raw.length/4*3);
   const draining=queued>49152&&tail&&!key&&t>tail.at&&t-tail.at<=40&&
    local<=45&&queued<=98304&&tail.extra+bytes<=24576&&queued+bytes<=tail.left&&
    (queued+bytes)*(t-tail.at)<=(tail.initial+tail.extra-queued)*60&&!this.busy();
   this.tail=null;
-  if(queued>49152&&!draining||local>150||raw.length>MAX*4/3){
+  if(queued>49152&&!draining||local>150||bytes>MAX+HEADER){
    this.lag();this.requestKey();return
   }
   if(local>60&&!key&&++this.losses>=3){this.lag();this.losses=0}
@@ -328,7 +385,8 @@ export class BrowseVideo {
   else if(draining){
    tail.left=queued+out.length;tail.extra+=out.length;this.tail=tail
   }
-  c.countScreen?.(w,h,out.length-HEADER,local)
+  c.countScreen?.(w,h,out.length-HEADER,local);
+  c.perfCapture?.(hz,local-age,binary)
  }
  generation(epoch){
   if(this.c.host||!this.enabled||!Number.isInteger(epoch)||epoch<0||epoch>0xffffffff)return;

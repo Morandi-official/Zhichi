@@ -13,20 +13,32 @@ export class GameStats{
   this.times=new Float64Array(128);
   this.packets=new Float64Array(32);
   this.received=new Float64Array(32);
+  // Keep picture timing independent of the server's game-state ACK.
+  // No wall clock, button identity or image content crosses this boundary.
+  this.commands=new Uint32Array(32);
+  this.inputs=new Uint32Array(128);
+  this.latencies=new Float64Array(512);
   this.clear()
  }
  clear(){
   this.draws=this.snaps=this.acks=this.ackTime=this.ackMax=this.gap=0;
-  this.frames=this.bytes=this.timed=this.codecTime=0
+  this.count=this.frames=this.bytes=this.timed=this.codecTime=0
  }
  paint(t){
   this.draws++;
   this.gap=Math.max(this.gap,t-this.drawAt);
   this.drawAt=t
  }
- input(q){
+ input(q,paint=false,when=performance.now()){
   const i=q&127;
-  this.ids[i]=q;this.times[i]=performance.now()
+  this.ids[i]=q;this.times[i]=when;this.inputs[i]=paint?q:0
+ }
+ presented(q){
+  const i=q&127;
+  if(!q||this.inputs[i]!==q)return;
+  this.inputs[i]=0;
+  const ms=performance.now()-this.times[i];
+  if(ms>=0)this.latencies[this.count++%this.latencies.length]=ms
  }
  snapshot(q,t){
   this.snaps++;
@@ -36,16 +48,17 @@ export class GameStats{
   const ms=Math.max(0,t-this.times[i]);
   this.acks++;this.ackTime+=ms;this.ackMax=Math.max(this.ackMax,ms)
  }
- incoming(seq,size){
+ incoming(seq,size,q=0){
   const i=seq&31;
-  this.packets[i]=seq;this.received[i]=performance.now();
+  this.packets[i]=seq;this.received[i]=performance.now();this.commands[i]=q;
   this.bytes+=size
  }
  decoded(seq,w,h,codec,hw){
   const i=seq&31;
   if(!seq||this.packets[i]!==seq)return;
   this.packets[i]=0;
-  this.video(w,h,codec,hw,performance.now()-this.received[i])
+  this.video(w,h,codec,hw,performance.now()-this.received[i]);
+  return this.commands[i]
  }
  video(w,h,codec,hw,elapsed,bytes=0){
   this.frames++;this.bytes+=bytes;
@@ -61,6 +74,11 @@ export class GameStats{
   const out={gDrawFps:rate(this.draws),gGapMs:bounded(Math.max(this.gap,t-this.drawAt))};
   if(play){
    out.gSnapFps=rate(this.snaps);
+   if(this.count){
+    const samples=this.latencies.slice(0,this.count).sort(),n=samples.length;
+    out.gInputN=n;out.gInputMs=bounded(samples.reduce((a,b)=>a+b,0)/n);
+    out.gInputP95=bounded(samples[Math.ceil(.95*n)-1]);out.gInputMax=bounded(samples[n-1])
+   }
    if(this.acks){
     out.gAckMs=bounded(this.ackTime/this.acks);out.gAckMax=bounded(this.ackMax)
    }
@@ -119,6 +137,15 @@ function packet(round,type,seq,size){
  bytes[0]=70;bytes[1]=type;head.setUint16(2,round&65535);head.setUint32(4,seq);
  return bytes
 }
+const interactive=net=>!!net.act&&['blade','ice','box'].includes(net.game);
+// Only a peer explicitly requesting paint feedback can receive the trailer.
+// The local sequence (including the media-lane loss callback) stays untagged.
+function picture(round,kind,seq,size,q){
+ if(!q||size+12>LIMIT)return packet(round,kind,seq,size);
+ const out=packet(round,kind,seq|0x80000000,size+4);
+ new DataView(out.buffer).setUint32(8+size,q);
+ return out
+}
 export class Uplink{
  constructor(net,W,H){
   this.net=net;this.width=W;this.height=H;this.seq=0;this.audioSeq=0;
@@ -129,12 +156,16 @@ export class Uplink{
   // A spectator can re-negotiate on refresh too. Keep a late Ruffle
   // draw or one stalled encoder from locking playback into idle-time
   // JPEGs for the rest of the broadcast. Rabbit has a separate AVC path.
-  this.retryVp=net.game==='blade'||net.spectator===true&&!this.rabbit;
+  this.retryVp=interactive(net)||net.game==='blade'||net.spectator===true&&!this.rabbit;
   this.avc=this.canScale=this.rabbit&&!!net.avc;
   this.compactUntil=0;this.slowFrames=0;this.staleFrames=0;
   this.ceiling=this.rabbit?25:net.board?60:net.game==='box'?50:30;
   this.healthy=0;this.blocked=0;this.pendingFrames=[];
   this.ice=H===550&&W===550;this.drops=0;this.waitKey=true;this.wantKey=true;this.due=0;this.sinceKey=0;this.jpegQuality=.79;this.busyUntil=0;this.recheck=0;
+ }
+ markInput(q){
+  if(!Number.isInteger(q)||q<=0||q>0x7fffffff)return;
+  this.input=q;this.inputAt=performance.now()
  }
  refresh(remote=false){
   this.wantKey=true;
@@ -181,6 +212,8 @@ export class Uplink{
     output:chunk=>{
      if(this.closed||this.vp!==vp)return;
      const key=chunk.type==='key';
+     const q=this.inputFrames?.get(chunk.timestamp);
+     if(q)this.inputFrames.delete(chunk.timestamp);
      const elapsed=performance.now()-chunk.timestamp/1000;
      while(this.pendingFrames.length&&this.pendingFrames[0]<=chunk.timestamp)this.pendingFrames.shift();
      this.probed=false;
@@ -227,12 +260,12 @@ export class Uplink{
      // A queued key request cannot repair missing references until
      // its bytes have actually been written to the connection.
      if(!key&&this.waitKey)return;
-     const out=packet(this.net.round,key?3:4,++this.seq,chunk.byteLength+extra);
+     const out=picture(this.net.round,key?3:4,++this.seq,chunk.byteLength+extra,q);
      if(this.avc){
       const v=new DataView(out.buffer);
       v.setUint32(8,RABBIT_AVC);v.setUint16(12,this.width);v.setUint16(14,this.height)
      }
-     chunk.copyTo(out.subarray(8+extra));
+     chunk.copyTo(out.subarray(8+extra,8+extra+chunk.byteLength));
      onPictureLoss(out,this.seq,this.lost);
      if(!this.net.write(out))this.waitKey=this.wantKey=true;
      else{
@@ -338,6 +371,9 @@ export class Uplink{
  }
  video(surface,now,rtt=0,presented=false){
   if(!this.dueNow(now,presented))return;
+  // Only tag a fresh movie presentation, never a parent RAF polling a
+  // previously submitted image. Repeat briefly in case of picture loss.
+  const q=presented&&now>=this.inputAt&&now-this.inputAt<400?this.input:0;
   const queue=this.net.pending();
   // Shed video load first. Hold the lower rate after a backlog to keep
   // small bursts from continuously resetting the encoder.
@@ -384,7 +420,14 @@ export class Uplink{
    let frame;
    try{
     frame=new VideoFrame(surface,{timestamp:Math.round(now*1000),alpha:'discard'});
-    if(Number.isFinite(frame.timestamp))this.pendingFrames.push(frame.timestamp);
+    if(Number.isFinite(frame.timestamp)){
+     this.pendingFrames.push(frame.timestamp);
+     if(q){
+      const tags=this.inputFrames||(this.inputFrames=new Map());
+      if(tags.size>=8)tags.delete(tags.keys().next().value);
+      tags.set(frame.timestamp,q)
+     }
+    }
     vp.encode(frame,{keyFrame:key});this.due=Math.max(now+hz*(presented?.55:.75),this.due+hz);return
    }catch{this.encoderError()}finally{frame?.close()}
   }
@@ -415,7 +458,7 @@ export class Uplink{
     if(blob.size+8>LIMIT||late())return;
     const bytes=await blob.arrayBuffer();
     if(obsolete()||late())return;
-    const out=packet(this.net.round,1,++this.seq,bytes.byteLength);
+    const out=picture(this.net.round,1,++this.seq,bytes.byteLength,q);
     out.set(new Uint8Array(bytes),8);
     if(this.net.write(out)){
      if(probe)this.fallback();
@@ -448,8 +491,8 @@ export class Downlink{
  constructor(net,fx){
   this.net=net;this.fx=fx;this.need=true;this.seq=0;this.lastAt=0;
   // A solo spectator has a separate negotiation loop in GameViewer.
-  this.blade=net.game==='blade'&&!!net.act;
-  if(this.blade||net.spectator)this.decodeTickets=[];
+  this.interactive=interactive(net);
+  if(this.interactive||net.spectator)this.decodeTickets=[];
   this.voices=new Set();this.playAt=0;
   if(!net.deferVP&&globalThis.VideoDecoder&&globalThis.EncodedVideoChunk){
    this.startDecoder();
@@ -487,9 +530,9 @@ export class Downlink{
      output:frame=>{
       if(this.decoder!==decoder||!this.usable(frame.timestamp))frame.close();
       else{
-       if(this.blade){this.waiting=null;noteVpSuccess(this)}
-       this.net.perf?.decoded(Math.round(frame.timestamp/33333),frame.displayWidth,frame.displayHeight,2,this.activeHW);
-       this.put(frame)
+       if(this.interactive){this.waiting=null;noteVpSuccess(this)}
+       const q=this.net.perf?.decoded(Math.round(frame.timestamp/33333),frame.displayWidth,frame.displayHeight,2,this.activeHW);
+       this.put(frame,q)
       }
      },
      error:()=>{if(this.decoder===decoder&&!this.closed)this.decoderError()}
@@ -506,20 +549,20 @@ export class Downlink{
   this.decoder=null;this.need=true;this.startDecoder();
   if(this.decoder)this.requestKey()
  }
- put(frame){
+ put(frame,q=0){
   if(this.closed){frame.close();return}
-  this.image?.close();this.image=frame;this.lastAt=performance.now();
+  this.image?.close();this.image=frame;this.imageQ=q;this.lastAt=performance.now();
   this.present?.(frame,this.lastAt)
  }
  fallback(){
   try{this.decoder?.close()}catch{}
   this.decoder=null;this.need=true;
-  if(this.blade&&!this.closed)deferVpRetry(this)
+  if(this.interactive&&!this.closed)deferVpRetry(this)
  }
  // A long network gap, app pause or missing reference is not a broken
  // decoder. Inspect actual VP8 submissions, never the age of a JPEG or
  // the last draw alone. Keep asking for a fresh key on the same stream.
- serviceBlade(now,start){
+ serviceInteractive(now,start){
   if(this.closed)return;
   if(!this.decoder){
    if(this.retryAt&&retryDue(this,now)){
@@ -581,8 +624,8 @@ export class Downlink{
      const pic=await createImageBitmap(new Blob([job.data],{type:'image/jpeg'}));
      if(this.activeJob===job&&this.still&&this.validSize(pic.width,pic.height)){
       if(this.blankAt)this.blankAt=performance.now()+blankWindow;
-      this.net.perf?.decoded(job.seq,pic.width,pic.height,3,false);
-      this.put(pic)
+      const q=this.net.perf?.decoded(job.seq,pic.width,pic.height,3,false);
+      this.put(pic,q)
      }
      else pic.close()
     }catch{}
@@ -596,15 +639,18 @@ export class Downlink{
   if(v.getUint8(0)!==70||v.getUint16(2)!==(this.net.round&65535))return;
   if(kind===2){this.sound(v);return}
   if(!this.firstVideo)this.firstVideo=performance.now();
-  const seq=v.getUint32(4),data=new Uint8Array(bytes,8);
+  const word=v.getUint32(4),tagged=word>>>31,seq=word&0x7fffffff;
+  if(!seq||tagged&&(!this.interactive||bytes.byteLength<=12))return;
+  const q=tagged?v.getUint32(bytes.byteLength-4):0;
+  const data=new Uint8Array(bytes,8,bytes.byteLength-8-4*tagged);
   // During a media-lane switch an earlier frame can arrive over the
   // previous route after a fresh reference. A replaced host can also
   // start counting at 1 within this round. Permit a new independent
   // picture after one key-request interval without forward progress.
-  if(this.blade&&seq<=this.lastPicture&&(kind===4||performance.now()-this.pictureAt<400))return;
-  if(kind===1||kind===3||kind===4)this.net.perf?.incoming(seq,bytes.byteLength);
+  if(this.interactive&&seq<=this.lastPicture&&(kind===4||performance.now()-this.pictureAt<400))return;
+  if(kind===1||kind===3||kind===4)this.net.perf?.incoming(seq,bytes.byteLength,q);
   if(kind===1){
-   if(this.blade){
+   if(this.interactive){
     if(seq<=this.lastPicture)this.activeJob=null;
     this.lastPicture=seq;this.pictureAt=performance.now()
    }
@@ -622,7 +668,7 @@ export class Downlink{
    if(data.length<10||!this.validSize(v.getUint16(14,true)&16383,v.getUint16(16,true)&16383))return;
    const activate=!!this.prefer&&!this.activeHW;
    if(this.decodeTickets&&overloaded&&!this.decoder.reset){this.decoderError();return}
-   const restart=this.blade&&seq<=this.seq;
+   const restart=this.interactive&&seq<=this.seq;
    if(restart)this.waiting=null;
    if(activate||restart||overloaded&&this.decoder.reset){
     try{
@@ -640,7 +686,7 @@ export class Downlink{
    if(key)this.tailUntil=0;
    this.decodeTickets.push(seq*33333)
   }
-  if(this.blade){
+  if(this.interactive){
    const now=performance.now();
    this.lastPicture=seq;this.pictureAt=now;
    if(this.waiting==null||now-this.submitted>=450)this.waiting=now;

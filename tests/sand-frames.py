@@ -211,6 +211,18 @@ public class ProbeCheck implements SandFrames.Listener {
         end();
     }
     public static void main(String[] args){
+        SandFrames.Cadence pace=new SandFrames.Cadence();
+        assert pace.rate(1000,60)==60&&pace.rate(1000,30)==30;
+        assert pace.bitrate(1000,60,true)==3200000&&pace.bitrate(1000,60,false)==3800000;
+        pace.observe(1000,42,false);
+        pace.observe(1050,45,false);
+        assert pace.rate(1050,60)==60:"ignore short stalls";
+        pace.observe(1100,48,false);
+        assert pace.rate(1100,60)==30&&pace.bitrate(1100,60,true)==2100000;
+        pace.observe(1200,15,true);
+        assert pace.rate(1300,60)==24&&pace.bitrate(1300,60,true)==930000;
+        assert pace.rate(3700,60)==30&&pace.rate(5200,60)==60;
+        assert pace.rate(5200,30)==30;
         new ProbeCheck().status();
         new ProbeCheck().late();
         new ProbeCheck().silent();

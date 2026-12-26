@@ -1,3 +1,4 @@
+import {startCamera,backoff,observeRtc,assessCamera,preferHD,highGame,wanted,sending,fastModes} from './rate.js';
 import {paceCamera,reduced} from './rtc-pace.js';
 import {key,native,read,store} from '../platform.js';
 import {volume} from './volume.js';
@@ -6,7 +7,11 @@ import {CallStats} from './stats.js';
 import {SmoothMeter} from './smooth.js';
 import {CallRelay,profiles,capabilities} from './relay.js';
 
-const info=s=>({video:!!s.camera,mute:!!s.muted,...capabilities()});
+const info=s=>({video:!!s.camera,mute:!!s.muted,cam60:1,...capabilities()});
+function notifyCamera(s){
+ native?.cameraActive?.(!!s.camera);
+ if(s.camera)native?.cameraBudget?.(s.sendFps===60?60:30)
+}
 // Keep the wire and stored codes stable across releases. The two
 // intermediate tiers remain available to the congestion controller.
 function selectedTier(){
@@ -17,18 +22,19 @@ function selectedTier(){
 function captureHeight(s){
  if(s.tier===2||(!s.tier&&s.playing&&!s.gameHD))return 360;
  if(s.hot)return s.playing?360:540;
- if(s.tier===4||s.captureLimited||reduced(s)||!s.tier&&(s.warming||s.playing))return 720;
+ if(s.tier===4||s.captureLimited||reduced(s)||preferHD(s,performance.now())||
+    !s.tier&&(s.playing?!highGame(s,performance.now()):s.warming))return 720;
  if((s.phase==='talk'||s.phase==='incoming')&&!s.peer.fhd||s.relay&&!s.relay.fullHD)return 720;
  return 1080
 }
-const face=(front,height)=>({facingMode:{ideal:front?'user':'environment'},
- width:{ideal:height*16/9},height:{ideal:height},frameRate:{ideal:30,max:30},
- advanced:[{frameRate:{min:30}},{frameRate:{min:24}}]});
+const face=(front,height,fps=30)=>({facingMode:{ideal:front?'user':'environment'},
+ width:{ideal:height*16/9},height:{ideal:height},frameRate:{ideal:fps,max:fps},
+ advanced:[...(fps===60?[{frameRate:{min:58}}]:[]),{frameRate:{min:30}},{frameRate:{min:24}}]});
 // The user setting is a ceiling. Don't advertise 1080p or waste encoder
 // bandwidth when the camera delivered 720p or the peer lacks support.
 function ceiling(s,dims){
- let cap=s.tier?s.tier-1:s.playing?(s.gameHD?3:1):4;
- if(cap===4&&(reduced(s)||!s.peer.fhd||s.relay&&!s.relay.fullHD))cap=3;
+ let cap=s.tier?s.tier-1:s.playing?(highGame(s,performance.now())?4:s.gameHD?3:1):4;
+ if(cap===4&&(preferHD(s,performance.now())||reduced(s)||!s.peer.fhd||s.relay&&!s.relay.fullHD))cap=3;
  if(dims?.width&&dims.height){
   const short=Math.min(dims.width,dims.height);
   while(cap>0&&profiles[cap].height>short)cap--
@@ -82,7 +88,11 @@ function preferAvc(t){
   const local=new Set(send.map(profile).filter(Boolean));
   const preferred=[],rest=[];
   for(const c of receive)(local.has(profile(c))?preferred:rest).push(c);
-  if(preferred.length)t.setCodecPreferences([...preferred,...rest])
+  // Use the highest mutually advertised level first (1080p60 requires
+  // 4.2). Preserve every original entry and leave SDP ownership to RTC.
+  const level=c=>parseInt(/profile-level-id=[\da-f]{4}([\da-f]{2})/i.exec(c.sdpFmtpLine)?.[1]||'1f',16);
+  const common=c=>Math.min(level(c),Math.max(...send.filter(x=>profile(x)===profile(c)).map(level)));
+  if(preferred.length)t.setCodecPreferences([...preferred.sort((a,b)=>common(b)-common(a)),...rest])
  }catch{} // Some WebViews expose capabilities but reject preferences.
 }
 // Neither a codec name nor WebRTC's efficiency flag proves hardware use.
@@ -132,7 +142,8 @@ export class Phone{
   const on=room&&!room.solo&&room.code===s.code&&room.players[1-room.seat]?.online&&(s.camera||s.peer.video);
   if(!on)s.perf=null;
   else if(!s.perf||s.relay&&s.relay.perf!==s.perf)s.perf=new CallStats();
-  if(s.relay)s.relay.perf=s.perf
+  if(s.relay)s.relay.perf=s.perf;
+  else if(s.pc&&this.view?.remote)this.insetState(s)
  }
  perfSample(){
   const s=this.s;
@@ -171,11 +182,11 @@ export class Phone{
    s.insetMeter=null
   }
   const v=this.view.remote,pc=s.pc;
-  if(!s.insetMeter||!pc){this.stopInset(s);return}
+  if(!pc||!video||(!s.insetMeter&&!s.perf)){this.stopInset(s);return}
   if(s.insetFrame||!v?.requestVideoFrameCallback)return;
-  const next=()=>{
+  const next=(t,meta)=>{
    if(this.s!==s||s.pc!==pc||s.insetFrame!==next)return;
-   s.insetMeter.add();
+   s.insetMeter?.add(t);s.perf?.display(meta);
    try{s.insetID=v.requestVideoFrameCallback(next)}catch{this.stopInset(s)}
   };
   s.insetFrame=next;
@@ -238,7 +249,9 @@ export class Phone{
  }
  preview(s){
   const video=this.view.me;
-  if(s.phase==='talk')native?.cameraActive?.(!!s.camera);
+  // Capability queries run only after getUserMedia has granted a track.
+  startCamera(s,native);s.captureFps=30;
+  if(s.phase==='talk')notifyCamera(s);
   s.relay?.source(s.camera);
   if(s.camera){
    // Camera motion should survive resolution adaptation. This is a
@@ -380,14 +393,13 @@ export class Phone{
   clearTimeout(s.timer);
   s.output=speechOutput(s.ctx);s.output.gain.value=volume('call');
   s.phase='talk';s.since=performance.now();s.mini=true;
-  this.mix(true);native?.callActive?.(true);native?.cameraActive?.(!!s.camera);this.draw();
+  this.mix(true);native?.callActive?.(true);notifyCamera(s);this.draw();
   this.tune(s,true);s.tick=setInterval(()=>this.tune(s),1000);
   this.rtc(s).catch(()=>this.fallback(s))
  }
  async rtc(s){
-  // No third-party ICE service. When an in-network route isn't possible
-  // both peers use this deployment's encrypted room connection instead.
-  const pc=s.pc=new RTCPeerConnection({iceServers:[],bundlePolicy:'max-bundle'});
+  // Room-provided ICE only. Retain the encrypted relay for older servers.
+  const pc=s.pc=new RTCPeerConnection({iceServers:this.link?.iceServers||[],bundlePolicy:'max-bundle'});
   const v=this.view.remote;
   const stream=new MediaStream();v.muted=true;v.srcObject=stream;
   this.insetState(s);
@@ -399,6 +411,10 @@ export class Phone{
      s.direct=s.ctx.createMediaStreamSource(new MediaStream([e.track]));
      s.direct.connect(s.output)
     }catch{this.fallback(s)}
+   }
+   if(e.track.kind==='video'&&e.receiver){
+    // A low target, not a hard limit. The receiver may raise it for jitter.
+    try{if('jitterBufferTarget' in e.receiver)e.receiver.jitterBufferTarget=20}catch{}
    }
    stream.addTrack(e.track);
    e.track.onunmute=()=>{if(s.pc===pc&&e.track.kind==='video'){s.picture=true;this.draw()}};
@@ -432,6 +448,7 @@ export class Phone{
   if(notify)this.send(s,'fallback');
   const relay=s.relay=new CallRelay({
    id:s.id,ctx:s.ctx,output:s.output,cap:s.peer,mic:s.mic,local:this.view.me,remote:this.view.canvas,
+   fast:()=>s.sendFps===60,rejectFast:()=>backoff(s,performance.now(),true),
    stagger:!s.caller,small:()=>!!s.mini,camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,playing:()=>s.playing,
    queued:()=>this.link.mediaPending?.('C')??this.link.ws?.bufferedAmount??Infinity,
    voiceQueue:()=>this.link.ws?.bufferedAmount??Infinity,
@@ -469,9 +486,11 @@ export class Phone{
  // should reconfigure capture. Adapt bitrate without restarting the camera.
  resizeCamera(s){
   const camera=s.camera,height=captureHeight(s);
-  if(!camera?.applyConstraints||s.changing||s.resizing||s.captureHeight===height)return;
+  const fps=wanted(s,height,performance.now());
+  if(!camera?.applyConstraints||s.changing||s.resizing||
+     s.captureHeight===height&&(s.captureFps||30)===fps)return;
   const from=s.captureHeight;
-  s.captureHeight=height;
+  s.captureHeight=height;s.captureFps=fps;
   s.resizing=true;
   const finish=()=>{
    if(this.s!==s)return;
@@ -480,8 +499,12 @@ export class Phone{
    if(camera===s.camera&&!s.tier&&from===720&&height===1080)s.raiseAt=0;
    this.tune(s,true)
   };
-  try{camera.applyConstraints(face(s.front,height)).then(finish,finish)}
-  catch{s.resizing=false}
+  const fail=()=>{
+   if(camera===s.camera&&fps===60)backoff(s,performance.now(),true);
+   finish()
+  };
+  try{camera.applyConstraints(face(s.front,height,fps)).then(finish,fail)}
+  catch{fail()}
  }
  async inspectRTC(s,now){
   const sender=s.sender,pc=s.pc;
@@ -527,6 +550,7 @@ export class Phone{
     if(roundTrip>s.bestTrip+.16&&roundTrip>.24)voiceRisk=true
    }
    paceCamera(s,videoOut,now,voiceRisk);
+   observeRtc(s,videoOut,now);
    if(videoOut?.qualityLimitationReason==='cpu')s.cpuUntil=now+4500;
    if(voiceRisk)s.rtcSpeechUntil=performance.now()+3100;
    if(perf&&s.perf===perf)perf.rtc(report,now,s)
@@ -576,7 +600,7 @@ export class Phone{
     if(s.gameHD){s.gameHD=false;s.retryHD=now+24000}
    }else{
     if(s.clearSince==null)s.clearSince=now;
-    if(now-s.clearSince>=8000&&now>=(s.retryHD||0))s.gameHD=true
+    if(now-s.clearSince>=(s.motion?.limit>=720?3500:8000)&&now>=(s.retryHD||0))s.gameHD=true
    }
   }else{s.clearSince=null;s.gameHD=false}
   // Don't run two 1080p camera pipelines before the link and codecs
@@ -603,6 +627,7 @@ export class Phone{
   else if(now-s.captureStable>=4800){
    s.captureLimited=false;s.captureStable=null
   }
+  assessCamera(s,now,busy||this.urgent||now<s.cpuUntil||now<s.relay?.easeUntil);
   this.resizeCamera(s);
   this.inspectRTC(s,now);
   const dims=s.camera?.getSettings?.();
@@ -631,20 +656,24 @@ export class Phone{
    s.raiseAt=s.holdUntil=now+(game?3200:1800)
   }else{
    if(chosen&&now>=(s.holdUntil||0))q=softCap;
+   else if(!s.tier&&game&&s.gameHD&&s.motion?.limit>=720&&q<3&&softCap>=3&&now>=(s.holdUntil||0))q=3;
    else if(!high&&now>=s.raiseAt&&!(transport&&q+1===s.retryTier&&now<s.retryAt))q=Math.min(softCap,q+1);
    if(s.raiseAt==null||q!==s.quality||!high&&now>=s.raiseAt)
     s.raiseAt=now+(game&&!s.tier?5000:q===3?4200:2400)
   }
-  if(force||q!==s.quality){
-   s.quality=q;
-   const v=s.sender,plan=profiles[q];
+  const nextFps=sending(s,q,now,dims);
+  if(force||q!==s.quality||s.sendFps!==nextFps){
+   if(s.camera&&s.sendFps!==nextFps)native?.cameraBudget?.(nextFps);
+   s.requestedFps=q>0&&!s.hot?nextFps:profiles[q].fps;
+   s.quality=q;s.sendFps=nextFps;
+   const v=s.sender,plan=nextFps===60?fastModes[profiles[q].height]:profiles[q];
    if(v&&s.camera){
     try{
      const p=v.getParameters();
      if(p.encodings?.length){
       const a=p.encodings[0];
       const scale=Math.max(1,Math.min(dims?.width||720,dims?.height||720)/plan.height);
-      const fps=q>0&&!s.hot?30:plan.fps;
+      const fps=s.requestedFps;
       // Allow movement and dark scenes to use 30 Hz at 360p on a
       // direct link, without increasing relay or emergency budgets.
       const rate=isolated&&q===1&&!busy&&!this.urgent?620000:plan.rate;
@@ -652,6 +681,9 @@ export class Phone{
        const epoch=s.paramEpoch=(s.paramEpoch||0)+1;
        const assign=enc=>Object.assign(enc,{maxBitrate:rate,maxFramerate:fps,scaleResolutionDownBy:scale});
        assign(a);
+       const rejected=()=>{
+        if(this.s===s&&s.sender===v&&epoch===s.paramEpoch&&nextFps===60)backoff(s,performance.now(),true)
+       };
        const retry=()=>{
         if(this.s!==s||s.sender!==v||epoch!==s.paramEpoch)return;
         // Older WebViews may reject the preference. Read a fresh
@@ -659,8 +691,8 @@ export class Phone{
         try{
          const next=v.getParameters();
          if(!next.encodings?.length)return;
-         assign(next.encodings[0]);v.setParameters(next).catch(()=>{})
-        }catch{}
+         assign(next.encodings[0]);v.setParameters(next).catch(rejected)
+        }catch{rejected()}
        };
        try{
         p.degradationPreference='maintain-framerate';

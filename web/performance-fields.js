@@ -13,6 +13,9 @@ allow('cTxW cTxH cRxW cRxH cCamW cCamH gW gH bW bH',8192);
 allow('bTarget cCamFps cTxFps cRxFps cViewFps gDrawFps gSnapFps gTxFps gRxFps bFps',480);
 allow('cTxKbps cRxKbps gKbps bKbps',200000);
 allow('rtt cTxMs cRxMs cRtt cJitter cViewP95 cViewMax gAckMs gAckMax gEncodeMs gDecodeMs gGapMs bAck bAge bDraw bDrift');
+allow('cCap60',1080);allow('cWantFps',60);allow('cIce',2);
+allow('cGlass cGlass95 cJbuf cDispMs gInputMs gInputP95 gInputMax bBridge bAgeP95 bDrawP95 bAckP95 bDriftP95');
+allow('gInputN',65535);allow('bMotionFps bCap',480);allow('bBinary',1);
 export function metric(k,v){
  const max=limits.get(k);
  return !!max&&Number.isFinite(v)&&v>=0&&v<=max&&(max>6||Number.isInteger(v))

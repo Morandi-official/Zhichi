@@ -48,7 +48,7 @@ export function mountNativeSand(board,fx,opt){
   status.append(cancel)
  }
  board.after(status);
- let stopped=false,held=false,suspended=false,measure=false,receiver=null,frameId=0,lastBounds='',timer,cancelTimer,remaining=19000,started;
+ let streamEpoch=0,stopped=false,held=false,suspended=false,measure=false,receiver=null,frameId=0,lastBounds='',timer,cancelTimer,remaining=19000,started;
  const api=fx.sand={
   native:true,ready:false,token,
   started(){clearTimeout(cancelTimer);status.hidden=true},
@@ -89,6 +89,7 @@ export function mountNativeSand(board,fx,opt){
  function signal(){
   if(stopped)return;
   const paused=held||suspended||sandHidden();
+  if(paused||!receiver)streamEpoch++;
   try{host.sandState(token,paused,!paused&&api.ready&&!!receiver,measure)}catch{failure();return}
   if(timer!=null){
    clearTimeout(timer);timer=null;
@@ -138,14 +139,45 @@ export function mountNativeSand(board,fx,opt){
    else if(!stopped){caption.textContent='正在载入进度…';opt.sandRendered(token)}
   }else if(op==='error'||op==='closed')failure(reason)
  }
- function frame(t,id,data,w,h,ms){
-  if(t!==token||stopped||!Number.isInteger(id))return;
+ const sharing=fn=>!stopped&&api.ready&&fn&&receiver===fn&&!held&&!suspended&&!sandHidden();
+ function ack(id,clear){
+  if(!stopped)try{host.sandAck(token,id,!clear)}catch{failure()}
+ }
+ async function readFrame(id,key,w,h,ms,kind){
+  const fn=receiver,start=performance.now(),epoch=streamEpoch;
+  if(!sharing(fn)){ack(id,false);return}
+  let timeout,bytes;
+  try{
+   if(!/^[0-9a-f]{32}$/.test(key)||(kind!=='K'&&kind!=='D'))throw Error();
+   const control=new AbortController();
+   timeout=setTimeout(()=>control.abort(),75);
+   const res=await fetch('/ui/_duo_frame/'+key,{cache:'no-store',credentials:'omit',signal:control.signal});
+   if(!res.ok)throw Error();
+   bytes=new Uint8Array(await res.arrayBuffer());
+   if(bytes.length<4||bytes.length>98304-16||bytes[0]||bytes[1]||
+     !(bytes[2]===1||!bytes[2]&&bytes[3]===1))throw Error()
+  }catch{
+   // Only request a retry for this exact consumer and this exact frame.
+   ack(epoch===streamEpoch&&sharing(fn)?-id:id,false);return
+  }finally{clearTimeout(timeout)}
+  if(epoch!==streamEpoch||!sharing(fn)){ack(id,false);return}
+  const age=ms+performance.now()-start;
+  if(age>155){ack(-id,false);return}
+  deliver(id,bytes,w,h,age,kind)
+ }
+ function deliver(id,data,w,h,ms,kind){
   let clear=false;
   try{
-   if(api.ready&&receiver&&!held&&!suspended&&!sandHidden())clear=receiver(data,w,h,ms)===true
+   if(sharing(receiver))clear=receiver(data,w,h,ms,kind)===true
   }catch{opt.castError?.()}
-  finally{try{host.sandAck(token,id,!clear)}catch{failure()}}
+  finally{ack(id,clear)}
  }
+ function frame(t,id,data,w,h,ms,kind){
+  if(t!==token||stopped||!Number.isInteger(id)||id<=0)return;
+  if(kind!=null)return readFrame(id,data,w,h,ms,kind);
+  deliver(id,data,w,h,ms)
+ }
+ frame.binary=typeof fetch==='function'&&typeof AbortController==='function';
  fx.mem.freeze=on=>{held=on;signal()};
  if(!nativeSandReady()){failure();return}
  window.duoSandEvent=event;

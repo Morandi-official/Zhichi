@@ -187,3 +187,46 @@ for(const xt of [false,true]){
  for(const seat of seats)seat.video.close()
 }
 console.log('BT and XT Cinema signaling after sender and receiver failures passed');
+
+// One-use bridge: fake same-origin intercepts only, no network. A later
+// in-memory delta must not overtake a slow key or cross stream generations.
+{
+ const fetch=globalThis.fetch,location=globalThis.location;
+ globalThis.location={origin:'https://appassets.androidplatform.net'};
+ const jobs=[];
+ globalThis.fetch=(url,options)=>new Promise(resolve=>jobs.push({url,options,resolve}));
+ const raw=i=>Uint8Array.of(0,0,0,1,i);
+ const packet=(s,key=true)=>[s,key,1280,800,60,1,Date.now()];
+ const done=()=>new Promise(resolve=>setImmediate(resolve));
+ const send=(host,s,k=true)=>host.ingest(packet(s.repeat(32),k),true);
+ const fulfill=(i,v)=>jobs[i].resolve({ok:true,arrayBuffer:()=>raw(v).buffer});
+ const {host,close,commands}=pair();
+ assert.deepEqual(commands.at(-1),['binary','1']);
+ const writes=[];
+ host.c.pipe.send=b=>writes.push(b.at(-1));
+ send(host,'a');send(host,'b',false);
+ host.ingest(packet(Buffer.from(raw(3)).toString('base64'),false));
+ assert.equal(jobs[0].url,'/ui/_duo_frame/'+'a'.repeat(32));
+ assert.equal(jobs[0].options.credentials,'omit');assert.equal(jobs[0].options.redirect,'error');
+ assert.equal(jobs[0].options.mode,'same-origin');
+ fulfill(1,2);await done();assert.deepEqual(writes,[]);
+ fulfill(0,1);await done();assert.deepEqual(writes,[1,2,3]);
+ send(host,'f');host.pause();host.resume();assert.equal(jobs[2].options.signal.aborted,true);
+ fulfill(2,4);await done();assert.deepEqual(writes,[1,2,3]);
+ send(host,'d');jobs[3].resolve({ok:false});await done();
+ assert.deepEqual(commands.slice(-2),[['binary','0'],['keyFrame']]);
+ const inline=Buffer.from(raw(5)).toString('base64');
+ host.ingest(packet(inline,false));assert.deepEqual(writes,[1,2,3]);
+ host.ingest(packet(inline));assert.deepEqual(writes,[1,2,3,5]);
+ close();
+ const late=pair();
+ send(late.host,'e');
+ await new Promise(resolve=>setTimeout(resolve,100));
+ assert.equal(jobs[4].options.signal.aborted,true);
+ assert.deepEqual(late.commands.slice(-2),[['binary','0'],['keyFrame']]);
+ late.close();
+ const invalid=pair();invalid.host.ingest(packet('../private'),true);
+ assert.equal(jobs.length,5);assert.equal(invalid.host.binaryBlocked,true);invalid.close();
+ globalThis.fetch=fetch;globalThis.location=location;
+ console.log('One-use bridge: out-of-order, inline, epoch, timeout, fallback, invalid handle OK')
+}

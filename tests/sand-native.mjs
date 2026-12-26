@@ -262,6 +262,36 @@ decoders.at(-1).callbacks.error();assert.equal(requested.at(-1),1);
 encoded(11);watch.receive(sent.at(-1).buffer);
 assert.equal(decoders.at(-1).options.hardwareAcceleration,undefined);
 decoders.at(-1).callbacks.error();assert.equal(requested.at(-1),0);
+// The Android one-shot frame endpoint is local to this WebView. A failed
+// fetch must be eligible for one inline retry of the very same frame.
+{
+ const previous=globalThis.fetch;
+ const ticket='a'.repeat(32),nal=Uint8Array.of(0,0,0,1,65,37);
+ let calls=0;
+ globalThis.fetch=async(path,opt)=>{
+  calls++;
+  assert.equal(path,'/ui/_duo_frame/'+ticket);
+  assert.equal(opt.cache,'no-store');assert.equal(opt.credentials,'omit');
+  return {ok:true,arrayBuffer:async()=>nal.buffer}
+ };
+ assert.equal(window.duoSandFrame.binary,true);
+ const binary=(id,t=ticket)=>window.duoSandFrame(key,id,t,480,960,9,'D');
+ const before=sent.length;
+ await binary(101);
+ assert.equal(sent.length,before+1);assert.equal(sent.at(-1)[1],4);
+ assert.deepEqual(sent.at(-1).slice(16),nal);
+ assert.deepEqual(acks.at(-1),[101,false]);
+ await binary(102,'../');assert.equal(calls,1);assert.deepEqual(acks.at(-1),[-102,true]);
+ globalThis.fetch=async()=>({ok:false});
+ await binary(103);assert.deepEqual(acks.at(-1),[-103,true]);
+ assert.equal(sent.length,before+1);
+ encoded(103,false);assert.equal(sent.length,before+2);
+ assert.deepEqual(acks.at(-1),[103,false]);
+ globalThis.fetch=async()=>{unity.suspend(true);unity.suspend(false);return {ok:true,arrayBuffer:async()=>nal.buffer}};
+ await binary(104);assert.equal(sent.length,before+2);
+ assert.deepEqual(acks.at(-1),[104,true]);
+ unity.suspend(false);globalThis.fetch=previous
+}
 live.event({op:'refresh',sid:48,vp:0});
 assert.equal(codecs.at(-1),false,'unsupported decoder switches sender to JPEG');
 const n=sent.length;encoded(12);assert.equal(sent.length,n);

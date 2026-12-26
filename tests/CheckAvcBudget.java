@@ -35,6 +35,22 @@ public final class CheckAvcBudget {
     }
 
     public static void main(String[] args) {
+        check(!useBinary(false, 120*1024));
+        check(!useBinary(true, 12*1024-1));
+        check(useBinary(true, 12*1024));
+        check(useBinary(true, 270*1024));
+        check(!useBinary(true, 270*1024+1));
+        check(combinedFps(1920,1080,60,60) == 120);
+        check(combinedFps(1920,1080,120,60) == 180);
+        check(combinedHeight(1920,1080,60,60) == 2176);
+        setCallActive(true);
+        setCameraBudget(60);
+        check(budget(120,90,60) == 60);
+        setCallActive(false);
+        check(budget(120,90,60) == 120);
+        setCallActive(true);
+        check(budget(120,90,60) == 90);
+        setCallActive(false);
         // 1080p is 68 rows of 16, not 67.5. Either of these points can
         // represent the total workload, depending on the OEM's fps cap.
         check(combinedFps(1920,1080,120) == 150);

@@ -129,6 +129,8 @@ class LifecycleCheck {
         Session(MainActivity h){home=h;}
         Handler handler=new Handler();
         Browse browse=new Browse();
+        static class Lift { void clear(){} }
+        final Lift lift=new Lift();
         String BT="com.chinasoul.bt.",hitboxes="[]";
         HashSet<Activity> screens=new HashSet<>(),started=new HashSet<>();
         Runnable applyVolume=()->{},changed=()->{};

@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.graphics.RectF;
 import android.os.Build;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceView;
@@ -367,6 +368,7 @@ final class SandHost implements SandFrames.Listener {
         boolean start=visible();
         if(releasing!=null&&(!start||blocked))releasing.finish(true);
         if(panel!=null)displayPanel();
+        if(!start||!sharing||!rendered)clearBinary();
         if(capture!=null)capture.configure(start,start&&sharing&&rendered,calling);
         if(engine!=null)engine.measure(start&&sampling&&sharing&&rendered);
         if(engine==null||start==resumed)return;
@@ -424,13 +426,43 @@ final class SandHost implements SandFrames.Listener {
         launch.picture();rendered=true;notifyWeb("rendered");rate(home.fastGame());sync();
         ui.removeCallbacks(recheck);ui.postDelayed(recheck,1800);
     }
+    // Only one frame can be awaiting the WebView. Keep the original bytes
+    // until ACK so an unsupported or failed local fetch need not lose an IDR.
+    private byte[] binary;
+    private int binaryId,binaryW,binaryH,binaryCost;
+    private boolean binaryKey;
+    private long binaryAt,inlineUntil;
+    private void clearBinary(){
+        if(binary==null)return;
+        binary=null;binaryId=0;
+        home.clearSandFrames();
+    }
+    @Override public void video(int id,byte[] raw,boolean key,int w,int h,int ms){
+        if(!visible()||!sharing||!rendered){if(capture!=null)capture.ack(id,true);return;}
+        clearBinary();
+        long now=SystemClock.uptimeMillis();
+        // Avoid a separate WebView request on small deltas.
+        String ref=raw.length>=4096&&now>=inlineUntil?home.offerSand(ui,token,raw):null;
+        if(ref==null){
+            SandFrames.Listener.super.video(id,raw,key,w,h,ms);
+            return;
+        }
+        binary=raw;binaryId=id;binaryW=w;binaryH=h;binaryKey=key;binaryAt=now;binaryCost=ms;
+        String session=token;
+        String js="!!(window.duoSandFrame&&window.duoSandFrame.binary&&"+
+                "(window.duoSandFrame('"+session+"',"+id+",'"+ref+"',"+w+","+h+","+ms+",'"+(key?"K":"D")+"'),true))";
+        ui.evaluateJavascript(js,ok->{if(!"true".equals(ok))ack(session,-id,true);});
+    }
     @Override public void frame(int id,String jpeg,int w,int h,int ms) {
         if(!visible()||!sharing||!rendered){if(capture!=null)capture.ack(id,true);return;}
         ui.evaluateJavascript("window.duoSandFrame&&window.duoSandFrame('"+token+"',"+id+",'"+jpeg+"',"+w+","+h+","+ms+")",null);
     }
     private boolean blocked;
     void codec(String id,boolean hardware){
-        if(owns(id)&&capture!=null)capture.codec(hardware);
+        if(owns(id)&&capture!=null){
+            if(!hardware)clearBinary();
+            capture.codec(hardware);
+        }
     }
     void wallet(String id,int ticket,String command,int a,int b,int c,int d){
         if(!owns(id)||!live())return;
@@ -457,7 +489,27 @@ final class SandHost implements SandFrames.Listener {
         }else reply.accept(null);
     }
     void ack(String id,int frame,boolean congested) {
-        if(owns(id)&&capture!=null)capture.ack(frame,congested);
+        if(!owns(id)||capture==null)return;
+        if(frame<0){
+            if(binary==null||-frame!=binaryId)return;
+            byte[] raw=binary;
+            clearBinary();
+            long now=SystemClock.uptimeMillis();
+            inlineUntil=now+30000;
+            int age=binaryCost+(int)(now-binaryAt);
+            if(age<155&&visible()&&sharing&&rendered){
+                SandFrames.Listener.super.video(-frame,raw,binaryKey,binaryW,binaryH,age);
+            }else{
+                capture.codec(true);
+                capture.ack(-frame,true);
+            }
+            return;
+        }
+        if(frame==binaryId){
+            if(SystemClock.uptimeMillis()-binaryAt>24)inlineUntil=SystemClock.uptimeMillis()+5000;
+            clearBinary();
+        }
+        capture.ack(frame,congested);
     }
     int measured(String id){
         Engine e=engine;

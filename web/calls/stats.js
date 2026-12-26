@@ -18,6 +18,7 @@ function rtcStream(report,stat,out,prev,now){
  const p=out?'cTx':'cRx',v={};
  const frames=out?stat.framesEncoded:stat.framesDecoded;
  const bytes=out?stat.bytesSent:stat.bytesReceived;
+ const jb=stat.jitterBufferDelay,emitted=stat.jitterBufferEmittedCount;
  const duration=out?stat.totalEncodeTime:stat.totalDecodeTime;
  const lost=stat.packetsLost,received=stat.packetsReceived;
  const time=good(stat.timestamp)?stat.timestamp:now;
@@ -33,10 +34,12 @@ function rtcStream(report,stat,out,prev,now){
   if(good(frames)&&good(prev.frames)&&!(p+'Fps' in v))set(v,p+'Fps',1000*n/dt,10);
   if(good(bytes)&&good(prev.bytes))set(v,p+'Kbps',(bytes-prev.bytes)*8/dt);
   if(n>0&&good(prev.frames)&&good(prev.duration)&&good(duration))set(v,p+'Ms',(duration-prev.duration)*1000/n);
+  if(!out&&good(jb)&&good(prev.jb)&&emitted>prev.emitted)
+   set(v,'cJbuf',(jb-prev.jb)*1000/(emitted-prev.emitted));
   const gap=lost-prev.lost,ok=received-prev.received;
   if(!out&&gap>=0&&ok>=0&&gap+ok>0)set(v,'cLost',1000*gap/(gap+ok))
  }
- return {v,frames,bytes,duration,lost,received,time}
+ return {v,frames,bytes,duration,lost,received,time,jb,emitted}
 }
 function stream(){return {frames:0,bytes:0,total:0,timed:0}}
 function add(s,w,h,codec,preferred,bytes,ms){
@@ -85,7 +88,22 @@ export class CallStats{
   this.tx=stream();this.rx=stream();this.capture=new CaptureMeter();
   // Relay has at most a few frames in flight. Match decoder output to
   // input by local slot, never by subtracting unrelated device clocks.
-  this.pending=new Float64Array(8*3)
+  this.pending=new Float64Array(8*3);
+  this.latency=new Float32Array(1024);
+  this.count=this.total=this.delay=this.frames=0
+ }
+ // WebRTC estimates remote capture timestamps on the receiver's own
+ // performance timeline using RTCP sender reports. Avoid RTT/2 or pairing
+ // unrelated device clocks when an older WebView omits those fields.
+ display(meta){
+  const end=meta?.expectedDisplayTime,start=meta?.captureTime,recv=meta?.receiveTime;
+  if(!good(end))return;
+  if(good(recv)&&recv>0&&end>=recv&&end-recv<10000){
+   this.delay+=end-recv;this.frames++
+  }
+  if(!good(start)||start===0||start>end||end-start>=10000||recv>0&&start>recv)return;
+  this.latency[this.count++%this.latency.length]=end-start;
+  this.total+=end-start
  }
  captureSummary(){return this.capture.read()}
  sent(w,h,codec,preferred,bytes,at){
@@ -105,7 +123,11 @@ export class CallStats{
   const cur={at:now};
   report.forEach(stat=>{
    if(stat.type==='transport'){
-    const rtt=report.get?.(stat.selectedCandidatePairId)?.currentRoundTripTime;
+    const pair=report.get?.(stat.selectedCandidatePairId),rtt=pair?.currentRoundTripTime;
+    const local=report.get?.(pair?.localCandidateId)?.candidateType;
+    const remote=report.get?.(pair?.remoteCandidateId)?.candidateType;
+    if(local==='relay'||remote==='relay')cur.ice=2;
+    else if(local&&remote)cur.ice=1;
     if(good(rtt))set(cur,'rtt',rtt*1000)
    }
    const out=stat.type==='outbound-rtp';
@@ -122,6 +144,10 @@ export class CallStats{
   const out={cPath:s.relay?2:1,cHot:+!!s.hot,cLoad:+!!load};
   if(s.camera){
    set(out,'cTier',s.tier);
+   if(s.motion?.track===s.camera){
+    set(out,'cCap60',s.motion.limit);
+    set(out,'cWantFps',s.relay?s.relay.plan?.fps??s.sendFps:s.requestedFps??s.sendFps)
+   }
    const dims=s.camera.getSettings?.();
    set(out,'cCamW',dims?.width);set(out,'cCamH',dims?.height);set(out,'cCamFps',dims?.frameRate,10)
   }
@@ -132,8 +158,17 @@ export class CallStats{
   }else if(this.last&&now-this.last.at<=5000){
    if(s.camera)Object.assign(out,this.last.tx?.v);
    if(s.peer.video)Object.assign(out,this.last.rx?.v);
-   set(out,'cRtt',this.last.rtt)
+   set(out,'cRtt',this.last.rtt);set(out,'cIce',this.last.ice)
   }
+  if(!s.relay&&s.peer.video){
+   if(this.frames)set(out,'cDispMs',this.delay/this.frames);
+   if(this.count){
+    const sorted=this.latency.subarray(0,Math.min(this.count,this.latency.length)).sort();
+    set(out,'cGlass',this.total/this.count);
+    set(out,'cGlass95',sorted[Math.ceil(sorted.length*.95)-1])
+   }
+  }
+  this.count=this.total=this.delay=this.frames=0;
   if(s.mini&&s.peer.video){
    const view=s.insetMeter?.stats(now,this.since);
    if(view){

@@ -56,7 +56,32 @@ public final class MainActivity extends Activity {
     private static final int NIGHT = 0xff101127;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private FrameLayout stage;
-    private WebView game;
+    private volatile WebView game;
+    private final MediaFrames browseFrames=new MediaFrames(),sandFrames=new MediaFrames();
+    String offerBrowse(WebView owner,String sid,byte[] frame){
+        return owner!=null&&owner==game?browseFrames.offer(sid,frame,SystemClock.elapsedRealtime()):null;
+    }
+    String offerSand(WebView owner,String sid,byte[] frame){
+        return owner!=null&&owner==game?sandFrames.offer(sid,frame,SystemClock.elapsedRealtime()):null;
+    }
+    void clearBrowse(){browseFrames.clear();}
+    void clearSandFrames(){sandFrames.clear();}
+    private WebResourceResponse takeFrame(WebView v,WebResourceRequest req,String url){
+        byte[] data=null;
+        if(v==game&&!req.isForMainFrame()&&"GET".equals(req.getMethod())&&url.length()==MediaFrames.PREFIX.length()+32){
+            String token=url.substring(MediaFrames.PREFIX.length());
+            long now=SystemClock.elapsedRealtime();
+            data=browseFrames.take(token,now);
+            if(data==null)data=sandFrames.take(token,now);
+        }
+        boolean gone=data==null;
+        if(gone)data=new byte[0];
+        java.util.Map<String,String> h=new java.util.HashMap<>();
+        h.put("Cache-Control","no-store");h.put("Cross-Origin-Resource-Policy","same-origin");
+        h.put("Content-Length",Integer.toString(data.length));h.put("X-Content-Type-Options","nosniff");
+        return new WebResourceResponse("application/octet-stream",null,gone?410:200,gone?"Gone":"OK",
+                h,new java.io.ByteArrayInputStream(data));
+    }
     private boolean foreground, paused, edgeToEdge;
     private boolean inCall, mediaReady;
     private SessionVitals vitals;
@@ -262,10 +287,13 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {return true;}
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+                String url=req.getUrl().toString();
+                if(url.startsWith(MediaFrames.PREFIX))return takeFrame(v,req,url);
                 return profile.attach(req,LocalSite.open(getAssets(),req));
             }
             @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
                 if (game!=v)return;
+                clearBrowse();clearSandFrames();
                 photos.cancel();
                 storageOwner=null;
                 mediaReady=false;
@@ -500,7 +528,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         photos.cancel();
-        sand.destroy();vitals.close();
+        sand.destroy();vitals.close();clearBrowse();clearSandFrames();
         cinema.dispose();
         endCall();
         if(removeBackHandler!=null){removeBackHandler.run();removeBackHandler=null;}
@@ -545,6 +573,9 @@ public final class MainActivity extends Activity {
         private long reportedAt;
         NativeActions(WebView view){owner=view;}
         private boolean enabled(){return foreground&&trusted(owner);}
+        @JavascriptInterface public int cameraHighRate(boolean front){
+            return owner==game?CameraCapabilities.highRate(MainActivity.this,front):0;
+        }
         @JavascriptInterface public void sandReport(){
             runOnUiThread(()->{
                 if(!enabled()||!hasWindowFocus()||storageOwner!=owner||cinema.active()||
@@ -623,6 +654,11 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void pairedStats(int mode){vitals.paired(mode);}
         @JavascriptInterface public String sessionVitals(){return vitals.report();}
         @JavascriptInterface public String browseCodec(){return BtEncoder.activeCodec();}
+        @JavascriptInterface public void cameraBudget(final int fps){
+            runOnUiThread(()->{
+                if(trusted(owner)&&inCall)BtEncoder.setCameraBudget(fps);
+            });
+        }
         @JavascriptInterface public void cameraActive(final boolean on){
             runOnUiThread(()->{
                 if(trusted(owner)&&inCall)BtEncoder.setCallActive(on);

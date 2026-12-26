@@ -113,6 +113,21 @@ function units(){
  assert.equal(f.adjust(scene(500,{id:"live:98",room:98}),6700),null);
 }
 
+// Do not snap to a nearby GOP because one progress report arrived late.
+// Persistent 300 ms slips used to require several seconds of speed trim.
+for(const cached of [true,false]){
+ const f=new Follower(),v={...vod,cached};
+ assert(f.receive(v,0,null,0));assert.equal(f.adjust(v,0),null);
+ const tick=(t,lag)=>{
+  assert(f.receive({...v,ms:v.ms+t},t,null,0));
+  return f.adjust({...v,ms:v.ms+t-lag},t)
+ };
+ assert.equal(tick(100,300)?.ms,-1);
+ assert.ok(!(tick(215,300)?.ms>=0));
+ const fix=tick(cached?330:445,300);
+ assert.equal(fix?.ms,v.ms+(cached?330:445));
+ for(let t=600;t<3200;t+=115)assert.ok(!(tick(t,300)?.ms>=0));
+}
 // [uplink base, downlink base, jitter] in milliseconds. Probe responses and
 // playback controls use distinct samples. Keep arrival order as in WebSocket.
 const wifi=[10,9,5],cell=[47,30,18];

@@ -97,14 +97,16 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
 
     private void stopVideo() {
         bridgeRev++;outstanding=0;needKey=panelRequested=false;streamFps=0;
+        binary=false;browse.binary(false);home.clearBrowse();
         rate(null);browse.stream(0);
     }
 
     // Only a small number of compressed access units may wait for the
     // WebView. If a reference is lost, restart from an independent frame.
-    private void videoFrame(String data,boolean key,int width,int height,int hz,int age) {
+    private boolean binary;
+    private void videoFrame(String data,byte[] raw,boolean key,int width,int height,int hz,int age) {
         if (!sharing() || streamFps==0 || !LocalSite.isStart(web.getUrl())) return;
-        if (data.length()>368640 || outstanding>=3 || age>160) {
+        if ((raw==null?data.length()>368640:raw.length>270*1024) || outstanding>=3 || age>160) {
             if (!needKey || key) {
                 needKey=true;browse.keyFrame();event("lag","true");
             }
@@ -112,12 +114,27 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         }
         if (needKey && !key) return;
         needKey=false;
+        long stamp=System.currentTimeMillis();
+        // No URL or credentials enter the media packet. A one-use handle
+        // is only issued to this WebView for this live room and Activity.
+        String kind="avc";
+        if(raw!=null){
+            String token=null;
+            if(binary)try{token=home.offerBrowse(web,sid,raw);}catch(RuntimeException unavailable){}
+            if(token!=null && token.matches("[a-f0-9]{32}")){
+                data=token;
+                kind="avcBytes";
+            }else{
+                // A full/disabled bridge is not a reason to lose a reference.
+                // Keep queued frames in order. Future conversions run on BT-AVC.
+                binary=false;browse.binary(false);
+                data=android.util.Base64.encodeToString(raw,android.util.Base64.NO_WRAP);
+            }
+        }
         int rev=bridgeRev;
         outstanding++;
-        // NO_WRAP Base64 is a JSON-safe alphabet. Avoid a second pass
-        // through hundreds of kilobytes on every large key frame.
-        String arg="['"+data+"',"+key+","+width+","+height+","+hz+","+age+","+System.currentTimeMillis()+"]";
-        web.evaluateJavascript("window.duoBT&&window.duoBT("+JSONObject.quote(sid)+",'avc',"+arg+")",
+        String arg="['"+data+"',"+key+","+width+","+height+","+hz+","+age+","+stamp+"]";
+        web.evaluateJavascript("window.duoBT&&window.duoBT("+JSONObject.quote(sid)+",'"+kind+"',"+arg+")",
             result->{if (bridgeRev==rev && outstanding>0) outstanding--;});
     }
     private VolumeWindow keys;
@@ -192,8 +209,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     BtSession(MainActivity main) {
         home=main;
         browse=new BtBrowse(new BtBrowse.Sink(){
-            @Override public void video(String base64,boolean key,int w,int h,int fps,int ageMs){
-                videoFrame(base64,key,w,h,fps,ageMs);
+            @Override public void video(String base64,byte[] raw,boolean key,int w,int h,int fps,int ageMs){
+                videoFrame(base64,raw,key,w,h,fps,ageMs);
             }
             @Override public void fallback(){
                 if(active() && host && streamFps!=0) {
@@ -293,6 +310,12 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             case "rects":
                 hitboxes=value;
                 if(glass!=null)glass.update(value);
+                break;
+            case "binary":
+                if(!host || privateVisit)break;
+                binary="1".equals(value) && !covered && !inPlayer && streamFps>0;
+                browse.binary(binary);
+                if(!binary)home.clearBrowse();
                 break;
             case "bandwidth":
                 if (sharing() && streamFps>0) browse.bandwidth(Integer.parseInt(value));

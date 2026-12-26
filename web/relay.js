@@ -33,7 +33,7 @@ export class Link {
    if(this.hidden||this.blocked)return;
    if(this.ws&&this.ws.readyState<2)return;
    if(!force&&this.next>t())return;
-   this.closeVideo();this.hello=false;this.status('connecting');
+   this.closeVideo();this.iceServers=[];this.hello=false;this.status('connecting');
    let sock;
    try{sock=new WebSocket(endpoint)}catch{this.retry();return}
    const reader=new SnapReader();
@@ -42,7 +42,7 @@ export class Link {
      if(sock!==this.ws)return;
      this.last=t();
      const {name,key,avatar}=this.profile;
-     this.send('hello',{v:2,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,tree:1,follow:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1});
+     this.send('hello',{v:2,key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,tree:1,follow:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1,rtc60:1});
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;
@@ -51,6 +51,10 @@ export class Link {
      if(e.data instanceof ArrayBuffer){this.ev.media?.(e.data);return}
      const m=reader.read(JSON.parse(e.data),()=>this.send('sync'));
      if(!m)return;
+     if(m.t==='iceConfig'){
+       if(this.hello&&Array.isArray(m.servers)&&m.servers.length<=2)this.iceServers=m.servers;
+       return
+     }
      if(m.t==='videoLane'){
        if(this.hello&&!this.hidden&&typeof m.ticket==='string'&&/^[GC][a-f0-9]{48}$/.test(m.ticket)&&this.eligible(m)){
          const k=m.ticket[0];this.lanes[k]?.close();
@@ -92,7 +96,7 @@ export class Link {
    };
  }
  retry(){
-   this.closeVideo();this.hello=false;
+   this.closeVideo();this.iceServers=[];this.hello=false;
    this.next=t()+Math.min(9340,420*2**Math.min(this.tries,5))+Math.random()*180;
    this.ping=null;this.history=[];this.resetMedia();
    this.status('offline')

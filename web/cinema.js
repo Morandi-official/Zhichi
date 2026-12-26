@@ -9,6 +9,15 @@ const box=(product,title,desc,actions,other='')=>'<section class="bt-box"><span 
 const label={pair:'双端缓存 · 已同步',cache:'伙伴使用本机缓存',busy:'伙伴正在缓冲',sync:'伙伴已跟上',error:'伙伴暂时无法播放',open:'伙伴正在打开视频',live:'同看直播',back:'伙伴已退出播放'};
 const ident=s=>Uint8Array.from(s.match(/../g),hex=>parseInt(hex,16));
 const supported=()=>!!native?.cinema;
+// A bounded ring, discarded at each report/opt-out. Sort only on report.
+function sample(pool,field,value){
+ const a=pool[field]||(pool[field]=[]);
+ a[(a.cursor||0)&1023]=value;
+ a.cursor=(a.cursor||0)+1
+}
+function p95(out,key,a){
+ if(a?.length>=4)out[key]=Math.min(60000,Math.round(a.sort((x,y)=>x-y)[Math.ceil(.95*a.length)-1]))
+}
 
 // Small receipt identifying an already displayed image. It never authenticates
 // the sender. Authorization and session isolation are enforced by the hub.
@@ -49,7 +58,7 @@ export class Cinema {
  // The paired session controller owns this switch. Neither public media
  // IDs nor native labels enter a counter or a telemetry result.
  set perfActive(on){
-  if(!on||!this.perfOn)this.perfWindow=null;
+  if(!on||!this.perfOn)this.driftWindow=this.perfWindow=null;
   this.perfOn=!!on
  }
  get perfActive(){
@@ -63,10 +72,16 @@ export class Cinema {
   }
   return this.perfWindow
  }
+ perfCapture(hz,bridge,binary){
+  const s=this.perfActive&&this.perfWindow;
+  if(!s||!s.epoch||s.epoch!==this.video?.epoch||!this.host)return;
+  s.cap=hz;s.bridge=(s.bridge||0)+bridge;s.captured=(s.captured||0)+1;
+  if(binary)s.binary=true
+ }
  perfReceipt(ms){
   const s=this.perfActive&&this.perfWindow;
   if(s&&s.epoch===(this.video?.epoch||0)&&Number.isFinite(ms)&&ms>=0){
-   s.ack+=ms;s.acks++
+   s.ack+=ms;s.acks++;sample(s,"receipts",ms)
   }
  }
  perfArrival(seq,bytes){
@@ -80,14 +95,17 @@ export class Cinema {
  }
  perfSample(){
   const t=now(),ms=v=>Math.min(60000,Math.round(Math.abs(v)));
-  const s=this.browseStats(t);
+  const s=this.browseStats(t),drift=this.driftWindow;
+  this.driftWindow=null;
   if(!s){
    this.perfWindow=null;
    if(!this.perfActive||this.mode!=='player'||this.skipped)return {};
    const r=this.follow.ref,p=this.host?this.sent:this.recent;
    if(!p||!(t-p.at<2300)||!this.host&&(!r||p.id!==r.id||!(t-r.received<2300)))return {bMode:3,bStall:1};
    const out={bMode:3,bStall:+(!p.ready||!this.host&&!r.ready)};
-   if(!this.host&&!out.bStall&&Number.isFinite(this.follow.drift))out.bDrift=ms(this.follow.drift);
+   if(!this.host&&!out.bStall&&Number.isFinite(this.follow.drift)){
+    out.bDrift=ms(this.follow.drift);p95(out,'bDriftP95',drift)
+   }
    return out
   }
   const avc=!!s.epoch,dt=t-s.since;
@@ -108,6 +126,13 @@ export class Cinema {
   }
   if(s.timed)out[this.host?'bAge':'bDraw']=ms(s.delay/s.timed);
   if(s.acks)out.bAck=ms(s.ack/s.acks);
+  if(s.captured){
+   out.bCap=s.cap;out.bBinary=+!!s.binary;out.bBridge=ms(s.bridge/s.captured)
+  }
+  // Screen capture deliberately stops on still pages. Keep wall FPS too.
+  if(s.moves>=8&&s.elapsed>0)out.bMotionFps=Math.min(240,Math.round(s.moves*10000/s.elapsed)/10);
+  p95(out,this.host?'bAgeP95':'bDrawP95',s.delays);p95(out,'bAckP95',s.receipts);
+  s.delays=s.receipts=null;s.moves=s.elapsed=s.bridge=s.captured=0;s.binary=false;
   s.since=t;s.frames=s.bytes=s.ack=s.acks=s.delay=s.timed=0;
   return out
  }
@@ -406,11 +431,16 @@ export class Cinema {
   const s=this.browseStats(t);
   if(s){
    s.w=w;s.h=h;s.frames++;s.bytes+=bytes;
+   const interval=t-s.previous;
+   if(interval>=0&&interval<=250){
+    s.moves=(s.moves||0)+1;s.elapsed=(s.elapsed||0)+interval
+   }
+   s.previous=t;
    if(seq&&s.arrivals){
     const i=(seq&31)*2;
     if(s.arrivals[i]===seq)delay=t-s.arrivals[i+1]
    }
-   if(Number.isFinite(delay)&&delay>=0){s.delay+=delay;s.timed++}
+   if(Number.isFinite(delay)&&delay>=0){s.delay+=delay;s.timed++;sample(s,"delays",delay)}
   }
   if(w&&h)this.viewport?.source(w,h);
   if(m.times.length>260)m.times.splice(0,16)
@@ -510,6 +540,7 @@ export class Cinema {
    this.dock?.resize();break;
   case 'stall':
    if(!this.host||this.stalled===v)return;
+   if(v)this.video?.cancelReads?.();
    this.stalled=v;this.ack=this.uploaded='';this.refreshHost();break;
   case 'shield':
    if(!this.host)return;
@@ -517,13 +548,14 @@ export class Cinema {
    if(v)this.video?.pause();else this.video?.resume();
    this.refreshHost();this.toggle();break;
   case 'mode':
-   this.mode=v;this.meter=this.perfWindow=null;
+   this.mode=v;this.meter=this.driftWindow=this.perfWindow=null;
    if(this.host){
     this.sent=null;this.protected=this.stalled=false;this.ack=this.uploaded='';
     this.video?.pause();this.video?.resume();this.toggle();this.refreshHost()
    }
    break;
-  case 'avc':if(this.host)this.video?.send(v);break;
+  case 'avc':if(this.host)this.video?.ingest(v);break;
+  case 'avcBytes':if(this.host)this.video?.ingest(v,true);break;
   case 'lag':if(this.host)this.video?.lag();break;
   case 'fallback':if(this.host)this.video?.fail();break;
   case 'jpeg':if(!this.video?.epoch)this.upload(v);break;
@@ -573,6 +605,8 @@ export class Cinema {
   const snapshot={...local,ms:project(local,t)};
   if(!local.ready){this.follow.adjust(local,t);this.report('busy');this.status('视频缓冲中');return}
   const change=this.follow.adjust(snapshot,t);
+  if(this.perfActive&&ref.ready&&Number.isFinite(this.follow.drift))
+   sample(this,'driftWindow',Math.abs(this.follow.drift));
   if(change)this.call('adjust',change);
   if(ref.live){
    this.report('live');
@@ -729,7 +763,7 @@ export class Cinema {
    this.canvas.hidden=true;this.canvas.width=this.canvas.height=1
   }
  }
- clearImage(){this.meter=this.perfWindow=null;this.viewport?.reset();this.clearCanvas();this.clearJpeg()}
+ clearImage(){this.meter=this.driftWindow=this.perfWindow=null;this.viewport?.reset();this.clearCanvas();this.clearJpeg()}
  clearJpeg(){
   if(this.url){URL.revokeObjectURL(this.url);this.url=null}
   this.waitNote();this.decoding=false;this.nextFrame=null;

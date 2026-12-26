@@ -195,7 +195,7 @@ export class NativeSandCaster {
    this.waitKey=true;
    this.sand.codec(true)
   };
-  sand.shareVideo((data,w,h,ms)=>this.frame(data,w,h,ms));
+  sand.shareVideo((data,w,h,ms,kind)=>this.frame(data,w,h,ms,kind));
   sand.codec(this.avc)
  }
  refresh(vp){
@@ -210,9 +210,11 @@ export class NativeSandCaster {
   if(vp===0||this.refreshes>=3)this.avc=false;
   this.sand.codec(this.avc)
  }
- frame(data,w,h,ms){
-  if(this.closed||!this.live()||typeof data!=='string'||!fitsSand(w,h))return false;
-  const key=data.startsWith('K:'),avc=key||data.startsWith('D:');
+ frame(data,w,h,ms,kind){
+  if(this.closed||!this.live()||!fitsSand(w,h))return false;
+  const binary=kind==='K'||kind==='D';
+  if(binary?!(data instanceof Uint8Array):typeof data!=='string')return false;
+  const key=binary?kind==='K':data.startsWith('K:'),avc=binary||key||data.startsWith('D:');
   if(avc&&!this.avc)return false;
   const net=this.up.net,head=avc?16:8,pending=net.pending();
   // A dropped P packet invalidates every delta after it. Request an IDR
@@ -222,8 +224,8 @@ export class NativeSandCaster {
    this.waitKey=true;return false
   }
   if(pending>27000||data.length>2+Math.ceil((MAX_FRAME-head)/3)*4)return false;
-  let bytes;
-  try{
+  let bytes=data;
+  if(!binary)try{
    const encoded=avc?data.slice(2):data;
    if(Uint8Array.fromBase64)bytes=Uint8Array.fromBase64(encoded);
    else{

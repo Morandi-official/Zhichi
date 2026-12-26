@@ -12,7 +12,9 @@ export async function cameraPlan(w,h,p,avc,probe=config=>VideoEncoder.isConfigSu
  // AVC level 3.1 fits 720p30. Some Android implementations only expose
  // constrained baseline at this level. Do not guess from a model string.
  const mb=Math.ceil(w/16)*Math.ceil(h/16);
- const codecs=avc?(mb<=3600&&mb*p.fps<=108000?
+ // Level 4.0 suffices for 720p60, but 1080p60 requires 4.2.
+ const codecs=avc?(mb*p.fps>245760?
+  ['avc1.42e02a','avc1.42002a','vp8']:mb<=3600&&mb*p.fps<=108000?
   ['avc1.42e01f','avc1.420028','vp8']:['avc1.42e028','avc1.420028','vp8']):['vp8'];
  for(const codec of codecs){
   if(plans.length&&codec!=='vp8')continue;
@@ -136,10 +138,10 @@ export class FrameMeter{
  add(w,h,name){
   this.size=w+'×'+h;this.name=name;
   this.t.push(performance.now());
-  if(this.t.length>96)this.t.splice(0,24)
+  if(this.t.length>160)this.t.splice(0,24)
  }
  read(label){
-  const start=performance.now()-2000;
+  const start=performance.now()-2000+.001;
   const n=this.t.reduce((a,t)=>a+(t>start),0);
   return n?label+' '+this.name+' · '+this.size+' · '+Math.round(n/2)+' 帧/秒':''
  }

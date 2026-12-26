@@ -40,7 +40,7 @@ export function project(p,now){
 // during network jitter. Apply explicit scrubs and paused changes immediately.
 export class Follower {
  constructor(){this.reset()}
- reset(){this.lastSeek=-Infinity;this.lastFix=-Infinity;this.correcting=false;this.ref=null;this.jump=true;this.recovered=false;this.drift=null}
+ reset(){this.lastSeek=-Infinity;this.lastFix=-Infinity;this.correcting=false;this.ref=null;this.jump=true;this.recovered=false;this.drift=null;this.skew=null}
  receive(data,now,serverNow,estimated){
   if(!media(data))return false;
   const external=serverNow!==null&&Number.isFinite(data.when)?serverNow-data.when:estimated;
@@ -58,19 +58,20 @@ export class Follower {
  adjust(local,now){
   const ref=this.ref;
   if(!ref||!media(local)||ref.id!==local.id||now-ref.received>2300)return null;
-  if(!local.ready){this.recovered=true;return null}
+  if(!local.ready){this.recovered=true;this.skew=null;return null}
   const play=ref.play&&(ref.live||ref.ready&&ref.running),target=project(ref,now);
   const diff=target-local.ms,gap=Math.abs(diff);
   this.drift=ref.live?null:diff;
   let speed=ref.speed,ms=-1;
   if(ref.live){
+   this.skew=null;
    const a=liveTime(ref,now),b=liveTime(local,now);
    speed=1;
    this.correcting=false;
    if(play&&ref.ready&&ref.running&&local.running&&a!==null&&b!==null&&Math.abs(a-b)<=30000){
     this.drift=a-b;
     // Leave enough headroom to avoid turning catch-up into a rebuffer.
-    const threshold=Math.abs(local.speed-1)>.01?100:260;
+    const threshold=Math.abs(local.speed-1)>.01?80:160;
     if(this.drift < -threshold)speed=.97;
     else if(this.drift>threshold&&Number.isFinite(local.reserve)&&local.reserve>=2400)speed=1.04
    }
@@ -78,10 +79,17 @@ export class Follower {
    // Only tighten the loop when both players positively identify an
    // offline copy of this exact part. Live and mixed sessions stay conservative.
    const localPair=ref.cached===true&&local.cached===true;
-   const threshold=localPair?(!play?45:this.jump?90:this.recovered?155:360)
+   // A persistent same-direction slip on two healthy players is not a
+   // scrub. Allow ordinary speed trim first. Only realign if it still
+   // exceeds the budget on fresh samples, with a long seek cooldown.
+   if(this.jump||this.recovered||!play||!local.running||gap<200)this.skew=null;
+   else if(!this.skew||this.skew.sign!==Math.sign(diff)||now-this.skew.at>1600)
+    this.skew={at:now,sign:Math.sign(diff)};
+   const persistent=this.skew&&now-this.skew.at>=(localPair?230:345)&&now-this.lastSeek>=3400;
+   const threshold=persistent?(localPair?210:245):localPair?(!play?45:this.jump?90:this.recovered?155:360)
                             :(!play?64:this.jump?125:this.recovered?260:575);
    if(gap>threshold&&now-this.lastSeek>(play?(localPair?850:1450):420)){
-    ms=target;this.lastSeek=now;this.correcting=false
+    ms=target;this.lastSeek=now;this.correcting=false;this.skew=null
    }else if(play&&ref.running&&now-this.lastSeek>(localPair?250:600)){
     // A seek completes a few decoded frames after the command. Correct
     // that residual with a brief speed trim instead of chasing another
@@ -90,7 +98,7 @@ export class Follower {
     const enter=localPair?(settling?40:75):(settling?65:110);
     const leave=localPair?28:45;
     this.correcting=gap>(this.correcting?leave:enter);
-    const trim=gap>280 ? .055 : settling&&localPair ? .045 : .032;
+    const trim=gap>195 ? .055 : settling&&localPair ? .045 : .032;
     if(this.correcting)speed=clamp(.125,ref.speed+Math.sign(diff)*trim,5)
    }else this.correcting=false;
    this.jump=false;this.recovered=false

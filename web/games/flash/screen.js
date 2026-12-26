@@ -20,7 +20,17 @@ function scanBlade(m){
 }
 function applyInput(id,fx,cancel){
  const m=fx.mem;
- if(!m.host)return packet(fx);
+ if(!m.host){
+  const a=packet(fx),bits=a.k&255;
+  if(!cancel&&bits!==(m.sent||0)){
+   // Do not postpone the next decoder presentation just because the
+   // guest's stick HUD was drawn within the last five milliseconds.
+   m.quickUntil=performance.now()+200;
+   if(fx.net?.perf)a.paint=1
+  }
+  m.sent=bits;
+  return a
+ }
  let bits=merged(fx),old=m.sent||0;
  m.sent=bits;
  if(id==='blade'&&(bits&64)&&!(old&64))scanBlade(m);
@@ -95,15 +105,18 @@ function begin(id,s,fx,now){
    if(msg.t==='refresh'){m.up?.refresh(true);return}
    if(m.frozen||!Number.isInteger(msg.k))return;
    if(msg.slow===1&&m.up)m.up.peerUntil=performance.now()+2200;
-   m.up?.codec(!!(msg.k&256));
    const pick=msg.k&255;
    // Never interpret a late flavour selection as an up/down key.
    if(id==='ice'&&pick>=129&&pick<=131){
     flavourTap(m,[343,396,448][pick-129],175);
+    m.up?.codec(!!(msg.k&256));
     return
    }
    m.lastPad=performance.now();m.remote=msg.k&(id==='box'?127:id==='blade'?191:63);
-   m.movie?.pad(1,m.remote)
+   // Inject the control before any codec negotiation or reconfiguration.
+   m.movie?.pad(1,m.remote);
+   if(m.loaded&&msg.q)m.up?.markInput(msg.q);
+   m.up?.codec(!!(msg.k&256))
   };
   mount(id,m,fx)
  }else{
@@ -113,7 +126,8 @@ function begin(id,s,fx,now){
   // burst. Never run the game step or inject controls from a decoder task.
   m.downlink.present=(img,now)=>{
    const c=m.context;
-   if(!c||m.frozen||m.done||fx.net.prefs.fps30||now-m.drawAt<5)return;
+   if(!c||m.frozen||m.done||fx.net.prefs.fps30||
+      now-m.drawAt<5&&!(now<m.quickUntil))return;
    c.save();
    try{paintFrame(id,c,fx,img,m.info,now)}finally{c.restore()}
   };
@@ -149,12 +163,12 @@ export function draw(id,c,s,fx){
  const d=m.downlink;
  if(d){
   // Keep the capability bit and held keys fresh after reconnection.
-  if(id==='blade')d.serviceBlade?.(now,m.start);
+  if(d.interactive)d.serviceInteractive(now,m.start);
   const slow=congested(fx);
   if(now>=m.repeat||m.vp!==!!d.decoder||slow!==m.slow){
    m.slow=slow;m.vp=!!d.decoder;m.repeat=now+750;fx.net.act(packet(fx))
   }
-  if(id!=='blade'&&now-(d.lastAt||m.start)>1250){
+  if(!d.interactive&&now-(d.lastAt||m.start)>1250){
    d.requestKey();
    if(d.firstVideo&&now-Math.max(d.lastAt,d.firstVideo)>4400&&d.decoder)d.fallback()
   }
@@ -229,6 +243,7 @@ function paintFrame(id,c,fx,img,info,now){
  }
  c.imageSmoothingEnabled=!ice;
  c.drawImage(img,l.x,l.y,l.w,l.h);
+ if(d?.imageQ&&img===d.image){d.net.perf?.presented?.(d.imageQ);d.imageQ=0}
  overprint(c,l,fx);
  if(d&&now-d.lastAt>1450)banner(c,l,l.y+l.h/2,'正在恢复画面…',ice);
  else if(now<m.noteUntil)banner(c,l,l.y+42,m.popup==='guest'?'等待房主确认':'房主负责菜单与选关',ice)

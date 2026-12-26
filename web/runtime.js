@@ -92,7 +92,7 @@ export class Session{
      // Re-cloning the world per input also destroys interpolation anchors.
      if(movement)this.fx.ack=this.seq;
      else this.snap({s:this.g.view(this.state,this.h),n:this.ticks,q:this.seq});
-   }else if(this.opt.act({a,q:this.seq,round:this.room.round})!==false&&!a.sync)this.perf?.input(this.seq);
+   }else if(this.opt.act({a,q:this.seq,round:this.room.round})!==false&&!a.sync)this.perf?.input(this.seq,a.paint===1,when);
    this.lastInputAt=when;
  }
  // Sample every touch for local prediction. Both games have a single
@@ -139,7 +139,12 @@ export class Session{
      if(this.fast&&kind==='move'){
        if(input!=null)this.move=input;
        this.flushMove(time)
-     }else this.action(input,time);
+     }else{
+       // Chromium timestamps pointer events on the same monotonic clock
+       // as performance.now(). Include time spent waiting for the JS task.
+       const stamp=input?.paint===1&&evt.timeStamp>0&&evt.timeStamp<=time&&time-evt.timeStamp<60000;
+       this.action(input,stamp?evt.timeStamp:time)
+     }
    }catch(e){this.interrupt(e)}
  }
  release(){

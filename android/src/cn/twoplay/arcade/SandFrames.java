@@ -36,6 +36,9 @@ final class SandFrames implements SurfaceHolder.Callback {
         void rendered();
         void probe(int stage);
         void frame(int id, String packet, int width, int height, int elapsedMs);
+        default void video(int id, byte[] raw, boolean key, int w, int h, int ms) {
+            frame(id, (key ? "K:" : "D:") + Base64.encodeToString(raw, Base64.NO_WRAP), w, h, ms);
+        }
     }
 
     // Spectate F/1 packets have an eight-byte header and a 96 KiB total cap.
@@ -271,10 +274,10 @@ final class SandFrames implements SurfaceHolder.Callback {
         }
         int elapsed = (int) (now - started);
         nextAt = Math.max(now + 3, started + rate.interval(now, bytes, elapsed, calling));
-        deliver(w, h, jpeg, elapsed);
+        listener.frame(beginDelivery(), jpeg, w, h, elapsed);
     }
 
-    private void deliver(int w, int h, String jpeg, int elapsed) {
+    private int beginDelivery() {
         long now = SystemClock.uptimeMillis();
         count++;
         if (now - sampleAt >= 1000) {
@@ -283,12 +286,38 @@ final class SandFrames implements SurfaceHolder.Callback {
             sampleAt = now;
         }
         lastSent = now;
-        pending = IDS.incrementAndGet();
-        if (pending == 0) pending = IDS.incrementAndGet();
-        // The JS bridge must consume or drop this frame before the next copy.
+        // Negative acknowledgements request a one-time inline retry.
+        do { pending = IDS.incrementAndGet() & Integer.MAX_VALUE; } while (pending == 0);
+        // The JS bridge must consume or drop this frame before the next delivery.
         // If an activity transition swallows its ACK, recover at reduced load.
         main.postDelayed(expired, 650);
-        listener.frame(pending, jpeg, w, h, elapsed);
+        return pending;
+    }
+
+    // Observe actual capture-to-bridge latency. A video call reserves bitrate
+    // and a hardware encoder instance, but is not itself proof of overload.
+    static final class Cadence {
+        private long pressure, reduced;
+        private int misses;
+        void observe(long now, long cost, boolean slow) {
+            if (slow || cost > 95) {
+                pressure = now + 2400;
+                reduced = pressure + 1500;
+                misses = 0;
+            } else if (cost > 38) {
+                if (++misses >= 3) { reduced = now + 2600; misses = 0; }
+            } else if (misses > 0) misses--;
+        }
+        int rate(long now, int max) {
+            return now < pressure ? 24 : now < reduced ? 30 : max;
+        }
+        int bitrate(long now, int max, boolean call) {
+            switch (rate(now, max)) {
+                case 24: return call ? 930000 : 1300000;
+                case 30: return call ? 2100000 : 2600000;
+                default: return call ? 3200000 : 3800000;
+            }
+        }
     }
 
     // Keep game input, Unity rendering, webcam and the WebView off this
@@ -311,7 +340,8 @@ final class SandFrames implements SurfaceHolder.Callback {
         private Surface input;
         private boolean copying, awaiting, needKey = true, failed;
         private int maxFps, bitrate, errors, oversize;
-        private long due, pressure, copyAt, keyAt, keyDeadline;
+        private final Cadence cadence = new Cadence();
+        private long due, deliveredAt, copyAt, keyAt, keyDeadline;
         private int remainder;
 
         Hardware(Surface surface, int w, int h, boolean inCall) {
@@ -335,7 +365,8 @@ final class SandFrames implements SurfaceHolder.Callback {
             handler.post(() -> {
                 if (stopped || !awaiting) return;
                 awaiting = false;
-                if (slow) pressure = SystemClock.uptimeMillis() + 2400;
+                long now = SystemClock.uptimeMillis();
+                cadence.observe(now, now - deliveredAt, slow);
                 pump();
             });
         }
@@ -366,7 +397,7 @@ final class SandFrames implements SurfaceHolder.Callback {
                             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
                             f.setInteger(MediaFormat.KEY_FRAME_RATE, maxFps);
                             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-                            bitrate = call ? 2100000 : maxFps == 60 ? 3800000 : 2600000;
+                            bitrate = cadence.bitrate(SystemClock.uptimeMillis(), maxFps, call);
                             f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
                             f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
                             if (attempt == 0) {
@@ -398,21 +429,24 @@ final class SandFrames implements SurfaceHolder.Callback {
 
         private void schedule(long when) {
             handler.removeCallbacks(work);
-            if (!stopped && !failed && !awaiting) handler.postAtTime(work, when);
+            if (!stopped && !failed) handler.postAtTime(work, when);
         }
 
         // Cap queue depth at two. New input starts when due, never in bursts
         // to catch up after a missed slot. Poll only with real work in flight.
         private void pump() {
-            if (stopped || failed || awaiting) return;
+            if (stopped || failed) return;
             try {
                 long now = SystemClock.uptimeMillis();
                 if (needKey && now >= keyDeadline) { fail(); return; }
-                if (drain(now)) return;
+                if (!awaiting) drain(now);
+                // Overlap one capture/encode with the WebView ACK. Never
+                // enqueue a second bridge delivery or poll while it is busy.
+                if (awaiting && (copying || !submitted.isEmpty())) return;
                 if ((!submitted.isEmpty() && now - submitted.peekFirst() > 600) ||
                         (copying && now - copyAt > 600)) { fail(); return; }
                 if (!copying && submitted.size() < 2 && now >= due) {
-                    int fps = now < pressure ? 24 : call ? 30 : maxFps;
+                    int fps = cadence.rate(now, maxFps);
                     // Fractional cadence without a drifting 16 ms vsync.
                     remainder += 1000;
                     due = Math.max(now-2,Math.min(due,now)) + remainder/fps;
@@ -423,7 +457,8 @@ final class SandFrames implements SurfaceHolder.Callback {
                         PixelCopy.request(source, buffer, this::copied, handler);
                     } catch (RuntimeException e) { copying = false; throw e; }
                 }
-                schedule(now + (submitted.isEmpty() ? copying ? 650 : Math.max(1, due-now) : 4));
+                if (!awaiting || !copying)
+                    schedule(now + (submitted.isEmpty() ? copying ? 650 : Math.max(1, due-now) : 2));
             } catch (RuntimeException | LinkageError | OutOfMemoryError invalid) { fail(); }
         }
 
@@ -439,8 +474,7 @@ final class SandFrames implements SurfaceHolder.Callback {
             }
             errors = 0;
             try {
-                int target = now < pressure ? (call ? 930000 : 1300000) :
-                        call ? 2100000 : maxFps == 60 ? 3800000 : 2600000;
+                int target = cadence.bitrate(now, maxFps, call);
                 if (bitrate != target || needKey && now >= keyAt) {
                     Bundle updates = new Bundle();
                     if (bitrate != target)
@@ -462,7 +496,7 @@ final class SandFrames implements SurfaceHolder.Callback {
 
         private boolean drain(long now) {
             if (submitted.isEmpty()) return false;
-            for (int n = 0; n < 4; n++) {
+            for (int n = 0; n < 4 && !submitted.isEmpty(); n++) {
                 int index = codec.dequeueOutputBuffer(info, 0);
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     MediaFormat format = codec.getOutputFormat();
@@ -489,18 +523,19 @@ final class SandFrames implements SurfaceHolder.Callback {
                     if (++oversize >= 3) throw new IllegalStateException();
                     if (!needKey) keyDeadline = now + 1700;
                     needKey = true;
-                    pressure = now + 2400;
+                    cadence.observe(now, now - start, true);
                     continue;
                 }
                 if (needKey && !units.key) continue;
                 if (units.key) { needKey = false; oversize = 0; }
-                String message = (units.key ? "K:" : "D:") + Base64.encodeToString(frame, Base64.NO_WRAP);
+                final boolean key = units.key;
+                deliveredAt = start;
                 awaiting = true;
                 main.post(() -> {
                     if (hardware != this || closed || !visible || !sharing) return;
                     long age = SystemClock.uptimeMillis() - start;
                     if (age > 180) { ask(); consumed(true); return; }
-                    deliver(width, height, message, (int) age);
+                    listener.video(beginDelivery(), frame, key, width, height, (int) age);
                 });
                 return true;
             }

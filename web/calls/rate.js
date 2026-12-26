@@ -1,0 +1,107 @@
+// Camera2 advertises a ceiling for ordinary sessions. WebView can expose
+// fewer modes, and a 60 Hz setting is not evidence of 60 encoded frames.
+export const fastModes={
+ 720:{height:720,fps:60,rate:3100000},
+ 1080:{height:1080,fps:60,rate:6200000}
+};
+export function startCamera(s,native){
+ const track=s.camera;
+ s.motion=null;s.sendFps=0;
+ if(!track)return;
+ let hw=0,max,live;
+ try{hw=native?.cameraHighRate?.(!!s.front)||0}catch{}
+ try{max=track.getCapabilities?.().frameRate?.max}catch{}
+ try{live=track.getSettings?.().frameRate}catch{}
+ // Some browsers expose a generic max of 30 even on a high-speed sensor.
+ // Their limits must also be respected. An already active 60 Hz track can
+ // override incomplete vendor tables for its current size.
+ const limit=live>=58&&s.captureHeight>=720?s.captureHeight:
+   hw<0||max>0&&max<58?0:hw===1080||hw===720?hw:max>=58?720:0;
+ s.motion={track,limit,hdUntil:0,pauseUntil:0,bad:0,trial:0,steady:0};
+}
+export function backoff(s,now,unavailable=false){
+ const r=s.motion;
+ if(!r||r.track!==s.camera)return;
+ if(s.captureHeight>=1080){
+  r.hdUntil=now+(unavailable?90000:35000);
+  if(unavailable)r.limit=Math.min(720,r.limit);
+ }else{
+  r.pauseUntil=now+30000;
+  if(unavailable)r.limit=0
+ }
+ r.trial=r.bad=r.steady=0;r.prev=null;r.promoted=false;r.rejected=null
+}
+export function observeCamera(s,now,frames,limit){
+ const r=s.motion;
+ if(!r||r.track!==s.camera||s.sendFps!==60||s.resizing)return;
+ const slow=limit==='cpu'||limit==='software'||(Number.isFinite(frames)&&frames<43);
+ if(!slow&&frames>=51&&limit!=='bandwidth'){
+  r.steady ||= now;
+  r.bad=0;
+  return
+ }
+ r.steady=0;
+ if(now-r.trial<1600)return;
+ if(slow&&++r.bad>=2)backoff(s,now,limit==='software');
+ if(!slow)r.bad=0
+}
+export function observeRtc(s,out,now){
+ const r=s.motion;
+ if(!r||!out||s.sendFps!==60||s.resizing)return;
+ const key=out.ssrc??out.id,n=out.framesSent??out.framesEncoded;
+ const last=r.prev;
+ r.prev={key,n,now};
+ if(!last||key!==last.key||now-last.now<650||now-last.now>5000)return;
+ const fps=n>=last.n?(n-last.n)*1000/(now-last.now):out.framesPerSecond;
+ const software=/^(libvpx|OpenH264|libaom|c2\.android\.|OMX\.google\.|Software)/i.test(out.encoderImplementation||'');
+ observeCamera(s,now,fps,software?'software':out.qualityLimitationReason)
+}
+export function assessCamera(s,now,pressure){
+ const r=s.motion;
+ if(!r||r.track!==s.camera)return;
+ // Hold the promotion through the asynchronous track resize. Lowering
+ // sendFps while resizing must not undo the upgrade on the next poll.
+ if(!s.gameHD)r.promoted=false;
+ else if(highGame(s,now))r.promoted=true;
+ if(s.hot||pressure){
+  r.pauseUntil=Math.max(r.pauseUntil,now+(s.hot?15000:5500));
+  r.trial=r.bad=r.steady=0;r.prev=null;r.promoted=false;r.rejected=null
+ }
+ if(s.relay&&s.sendFps===60){
+  const n=s.relay.fastSent||0,last=r.prev;
+  if(!last||now-last.now>=1250){
+   r.prev={n,now};
+   if(last&&now-last.now<=4500)observeCamera(s,now,(n-last.n)*1000/(now-last.now))
+  }
+ }
+}
+export function preferHD(s,now){
+ const r=s.motion;
+ return r&&r.track===s.camera&&(now<r.hdUntil||(!s.tier&&r.limit===720))
+}
+export function highGame(s,now){
+ const r=s.motion;
+ return !!(s.gameHD&&r?.limit===1080&&(r.promoted||r.steady&&now-r.steady>=12000)&&now>=r.hdUntil)
+}
+export function wanted(s,h,now){
+ const r=s.motion;
+ if(h<720||!r||r.track!==s.camera||s.hot||r.limit<h||now<r.pauseUntil||
+    h===1080&&now<r.hdUntil||s.relay&&(!s.relay.fullHD||s.peer?.cam60!==1||
+    !s.peer.camAvc||!globalThis.VideoEncoder?.isConfigSupported))return 30;
+ return 60
+}
+export function sending(s,quality,now,dims){
+ const h=quality===4?1080:720;
+ if(quality<3||s.captureFps!==60||s.resizing||wanted(s,h,now)!==60)return 30;
+ const r=s.motion;
+ if(dims?.frameRate>0&&dims.frameRate<50){
+  r.rejected??=now;
+  if(now-r.rejected>1900)backoff(s,now,true);
+  return 30
+ }
+ r.rejected=null;
+ if(s.sendFps!==60||!r.trial){
+  r.trial=now;r.bad=r.steady=0;r.prev=null
+ }
+ return 60
+}

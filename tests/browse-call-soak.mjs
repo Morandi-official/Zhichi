@@ -33,6 +33,8 @@ globalThis.window={addEventListener(){}};
 // Optional congestion cycle. Keep the two cameras at their full byte
 // budget to expose adaptation cost on browsing, the publisher's third flow.
 const radio=process.env.BROWSE_RADIO==='1';
+const steady=!radio&&process.env.BROWSE_STEADY==='1';
+const cameraHz=process.env.BROWSE_CAMERA==='60'?60:30;
 const gateways=[];
 let path;
 if(radio){
@@ -63,7 +65,7 @@ function seat(){
      const v=new DataView(e.data);assert.equal(v.getUint8(0),86);
      const t=now();
      p.seen++;p.last=t;
-     if(radio)p.paint.push(t-(peers[0].controller.sent.get(v.getUint32(21))??t));
+     if(radio||steady)p.paint.push(t-(peers[0].controller.sent.get(v.getUint32(21))??t));
      if(v.getUint8(25))p.keyAt=t;
      if(t>=(p.next||0)){
       p.next=t+180;const n=v.getUint32(21),epoch=v.getUint32(17);
@@ -136,7 +138,7 @@ async function load(a,b){
  let freeze=false,mark=0,voiceBase=0,held=0;
  while(now()<end){
   const t=now();
-  if(!radio&&!pauseAt&&t-start>5200){
+  if(!radio&&!steady&&!pauseAt&&t-start>5200){
    b.pipe.pause();pauseAt=t;freeze=true;mark=b.seen;voiceBase=b.voice;held=sent
   }
   if(freeze&&t-pauseAt>=5550){
@@ -155,7 +157,7 @@ async function load(a,b){
    frames++;nf=Math.max(t+1,nf+1000/hz)
   }
   if(t>=nc){
-   cam++;nc=Math.max(t+1,nc+1000/30);
+   cam++;nc=Math.max(t+1,nc+1000/cameraHz);
    for(const p of peers)p.link.media(packet(cam,false))
   }
   if(t>=nv){
@@ -166,7 +168,7 @@ async function load(a,b){
    const span=(t-prev)/1000;
    const stats={t:Math.round((t-start)/1000),hz,scale,browse:Math.round((b.seen-last[0])/span),
     camera:Math.round((b.camera-last[1])/span),voice:Math.round((b.voice-last[2])/span),
-    picture:radio?q(b.paint.splice(0)):undefined,receipt:q(a.rtt.splice(0)),voiceWire:q(a.voiceDelay.splice(0).concat(b.voiceDelay.splice(0))),
+    picture:radio||steady?q(b.paint.splice(0)):undefined,receipt:q(a.rtt.splice(0)),voiceWire:q(a.voiceDelay.splice(0).concat(b.voiceDelay.splice(0))),
     cameraWire:q(a.cameraDelay.splice(0).concat(b.cameraDelay.splice(0))),
     rss:Math.round(process.memoryUsage().rss/1048576)};
    if(!(samples++%(radio?1:10)))console.log('window',JSON.stringify(stats));
@@ -177,7 +179,7 @@ async function load(a,b){
  }
  await sleep(450);
  assert(b.keyAt>restored&&now()-b.last<1100&&c.epoch);
- console.log('endurance',JSON.stringify({seconds,tls:!!tls,sent,received:b.seen,forced,cam,voice,
+ console.log('endurance',JSON.stringify({seconds,cameraHz,steady,tls:!!tls,sent,received:b.seen,forced,cam,voice,
   both:peers.map(p=>[p.camera,p.voice]),worstIntervalVoiceP95:wall,maxRss,errors:main.hub.stats.errors,reconnects:main.hub.stats.reconnects}));
  assert.equal(main.hub.stats.errors,0);assert.equal(main.hub.stats.reconnects,0);
  assert(b.seen>=sent*.97);
