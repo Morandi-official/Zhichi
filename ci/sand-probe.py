@@ -1506,7 +1506,58 @@ def menu_snapshot(tag,pid):
     return raw
 
 
+def sand_menu_target(raw,confirmation):
+    # Do not send Back or tap a guessed coordinate if the host has not
+    # rendered the new sheet. Require its gold title, two blue edges, paired
+    # action row, and the labelled green button at the bottom.
+    c=pixels(raw)
+    if not c:return
+    green=lambda r,g,b:g>178 and g-r>59 and g-b>120
+    gold=lambda r,g,b:r>218 and 102<g<229 and b<78
+    blue=lambda r,g,b:b>170 and b-r>90 and b-g>30
+    white=lambda r,g,b:min(r,g,b)>223
+    def row(y,a,b,test):
+        return sum(test(*c.rgb(x,y)) for x in range(WIDTH*a//100,WIDTH*b//100,2))
+    lines=[y for y in range(HEIGHT//2,HEIGHT*3//4)
+           if row(y,58,79,green)>WIDTH*.055]
+    bands=[(a,b) for a,b in _lesson_runs(lines) if b-a>HEIGHT*.012]
+    if not bands:return
+    top=bands[0][0]
+    bottom=bands[-1][1]
+    if not HEIGHT*.03<bottom-top<HEIGHT*.106:return
+    cy=(top+bottom)//2
+    if not HEIGHT*.52<cy<HEIGHT*.741:return
+    edge=sum(row(y,2,16,blue)>1 and row(y,84,98,blue)>1 for y in range(HEIGHT//4,cy,3))
+    if edge<HEIGHT*.025:return
+    if sum(row(y,37,63,gold)>WIDTH*.051 for y in range(HEIGHT//5,HEIGHT//2,3))<4:return
+    def labelled(y,a,b,test):
+        if y<15 or y>=HEIGHT-15:return False
+        return (sum(row(j,a,b,test) for j in range(y-10,y+11))>WIDTH*.58 and
+                sum(row(j,a,b,white) for j in range(y-8,y+9))>WIDTH*.075)
+    if confirmation:
+        if (labelled(cy,23,44,gold) and labelled(cy,56,77,green)
+                and row(cy,42,58,green)<WIDTH*.04):
+            return WIDTH*33//100,cy
+        return
+    if not labelled(cy,35,65,green):return
+    orange=[y for y in range(HEIGHT//3,top)
+            if row(y,56,77,gold)>WIDTH*.055 and row(y,23,44,gold)>WIDTH*.055]
+    if not orange:return
+    # Take the last paired row immediately before the full-width footer.
+    # Group through the short breaks caused by text and button icons.
+    y=orange[-1]
+    lo=y
+    for v in reversed(orange[:-1]):
+        if lo-v>HEIGHT*.017 or y-v>HEIGHT*.076:break
+        lo=v
+    y=(lo+y)//2
+    if (HEIGHT*.047<cy-y<HEIGHT*.122 and labelled(y,23,44,gold)
+        and labelled(y,56,77,gold) and row(y,46,54,gold)<WIDTH*.027):
+        return WIDTH*67//100,y
+
+
 def menu_target(raw,confirmation):
+    if os.getenv('SAND_MENU_ART')=='1':return sand_menu_target(raw,confirmation)
     y=purple(raw)
     if not y:
         return None
@@ -3277,6 +3328,16 @@ def full_round():
             stage("exit-unconfirmed")
             break
         exits+=1
+        # Exercise the other exit path on the compact player before a win
+        # advances its profile. Never alter storage, reset or skip a trial.
+        if (n==2 and WIDTH==530 and OBSERVE==1350 and CARDS and
+                os.getenv("SAND_MENU_ART")=="1"):
+            OUT=base/"defeat"
+            OUT.mkdir(mode=0o700)
+            time.sleep(1)
+            if not exit_story_test():return False
+            OUT=base
+            stage("continue-retry-return-passed")
         if n==3 and not won:
             break
         time.sleep(1)

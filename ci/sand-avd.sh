@@ -36,6 +36,7 @@ if unzip -p "$base/unsigned.apk" classes.dex | LC_ALL=C grep -aF 'cn/twoplay/arc
     if ((version>=116)); then export SAND_SIGN_EDGES=1; fi
     if ((version>=118)); then export SAND_WIN_CARD=1; fi
     if ((version>=123)); then export SAND_WOOD_BADGE=1; fi
+    if ((version>=124)); then export SAND_MENU_ART=1; fi
     # Only the full Unity lesson has all three board samples, the paused
     # board, a moving bucket and a real victory. No secrets or signing
     # access here. Use the reviewed checks from main, never app sources.
