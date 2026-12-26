@@ -155,7 +155,7 @@ def sand(n):
     time.sleep(2)
     restart()
 
-uid=version(128)
+uid=version(129)
 fixture('seed')
 sand(1) # On a blank AVD, spend the real grant via the album, verify level 2 and 5,300.
 a=open_editor()
@@ -168,11 +168,11 @@ locate('profile')
 time.sleep(2)
 restart()
 assert open_editor()==b
-sand(2) # Confirm v128 persisted the changed state before applying the update.
+sand(2) # Confirm v129 persisted the changed state before applying the update.
 fixture('verify')
-print('AVD prepared and restarted ci.128',flush=True)
+print('AVD prepared and restarted ci.129',flush=True)
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(129)
+assert uid==version(130)
 assert open_editor()==b
 fixture('verify')
 sand(3)
