@@ -172,20 +172,24 @@ sand(2) # Confirm v130 persisted the changed state before applying the update.
 fixture('verify')
 print('AVD prepared and restarted ci.130',flush=True)
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(131)
+assert uid==version(132)
 assert open_editor()==b
 fixture('verify')
+# Offline scratch AVD only. Simulate an already delivered five-pass cache for this owner.
+sh('cmd','connectivity','airplane-mode','enable')
+fixture('cache-five')
+fixture('verify-five')
 sand(3)
 assert open_editor()==b
-fixture('verify')
+fixture('verify-five')
+print('PASS owner-bound mock cache, overlay 1 to 6 and next serial unchanged for the prior spend',flush=True)
 print('PASS Android 15 package replacement retained UID, edited nickname, identity, avatar, Blade marker, favorites, volumes, native Sand progression and coins',flush=True)
 # Disposable AVD only. The test never binds a partner or publishes an entry.
-sh('cmd','connectivity','airplane-mode','enable')
 sh('pm','grant',pkg,'android.permission.POST_NOTIFICATIONS')
 fixture('day-alarm')
 fixture('day-write')
 fixture('day-reopen')
-fixture('verify')
-print('PASS Android 15 offline Day tab, calendar, completion, cold restart and retained identity',flush=True)
+fixture('verify-five')
+print('PASS Android 15 offline Day tab, mood draft, calendar, reminders, cold restart and retained identity',flush=True)
 
-print('PASS Day widget, real RemoteViews, weather, two owners, toggles and notification lifecycle',flush=True)
+print('PASS Day widget, real RemoteViews, two-owner updates, mood shortcut, pagination and notification lifecycle',flush=True)
