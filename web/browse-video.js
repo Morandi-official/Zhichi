@@ -544,8 +544,14 @@ export class BrowseVideo {
    this.decoding.size<=this.outDepth+1&&
    this.decoding.size<Math.min(12,Math.ceil(hz*.11));
   const full=this.decoding.size>=12;
-  const expired=depth>3&&age>45||!first&&(full||this.decoding.size>=3&&age>80&&!flowing);
-  const late=depth>limit||expired;
+  // Only one picture has actually reached the driver. A short burst
+  // still queued on the WebCodecs side can drain on its own. Avoid a
+  // round trip for an IDR while output is recent and references intact.
+  // Do not grant this allowance for driver-internal or untracked work.
+  const draining=!first&&depth>0&&depth<=5&&this.decoding.size===depth+1&&
+   age<=142&&this.outAt!=null&&t-this.outAt<100;
+  const expired=!draining&&(depth>3&&age>45||!first&&(full||this.decoding.size>=3&&age>80&&!flowing));
+  const late=depth>limit&&!draining||expired;
   // A new IDR resets the replay list but not the queue in the driver.
   // Do not let a stream of repair IDRs sidestep the startup bound.
   if(first&&full||!key&&(first?first.bytes+buf.byteLength>524288:late)){

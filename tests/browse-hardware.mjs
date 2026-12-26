@@ -197,3 +197,40 @@ console.log('BT hardware preference, bounded IDR replay, stalled decoder, call c
  guest.close()
 }
 console.log('BT/XT driver-internal queue stall and short 120 Hz burst checks passed');
+// The browser can queue two complete deltas while delivering a previous
+// picture. Exercise that ordering separately from driver-internal stalls.
+for(const end of ['drain','gap','stop','too-old','overflow','reset']){
+ const {guest,send,reports,images}=makeGuest();
+ send(1,true);
+ const d=guest.decoder;
+ d.show();raf();
+ now+=10;send(2);
+ now+=6;send(3);
+ now+=37;send(4);
+ now+=2;send(5);
+ d.decodeQueueSize=2;
+ now+=15;
+ d.output({timestamp:20000,displayWidth:1280,displayHeight:912,close(){}});
+ now+=end==='stop'?103:end==='too-old'?90:39;
+ send(end==='gap'?7:6);
+ const keys=()=>reports.filter(x=>x.key).length;
+ if(['stop','too-old','gap'].includes(end)){
+  assert.equal(keys(),1,end);assert.equal(d.input.length,5,end)
+ }else{
+  assert.equal(keys(),0,end);
+  if(end==='drain'){
+   d.decodeQueueSize=0;d.show();if(guest.pending)raf();
+   assert.equal(images.at(-1),6);assert.equal(guest.decoding.size,0);
+  }else if(end==='reset'){
+   guest.pause();guest.generation(2);
+   const before=images.length;d.show();
+   assert.equal(images.length,before);assert.equal(guest.decoding.size,0);
+  }else{
+   for(let i=7;i<=10;i++){d.decodeQueueSize=i-4;send(i)}
+   assert.equal(d.input.length,9);
+   assert.equal(keys(),1,'queue cannot grow without bound')
+  }
+ }
+ guest.close()
+}
+console.log('BT/XT WebCodecs delivery jitter, backlog and discontinuity checks passed');
