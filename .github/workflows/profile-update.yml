@@ -36,9 +36,9 @@ jobs:
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
           git -C source fetch --quiet --no-tags --filter=blob:none origin \
-            35a430e5fea71adf63884b21f7610e9b02e3d4de \
-            c142331a5d2b9cc758c663a4e329ab915a54e81e
-          git -C source merge-base --is-ancestor 35a430e5fea71adf63884b21f7610e9b02e3d4de c142331a5d2b9cc758c663a4e329ab915a54e81e
+            c142331a5d2b9cc758c663a4e329ab915a54e81e \
+            7482c71ba23a766a2705efa9265860657b86306a
+          git -C source merge-base --is-ancestor c142331a5d2b9cc758c663a4e329ab915a54e81e 7482c71ba23a766a2705efa9265860657b86306a
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -61,10 +61,10 @@ jobs:
               > "$RUNNER_TEMP/build$2.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build$2.log" | tail -1; exit 1; }
             echo "Built version code $2"
           }
-          compile 35a430e5fea71adf63884b21f7610e9b02e3d4de 126
           compile c142331a5d2b9cc758c663a4e329ab915a54e81e 127
-          mv "$RUNNER_TEMP/out126/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
-          mv "$RUNNER_TEMP/out127/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
+          compile 7482c71ba23a766a2705efa9265860657b86306a 128
+          mv "$RUNNER_TEMP/out127/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+          mv "$RUNNER_TEMP/out128/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
       - name: Verify native Sand progress, wallet, edited profile, volumes and opaque Blade slot after an in-place upgrade
         run: |
           set -euo pipefail
