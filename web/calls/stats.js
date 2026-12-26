@@ -45,6 +45,8 @@ function rtcStream(report,stat,out,prev,now){
  const bytes=out?stat.bytesSent:stat.bytesReceived;
  const jb=stat.jitterBufferDelay,emitted=stat.jitterBufferEmittedCount;
  const duration=out?stat.totalEncodeTime:stat.totalDecodeTime;
+ const target=stat.jitterBufferTargetDelay,min=stat.jitterBufferMinimumDelay;
+ const sendDelay=stat.totalPacketSendDelay,packets=stat.packetsSent;
  const lost=stat.packetsLost,received=stat.packetsReceived;
  const time=good(stat.timestamp)?stat.timestamp:now;
  const mime=report.get?.(stat.codecId)?.mimeType;
@@ -53,6 +55,8 @@ function rtcStream(report,stat,out,prev,now){
  set(v,p+'Hw',acceleration(out?stat.encoderImplementation:stat.decoderImplementation));
  set(v,p+'W',stat.frameWidth);set(v,p+'H',stat.frameHeight);
  set(v,p+'Fps',stat.framesPerSecond,10);
+ if(out&&['none','cpu','bandwidth','other'].includes(stat.qualityLimitationReason))
+  v.cLimit=['none','cpu','bandwidth','other'].indexOf(stat.qualityLimitationReason);
  if(!out&&good(stat.jitter))set(v,'cJitter',stat.jitter*1000);
  if(prev&&time>prev.time&&time-prev.time<=5000){
   const dt=time-prev.time,n=frames-prev.frames;
@@ -61,10 +65,15 @@ function rtcStream(report,stat,out,prev,now){
   if(n>0&&good(prev.frames)&&good(prev.duration)&&good(duration))set(v,p+'Ms',(duration-prev.duration)*1000/n);
   if(!out&&good(jb)&&good(prev.jb)&&emitted>prev.emitted)
    set(v,'cJbuf',(jb-prev.jb)*1000/(emitted-prev.emitted));
+  if(out&&packets>prev.packets&&good(prev.sendDelay))set(v,'cQMs',(sendDelay-prev.sendDelay)*1000/(packets-prev.packets),10);
+  if(!out&&emitted>prev.emitted){
+   if(good(prev.target))set(v,'cJgoal',(target-prev.target)*1000/(emitted-prev.emitted));
+   if(good(prev.min))set(v,'cJmin',(min-prev.min)*1000/(emitted-prev.emitted))
+  }
   const gap=lost-prev.lost,ok=received-prev.received;
   if(!out&&gap>=0&&ok>=0&&gap+ok>0)set(v,'cLost',1000*gap/(gap+ok))
  }
- return {v,frames,bytes,duration,lost,received,time,jb,emitted,ssrc}
+ return {v,frames,bytes,duration,lost,received,time,jb,emitted,ssrc,min,target,sendDelay,packets}
 }
 function stream(){return {frames:0,bytes:0,total:0,timed:0}}
 function add(s,w,h,codec,preferred,bytes,ms){
@@ -144,9 +153,16 @@ export class CallStats{
   add(this.rx,w,h,codec,preferred,this.pending[i+1],performance.now()-this.pending[i+2]);
   this.pending[i+1]=0
  }
- rtc(report,now,s,video=primaryVideo(report)){
+ rtc(report,now,s,video=primaryVideo(report),sourceFps){
   const cur={at:now};
   report.forEach(stat=>{
+   if(stat.type==='inbound-rtp'&&(stat.kind||stat.mediaType)==='audio'){
+    const prev=this.last?.audio;
+    const {jitterBufferDelay:delay,jitterBufferEmittedCount:count}=stat;
+    cur.audio={ssrc:stat.ssrc,delay,count};
+    if(prev&&stat.ssrc===prev.ssrc&&count>prev.count&&now-this.last.at<=5000)
+     set(cur,'audioMs',1000*(delay-prev.delay)/(count-prev.count))
+   }
    if(stat.type==='transport'){
     const pair=report.get?.(stat.selectedCandidatePairId),rtt=pair?.currentRoundTripTime;
     const local=report.get?.(pair?.localCandidateId)?.candidateType;
@@ -158,8 +174,23 @@ export class CallStats{
    if(stat.type==='remote-inbound-rtp'&&(stat.kind||stat.mediaType)==='video'&&
       !('rtt' in cur)&&good(stat.roundTripTime))set(cur,'rtt',stat.roundTripTime*1000)
   });
-  if(s.camera&&video.tx)cur.tx=rtcStream(report,video.tx,true,this.last?.tx,now);
-  if(s.peer.video&&video.rx)cur.rx=rtcStream(report,video.rx,false,this.last?.rx,now);
+  if(s.camera&&video.tx){
+   cur.tx=rtcStream(report,video.tx,true,this.last?.tx,now);
+   set(cur.tx.v,'cSrcFps',sourceFps,10)
+  }
+  if(s.peer.video&&video.rx){
+   const r=video.rx;
+   cur.rx=rtcStream(report,r,false,this.last?.rx,now);
+   cur.feedback={cNackN:r.nackCount,cPliN:r.pliCount,cFreezeN:r.freezeCount};
+   const prev=this.last;
+   if(prev?.feedback&&cur.rx.ssrc===prev.rx.ssrc&&now-prev.at<=5000){
+    this.events??={};
+    for(const [k,n] of Object.entries(cur.feedback)){
+     if(good(n)&&good(prev.feedback[k])&&n>=prev.feedback[k])
+      this.events[k]=(this.events[k]||0)+n-prev.feedback[k]
+    }
+   }
+  }
   this.last=cur
  }
  sample(s,now,load){
@@ -180,8 +211,14 @@ export class CallStats{
   }else if(this.last&&now-this.last.at<=5000){
    if(s.camera)Object.assign(out,this.last.tx?.v);
    if(s.peer.video)Object.assign(out,this.last.rx?.v);
+   set(out,'cAJbuf',this.last.audioMs);
+   if(s.peer.video){
+    Object.assign(out,this.events);
+    if(typeof s.repair==='boolean')out.cRepair=+s.repair
+   }
    set(out,'cRtt',this.last.rtt);set(out,'cIce',this.last.ice)
   }
+  this.events=null;
   if(!s.relay&&s.peer.video){
    if(this.frames)set(out,'cDispMs',this.delay/this.frames);
    if(this.count){

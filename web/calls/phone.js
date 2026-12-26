@@ -1,4 +1,5 @@
-import {startCamera,backoff,observeRtc,assessCamera,preferHD,highGame,wanted,sending,fastModes} from './rate.js';
+import {alignPlayout,codecTable,RepairWatch,repairDescription,feedback} from './repair.js';
+import {startCamera,sourceSample,backoff,observeRtc,assessCamera,preferHD,highGame,wanted,sending,fastModes} from './rate.js';
 import {paceCamera,reduced} from './rtc-pace.js';
 import {key,native,read,store} from '../platform.js';
 import {volume} from './volume.js';
@@ -7,7 +8,7 @@ import {CallStats,primaryVideo} from './stats.js';
 import {SmoothMeter} from './smooth.js';
 import {CallRelay,profiles,capabilities} from './relay.js';
 
-const info=s=>({video:!!s.camera,mute:!!s.muted,cam60:1,...capabilities()});
+const info=s=>({video:!!s.camera,mute:!!s.muted,cam60:1,syncRtp:1,...capabilities()});
 function notifyCamera(s){
  native?.cameraActive?.(!!s.camera);
  if(s.camera)native?.cameraBudget?.(s.sendFps===60?60:30)
@@ -278,7 +279,7 @@ export class Phone{
  }
  async video(s,on,flip=false){
   if(s.changing)return;
-  s.changing=true;
+  s.changing=true;this.resetLink(s);
   const released=stopCamera(s);s.camera=null;
   s.relay?.resetVideo();
   s.perf=null;this.syncPerf(s);
@@ -346,6 +347,10 @@ export class Phone{
   }
   if(!this.ready)return;
   if(op==='mode'){
+   if(s.watch&&s.caller&&[-1,0,1,2].includes(data.syncReady)){
+    s.partnerAt=performance.now();s.partnerLink=data.syncReady;
+    this.balance(s)
+   }
    if(data.noAvc===true)s.relay?.disableAvc();
    if(data.noFHD===true&&s.relay?.fullHD){
     // Peer cannot decode our stream. Its own camera can still send FHD.
@@ -366,7 +371,7 @@ export class Phone{
    if(s.peer.video===data.video&&!!s.peer.mute===!!data.mute)return;
    const change=s.peer.video!==data.video;
    s.peer.video=data.video;s.peer.mute=!!data.mute;
-   if(change){s.perf=null;this.syncPerf(s)}
+   if(change){this.resetLink(s);s.perf=null;this.syncPerf(s)}
    if(!s.peer.video){s.picture=false;s.relay?.resetPicture()}
    else if(s.pc&&this.view.remote.readyState>=2)s.picture=true;
    this.draw();return
@@ -380,22 +385,67 @@ export class Phone{
     return
    }
    if((op==='offer'&&!s.caller)||(op==='answer'&&s.caller)){
+    const update=!!pc.remoteDescription;
+    if(update&&(!s.watch||pc.signalingState!==(s.caller?'have-local-offer':'stable')))return;
+    if(update){
+     if(s.caller){
+      if(!s.pending||data.syncRev!==s.pending.rev)return;
+      s.pending=null
+     }else{
+      // An answer may have been dropped by a congested control socket.
+      // Only repeat the current answer. Never replay the offer's effects.
+      if(data.syncRev===s.answered&&s.answered){
+       this.send(s,'answer',{...pc.localDescription.toJSON(),syncRev:s.answered});return
+      }
+      if(s.locked||data.syncRev!==(s.repair?1:2))return
+     }
+    }else if(data.syncRev!==undefined)return;
     await pc.setRemoteDescription({type:op,sdp:data.sdp});
     if(this.s!==s||pc!==s.pc)return;
     while(s.candidates.length)await pc.addIceCandidate(s.candidates.shift()).catch(()=>{});
     if(!s.caller){
-     const tr=pc.getTransceivers();
-     for(const t of tr){
+     if(!update)for(const t of pc.getTransceivers()){
       t.direction='sendrecv';
       if(t.receiver.track.kind==='video'){preferAvc(t);s.sender=t.sender;await t.sender.replaceTrack(s.camera||null)}
       else await t.sender.replaceTrack(s.mic)
      }
-     await pc.setLocalDescription(await pc.createAnswer());
-     this.send(s,'answer',pc.localDescription.toJSON())
+     const answer=await pc.createAnswer();
+     const protect=feedback(data.sdp).length>0;
+     const local=update?repairDescription(answer,protect,s.initial,data.sdp):answer;
+     try{await pc.setLocalDescription(local)}
+     catch(err){
+      if(local===answer)throw err;
+      await pc.setLocalDescription(answer)
+     }
+     if(this.s!==s||s.pc!==pc)return;
+     const reply=pc.localDescription.toJSON();
+     if(update)reply.syncRev=s.answered=data.syncRev;
+     this.send(s,'answer',reply)
     }
-    this.tune(s,true)
+    if(s.watch){
+     const local=pc.localDescription.sdp;
+     if(!update)s.initial=codecTable(local);
+     const remote=feedback(data.sdp);
+     s.repair=feedback(local).some(pt=>remote.includes(pt));
+     if(!update&&!s.repair)s.watch=null;
+     s.negotiating=false;
+     if(update&&s.watch){
+      if(s.repair||data.syncRev===2)s.locked=true;
+      this.balance(s)
+     }
+    }
+    if(!update)this.tune(s,true)
    }
-  }catch{if(op!=='ice')this.fallback(s)}
+  }catch{
+   if(op==='ice'||s.pc!==pc)return;
+   if(!s.initial){this.fallback(s);return}
+   // Never discard working audio or camera because a re-offer failed.
+   s.negotiating=false;s.locked=true;s.pending=null;
+   try{
+    if(pc.signalingState==='have-local-offer')await pc.setLocalDescription({type:'rollback'});
+    else if(pc.signalingState==='have-remote-offer')await pc.setRemoteDescription({type:'rollback'})
+   }catch{}
+  }
  }
  connect(s){
   clearTimeout(s.timer);
@@ -409,6 +459,9 @@ export class Phone{
   // Room-provided ICE only. Retain the encrypted relay for older servers.
   const pc=s.pc=new RTCPeerConnection({iceServers:this.link?.iceServers||[],bundlePolicy:'max-bundle'});
   const v=this.view.remote;
+  // Leave microphone pacing independent. Delayed video must not pull
+  // voice into a retransmission backlog. Only video gets a dynamic hint.
+  if(s.peer.syncRtp===1)s.watch=new RepairWatch();
   const stream=new MediaStream();v.muted=true;v.srcObject=stream;
   this.insetState(s);
   pc.ontrack=e=>{
@@ -420,10 +473,15 @@ export class Phone{
      s.direct.connect(s.output)
     }catch{this.fallback(s)}
    }
-   if(e.track.kind==='video'&&e.receiver){
-    // A low target, not a hard limit. The receiver may raise it for jitter.
-    try{if('jitterBufferTarget' in e.receiver)e.receiver.jitterBufferTarget=20}catch{}
-   }
+   // Remove the previous minimum wait on good video links. These values
+   // are hints only. Real decoder delay is measured via getStats.
+   try{
+    const r=e.receiver,ms=e.track.kind==='video'?0:20;
+    if(e.track.kind==='video'){s.videoReceiver=r;s.asked=0;s.audioWindow=null}
+    if(r&&'jitterBufferTarget' in r)r.jitterBufferTarget=ms;
+    else if(r&&'playoutDelayHint' in r)r.playoutDelayHint=ms/1000
+   }catch{}
+   // Chromium needs an attached, muted playout sink even with Web Audio.
    stream.addTrack(e.track);
    e.track.onunmute=()=>{if(s.pc===pc&&e.track.kind==='video'){s.picture=true;this.draw()}};
    v.play().catch(()=>{})
@@ -452,6 +510,7 @@ export class Phone{
   clearTimeout(s.deadline);
   this.stopInset(s);
   const pc=s.pc;s.pc=null;s.sender=null;pc?.close();
+  s.watch=s.videoReceiver=s.audioWindow=s.pending=s.initial=null;
   s.direct?.disconnect();s.direct=null;this.view.remote.srcObject=null;s.connected=true;s.picture=false;
   if(notify)this.send(s,'fallback');
   const relay=s.relay=new CallRelay({
@@ -514,6 +573,51 @@ export class Phone{
   try{camera.applyConstraints(face(s.front,height,fps)).then(finish,fail)}
   catch{fail()}
  }
+ resetLink(s){
+  if(!s.watch)return;
+  s.watch.reset();s.partnerLink=s.localLink=0;s.signalAt=0;s.sentLink=null
+ }
+ retryLink(s,now){
+  const pc=s.pc,q=s.pending;
+  if(!q||now<q.due||!pc||pc.signalingState!=='have-local-offer')return;
+  if(++q.retries<=2){
+   q.due=now+1800;
+   this.send(s,'offer',{...pc.localDescription.toJSON(),syncRev:q.rev});
+   return
+  }
+  s.locked=true;s.pending=null;s.negotiating=false;
+  pc.setLocalDescription({type:'rollback'}).catch(()=>{})
+ }
+ // Only the original caller can offer. No ICE restart or device changes.
+ async balance(s){
+  const pc=s.pc;
+  if(!s.caller||!s.watch||s.locked||s.negotiating||!pc||pc.signalingState!=='stable'||!s.initial)return;
+  const protect=!s.repair;
+  const now=performance.now();
+  const fresh=now-s.localAt<4500&&now-s.partnerAt<10000;
+  if(protect){
+   if(fresh&&s.localLink!==-1&&s.partnerLink!==-1)return
+  }else if(!fresh||s.changing||!s.connected||!s.camera||!s.peer.video||
+      !(s.localLink>0&&s.partnerLink>0&&Math.max(s.localLink,s.partnerLink)===2))return;
+  s.negotiating=true;
+  try{
+   const offer=await pc.createOffer();
+   if(this.s!==s||s.pc!==pc)return;
+   const local=repairDescription(offer,protect,s.initial);
+   if(!!feedback(local.sdp).length!==protect){s.locked=true;s.negotiating=false;return}
+   await pc.setLocalDescription(local);
+   if(this.s===s&&s.pc===pc){
+    const rev=protect?2:1;
+    s.pending={rev,retries:0,due:performance.now()+1800};
+    this.send(s,'offer',{...pc.localDescription.toJSON(),syncRev:rev})
+   }
+  }catch{
+   // Unsupported SDP changes must leave the established call intact.
+   s.locked=true;s.negotiating=false;
+   if(s.pc===pc&&pc.signalingState==='have-local-offer')
+    try{await pc.setLocalDescription({type:'rollback'})}catch{}
+  }
+ }
  async inspectRTC(s,now){
   const sender=s.sender,pc=s.pc;
   if(!s.connected||!pc||(!s.camera&&!s.peer.video)||s.inspecting||now<s.nextStats)return;
@@ -527,13 +631,17 @@ export class Phone{
    if(!report||this.s!==s||s.pc!==pc||s.sender!==sender||s.camera!==camera)return;
    let limited=false,voiceRisk=false,roundTrip;
    const selected=primaryVideo(report,!pc.getStats),videoOut=camera&&selected.tx;
-   const sample={at:now,camera};
+   const sourceFps=sourceSample(s,report,videoOut,now);
+   const sample={at:now,camera};let audioIn;
    report.forEach(stat=>{
     if(stat.type==='transport'){
      const t=report.get?.(stat.selectedCandidatePairId)?.currentRoundTripTime;
+     const pair=report.get?.(stat.selectedCandidatePairId);
+     if(pair)sample.turn=[pair.localCandidateId,pair.remoteCandidateId].some(id=>report.get?.(id)?.candidateType==='relay');
      if(Number.isFinite(t)&&t>0)roundTrip=t
     }
     if((stat.kind||stat.mediaType)==='audio'){
+     if(stat.type==='inbound-rtp')audioIn=stat;
      if(stat.type==='inbound-rtp'&&stat.jitter>.075||
         stat.type==='remote-inbound-rtp'&&(stat.jitter>.075||stat.fractionLost>.055))
        voiceRisk=true;
@@ -555,11 +663,23 @@ export class Phone{
     s.bestTrip=Math.min((s.bestTrip??Infinity)+.003,roundTrip);
     if(roundTrip>s.bestTrip+.16&&roundTrip>.24)voiceRisk=true
    }
-   paceCamera(s,videoOut,now,voiceRisk);
+   alignPlayout(s,audioIn,now);
+   if(s.watch&&!s.locked&&s.initial){
+    const value=s.peer.video&&camera&&!s.changing?s.watch.sample(selected.rx,audioIn,now,roundTrip,voiceRisk):0;
+    if(value<0&&(!s.repair||s.negotiating))s.restore=true;
+    const score=s.restore?-1:value;
+    s.localAt=now;s.localLink=score;
+    if(s.caller)this.balance(s);
+    else if(score!==s.sentLink||now>=s.signalAt){
+     if(this.send(s,'mode',{syncReady:score}))s.sentLink=score;
+     s.signalAt=now+3500
+    }
+   }
+   paceCamera(s,videoOut,now,voiceRisk,sourceFps);
    observeRtc(s,videoOut,now);
    if(videoOut?.qualityLimitationReason==='cpu')s.cpuUntil=now+4500;
    if(voiceRisk)s.rtcSpeechUntil=performance.now()+3100;
-   if(perf&&s.perf===perf)perf.rtc(report,now,s,selected)
+   if(perf&&s.perf===perf)perf.rtc(report,now,s,selected,sourceFps)
   }catch{}finally{s.inspecting=false}
  }
  tune(s,force=false){
@@ -567,6 +687,7 @@ export class Phone{
   this.syncPerf(s);
   const now=performance.now(),queue=s.relay?
    (this.link.mediaPending?.('C')??this.link.ws?.bufferedAmount??0):0;
+  if(s.pending)this.retryLink(s,now);
   if(s.modeRetries&&!s.changing&&now>=s.repeatMode&&(this.link.ws?.bufferedAmount??0)<8192){
    if(this.send(s,'mode',info(s)))s.modeRetries--;
    s.repeatMode=now+3200

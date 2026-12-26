@@ -17,16 +17,51 @@ export function startCamera(s,native){
  // override incomplete vendor tables for its current size.
  const limit=live>=58&&s.captureHeight>=720?s.captureHeight:
    hw<0||max>0&&max<58?0:hw===1080||hw===720?hw:max>=58?720:0;
- s.motion={track,limit,hdUntil:0,pauseUntil:0,bad:0,trial:0,steady:0};
+ s.motion={track,limit,hdUntil:0,pauseUntil:0,bad:0,trial:0,steady:0,misses:{720:0,1080:0}};
 }
+// getSettings().frameRate can keep reporting 30 when a camera actually
+// supplies 15. Only the sender's own video source can distinguish this from
+// frames dropped by the encoder. Never select a different track by position.
+export function sourceSample(s,report,out,now){
+ const r=s.motion;
+ if(!r||r.track!==s.camera)return;
+ const previous=r.source;
+ r.source=null;
+ if(s.resizing||s.changing||s.relay||!out||out.active===false||out.mediaSourceId==null||
+    s.camera.enabled===false||s.camera.muted||s.camera.readyState==='ended')return;
+ const source=report?.get?.(out.mediaSourceId);
+ if(source?.type!=='media-source'||(source.kind||source.mediaType)!=='video'||
+    source.trackIdentifier&&s.camera.id&&source.trackIdentifier!==s.camera.id)return;
+ const key=out.ssrc??out.id,stamp=source.timestamp??now,frames=source.frames;
+ r.source={id:out.mediaSourceId,key,stamp,frames,now,height:s.captureHeight,fps:s.captureFps};
+ if(!previous||previous.id!==out.mediaSourceId||previous.key!==key||
+    previous.height!==s.captureHeight||previous.fps!==s.captureFps||
+    !windowOK(now-previous.now)||!windowOK(stamp-previous.stamp))return;
+ let fps=source.framesPerSecond;
+ if(Number.isSafeInteger(frames)&&Number.isSafeInteger(previous.frames))
+  fps=(frames-previous.frames)*1000/(stamp-previous.stamp);
+ if(Number.isFinite(fps)&&fps>=0&&fps<=120)return fps
+}
+function windowOK(ms){return ms>=650&&ms<=5000}
 export function backoff(s,now,unavailable=false){
  const r=s.motion;
  if(!r||r.track!==s.camera)return;
- if(s.captureHeight>=1080){
-  r.hdUntil=now+(unavailable?90000:35000);
+ // A marginal encoder can alternate between 720p60 and unsustainable
+ // 1080p60 every 35 s. Retain independent failure histories. A healthy
+ // 720p session is not proof that the larger mode has recovered.
+ const h=s.captureHeight>=1080?1080:720;
+ const hold=Math.min(180000,(h===1080?35000:30000)*2**r.misses[h]);
+ r.misses[h]=Math.min(3,r.misses[h]+1);
+ if(unavailable){
+  // Give a previously *measured* fast mode one retry per camera after a
+  // slot conflict. A phone which has only delivered 30 gets no retries.
+  r.retry=!r.retried&&r.proven>=h&&r.limit>=h?{h,at:now+210000}:null
+ }
+ if(h===1080){
+  r.hdUntil=now+(unavailable?90000:hold);
   if(unavailable)r.limit=Math.min(720,r.limit);
  }else{
-  r.pauseUntil=now+30000;
+  r.pauseUntil=now+hold;
   if(unavailable)r.limit=0
  }
  r.trial=r.bad=r.steady=0;r.prev=null;r.promoted=false;r.rejected=null
@@ -36,7 +71,13 @@ export function observeCamera(s,now,frames,limit){
  if(!r||r.track!==s.camera||s.sendFps!==60||s.resizing)return;
  const slow=limit==='cpu'||limit==='software'||(Number.isFinite(frames)&&frames<43);
  if(!slow&&frames>=51&&limit!=='bandwidth'){
-  r.steady ||= now;
+  const h=s.captureHeight>=1080?1080:720;
+  if(!r.steady||r.steadyHeight!==h){r.steady=now;r.steadyHeight=h}
+  r.lastGood=now;
+  if(now-r.steady>=20000){
+   r.misses[h]=0;
+   r.proven=Math.max(h,r.proven||0)
+  }
   r.bad=0;
   return
  }
@@ -47,14 +88,18 @@ export function observeCamera(s,now,frames,limit){
 }
 export function observeRtc(s,out,now){
  const r=s.motion;
- if(!r||!out||s.sendFps!==60||s.resizing)return;
- const key=out.ssrc??out.id,n=out.framesSent??out.framesEncoded;
+ if(!r||r.track!==s.camera||s.sendFps!==60||s.resizing)return;
+ if(!out||out.active===false){r.prev=null;r.steady=r.bad=0;return}
+ const key=out.ssrc??out.id,n=out.framesSent??out.framesEncoded,stamp=out.timestamp??now;
  const last=r.prev;
- r.prev={key,n,now};
- if(!last||key!==last.key||now-last.now<650||now-last.now>5000)return;
- const fps=n>=last.n?(n-last.n)*1000/(now-last.now):out.framesPerSecond;
+ const sent=out.framesSent!=null;
+ r.prev={key,n,now,stamp,sent};
+ if(!last||key!==last.key||sent!==last.sent||!windowOK(now-last.now)||!windowOK(stamp-last.stamp)||n<last.n){
+  r.steady=r.bad=0;return
+ }
+ const fps=n>=last.n?(n-last.n)*1000/(stamp-last.stamp):out.framesPerSecond;
  const software=/^(libvpx|OpenH264|libaom|c2\.android\.|OMX\.google\.|Software)/i.test(out.encoderImplementation||'');
- observeCamera(s,now,fps,software?'software':out.qualityLimitationReason)
+ observeCamera(s,now,fps<=120?fps:undefined,software?'software':out.qualityLimitationReason)
 }
 export function assessCamera(s,now,pressure){
  const r=s.motion;
@@ -66,6 +111,8 @@ export function assessCamera(s,now,pressure){
  if(s.hot||pressure){
   r.pauseUntil=Math.max(r.pauseUntil,now+(s.hot?15000:5500));
   r.trial=r.bad=r.steady=0;r.prev=null;r.promoted=false;r.rejected=null
+ }else if(r.retry&&now>=r.retry.at&&now>=r.pauseUntil&&!s.resizing){
+  r.limit=r.retry.h;r.retry=null;r.retried=true
  }
  if(s.relay&&s.sendFps===60){
   const n=s.relay.fastSent||0,last=r.prev;
@@ -81,7 +128,7 @@ export function preferHD(s,now){
 }
 export function highGame(s,now){
  const r=s.motion;
- return !!(s.gameHD&&r?.limit===1080&&(r.promoted||r.steady&&now-r.steady>=12000)&&now>=r.hdUntil)
+ return !!(s.gameHD&&r?.limit===1080&&(r.promoted||r.steady&&now-r.lastGood<=5000&&now-r.steady>=12000)&&now>=r.hdUntil)
 }
 export function wanted(s,h,now){
  const r=s.motion;

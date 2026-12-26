@@ -1,6 +1,6 @@
 // A diagnostic window belongs to a single live activity. No offline queue,
 // persistent client identifier, screen pixels, audio or input values.
-import {metric,playbackFields,volumeFields} from './performance-fields.js';
+import {metric,playbackFields,volumeFields,rtcFields} from './performance-fields.js';
 export const build=typeof __DUO_BUILD__==='number'?__DUO_BUILD__:46;
 function scope(r,session,live,cinema,phone){
  if(!r||r.solo||r.paused||r.players?.length!==2||!r.players[0]?.online||!r.players[1]?.online)return;
@@ -79,6 +79,7 @@ export class PairedPerformance{
    data.pressure=Number(!!link.pressured);
    for(const [k,v] of Object.entries(data))if(!metric(k,v))delete data[k];
    // If a deployment is rolled back it will reject unknown keys.
+   if(!call||!this.rtc)for(const k of rtcFields)delete data[k];
    if(data.bMode!==3||!this.playback)for(const k of playbackFields)delete data[k];
    if(!Object.keys(data).some(k=>'bcg'.includes(k[0])))return;
    const packet={v:1,build,kind,ref,call,data};
@@ -86,6 +87,11 @@ export class PairedPerformance{
     const levels=o.audio();
     for(const k of volumeFields)if(metric(k,levels?.[k]))data[k]=levels[k];
     if(JSON.stringify(packet).length>1220)for(const k of volumeFields)delete data[k]
+   }
+   // Remove optional diagnostics before sacrificing the entire window.
+   for(const k of rtcFields){
+    if(JSON.stringify(packet).length<=1220)break;
+    delete data[k]
    }
    if(JSON.stringify(packet).length<=1220&&link.send('perf',packet)){
      this.sentAt??=now;this.late=false;this.nextSend=now+5000

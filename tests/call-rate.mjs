@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {CallStats} from '../web/calls/stats.js';
 import {CallRelay} from '../web/calls/relay.js';
-import {startCamera,observeRtc,backoff,wanted,sending,highGame,fastModes} from '../web/calls/rate.js';
+import {startCamera,sourceSample,observeRtc,assessCamera,backoff,wanted,sending,highGame,fastModes} from '../web/calls/rate.js';
 import {cameraPlan} from '../web/calls/hardware.js';
 let now=1000,thermal=false;
 globalThis.performance={now:()=>now};
@@ -25,6 +25,72 @@ const camera=(max=60)=>({
   this.fps=Math.min(max,c.frameRate.ideal)
  }
 });
+{
+ // getSettings and the one-second estimate both say 30, but the camera
+ // counted only 30 frames in the last 2000 ms. Ignore other video tracks.
+ const s={camera:{...camera(30),id:'front'},captureHeight:720,captureFps:30};
+ startCamera(s,Duo);
+ const v={type:'media-source',kind:'video',frames:0,framesPerSecond:30,timestamp:8000,trackIdentifier:'front'};
+ const report=new Map([['other',{...v,framesPerSecond:60}],['main',v]]);
+ const out={ssrc:31,mediaSourceId:'main'};
+ let t=600;
+ const read=(count,dt=2000)=>{
+  v.frames=count;v.timestamp+=dt;
+  return sourceSample(s,report,out,t+=2000)
+ };
+ assert.equal(read(10),undefined);
+ assert.equal(read(40),15);
+ assert.equal(read(85,1500),30,'use source sample timestamps');
+ assert.equal(read(85),0,'a verified stalled source is distinct from an unknown rate');
+ assert.equal(read(60),undefined,'counter reset');
+ assert.equal(read(90,0),undefined,'cached report');
+ assert.equal(read(120,5300),undefined,'suspended');
+ assert.equal(read(undefined),30,'optional frames counter');
+ v.trackIdentifier='other-camera';assert.equal(read(180),undefined);
+ v.trackIdentifier='front';assert.equal(read(200),undefined);
+ out.ssrc++;assert.equal(read(300),undefined);
+ out.mediaSourceId='missing';assert.equal(read(360),undefined);
+ out.mediaSourceId='main';assert.equal(read(400),undefined);
+ s.camera.muted=true;assert.equal(read(430),undefined);
+ s.camera.muted=false;assert.equal(read(460),undefined);
+ s.camera={...s.camera};assert.equal(read(500),undefined);
+}
+{
+ // Soft failure doubles the wait for the failing mode only. A stale RTC
+ // callback or a reset counter cannot trigger a promotion or rejection.
+ const s={camera:camera(),front:true,captureHeight:1080,captureFps:60,gameHD:true};
+ let t=1000,n=0;
+ startCamera(s,Duo);s.sendFps=sending(s,4,t,{frameRate:60});
+ const send=(frames,ms=2000)=>observeRtc(s,{ssrc:3,framesSent:n+=frames},t+=ms);
+ send(120);send(120);send(120);send(120);send(120);send(120);
+ assert(!highGame(s,t+6500));
+ send(60);n=0;send(0);send(60);
+ assert.equal(wanted(s,1080,t),60,'failure windows must be consecutive');
+ send(60);assert.equal(wanted(s,1080,t+34999),30);
+ assert.equal(wanted(s,1080,t+35000),60);
+ s.captureHeight=720;
+ for(let i=0;i<19;i++)send(120);
+ s.captureHeight=1080;
+ send(60);send(60);
+ assert.equal(wanted(s,720,t),60);
+ assert.equal(wanted(s,1080,t+69999),30);
+ t+=70000;
+ for(let i=0;i<12;i++)send(120);
+ send(60);send(60);
+ assert.equal(wanted(s,1080,t+35000),60,'healthy FHD cleared FHD failures');
+ // Once proven, a single unexpected slot rejection is retried. A thermal
+ // event delays the retry and a second rejection latches until track swap.
+ backoff(s,t,true);
+ t+=211000;s.hot=true;assessCamera(s,t,false);
+ assert.equal(s.motion.limit,720);
+ s.hot=false;assessCamera(s,t+=16000,false);
+ assert.equal(wanted(s,1080,t),60);
+ backoff(s,t,true);assessCamera(s,t+=500000,false);
+ assert.equal(wanted(s,1080,t),30);
+ s.camera=camera();startCamera(s,Duo);backoff(s,t,true);
+ assessCamera(s,t+=500000,false);
+ assert.equal(wanted(s,1080,t),30,'unproven camera is never forced');
+}
 {
  const s={camera:null,captureHeight:720,front:true};
  startCamera(s,{cameraHighRate:()=>assert.fail('no permission')});assert.equal(s.motion,null);

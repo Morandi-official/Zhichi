@@ -296,7 +296,7 @@ function frame(m){
    const meter=id('perfCount');if(meter)meter.textContent=String(s.perfCount);
    return
  }
- if(m.t==='hello'){diagnostics.ready=m.perf===1;diagnostics.playback=m.perfBT===1;diagnostics.levels=m.perfLevels===1;s.returnLobby=m.returnLobby===1}
+ if(m.t==='hello'){diagnostics.ready=m.perf===1;diagnostics.playback=m.perfBT===1;diagnostics.levels=m.perfLevels===1;diagnostics.rtc=m.perfRTC===1;s.returnLobby=m.returnLobby===1}
  if(m.t==='snap'||m.t==='pad')return dispatchFrame(m);
  try{return dispatchFrame(m)}
  finally{if(['room','left','replace','spectate','call','cinema'].includes(m.t)&&m.op!=='data')diagnostics.check()}

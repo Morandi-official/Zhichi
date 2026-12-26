@@ -109,7 +109,7 @@ export class CallView{
  }
  update(s){
   const time=clock(Math.max(0,(performance.now()-s.since)/1000));
-  const path=s.relay?'服务器中继':s.connected?'设备直连':'连接中';
+  const path=s.relay?'服务器中继':!s.connected?'连接中':s.rtcSample?.turn?'加密中继':'实时通话';
   this.state.textContent=s.phase==='talk'?time+(s.details?' · '+path:'')+(s.camera&&s.details?' · '+['180p','360p','540p','720p','1080p'][s.quality]+' 上限':''):s.phase==='wait'?'等待对方接听 · 接通后同步房主画面':s.phase==='prepare'?'正在准备设备':'仅限当前房间的两个人';
   this.codec.hidden=!s.details||!s.videoPath;
   this.codec.textContent=s.videoPath||'';

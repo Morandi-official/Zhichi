@@ -22,6 +22,11 @@ export const volumeFields=['bAppVol','bSysVol','bLift'];
 allow('bAppVol bSysVol',100);allow('bLift',2);
 allow('bSrcFps',480);allow('bDropN bSkipN',65535);
 allow('bBufferMs bRunMs',15000);allow('bSource',3);
+// Firmware, network addresses and raw RTP records are intentionally absent.
+export const rtcFields=['cJgoal','cJmin','cQMs','cLimit','cSrcFps','cNackN','cPliN','cFreezeN','cAJbuf','cRepair'];
+allow('cJgoal cJmin cQMs cAJbuf');
+allow('cNackN cPliN cFreezeN',65535);
+allow('cSrcFps',480);allow('cRepair',1);allow('cLimit',3);
 export function metric(k,v){
  const max=limits.get(k);
  return !!max&&Number.isFinite(v)&&v>=0&&v<=max&&(max>6&&!volumeFields.includes(k)||Number.isInteger(v))
