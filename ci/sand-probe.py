@@ -27,6 +27,7 @@ START = time.monotonic()
 # first level on slow hosted ARM translation. Never extends Unity startup.
 SIGN_EDGES=os.getenv("SAND_SIGN_EDGES")=="1"
 FIXED_COINS=os.getenv("SAND_FIXED_COINS")=="1"
+WOOD_BADGE=os.getenv("SAND_WOOD_BADGE")=="1"
 WIN_CARD=os.getenv("SAND_WIN_CARD")=="1"
 OPENING,PRIZE=(5200,100) if FIXED_COINS else (520,25)
 AFTER_WIN=OPENING+PRIZE
@@ -2600,7 +2601,42 @@ class _Lesson:
                and hits(-61,34,155,80,orange)>20 and hits(-61,34,155,80,white)>16)
         return top,unit,score,combo,progress
 
+    def _wood_badge(self):
+        # Detect the stock sp_2 brown inset first. Read physical glyphs
+        # inside it. Only recognise a hollow 0 or the central stem of 1,
+        # both followed by a bright slash and 4; never infer from score.
+        wood=lambda r,g,b:116<r<208 and 46<g<128 and 24<b<110 and r-g>49 and r-b>74
+        if self.area(self.belt,-230,35,-159,63,wood)<270:
+            return
+        l,t=self.p(-222,33,self.belt)
+        r,b=self.p(-168,65,self.belt)
+        dots={(x,y) for x in range(l,r) for y in range(t,b)
+              if min(self.rgb(x,y))>193}
+        if not dots:return
+        left,top=map(min,zip(*dots))
+        right,bottom=map(max,zip(*dots))
+        dx,dy=right-left,bottom-top
+        if not (27*self.scale<=dx<=43*self.scale and 12*self.scale<=dy<=23*self.scale):
+            return
+        if abs((left+right)*.5-self.cx+277*self.k)>3*self.scale:return
+        def columns(frac):
+            y=round(top+dy*frac)
+            return sorted(x for x,j in dots if j==y)
+        mid=columns(.5)
+        if not any(.36<=(x-left)/dx<=.60 for x in mid):return
+        if not any(.71<=(x-left)/dx<=1 for x in mid):return
+        first=[_lesson_runs(x for x in columns(f) if x<=left+.316*dx)
+               for f in (.37,.43,.50,.56,.62)]
+        if sum(len(a)==2 and a[1][0]-a[0][1]>=2 for a in first)>=3:return 0
+        # 2/4 has a diagonal. A one must have the same stroke in all
+        # middle rows and no other disconnected stroke to its left.
+        if (all(len(a)==1 for a in first)
+             and any(all((x,y) in dots for y in range(round(top+.31*dy),round(top+.76*dy)+1))
+                     for x in range(round(left+.07*dx),round(left+.23*dx)+1))):
+            return 1
+
     def _badge(self):
+        if WOOD_BADGE:return self._wood_badge()
         # Read /4 as a positioning reference. A shifted zero must never
         # be accepted as a landed bucket. A two has a diagonal, not the
         # same continuous vertical stroke as the one.
