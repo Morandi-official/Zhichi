@@ -132,17 +132,29 @@ def run():
             prop('magnet',145)
             # The magnet targets the moving green bucket on the belt.
             # A fixed screen coordinate can hit an empty belt or the queue.
-            for sample in range(11):
+            for sample in range(12):
                 m=scene(see('magnet-track-%d'%sample,.46))
                 pixels=[]
                 for i in range(-249,250,3):
                     r,g,b=m.rgb(round(cx+i*k),round(cy+5*k))
                     if g>94 and g>r+24 and g>b+38:
                         pixels.append(i)
-                if len(pixels)>=9:
-                    x=pixels[len(pixels)//2]
-                    action('magnet-target-%d'%sample,x,cy/k+4,2)
+                # Require a visible selection banner. The bucket continues to
+                # advance during screen capture and ActivityManager checks.
+                banner=sum(r>223 and g>205 and b>171 for r,g,b in
+                    [m.rgb(round(cx+i*k),round(cy+111*k)) for i in range(-215,215,5)])
+                if banner<48:
                     break
+                if len(pixels)>=10:
+                    x=pixels[len(pixels)//2]
+                    if -220<x<140:
+                        check(p.owner('before-belt-%d'%sample,pid),'belt-owner')
+                        # All taps stay on the belt, away from controls. Keep
+                        # the short burst within the current pail's path.
+                        for offset in (22,72,123):
+                            p.tap((round(cx+(x+offset)*k),round(cy+2*k)))
+                        stage('touch-magnet-selection')
+                        see('magnet-target-%d'%sample,.85)
             see('prop-result',4)
     check(p.owner('review',pid),'end-process')
     check(len(shots)>=2 and after!=still and paused!=resumed,'images')
