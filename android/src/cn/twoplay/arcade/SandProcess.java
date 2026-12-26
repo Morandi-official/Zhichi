@@ -74,11 +74,6 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     SandProcess(MainActivity home,SandHost listener) {
         owner=home;host=listener;
         target=new SurfaceView(home);
-        // Keep the external Unity buffer queue across a temporary HOME /
-        // Recents visibility change. Playback still stops with the host.
-        // Removal at session end releases the surface as usual.
-        if(android.os.Build.VERSION.SDK_INT>=34)
-            target.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
         // Match the alpha-capable buffer requested by Unity's translucent
         // Activity, while keeping the game underneath the WebView controls.
         target.getHolder().setFormat(android.graphics.PixelFormat.RGBA_8888);
@@ -161,8 +156,12 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         },500);
     }
     private int ackLevel,ackPopup;
+    // A resumed engine may retain its last plain level header. Always
+    // report the first fresh result, including a rejection of that hint.
+    private boolean confirmHud;
     private void acknowledge(int level,int popup){
-        if(level==ackLevel&&popup==ackPopup)return;
+        if(!confirmHud&&level==ackLevel&&popup==ackPopup)return;
+        confirmHud=false;
         send(HUD_READY,level,popup,null);
         ackLevel=level;ackPopup=popup;
     }
@@ -258,7 +257,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         }
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder){
-        ackLevel=ackPopup=0;
+        confirmHud=true;ackLevel=ackPopup=0;
         draw=false;focusedGame=false;
         if(attached){send(DETACH,0,0,null);attached=false;}
         hideDialog();
@@ -298,7 +297,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         if(ready&&opening&&launch!=0)send(ABORT_SCENE,launch,0,null);
     }
     @Override public void pausePlay(){
-        ackLevel=ackPopup=0;
+        confirmHud=true;ackLevel=ackPopup=0;
         ++focusCheck;focusedGame=false;run=false;hideDialog();
         if(attached)send(PAUSE,0,0,null);
         pending.clear();

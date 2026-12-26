@@ -311,9 +311,6 @@ cls('android.widget.FrameLayout','''
 ''',extends='extends ViewGroup',imports='import android.view.*;')
 cls('android.view.SurfaceView','''
  SurfaceHolder holder=new SurfaceHolder();
- public static final int SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT=2;
- public int lifecycle;
- public void setSurfaceLifecycle(int value){assert android.os.Build.VERSION.SDK_INT>=34;lifecycle=value;}
  public SurfaceView(android.content.Context a){}
  public SurfaceHolder getHolder(){return holder;}
  public int getWidth(){return holder.width;}
@@ -636,6 +633,11 @@ public final class SandHudCheck implements LocalGame.Host {
         sample(15);
         check(1,1,25602004,5124,0,179,0,-1,-1,0);
         assert reads==headerReads:"ordinary gameplay must not query the frame clock";
+        game.active(false);game.active(true);game.hudReady(0);
+        sample(16);
+        assert ack==1:"restoring the same live board must not recreate the four native labels";
+        check(1,1,25602004,5124,0,179,0,-1,-1,0);
+        assert reads==headerReads;
         board|=6L<<52;
         for(int id:new int[]{6,12,7}){
             // The prompt and live values arrive immediately. Only its

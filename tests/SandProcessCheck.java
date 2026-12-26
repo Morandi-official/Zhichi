@@ -15,7 +15,6 @@ public class SandProcessCheck {
  SurfaceHolder holder=((SurfaceView)proc.view()).getHolder();
  List<int[]> rows=new ArrayList<>();
  SandProcessCheck(){
-  assert ((SurfaceView)proc.view()).lifecycle==(Build.VERSION.SDK_INT>=34?2:0);
   pauseTimeout=detachTimeout=false;
   Looper.reset();events.clear();ready=false;root=0;failInit=false;failAttach=failInput=false;surface=null;
   Messenger.broken=false; Messenger.sender=android.os.Process.myUid();

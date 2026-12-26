@@ -107,7 +107,7 @@ public final class LocalGame {
     private static native long boardDetail();
     private static native long boardPopup();
     private boolean hudEnabled,hudQueued;
-    private int hudAck,hudLevel;
+    private int hudAck,hudLevel,resumeLevel;
     private long lastBoard,lastDetail,lastPopup;
     private final Runnable pollBoard=this::queueBoard;
     public void hudReady(int level){hudReady(level,0);}
@@ -116,6 +116,12 @@ public final class LocalGame {
         if(panel!=0&&(level==0||panel!=6&&panel!=7&&panel!=12))return;
         if(level!=0&&(level!=hudLevel||panel!=((int)lastPopup&127)))return;
         int ack=level|(panel<<12);
+        // A temporary Android pause leaves the same scene and the
+        // same header mounted. Avoid rebuilding all four Unity badges
+        // only to hide them again. boardSnapshot still checks the level
+        // against the live scene and the host reconfirms the new sample.
+        if(!hudEnabled&&ack==0)ack=resumeLevel;
+        resumeLevel=0;
         if(hudEnabled&&hudAck==ack)return;
         hudEnabled=true;
         hudAck=ack;
@@ -165,7 +171,8 @@ public final class LocalGame {
     private long stagedHeader(long board,int ack,int epoch){
         int level=(int)(board>>>32)&4095;
         if(epoch!=introEpoch||level!=introLevel){
-            introEpoch=epoch;introLevel=level;introFrame=-1;introDone=false;
+            introDone=epoch!=introEpoch&&level!=0&&ack==level;
+            introEpoch=epoch;introLevel=level;introFrame=-1;
         }
         if(level==0||introDone)return board;
         // A modal or a paused-session restore must have its frame now.
@@ -401,6 +408,10 @@ public final class LocalGame {
         ++selection;
         lastTab=-1;lastMask=0;rankPending=0;selecting=false;
         main.removeCallbacks(pollBoard);
+        // Never carry a tutorial loading frame, a settings sheet or
+        // the authority to hide a Unity dialog across a pause.
+        resumeLevel=hudEnabled&&hudLevel==hudAck&&lastTab<=0&&lastMask==0&&
+                    (lastBoard>>>52&14)==0 ? hudLevel : 0;
         hudEnabled=hudQueued=false;
         hudLevel=hudAck=0;
         lastBoard=lastDetail=lastPopup=0;
