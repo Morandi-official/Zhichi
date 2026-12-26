@@ -622,14 +622,17 @@ public final class SandHudCheck implements LocalGame.Host {
         player.drain();tick(0);game.hudReady(0);
         board=(1L<<32)|(1L<<52);
         sample(10);
-        check(1,0,0,0,1,0,0,-1,-1,0);
+        check(1,0,0,0,9,0,0,-1,-1,0);
         game.hudReady(2);sample(11);assert ack==0;
         game.hudReady(1);sample(12);assert ack==1 && updates==1;
+        sample(12);sample(13);assert updates==1;
+        sample(14);check(1,0,0,0,1,0,0,-1,-1,0);
+        int headerReads=reads;assert headerReads==4;
         board=(1L<<32)|(1L<<44)|25602004;
         detail=(5124L<<32)|179;
-        sample(13);
+        sample(15);
         check(1,1,25602004,5124,0,179,0,-1,-1,0);
-        assert reads==0:"ordinary gameplay must not query the frame clock";
+        assert reads==headerReads:"ordinary gameplay must not query the frame clock";
         board|=6L<<52;
         for(int id:new int[]{6,12,7}){
             // The prompt and live values arrive immediately. Only its

@@ -137,6 +137,8 @@ final class SandMenu extends View {
     }
     boolean hud(int level,int percent,int score,int combo,int flags,int fine,
                 int popup,int reward,int until,boolean cleared){
+        boolean stage=(flags&8)!=0;
+        flags&=7;
         if(heldBoard)return level>0&&board.showing(level)&&popup==modal;
         // Settings also owns a MENU message. Do not let its HUD reset
         // packet or a delayed board sample erase or move the paused layer.
@@ -163,6 +165,14 @@ final class SandMenu extends View {
             boardPaused=(flags&6)!=0||popup!=0;
             boardVisible=board.update(level,percent,score,combo,flags,fine);
         }else clearBoard();
+        if(stage&&live&&popup==0&&(flags&6)==0){
+            // Loading the art is the ACK, not permission to draw over
+            // the native labels still on screen. Keep the transition.
+            boolean loaded=boardVisible;
+            boardVisible=false;
+            present();
+            return loaded;
+        }
         if(transition>=0&&live){
             if(over&&(popup==6||popup==7)&&launchPage==popup)return true;
             if(over||(flags&6)!=0)transition=-1;

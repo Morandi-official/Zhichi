@@ -459,6 +459,10 @@ public class Check{
    assert menu.hud(67,16,770,0,6,1630,0,-1,-1,false);
    assert board("ding4",67,770,true).texts.contains("settings24");
    menu.scene(0,0,0);
+   // Stage and ACK artwork without showing a second level/score on
+   // top of a delayed Unity frame. Keep it out of the cast layer too.
+   assert menu.hud(501,23,998,3,8,2399,0,-1,-1,false);
+   assert frame(90).head==null&&layer==null;
    assert menu.hud(501,23,998,3,0,2399,0,-1,-1,false);
    board("ding1",501,998,false);
    assert menu.hud(501,23,999,4,0,2399,0,-1,-1,false);

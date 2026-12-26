@@ -156,6 +156,28 @@ public final class LocalGame {
         }
         return submitted?state:opaque;
     }
+    // A visible Unity Surface can lag the Java HUD acknowledgement.
+    // Stage only the first header, until the layout without the stock
+    // badges has actually been submitted. No clock reads once presented,
+    // no input hold and no delay in acquiring a game or its first frame.
+    private int introEpoch,introLevel,introFrame;
+    private boolean introDone;
+    private long stagedHeader(long board,int ack,int epoch){
+        int level=(int)(board>>>32)&4095;
+        if(epoch!=introEpoch||level!=introLevel){
+            introEpoch=epoch;introLevel=level;introFrame=-1;introDone=false;
+        }
+        if(level==0||introDone)return board;
+        // A modal or a paused-session restore must have its frame now.
+        if(((board>>>52)&6)!=0){introDone=true;return board;}
+        if((ack&4095)==level){
+            int frame;
+            try{frame=frameNumber();}catch(LinkageError missing){frame=-1;}
+            if(introFrame<0||frame<introFrame)introFrame=frame;
+            if(frame<0||frame-introFrame>=2){introDone=true;return board;}
+        }
+        return board|(8L<<52);
+    }
     private void queueBoard(){
         if(boardBlocked())return;
         hudQueued=true;
@@ -170,7 +192,7 @@ public final class LocalGame {
                     if(((value>>>52)&4)!=0)popup=boardPopup();
                 }
             }catch(LinkageError unsupported){value=detail=popup=0;}
-            final long sample=value, extra=detail, state=visiblePopup(popup,ack,epoch);
+            final long sample=stagedHeader(value,ack,epoch), extra=detail, state=visiblePopup(popup,ack,epoch);
             main.post(()->{
                 if(epoch!=walletEpoch||!live())return;
                 hudQueued=false;

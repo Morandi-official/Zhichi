@@ -309,7 +309,9 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     // and no extra frame lookup on subsequent score/animation samples.
     int replaced=0;
     if (!hud_widgets(widgets,boolean,(acknowledged&4095)!=level,&replaced)) goto original;
-    if (replaced) hud_frame(game,assembly,core,boolean);
+    // Start the original sliced rim even before the Android layer acks.
+    // Otherwise the first on-screen frame can still have a blue outline.
+    if (replaced || (acknowledged&4095)!=level) hud_frame(game,assembly,core,boolean);
     int covered=hud_fade(guide,group,single,boolean,1,cover);
     hud_lesson_ink(guide,core,covered);
     board_hud.panel=modal>0?modal:0;
