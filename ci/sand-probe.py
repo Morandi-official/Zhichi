@@ -2706,6 +2706,21 @@ class _Lesson:
                 if gap<4:return False
         return True
 
+    def merge_guide(self):
+        # The first entry of level 2 shows Unity's merge lesson, hiding
+        # the smile. Only allow a single tap on its labelled OK button.
+        blue=lambda r,g,b:r<74 and 55<g<150 and b>133 and b-r>86 and b-g>35
+        green=lambda r,g,b:90<r<165 and g>183 and b<110 and g-r>63
+        white=lambda r,g,b:min(r,g,b)>235
+        cream=lambda r,g,b:r>239 and g>233 and 200<b<241
+        return (self.w==540 and self.h==1200
+                and self.area(None,-63,-298,63,-265,blue)>97
+                and self.area(None,-124,-197,-60,-143,blue)>392
+                and self.area(None,62,-197,123,-143,blue)>392
+                and self.area(None,-173,5,173,78,cream)>2850
+                and self.area(None,-160,132,160,226,green)>5300
+                and self.area(None,-48,157,48,200,white)>131)
+
     def smile_board(self):
         # Level 2 is the yellow smile on a blue field. Its black eyes and
         # border distinguish the real game from the blue launch transition.
@@ -2969,11 +2984,18 @@ def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
                             k=min(w/750,h/1334)
                             x,y=(0,405) if go_on else (-268,-442)
                             tap((round(w/2+x*k),round(h/2+y*k)))
-                            for j in range(8):
+                            lesson_seen=False
+                            for j in range(12):
                                 if time.monotonic()+3>=deadline:return stop(route+'-deadline')
                                 follow=snap('after-'+route+'-'+str(j),pid,3)
                                 if not follow:return stop(route+'-frame')
                                 after=_Lesson(*_lesson_pixels(follow))
+                                if go_on and not lesson_seen and after.merge_guide():
+                                    if not owner('merge-tutorial',pid):return stop('tutorial-owner')
+                                    stage('level-2-merge-guide-confirm')
+                                    lesson_seen=True
+                                    tap(after.p(0,182))
+                                    continue
                                 if go_on and after.smile_board():
                                     stage('next-level-smile-confirmed')
                                     break
