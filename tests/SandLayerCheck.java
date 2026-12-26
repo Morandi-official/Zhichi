@@ -18,6 +18,12 @@ public final class SandLayerCheck {
             float first=top+(SandBoard.headTop(theme)+FIRST[theme-1])*ratio*unit;
             if(first<5.99f*unit || ratio>1 || ratio<.63f)
                 throw new AssertionError("Cropped decoration "+theme+" at "+w+"x"+h);
+            if(theme==6){
+                float ear=SandBoard.earTop(top/unit);
+                if(ear*unit+top<-.001f || ear+45>SandBoard.headTop(6)+SandBoard.BROW)
+                    throw new AssertionError("Ear/brow overlap "+w+"x"+h);
+                ratio=1;
+            }
             float last=top+Math.max(0,SandBoard.headTop(theme)+END[theme-1])*unit*ratio;
             if(last>top+24*unit || last>=h*.5f-96*k)
                 throw new AssertionError("Header crosses picture: "+w+"x"+h);

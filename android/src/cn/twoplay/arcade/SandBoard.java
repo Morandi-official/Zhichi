@@ -28,6 +28,11 @@ final class SandBoard {
     // First row with any alpha in ding1..10. Transparent padding can extend
     // off screen. Keep the visible silhouette inside, anchored to the rim.
     private static final int[] FIRST={105,100,93,89,88,0,79,110,78,83};
+    // ding6's ear tips are already flat at the top texture boundary. Align
+    // that edge with the viewport instead of floating it on a sky-coloured
+    // gap. Only the flexible ear area above the brow needs to fit.
+    static final int BROW=175;
+    static float earTop(float room){return Math.max(headTop(6),-room);}
     static float headScale(int theme,float room){
         return Math.min(1f,Math.max(0f,room-6f)/(-headTop(theme)-FIRST[theme-1]));
     }
@@ -185,6 +190,16 @@ final class SandBoard {
         }
         // Scale the decoration only. The nine-slice, sand and hit areas keep
         // their original geometry even on compact screens with tall ears.
+        if(chapter==6 && room < -headTop(6)){
+            float base=headTop(6);
+            src.set(0,0,718,BROW);
+            dst.set(-359,earTop(room),359,base+BROW);
+            c.drawBitmap(head,src,dst,sprite);
+            src.set(0,BROW,718,368);
+            dst.set(-359,base+BROW,359,base+368);
+            c.drawBitmap(head,src,dst,sprite);
+            return;
+        }
         float ratio=headScale(chapter,room);
         image(c,head,-359*ratio,headTop(chapter)*ratio,718*ratio,368*ratio);
     }
