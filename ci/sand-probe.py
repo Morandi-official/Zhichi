@@ -27,6 +27,7 @@ START = time.monotonic()
 # first level on slow hosted ARM translation. Never extends Unity startup.
 SIGN_EDGES=os.getenv("SAND_SIGN_EDGES")=="1"
 FIXED_COINS=os.getenv("SAND_FIXED_COINS")=="1"
+WIN_CARD=os.getenv("SAND_WIN_CARD")=="1"
 OPENING,PRIZE=(5200,100) if FIXED_COINS else (520,25)
 AFTER_WIN=OPENING+PRIZE
 CARDS=os.getenv("SAND_CARDS")=="1"
@@ -2245,7 +2246,7 @@ def full_panels(pid):
 
 The caller has already checked the hosted AVD, the fresh level-1 home
 and the native game PID. Every tap below needs foreground ownership and
-a new matching frame. Only the four observed buckets and Start are tapped.
+a new matching frame. Test the two win routes only after two matching frames.
 """
 import json
 import struct
@@ -2348,8 +2349,18 @@ class _Lesson:
             return
         dots={(x,y) for x in range(-31,32) for y in range(-55,22)
               if min(self.px(x,y))>210}
-        if len(dots)<260:
+        # The glossy eyes can contribute white flecks under the digit.
+        # Ignore only small isolated reflections. Never merge rows separated
+        # by a gap, or accept a second digit of comparable height.
+        runs=_lesson_runs(sorted({y for x,y in dots}))
+        bodies=[(a,b) for a,b in runs if b-a>=36]
+        if len(bodies)!=1:
             return
+        y0,y1=bodies[0]
+        body={(x,y) for x,y in dots if y0<=y<=y1}
+        if len(body)<260 or len(dots)-len(body)>24:
+            return
+        dots=body
         l,t=map(min,zip(*dots))
         r,b=map(max,zip(*dots))
         if not 19<=r-l<=47 or not 36<=b-t<=54:
@@ -2635,7 +2646,85 @@ class _Lesson:
             fill.append(max(gold)+1 if gold else 0)
         return round(100*sorted(fill)[len(fill)//2]/len(xs)) if len(fill)>=3 else None
 
+    def _win_card(self):
+        # Requiring all these independent regions rejects the stock Unity
+        # card, the previous ad/wheel layout AND a pending thumbnail.
+        def count(l,t,r,b,match):
+            return self.area(None,l,t,r,b,match)
+        gold=lambda r,g,b:r>210 and 85<g<236 and b<85
+        title=lambda r,g,b:r>228 and g>164 and 45<b<182 and g-b>46
+        lime=lambda r,g,b:g>172 and g-r>55 and g-b>85
+        lilac=lambda r,g,b:r>178 and b>222 and b-r>22 and abs(r-g)<16
+        orange=lambda r,g,b:r>220 and 90<g<155 and b<70
+        yellow=lambda r,g,b:r>219 and g>183 and b<111 and g-b>112
+        if (not FIXED_COINS
+            or count(-114,-366,114,-311,gold)<704       # gold plaque
+            or count(-210,-335,-171,-290,self.blue)<71 # blue home
+            or count(-130,-275,130,-208,title)<1024    # settlement_gxtg
+            or count(-106,-161,-20,-69,lilac)<1320
+            or count(-102,-161,104,48,orange)<1270     # completed banana
+            or count(-102,-161,104,48,yellow)<630
+            or count(-31,149,30,199,gold)<241          # pile
+            or count(-93,258,93,308,lime)<946          # centred next
+            or count(-191,258,-114,308,self.blue)>50): # no old ad
+            return False
+        # Read the blue "+100" itself. Work on physical pixels so that
+        # thin gaps survive on the compact 530x750 emulator too.
+        l,t=self.p(34,151)
+        r,b=self.p(151,196)
+        dots={(x,y) for x in range(l,r) for y in range(t,b)
+              if self.blue(*self.rgb(x,y))}
+        runs=_lesson_runs(sorted({x for x,y in dots}))
+        if len(runs)!=4:return False
+        for (l,r),value in zip(runs,"+100"):
+            ys=[y for x,y in dots if l<=x<=r]
+            top,bot=min(ys),max(ys)
+            height=(bot-top+1)/self.k
+            width=(r-l+1)/self.k
+            if not (15<height<40 and 6<width<34):return False
+            def row(f):
+                y=round(top+(bot-top)*f)
+                return [(x-l)/(r-l) for x in range(l,r+1) if (x,y) in dots]
+            def broad(f):
+                return len(row(f))>=.57*(r-l+1)
+            if value=='+':
+                if not broad(.5) or broad(.1) or broad(.9):return False
+            if value=='1':
+                # The straight stem is decisive even if the text rasterizer
+                # has slightly widened the serif on the compact screen.
+                if width>25 or height<25 or not row(.9):return False
+                if not any(all((x,y) in dots for y in range(top+4,bot-2))
+                           for x in range(l,r+1)):return False
+            if value=='0':
+                if (width<15 or height<25 or not any(broad(f) for f in (.09,.14,.18))
+                        or not any(broad(f) for f in (.82,.86,.91))):return False
+                gap=0
+                for f in (.33,.4,.45,.5,.55,.6,.67):
+                    xs=row(f)
+                    if xs and min(xs)<.27 and max(xs)>.73 and not any(.45<u<.55 for u in xs):
+                        gap+=1
+                if gap<4:return False
+        return True
+
+    def smile_board(self):
+        # Level 2 is the yellow smile on a blue field. Its black eyes and
+        # border distinguish the real game from the blue launch transition.
+        header=self._board_header()
+        if not header or header[-1]!=0:return False
+        top,unit=header[:2]
+        def count(l,t,r,b,match):
+            return sum(match(*self.rgb(round(self.cx+x*unit-.5),round(top+y*unit-.5)))
+                for x in range(l,r,4) for y in range(t,b,4))
+        blue=lambda r,g,b:b>145 and b-r>96 and b-g>42
+        yellow=lambda r,g,b:r>179 and g>139 and b<132 and g-b>54
+        dark=lambda r,g,b:max(r,g,b)<110 and max(r,g,b)-min(r,g,b)<29
+        return (count(-241,36,-150,171,blue)>240
+            and count(152,37,244,173,blue)>240
+            and count(-150,104,150,391,yellow)>1300
+            and count(-185,120,185,469,dark)>403)
+
     def victory(self):
+        if WIN_CARD:return self._win_card()
         # Independent evidence: completed art card, blue title, gold pile,
         # green continue button and the blue reward glyphs, all centred.
         if (self.area(None,-100,-318,80,-267,self.blue)<333
@@ -2870,9 +2959,33 @@ def play_level1(raw,pid,*,snap,tap,stage,owner,out,finish=True,timeout=950,
                 if victory and state['progress']>=90:
                     if won is not None and frame!=won:
                         state['victory']=True
-                        state['passed']=True
                         stage('banana-victory-panel-confirmed')
+                        if WIN_CARD:
+                            # One native touch per AVD. The independent cold
+                            # launch below rechecks 5300 / level 2 for both.
+                            go_on=(w,h)==(540,1200)
+                            route='next' if go_on else 'win-home'
+                            if not owner('before-'+route,pid):return stop(route+'-owner')
+                            k=min(w/750,h/1334)
+                            x,y=(0,405) if go_on else (-268,-442)
+                            tap((round(w/2+x*k),round(h/2+y*k)))
+                            for j in range(8):
+                                if time.monotonic()+3>=deadline:return stop(route+'-deadline')
+                                follow=snap('after-'+route+'-'+str(j),pid,3)
+                                if not follow:return stop(route+'-frame')
+                                after=_Lesson(*_lesson_pixels(follow))
+                                if go_on and after.smile_board():
+                                    stage('next-level-smile-confirmed')
+                                    break
+                                if (not go_on and full_home(follow)
+                                        and after.home_level()==2 and after.wallet()==AFTER_WIN):
+                                    stage('win-home-level-2-wallet-%d'%AFTER_WIN)
+                                    break
+                            else:return stop(route+'-unconfirmed')
+                        state['passed']=True
                         return stop('victory-plus-%d'%PRIZE)
+                    # A verified first reward sample ends the missing-frame streak.
+                    if won is None: gaps=0
                     won=frame
                     stage('base-reward-plus-%d-read'%PRIZE)
                 if gaps>=7:
@@ -3101,7 +3214,7 @@ def full_round():
                 if test['motion'] and test['restored']:
                     games+=1
                 if finish:
-                    won=test['victory']
+                    won=test['victory'] and test['passed']
         if not leave(pid,host):
             stage("exit-unconfirmed")
             break
