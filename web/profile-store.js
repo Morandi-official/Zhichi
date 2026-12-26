@@ -32,6 +32,7 @@ function project(k,v){
  case 'level-game':case 'level-video':case 'level-call':return Number.isInteger(v)&&v>=0&&v<=100?v:undefined
  }
 }
+export let dayNative=null;
 function boot(){
  try{
   if(window!==window.top||location.origin!=='https://appassets.androidplatform.net'||
@@ -43,6 +44,12 @@ function boot(){
   const api=window.DuoProfile;
   const records=JSON.parse(api.open(token));
   if(!object(records))return;
+  if(typeof window.Duo?.dayAction==='function'){
+   const call=window.Duo;
+   dayNative=(op,args={})=>{
+    try{return JSON.parse(call.dayAction(token,op,JSON.stringify(args)))}catch{return false}
+   }
+  }
   return {records,save:(k,v)=>api.save(token,k,v)}
  }catch{}
 }

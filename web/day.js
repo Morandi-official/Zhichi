@@ -1,5 +1,7 @@
 import {esc as E,icon as I,native} from './platform.js';
 import {portrait} from './friends.js';
+import {dayNative} from './profile-store.js';
+import {mountVoice} from './day-voice.js';
 import {dayStore} from './day-store.js';
 import {weather,symbol,tint,wash,horizon} from './day-sky.js';
 
@@ -36,7 +38,9 @@ function itemValue(raw,time,keep){
 export function mountDay(root,self,notice,buzz){
  let today=stamp(new Date()),selected='',month='',limit=24,mode='',editing,shared,ownerAtEdit;
  let lastSky,lastSun,editItem=-1,reviewDate,prevPair,seen=false,disposed=false,touchAt=0;
- const d=dayStore(self,changed,notice);
+ const d=dayStore(self,changed,notice,{native:dayNative});
+ const bell=dayNative?round('reminders','dayBell','提醒与桌面小组件'):'';
+ dayNative?.('opened');
  const own=date=>d.rows().find(r=>r.mine&&r.entry.date===date);
  const find=id=>root.querySelector('#'+id);
  root.innerHTML='<div id="day-content"></div><div id="day-layer" hidden></div>';
@@ -91,7 +95,7 @@ export function mountDay(root,self,notice,buzz){
   const current=me?.end??me?.sky??0;
   const sun=me?smile(me):0;
   const top='<div class="dy-hero">'+horizon(current,lastSky===current?lastSun:sun)+
-   '<div class="dy-top"><h1>Day to Day</h1>'+btn('pair',partner,'dy-pill')+round('calendar','calendar','查看日历')+'</div>'+
+   '<div class="dy-top"><h1>Day to Day</h1>'+btn('pair',partner,'dy-pill')+bell+round('calendar','calendar','查看日历')+'</div>'+
    '<div class="dy-date"><span>'+today.slice(0,4)+' 年　'+week(today)+'</span><h2>'+label(today)+'</h2>'+
    btn('compose',I(me?'edit':'plus',18)+(me?'编辑今天':'写下今天'),'dy-start')+'</div></div>';
   const status=d.status!=='online'||d.pending?btn('retry',d.status==='connecting'?'正在连接…':d.status==='offline'?'已离线 · 重连':d.pending+' 条待同步','dy-sync'):'';
@@ -114,7 +118,7 @@ export function mountDay(root,self,notice,buzz){
   layer.firstChild.scrollTop=old;
  }
  function close(){
-  mode='';layer.hidden=true;layer.innerHTML='';root.classList.remove('dy-open')
+  voice?.cancel();mode='';layer.hidden=true;layer.innerHTML='';root.classList.remove('dy-open')
  }
  function pairPanel(){
   const value=find('day-join')?.value||'';
@@ -162,7 +166,9 @@ export function mountDay(root,self,notice,buzz){
  function drawEditor(){
   const e=editing;
   const past=e.date<shift(today,-1);
-  const input='<div id="day-plans"></div><div class="dy-input"><input id="day-item" autocomplete="off" maxlength="80" placeholder="加一件事，例如 散步 下午3点" enterkeyhint="done">'+btn('add',I('plus'),'dy-add','aria-label="添加事项"')+'</div>'+
+  const dictate=dayNative?btn('mic',I('dayMic',21),'dy-icon dy-mic','aria-label="语音输入" aria-pressed="false"'):'';
+  const hint=dayNative?'<div id="day-speech" role="status" hidden></div><div class="dy-dictate">长按 ＋ 说话，上滑取消。优先使用本机识别，系统语音服务可能联网。</div>':'';
+  const input='<div id="day-plans"></div><div class="dy-input"><input id="day-item" autocomplete="off" maxlength="80" placeholder="加一件事，例如 散步 下午3点" enterkeyhint="done">'+dictate+btn('add',I('plus'),'dy-add','aria-label="添加事项"')+'</div>'+hint+
      '<div class="dy-type"><label><input type="checkbox" id="day-keep">别忘了</label><label>'+I('time',17)+'<input aria-label="时间" id="day-time" type="time"></label></div>';
   const note='<textarea wrap="soft" id="day-note" rows="3" maxlength="400" placeholder="想记下的一句话…" aria-label="一句话">'+E(e.note)+'</textarea>';
   const share='<label class="dy-publish"><span id="day-recipient">'+(d.pair&&ownerAtEdit===d.pair?'分享给 '+E(d.peer?.name||'绑定伙伴'):'仅保存在本机')+'</span><input type="checkbox" id="day-share" '+(shared?'checked ':'')+(d.pair&&ownerAtEdit===d.pair?'':'disabled')+'></label>';
@@ -199,6 +205,7 @@ export function mountDay(root,self,notice,buzz){
   return true
  }
  function saveEditor(){
+  if(find('day-speech')&&!find('day-speech').hidden)return notice('请先结束语音输入，等文字显示后再保存');
   const el=find('day-item');
   if(el&&(el.value.trim()||editItem>=0)&&!capture())return;
   const note=find('day-note'),text=find('day-after')?.value.trim();
@@ -239,11 +246,59 @@ export function mountDay(root,self,notice,buzz){
  function paintChoice(group,choice){
   for(const [i,b] of [...group.querySelectorAll('button')].entries())b.setAttribute('aria-pressed',String(i===choice))
  }
+ function speech(parts){
+  if(mode!=='edit'||!find('day-item'))return;
+  const proposed=parts.map(p=>itemValue(p,'',find('day-keep').checked));
+  if(proposed.some(i=>!i.text||[...i.text].length>80))return notice('一句最多 80 字，请分开说');
+  if(proposed.length+editing.items.length>16)return notice('剩余位置不足，一天最多 16 件事');
+  editing.items.push(...proposed);plans();buzz(10);
+  notice('已加到草稿，轻点事项可以修改')
+ }
+ const voice=dayNative?mountVoice(root,(op,id)=>dayNative('voice',{op,id}),speech,notice):null;
+ function permissions(){
+  const box=find('day-permission');if(!box)return;
+  const cfg=dayNative('settings');
+  box.innerHTML=(!cfg.granted?btn('notifications','允许通知 '+I('right',15),'dy-quiet'):'')+
+   (!cfg.exact?btn('exact','允许准时提醒 '+I('right',15),'dy-quiet'):'')+
+   (!cfg.granted||!cfg.exact?'<div class="dy-dictate">'+(!cfg.granted?'通知未开启。':'')+(!cfg.exact?'没有精确闹钟权限，系统可能推迟提醒。':'')+'</div>':'')
+ }
+ function reminders(){
+  const cfg=dayNative('settings');
+  if(!cfg)return notice('提醒设置暂不可用');
+  const clock=(key,title,i)=>'<div class="dy-setting">'+symbol(i,22)+'<label for="day-'+key+'">'+title+'</label><input id="day-'+key+'" type="time" value="'+E(cfg[key])+'">'+btn('clear'+key,I('x',15),'dy-clear','aria-label="关闭'+title+'"')+'</div>';
+  const opts=[-1,0,5,10,15,30].map(v=>'<option value="'+v+'" '+(cfg.lead===v?'selected':'')+'>'+(v<0?'关闭':v===0?'准时':'提前 '+v+' 分钟')+'</option>').join('');
+  const hours=clock('morning','早安计划',0)+clock('evening','晚安回顾',3)+'<div class="dy-setting">'+I('time',21)+'<label for="day-lead">我的待办</label><select id="day-lead">'+opts+'</select></div>';
+  const pin=cfg.pin?btn('pin',I('plus',16)+' 添加到桌面','dy-quiet'):'<p class="dy-help">长按桌面空白处，在小组件中选择「智齿组合 · 日常」。</p>';
+  modal('reminders','提醒与桌面','<div class="dy-settings">'+hours+'</div>'+
+   '<div class="dy-dictate">留空关闭早晚提醒。已写计划或记录晚安，当天不再提醒。待办只提醒自己，完成即取消。</div><div id="day-permission"></div>'+
+   '<section class="dy-widget-info"><h3>我们的日常</h3><p>桌面会显示自己的记录（含仅自己可见的内容）和伙伴的分享。轻点圆圈即可勾选或撤销自己的事项。</p>'+
+   '<div class="dy-mini" aria-hidden="true">'+weather.map((v,i)=>'<i style="background:'+tint(i)+'">'+symbol(i,18)+'</i>').join('')+'</div>'+pin+'</section>'+
+   btn('saveReminders','保存提醒','dy-primary'));
+  permissions()
+ }
+ function dailyEvent(e){
+  const type=e.detail?.type;
+  if(type==='dayHelp')notice('请从系统设置或桌面小组件列表操作');
+  if(type==='daySettings'||type==='dayResume')permissions();
+  if(type==='daySettings'&&mode!=='reminders'){
+   const c=dayNative('settings');
+   if(c&&!c.granted&&(c.morning||c.evening||c.lead>=0))notice('已保存，请在系统设置中开启通知')
+  }
+  if(type==='dayResume')rollover()
+ }
  function act(el){
   const action=el.dataset.day;
   const [,key,n]=action.match(/^([a-zA-Z]+)(\d*)$/),i=+n;
   const card=el.closest('article')?.dataset.key;
   switch(key){
+   case 'reminders':return reminders();
+   case 'pin':case 'exact':case 'notifications':if(!dayNative(key))notice('请在安卓系统中操作');return;
+   case 'clearmorning':case 'clearevening':find('day-'+key.slice(5)).value='';return;
+   case 'saveReminders':{
+    const cfg={morning:find('day-morning').value,evening:find('day-evening').value,lead:+find('day-lead').value};
+    if(!dayNative('configure',cfg))return notice('请重新点按保存');
+    close();notice('已保存提醒');return
+   }
    case 'compose':return showEditor();
    case 'begin':return showEditor(today,i);
    case 'edit':return showEditor(card);
@@ -312,6 +367,16 @@ export function mountDay(root,self,notice,buzz){
  function rollover(){
   const now=stamp(new Date());
   if(now!==today){today=now;paint()}
+  if(dayNative&&!document.hidden){
+   const updated=d.collect();
+   if(updated.length){
+    if(mode==='edit')for(const p of updated)if(editing.date===p.date){
+     const i=editing.items[p.index];
+     if(i&&p.text===i.text&&p.time===i.time&&p.keep===i.keep)i.done=p.done
+    }
+    paint()
+   }
+  }
  }
  function pull(e){touchAt=!mode&&root.scrollTop<=0&&e.touches.length===1?e.touches[0].clientY:-1}
  function release(e){
@@ -320,14 +385,26 @@ export function mountDay(root,self,notice,buzz){
  }
  const events={click,keydown:enter,touchstart:pull,touchend:release};
  for(const [name,fn] of Object.entries(events))root.addEventListener(name,fn,{passive:name.startsWith('touch')});
+ if(dayNative)window.addEventListener('duoDay',dailyEvent);
  document.addEventListener('visibilitychange',rollover);
  const timer=setInterval(rollover,30000);
  prevPair=d.pair;paint();d.start();
  function stop(){
+  voice?.();window.removeEventListener('duoDay',dailyEvent);
   disposed=true;resize?.disconnect();clearInterval(timer);document.removeEventListener('visibilitychange',rollover);
   for(const [name,fn] of Object.entries(events))root.removeEventListener(name,fn);
   d.stop()
  }
+ stop.open=target=>{
+  rollover();
+  if(mode==='edit'){notice('已保留正在编辑的草稿');return}
+  if(mode)close();
+  if(/^sky[0-6]$/.test(target))return showEditor(today,+target.slice(-1));
+  if(target==='compose')return showEditor();
+  if(target==='evening')return act({dataset:{day:'evening'},closest:()=>null});
+  selected=/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(target)?target:'';
+  limit=24;paint();root.scrollTop=0
+ };
  stop.back=()=>{if(mode)close();else if(selected){selected='';paint()}else return false;return true};
  return stop
 }

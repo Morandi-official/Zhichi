@@ -1,3 +1,5 @@
+import {dayNative} from './profile-store.js';
+import {dayStore} from './day-store.js';
 import {mountDay} from './day.js';
 import {Together} from './together.js';
 import {Arrival} from './arrival.js';
@@ -695,4 +697,19 @@ window.addEventListener('pageshow',()=>{if(!nativeVisibility)visibility(false)})
 window.duoVisibility=on=>{nativeVisibility=!!native;visibility(on)};
 window.duoBack=back;
 goto('home',false);link.connect();
+if(dayNative){
+ const enterDay=()=>{
+  const target=dayNative('take');
+  if(!target)return;
+  if(session||cinema.active||s.room||party.tree){notice('请先结束当前活动，再打开日常');return}
+  if(s.page!=='day')goto('day');
+  unmountPage?.open?.(target)
+ };
+ window.addEventListener('duoDay',e=>{
+  if(['dayOpen','dayResume'].includes(e.detail?.type))enterDay()
+ });
+ enterDay();
+ // Seed the widget after an in-place upgrade, even before visiting Day.
+ if(s.page!=='day'&&!dayNative('pending')?.length)dayStore(self,()=>{},notice,{native:dayNative}).collect()
+}
 if(typeof __PLAY_HOST__==='undefined')window.arcadeQA={party,live,cinema,get phone(){return phone},get session(){return session},get room(){return s.room},get game(){return session?.g},get page(){return s.page},link,frame,handle,visibility,startPractice,go:goto};

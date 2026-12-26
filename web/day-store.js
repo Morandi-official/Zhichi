@@ -22,13 +22,52 @@ function project(e){
  }
  return {date:e.date,sky:e.sky,end:e.end,items,note:e.note,after}
 }
-export function dayStore(self,changed,notice,options={}){
+export function dayStore(self,onChange,notice,options={}){
  const storage=()=>options.storage||env.localStorage;
  const local='duo_day_v1_'+self.key;
  const env=options.environment||window,doc=env.document;
  const own=new Map(),other=new Map(),requests=new Map();
  let active=false,socket=null,snapshot=null,q=0,tries=0,writing=null;
  let reconnect,deadline,expiry,resume,storageWarned=false;
+ const device=options.native;
+ let fresh=false,lastFrame='',ack=[];
+ function mirror(){
+   if(!device||storageWarned)return;
+   // Prefer the latest dates even if an older review was just posted.
+   const rows=d.rows().sort((a,b)=>b.entry.date.localeCompare(a.entry.date));
+   const frame={owner:self.key,pair:d.pair,fresh,peer:fresh?d.peer:null,ack,
+    rows:rows.filter(r=>r.mine).slice(0,14).concat(fresh?rows.filter(r=>!r.mine).slice(0,14):[])};
+   const serialized=JSON.stringify(frame);
+   if(serialized===lastFrame)return;
+   if(device('mirror',frame)){lastFrame=serialized;ack=[]}
+ }
+ function changed(){mirror();onChange()}
+ function collect(){
+   if(!device||storageWarned)return [];
+   const pending=device('pending');
+   const applied=[];
+   if(Array.isArray(pending)&&pending.length){
+     const prior=new Map();
+     for(const p of pending){
+       const row=own.get(p.date),it=row?.entry?.items[p.index];
+       if(!it||it.text!==p.text||it.keep!==p.keep||it.time!==p.time||it.done===p.done)continue;
+       if(!prior.has(p.date))prior.set(p.date,row);
+       const entry=structuredClone(row.entry);
+       entry.items[p.index].done=p.done;
+       own.set(p.date,{...row,entry,at:Date.now(),pending:row.pending||row.shared});
+       applied.push(p)
+     }
+     if(prior.size&&!persist()){
+       for(const [k,v] of prior)own.set(k,v);
+       notice('本机空间不足，桌面勾选尚未写入日常');
+       return []
+     }
+     // Acknowledge only after the journal and its shared outbox are durable.
+     ack=pending.map(p=>p.id);lastFrame='';
+     mirror();flush()
+   }else mirror();
+   return applied
+ }
  const d={
   pair:'',peer:null,code:'',expires:0,status:'offline',busy:false,
   get pending(){let n=0;for(const item of own.values())if(item.pending)n++;return n},
@@ -38,7 +77,7 @@ export function dayStore(self,changed,notice,options={}){
    for(const row of other.values())rows.push({...row,mine:false,shared:true,pending:false});
    return rows.sort((a,b)=>b.at-a.at||Number(b.mine)-Number(a.mine))
   },
-  start,stop,refresh,retry,send,
+  collect,start,stop,refresh,retry,send,
   save(entry,share=false){
    const page=project(entry);
    if(!page){notice('请检查日记中的日期、时间和文字长度');return false}
@@ -97,7 +136,7 @@ export function dayStore(self,changed,notice,options={}){
        else if(row.shared||row.pending)own.set(date,{...row,shared:false,pending:false})
      }
    }
-   d.pair=state.pair;d.peer=state.peer;d.code=state.code||'';
+   fresh=true;d.pair=state.pair;d.peer=state.peer;d.code=state.code||'';
    clearTimeout(expiry);
    d.expires=d.code?Date.now()+state.expires-(state.server||Date.now()):0;
    if(d.code)expiry=setTimeout(()=>{d.code='';d.expires=0;changed()},Math.max(0,d.expires-Date.now()));
@@ -226,10 +265,10 @@ export function dayStore(self,changed,notice,options={}){
    }
  }
  function retry(){if(d.status==='online')flush();else connect()}
- function visibility(){if(doc.hidden)disconnect();else connect()}
+ function visibility(){if(doc.hidden)disconnect();else {if(collect().length)onChange();connect()}}
  function start(){
    if(active)return;
-   active=true;tries=0;
+   active=true;tries=0;collect();
    env.addEventListener('online',connect);env.addEventListener('offline',disconnect);
    doc.addEventListener('visibilitychange',visibility);
    connect()

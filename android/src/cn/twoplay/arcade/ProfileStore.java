@@ -77,6 +77,8 @@ public final class ProfileStore {
         return snapshot.toString();
     }
 
+    synchronized boolean allows(String token){return opened && capability!=null && capability.equals(token);}
+
     private static int limit(String key){
         if("life".equals(key)||"prefs".equals(key))return 32768;
         if("tracks".equals(key)||"favorites".equals(key))return 4096;

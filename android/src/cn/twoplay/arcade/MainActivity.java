@@ -1,6 +1,9 @@
 package cn.twoplay.arcade;
 
 import android.app.Activity;
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
+import org.json.JSONObject;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -90,6 +93,10 @@ public final class MainActivity extends Activity {
     private final SandHost sand=new SandHost(this);
     private final SandReport sandReport=new SandReport(this);
     private final CallMedia calls = new CallMedia(this);
+    private final DayVoice dayVoice=new DayVoice(this);
+    private final java.util.concurrent.atomic.AtomicReference<String> dayTarget=new java.util.concurrent.atomic.AtomicReference<>("");
+    private volatile long dayTouch=-5000;
+    private static final int DAY_NOTIFY=2903;
     private final TreePhotos photos = new TreePhotos(this);
     private Runnable removeBackHandler;
     private long lastBuzz, lastCopy;
@@ -110,7 +117,8 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         vitals = new SessionVitals(getApplication());
         if (getRequestedOrientation()!=lobbyOrientation()) setRequestedOrientation(lobbyOrientation());
-        // No URL, script or intent extras are accepted from the launcher.
+        // Only known read/compose destinations. No content or edits via launcher intents.
+        if(state==null)dayTarget.set(DayData.route(getIntent()));
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         Window window=getWindow();
         if (Build.VERSION.SDK_INT >= 28) {
@@ -321,7 +329,7 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
-        w.addJavascriptInterface(new NativeActions(w),"Duo");
+        w.addJavascriptInterface(new NativeActions(w,profile),"Duo");
         w.addJavascriptInterface(profile,"DuoProfile");
         stage.addView(w,new FrameLayout.LayoutParams(MATCH,MATCH));
         w.loadUrl(LocalSite.START);
@@ -360,9 +368,45 @@ public final class MainActivity extends Activity {
         return foreground && hasWindowFocus() && trusted(owner) && owner.getParent()==stage
                 && !cinema.active() && !sand.active() && !calls.prompting();
     }
+    boolean dayVoiceAvailable(){return !inCall&&!calls.prompting()&&mayPickPhotos(game);}
+    void dayEvent(String json){
+        if(trusted(game))game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoDay',{detail:JSON.parse("+
+            JSONObject.quote(json)+")}))",null);
+    }
+    private void daySetting(String op,JSONObject args){
+        try{
+            if("configure".equals(op)){
+                DayReminders.configure(this,args);
+                if(Build.VERSION.SDK_INT>=33&&(args.optInt("lead",-1)>=0||!args.optString("morning").isEmpty()||
+                    !args.optString("evening").isEmpty())&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0){
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},DAY_NOTIFY);
+                    return;
+                }
+            }else if("notifications".equals(op)){
+                startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
+            }else if("exact".equals(op)&&Build.VERSION.SDK_INT>=31){
+                startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName())));
+            }else if("pin".equals(op)){
+                AppWidgetManager manager=AppWidgetManager.getInstance(this);
+                if(!manager.isRequestPinAppWidgetSupported()||
+                    !manager.requestPinAppWidget(new ComponentName(this,DayWidget.class),null,null))
+                    dayEvent("{\"type\":\"dayHelp\"}");
+                return;
+            }
+            dayEvent("{\"type\":\"daySettings\"}");
+        }catch(RuntimeException ignored){dayEvent("{\"type\":\"dayHelp\"}");}
+    }
+    @Override protected void onNewIntent(Intent i){
+        super.onNewIntent(i);
+        String target=DayData.route(i);
+        if(!target.isEmpty()){
+            dayTarget.set(target);
+            dayEvent("{\"type\":\"dayOpen\"}");
+        }
+    }
     boolean choosingPhotos(){return photos.prompting();}
     @Override protected void onActivityResult(int code,int result,Intent data) {
-        if(!photos.result(code,result,data))super.onActivityResult(code,result,data);
+        if(!dayVoice.result(code,result,data)&&!photos.result(code,result,data))super.onActivityResult(code,result,data);
     }
     boolean atHome() {return foreground;}
     boolean captureFocus(){return hasWindowFocus()||cinema.visible()||sand.keyFocus();}
@@ -402,6 +446,7 @@ public final class MainActivity extends Activity {
         if((event.getFlags()&obscured)!=0 || action==MotionEvent.ACTION_CANCEL)storageOwner=null;
         else if(action==MotionEvent.ACTION_UP)storageInteraction();
         boolean userTap=action==MotionEvent.ACTION_UP && (event.getFlags()&obscured)==0;
+        if(action==MotionEvent.ACTION_DOWN||userTap)dayTouch=(event.getFlags()&obscured)==0?SystemClock.uptimeMillis():-5000;
         photos.interaction(userTap);
         calls.entryTap(userTap);
         if ((action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP)
@@ -446,6 +491,8 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] results) {
         super.onRequestPermissionsResult(code,names,results);
+        dayVoice.permission(code,results);
+        if(code==DAY_NOTIFY){DayReminders.rearm(this);dayEvent("{\"type\":\"daySettings\"}");return;}
         calls.result(code,names,results);
     }
     private boolean playingFast;
@@ -491,6 +538,8 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();resumeVisible();
+        DayReminders.rearm(this);
+        dayEvent("{\"type\":\"dayResume\"}");
     }
     private void resumeVisible(){
         foreground=true;paused=false;sand.activity(true);gameRefresh();cinema.resumePanel();
@@ -509,6 +558,7 @@ public final class MainActivity extends Activity {
         sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
     }
     @Override protected void onPause() {
+        dayVoice.pause();
         storageOwner=null;
         // The non-interactive :sand window does not cover this view. Keep
         // the surface, touch bridge and live call until actual backgrounding.
@@ -518,7 +568,7 @@ public final class MainActivity extends Activity {
         // existing room and tracks until the user responds or truly leaves.
         // BtSession tracks the visible activity stack across Android
         // dialogs and navigation between the lobby and player.
-        if(!cinema.active()&&!calls.prompting())pauseGame();
+        if(!cinema.active()&&!calls.prompting()&&!dayVoice.prompting())pauseGame();
         super.onPause();
     }
     @Override protected void onStop() {
@@ -527,6 +577,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        dayVoice.destroy();
         photos.cancel();
         sand.destroy();vitals.close();clearBrowse();clearSandFrames();
         cinema.dispose();
@@ -571,7 +622,33 @@ public final class MainActivity extends Activity {
         private final WebView owner;
         private final StorageStats storage=new StorageStats();
         private long reportedAt;
-        NativeActions(WebView view){owner=view;}
+        private final ProfileStore profile;
+        NativeActions(WebView view,ProfileStore store){owner=view;profile=store;}
+        @JavascriptInterface public String dayAction(String token,String op,String raw){
+            if(owner!=game||!profile.allows(token)||op==null||raw==null||raw.length()>320000)return "false";
+            try{
+                JSONObject args=new JSONObject(raw);
+                MainActivity a=MainActivity.this;
+                switch(op){
+                    case "take":return JSONObject.quote(dayTarget.getAndSet(""));
+                    case "mirror":return Boolean.toString(DayData.mirror(a,args));
+                    case "pending":return DayData.pending(a).toString();
+                    case "opened":DayReminders.opened(a);return "true";
+                    case "settings":return DayReminders.settings(a).put("pin",
+                        AppWidgetManager.getInstance(a).isRequestPinAppWidgetSupported()).toString();
+                    case "voice":
+                        String action=args.optString("op");
+                        if(("start".equals(action)||"hold".equals(action))&&SystemClock.uptimeMillis()-dayTouch>2000)return "false";
+                        runOnUiThread(()->{if(trusted(owner))dayVoice.action(action,args.optString("id"));});
+                        return "true";
+                    case "pin":case "configure":case "notifications":case "exact":
+                        if(SystemClock.uptimeMillis()-dayTouch>2200)return "false";
+                        runOnUiThread(()->{if(trusted(owner)&&foreground)daySetting(op,args);});
+                        return "true";
+                    default:return "false";
+                }
+            }catch(Exception ignored){return "false";}
+        }
         private boolean enabled(){return foreground&&trusted(owner);}
         @JavascriptInterface public int cameraHighRate(boolean front){
             return owner==game?CameraCapabilities.highRate(MainActivity.this,front):0;
@@ -689,14 +766,14 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(trusted(owner))calls.arrivalConsent(owner,on);});
         }
         @JavascriptInterface public void prepareArrival(){
-            runOnUiThread(()->{if(trusted(owner))calls.prepareArrival(owner);});
+            runOnUiThread(()->{if(trusted(owner)){dayVoice.action("cancel","");calls.prepareArrival(owner);}});
         }
         @JavascriptInterface public void prepareCapture(final boolean mic,final boolean camera){
             runOnUiThread(new Runnable(){
-                @Override public void run(){calls.arm(owner,mic,camera);}
+                @Override public void run(){dayVoice.action("cancel","");calls.arm(owner,mic,camera);}
             });
         }
-        @JavascriptInterface public boolean capturePrompt(){return calls.prompting();}
+        @JavascriptInterface public boolean capturePrompt(){return calls.prompting()||dayVoice.prompting();}
         @JavascriptInterface public void mediaLevel(final int percent){
             if(percent<0||percent>100)return;
             runOnUiThread(()->{
@@ -717,7 +794,7 @@ public final class MainActivity extends Activity {
                     // WebView from one BT activity to another. Remember the
                     // request, but wait for a visible surface to route audio.
                     if(!visibleApp(owner)&&!cinema.active())return;
-                    inCall=true;sand.call(true);
+                    dayVoice.action("cancel","");inCall=true;sand.call(true);
                     cinema.updateAudioMode();
                     resumeCallAudio();
                 }

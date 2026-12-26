@@ -1242,3 +1242,25 @@ button.dy-task{padding:3px 0}
  #day .dy-top{gap:4px}
 }
 @media(max-width:370px){.dy-top{gap:4px}.dy-date h2{font-size:32px}.dy-stream{padding-left:13px;padding-right:13px}.dy-chip{gap:2px;padding:6px}.dy-by small{font-size:10px}}
+/* Day to Day · dictation, alarms and the launcher companion */
+.dy-top:has([data-day=reminders]) .dy-pill{max-width:32%}
+.dy-mic{min-width:41px;height:44px;color:var(--plum)}
+.dy-mic[aria-pressed=true]{background:#cf5762;color:#fff;box-shadow:0 0 0 5px #f0908444}
+.dy-input [data-day=add]{touch-action:none;user-select:none;-webkit-touch-callout:none;-webkit-user-select:none}
+.dy-dictate{color:var(--ink2);line-height:1.6;font-size:12px;margin:8px 2px 10px}
+#day-speech{padding:9px 13px;background:#fbe9d8;color:#6f4260;font-size:14px;line-height:1.6;border-radius:14px;overflow-wrap:anywhere;margin:11px 0}
+.dy-settings{background:#88779f0d;border-radius:20px;padding:3px 12px}
+.dy-setting{display:flex;align-items:center;gap:9px;min-height:59px}
+.dy-setting+.dy-setting{border-top:1px solid #67517d16}
+.dy-setting label{flex:1;font-size:15px;font-weight:600}
+.dy-setting select,.dy-panel .dy-setting input[type=time]{border-radius:12px;border:0;background:#fff9;color:var(--plum);padding:8px;width:110px;min-width:0;min-height:40px;font:inherit;font-size:15px}
+.dy-setting select{width:141px}
+.dy-setting .dy-clear{padding:9px 4px;color:var(--ink2)}
+.dy-widget-info{padding:14px 18px 8px;background:linear-gradient(173deg,#fffbf5 26%,#fff0d4 63%,#ffdcc8 81%,#f3d8f4);border:1px solid #fff;box-shadow:0 4px 13px #4636340c;border-radius:21px;color:#48363e;margin:17px 0 7px}
+.dy-panel .dy-widget-info h3{margin:0;font-size:16px}
+.dy-widget-info p{font-size:13px;line-height:1.65;margin:6px 0}
+.dy-mini{display:flex;align-items:center;justify-content:space-between;gap:7px;margin:12px 0 4px}
+.dy-mini i{display:grid;place-items:center;flex:auto;max-width:46px;border-radius:10px;height:32px;background-blend-mode:screen;background-image:linear-gradient(#ffffff90,transparent);box-shadow:0 2px 4px #8c6b682b,inset 0 1px #ffffffbd}
+.dy-mini i:nth-last-child(-n+2){color:white}
+@media(max-width:395px){.dy-top{gap:5px}.dy-top h1{font-size:20px}.dy-top .dy-pill{padding:4px 8px;max-width:30%}.dy-setting{gap:6px}.dy-setting label{font-size:14px}}
+@media(max-width:345px){.dy-top h1{font-size:17px}.dy-top .dy-icon{min-width:34px}.dy-top .dy-pill{font-size:12px;padding:4px 6px;gap:3px}.dy-setting>svg{display:none}}

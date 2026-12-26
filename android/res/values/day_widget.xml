@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="day_widget_label">日常</string>
+    <string name="day_widget_description">一起看两个人的日常，轻点勾选自己的待办</string>
+    <string name="day_widget_invite">今天是什么天气？</string>
+    <string name="day_widget_hint">选个天气，写下今天的打算。</string>
+    <string name="day_widget_refresh">刷新日常</string>
+    <string name="day_widget_prev">上一页</string>
+    <string name="day_widget_next">下一页</string>
+    <style name="day_widget_weather">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:padding">3dp</item>
+        <item name="android:scaleType">fitCenter</item>
+    </style>
+    <style name="day_widget_button">
+        <item name="android:layout_width">30dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:padding">7dp</item>
+        <item name="android:scaleType">fitCenter</item>
+    </style>
+</resources>
