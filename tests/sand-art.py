@@ -41,9 +41,11 @@ def match(im,art,x,y,w,h,ignore):
 
 def plate(path,art,plus=False):
     im=picture(path)
-    def omit(x,y):
-        return (18 if plus else 36)<x<(84 if plus else 116) and 18<y<61
-    return match(im,art,-356,50,164,84,omit)
+    if plus:
+        # Right portion of sp holds the real plus. Its top seam is covered
+        # by the lower bevel of sp_2, which contains the count above it.
+        return match(im,art.crop((91,0,156,80)),-360,-161,66,65,lambda x,y:y<22)
+    return match(im,art,-373,-162,80,66,lambda x,y:17<x<139 and 18<y<62)
 
 
 def check(apk,base):
@@ -62,7 +64,8 @@ def check(apk,base):
             p=sorted((d/'trial-3').glob('after-next-*.png'))[-1]
             right,wrong=plate(p,expand,True),plate(p,full)
             print('level 2 unlock',round(right,3),'versus full',round(wrong,3))
-            assert right>.85 and right>wrong+.06
+            count=match(picture(p),full,-373,-212,80,66,lambda x,y:17<x<139 and 18<y<62)
+            assert count>.85 and right>.85 and right>wrong+.06
         else:
             for who in ('retry','home'):
                 panels=sorted((d/'defeat').glob('exit-'+who+'-over*.png'))
