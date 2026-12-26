@@ -141,6 +141,15 @@ for second in range(1,91):
 PYCPU
 adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
 echo "Installed disposable copy"
+if [[ "${SAND_THEME_PROBE:-}" == 1 ]]; then
+    # This runner has no update certificate. Test the unmodified app via
+    # an Android instrumentation fixture signed with the same one-off key.
+    platform="$ANDROID_HOME/platforms/android-35/android.jar"
+    if [[ ! -f "$platform" ]]; then sdkmanager "platforms;android-35" >/dev/null; fi
+    bash "$GITHUB_WORKSPACE/ci/sand-fixture.sh" "$sdk" "$platform"
+    timeout 600 python3 -IB "$GITHUB_WORKSPACE/ci/sand-scenes.py" "$base/evidence"
+    exit 0
+fi
 if [[ "${PROFILE_UPGRADE_ONLY:-}" == 1 ]]; then
     "$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26 \
         --v1-signing-enabled false --v4-signing-enabled false --out updated.apk updated-unsigned.apk

@@ -1,0 +1,185 @@
+name: Sand theme evidence on disposable emulators
+run-name: scenes-${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      scene_group:
+        description: Choose the scene set
+        type: choice
+        required: true
+        options: [pilot, phone, tablet, extra]
+      source_sha:
+        description: Source commit from the local controller
+        required: true
+        type: string
+      source_branch:
+        description: Disposable source branch
+        required: true
+        type: string
+      request_id:
+        description: 32 lowercase hexadecimal characters
+        required: true
+        type: string
+      recipient:
+        description: One-time public X.509 certificate (base64 DER)
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: sand-scenes-${{ inputs.scene_group }}
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: ${{ inputs.source_sha }}
+  REQUEST_ID: ${{ inputs.request_id }}
+  SOURCE_BRANCH: ${{ inputs.source_branch }}
+  RECIPIENT: ${{ inputs.recipient }}
+  BINDING: unsigned-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.request_id }}-${{ inputs.source_sha }}
+jobs:
+  compile:
+    if: >-
+      github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
+      github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      temporary_id: ${{ steps.transfer.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - name: Verify the pinned source and recipient
+        run: |
+          test "$SOURCE_SHA" = 35a430e5fea71adf63884b21f7610e9b02e3d4de
+          python3 -IB ci/verify.py
+      - name: Check hosted toolchain
+        run: |
+          /usr/bin/python3 -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          "$JAVA_HOME_21_X64/bin/java" -version
+          node --version
+          bash ci/sdk.sh
+      - name: Fetch encrypted inputs
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' --location \
+            -o inputs.gcm https://github.com/Morandi-official/Zhichi/releases/download/ci-inputs-184/zhichi-ci-inputs-184.gcm
+          echo '7045c12dc3b315a965b34873d65c8f1555b1ec051a8f794b00b86d025d201fa8  inputs.gcm' | sha256sum --check
+      - name: Authenticate inputs
+        env:
+          ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
+        run: |
+          node ci/envelope.mjs open sand-ui-v1 ci/sand-ui.gcm "$RUNNER_TEMP/sand-ui.zip"
+          node ci/envelope.mjs open inputs-v184 "$RUNNER_TEMP/inputs.gcm" "$RUNNER_TEMP/inputs.tar.gz"
+          cd "$RUNNER_TEMP"
+          echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check
+      - name: Compile and test on Linux without signing credentials
+        working-directory: source
+        run: |
+          set -eu
+          env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" \
+            "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out" "126" \
+            > "$RUNNER_TEMP/build.log" 2>&1 || {
+              /usr/bin/python3 -IB "$GITHUB_WORKSPACE/ci/diagnose.py" "$RUNNER_TEMP/build.log"
+              echo '::error::Compilation or regression tests failed. Private logs were withheld.'
+              exit 1
+            }
+      - name: Seal the unsigned package
+        env:
+          ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
+        run: node ci/envelope.mjs seal "$BINDING" "$RUNNER_TEMP/out/unsigned.apk" "$RUNNER_TEMP/unsigned.gcm"
+      - id: transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned.gcm
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  probe:
+    needs: compile
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      needs.compile.result == 'success' && github.ref == 'refs/heads/main' &&
+      github.actor_id == '204281968' && github.triggering_actor == 'Morandi-official'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include: ${{ fromJSON(inputs.scene_group == 'pilot' && '[{"screen":"normal","level":51},{"screen":"compact","level":2001}]' || inputs.scene_group == 'phone' && '[{"screen":"normal","level":51},{"screen":"normal","level":56},{"screen":"normal","level":61},{"screen":"normal","level":66},{"screen":"normal","level":71},{"screen":"normal","level":76},{"screen":"normal","level":81},{"screen":"normal","level":86},{"screen":"normal","level":91},{"screen":"normal","level":96}]' || inputs.scene_group == 'tablet' && '[{"screen":"compact","level":51},{"screen":"compact","level":56},{"screen":"compact","level":61},{"screen":"compact","level":66},{"screen":"compact","level":71},{"screen":"compact","level":76},{"screen":"compact","level":81},{"screen":"compact","level":86},{"screen":"compact","level":91},{"screen":"compact","level":96}]' || '[{"screen":"normal","level":2046},{"screen":"compact","level":2046}]') }}
+    env:
+      AVD_SCREEN: ${{ matrix.screen }}
+      SAND_SCENE: ${{ matrix.level }}
+      SAND_PROBE_SECONDS: '1350'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          sparse-checkout: ci
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.compile.outputs.temporary_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/transfer
+      - name: Verify encrypted input on the disposable runner
+        env:
+          ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
+        run: |
+          node ci/envelope.mjs open "$BINDING" "$RUNNER_TEMP/transfer/unsigned.gcm" "$RUNNER_TEMP/unsigned.apk"
+          unset ZHICHI_INPUT_KEY
+          python3 -IB ci/publish.py check "$RUNNER_TEMP/unsigned.apk" "$(bash ci/sdk.sh)" "126"
+      - name: Start a disposable Android device and check native controls
+        run: SAND_THEME_PROBE=1 bash ci/sand-avd.sh
+      - name: Seal emulator evidence to the requesting developer
+        if: always()
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          test -d evidence || exit 0
+          printf '%s' "$RECIPIENT" | base64 -d | openssl x509 -inform DER > recipient.pem
+          python3 -IB - <<'PYHASH'
+          import hashlib,json,zipfile
+          with zipfile.ZipFile("unsigned.apk") as z:
+              with open('evidence/game-digests.json','w') as out:
+                  json.dump({k:hashlib.sha256(z.read(k)).hexdigest() for k in z.namelist() if k.startswith(("assets/","lib/","classes")) and not k.endswith("/")},out,sort_keys=True)
+          PYHASH
+          tar czf evidence.tar.gz evidence
+          openssl cms -encrypt -binary -outform DER -aes-256-gcm -in evidence.tar.gz -out avd.p7m -recip recipient.pem
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: scene-${{ matrix.screen }}-${{ matrix.level }}
+          path: ${{ runner.temp }}/avd.p7m
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 1
+
+  cleanup:
+    needs: [compile, probe]
+    if: always() && needs.compile.result == 'success' && github.actor_id == '204281968' && github.triggering_actor == 'Morandi-official'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          sparse-checkout: ci
+          persist-credentials: false
+      - name: Remove this encrypted intermediate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRANSFER_ID: ${{ needs.compile.outputs.temporary_id }}
+        run: |
+          [[ "$TRANSFER_ID" =~ ^[0-9]+$ ]]
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$TRANSFER_ID"

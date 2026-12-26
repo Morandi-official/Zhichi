@@ -1,0 +1,112 @@
+"""Visual sampling only on a disposable Google APIs AVD. No saved data edits.
+Use the same first-run navigation and same process checks as the release test.
+All scene changes, including the real collection voucher, are Android taps.
+"""
+import importlib.util
+import sys,os,time,signal,re,traceback
+from pathlib import Path
+spec=importlib.util.spec_from_file_location('probe',Path(__file__).with_name('sand-probe.py'))
+p=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(p)
+out=p.OUT
+stage=p.stage
+level=int(os.environ['SAND_SCENE'])
+assert level in (51,56,61,66,71,76,81,86,91,96,2001,2046)
+def check(ok,reason):
+    if not ok:
+        stage('failed-'+reason)
+        raise RuntimeError(reason)
+def run():
+    signal.alarm(580)
+    check(p.SERIAL=='emulator-5554' and any(p.adb('shell','getprop',prop).strip()==b'1' for prop in ['ro.kernel.qemu','ro.boot.qemu']),'device')
+    p.SAFE=True
+    p.WIDTH,p.HEIGHT=w,h=map(int,re.findall(rb'(\d+)x(\d+)',p.adb('shell','wm','size'))[-1])
+    check((w,h) in ((540,1200),(530,750)),'size')
+    k=min(w/750,h/1334)
+    cx,cy=w/2,h/2
+    stage('requested-level-%d-%dx%d'%(level,w,h))
+    p.adb('shell','input','keyevent','KEYCODE_WAKEUP')
+    p.adb('shell','wm','dismiss-keyguard')
+    p.launcher()
+    time.sleep(3)
+    pid,home=p.full_enter(1)
+    def see(name,delay):
+        raw=p.snap(name,pid,delay)
+        check(raw,name+'-surface')
+        return raw
+    def touch(name,point):
+        x,y=map(round,point)
+        check(0<x<w and 0<y<h and p.owner('before-'+name,pid),name+'-target')
+        p.tap((x,y))
+        stage('touch-%s-%d-%d'%(name,x,y))
+    def action(name,x,y,delay=2.5):
+        touch(name,(cx+x*k,y*k))
+        return see(name,delay)
+    def scene(raw):
+        return p._Lesson(*p._lesson_pixels(raw))
+    # Start from an unplayed board. New progress comes only from using the
+    # built-in voucher on this blank test account.
+    check(p.full_home(home),'fresh')
+    album=action('album',-w/(3*k),h/k-82,5)
+    check(not p.full_home(album),'album')
+    current=action('ticket',261,182)
+    page=(level-1)//25
+    span=min(w/k-32,938)
+    row=min((h/k-493)/5,span/5+64)
+    if page>=20:
+        current=action('chapter',(page//20-2)*span/5,185)
+    for i in range(page%20):
+        current=action('next%d'%i,span/2-112,h/k-87,1.2)
+    tile=(level-1)%25
+    target=action('chosen',(tile%5-2)*span/5,cy/k+(tile//5-2)*row-5)
+    check(target!=current,'choice')
+    # Confirm on the voucher sheet. Never spend from a shop or another card.
+    m=scene(target)
+    def area(x,y,fun):
+        return sum(fun(*m.rgb(round(cx+(x+i)*k),round(cy+(y+j)*k))) for i in range(-85,86,5) for j in range(-33,34,4))
+    check(area(145,243,lambda r,g,b:g>125 and g-r>24 and g-b>48)>125,'confirm')
+    replay=action('unlock',145,cy/k+243,5)
+    for i in range(4):
+        if p.full_home(replay):break
+        replay=see('recheck-home-%d'%i,3)
+    check(p.full_home(replay),'return-home')
+    if level>2000:
+        action('all-covers',-w/(3*k),h/k-82,4)
+        p.adb('shell','input','swipe',int(cx),round(h-278*k),int(cx),round(245*k),600)
+        see('all-bottom',2)
+        replay=action('home',0,h/k-82,4)
+        check(p.full_home(replay),'album-return')
+    touch('play',(cx,cy+273*k))
+    ready=False
+    for i,delay in enumerate((8,4,4,4,4,4)):
+        raw=see('loading-%d'%i,delay)
+        if scene(raw)._board_header():
+            ready=True
+            break
+    check(ready,'native-level-header')
+    still=see('still',3)
+    check(scene(still)._board_header(),'settled')
+    stage('board-visible')
+    # The level pack uses four front positions. Pick a front pail, not a
+    # specific colour, so shuffle and randomised layouts remain testable.
+    point=(round(cx-210*k),round(cy+192*k))
+    check(p.owner('first-bucket',pid),'tappable')
+    shots=p.burst(pid,point,False)
+    stage('recorded-%d-motion-frames'%len(shots))
+    after=see('after',.35)
+    see('travel',2)
+    see('late',2.5)
+    paused=action('paused',-304,44,4)
+    see('paused-still',1.5)
+    resumed=action('resumed',143,cy/k+198,4)
+    check(p.owner('review',pid),'end-process')
+    check(len(shots)>=2 and after!=still and paused!=resumed,'images')
+    check((out/'throw.mp4').is_file(),'clip')
+    stage('scene-captured-for-review')
+if __name__=='__main__':
+    try:run()
+    except Exception as e:
+        stage('scene-interrupted')
+        (out/'probe-line.txt').write_text(str([(Path(f.filename).name,f.lineno) for f in traceback.extract_tb(e.__traceback__)]))
+        if p.SAFE:p.screenshot('last')
+        sys.exit(1)
