@@ -153,7 +153,10 @@ public java.awt.geom.Path2D clip;
  public void clipOutPath(Path p){}
  public void scale(float a,float b,float x,float y){}
  public void scale(float a,float b){lastScale=a;}
- public void clipOutRect(float x,float y,float w,float h){}
+ public boolean cutBadge;
+ public void clipOutRect(float x,float y,float w,float h){
+  if(x<0&&w>0&&y>0)cutBadge=true;
+ }
  public void translate(float a,float b){}
 }
 """,
@@ -521,8 +524,11 @@ public class Check{
    menu.display(true,true);board("ding1",501,999,true);
    menu.scene(0,0,0);
    for(int flags:new int[]{2,4,6}){
-    assert menu.hud(501,23,999,4,flags,2399,0,-1,-1,false);
-    board("ding1",501,999,true);
+    // A late native pause must not cut the badge before a sheet is drawn.
+    assert menu.hud(501,23,999,4,flags,(0x41<<16)|2399,0,-1,-1,false);
+    Canvas waiting=board("ding1",501,999,true);
+    assert !waiting.cutBadge && waiting.sprites.contains("sp_2");
+    assert waiting.texts.contains("1/4") && layer.text.contains("1/4");
    }
    for(int id:new int[]{12,7,6}){
     String control=id==12?"继续游戏":id==7?"重新开始":"下一关";

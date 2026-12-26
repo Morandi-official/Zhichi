@@ -309,7 +309,10 @@ final class SandMenu extends View {
         // Draw the exact same layers in this order on the host and mirror.
         // Unity dims the whole Surface behind native Settings and prompts.
         // Only tint our sprites in those cases. SandEnd draws its own scrim.
-        if(boardVisible)board.draw(c,gameSettings()||boardPaused&&!ending.visible());
+        if(boardVisible){
+            boolean sheet=gameSettings();
+            board.draw(c,sheet||boardPaused&&!ending.visible(),sheet&&!card);
+        }
         if(card){
             if(mask>=16)settings.draw(c);else prize.draw(c);
         }else if(page==2||album.previewing()){
