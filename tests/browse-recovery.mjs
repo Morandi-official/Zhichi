@@ -230,3 +230,41 @@ console.log('BT and XT Cinema signaling after sender and receiver failures passe
  globalThis.fetch=fetch;globalThis.location=location;
  console.log('One-use bridge: out-of-order, inline, epoch, timeout, fallback, invalid handle OK')
 }
+
+// One delayed 410 (expired single-use local frame) is recoverable. No
+// probing while the camera is adapting. A second miss sticks to inline
+// data, even across several more minutes of healthy receipts.
+{
+ const fetch=globalThis.fetch,location=globalThis.location;
+ globalThis.location={origin:'https://appassets.androidplatform.net'};
+ globalThis.fetch=async()=>({ok:false,status:410});
+ const {host,commands,close}=pair();
+ const binary=()=>commands.filter(([k])=>k==='binary').map(([,v])=>v).join('');
+ let frames=0;
+ host.c.pipe.send=()=>frames++;
+ const expire=async()=>{
+  host.ingest(['a'.repeat(32),true,1920,1080,60,1,Date.now()],true);
+  await new Promise(resolve=>setImmediate(resolve))
+ };
+ const run=seconds=>{
+  const last=frames;
+  for(let i=0;i<60*seconds;i++){
+   t+=1000/60;
+   host.ingest(['AAAAAWdCwDIAAAABZQA=',i%60===0,1920,1080,60,2,Date.now()]);
+   if(i%10===0)host.accept({v:host.epoch,n:host.seq,fps:60});
+   if(i%30===0)host.pulse(t)
+  }
+  assert.equal(frames-last,seconds*60)
+ };
+ await expire();
+ run(7);assert.equal(binary(),'10');
+ host.c.phone.urgent=false;host.c.phone.congested=true;
+ run(6);assert.equal(binary(),'10');
+ host.c.phone.congested=false;
+ run(1);assert.equal(binary(),'10');
+ run(4);assert.equal(binary(),'101');
+ await expire();run(120);assert.equal(binary(),'1010');
+ assert(host.binaryBlocked);close();
+ globalThis.fetch=fetch;globalThis.location=location;
+ console.log('Binary bridge one-shot recovery, sustained inline fallback and camera priority OK')
+}

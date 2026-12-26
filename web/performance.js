@@ -1,6 +1,6 @@
 // A diagnostic window belongs to a single live activity. No offline queue,
 // persistent client identifier, screen pixels, audio or input values.
-import {metric} from './performance-fields.js';
+import {metric,playbackFields} from './performance-fields.js';
 export const build=typeof __DUO_BUILD__==='number'?__DUO_BUILD__:46;
 function scope(r,session,live,cinema,phone){
  if(!r||r.solo||r.paused||r.players?.length!==2||!r.players[0]?.online||!r.players[1]?.online)return;
@@ -22,11 +22,27 @@ export class PairedPerformance{
    if(this.source)this.source.perfActive=false;
    if(this.call)this.o.phone.perfActive=false;
    this.source=this.call=this.socket=this.kind=null;
-   this.due=0
+   this.due=0;this.blocked=false;this.sentAt=null;this.late=false
+ }
+ // All state stays in this process. Only the server's post-write
+ // receipt advances the visible counter; never infer success from send().
+ ack(){this.sentAt=null;this.late=false}
+ description(now){
+   if(this.o.permitted?.()===false)return '已关闭';
+   if(!this.o.link.hello||this.o.link.ws?.readyState!==1)return '等待连接';
+   if(!this.ready)return '服务端暂未开启';
+   if(!this.kind)return '等待双人同步';
+   if(this.blocked)return '网络繁忙，优先传输画面';
+   if(this.sentAt!=null)return now-this.sentAt>10000?'尚未收到云端回执':'等待云端回执';
+   return this.late?'本轮未上传，等待下一次采样':'双人采样中'
  }
  check(now=performance.now()){
    // Diagnostics must never prevent gameplay, even on a partial WebView.
    try{this.tick(now)}catch{try{this.reset()}catch{}}
+   if(this.o.describe)try{
+     const hint=this.description(now);
+     if(hint!==this.hint){this.hint=hint;this.o.describe(hint)}
+   }catch{}
    const state=this.kind?2:this.o.permitted?.()===false?0:1;
    if(this.status!==state){this.status=state;try{this.o.vitals?.(state===2)}catch{}}
  }
@@ -46,10 +62,12 @@ export class PairedPerformance{
    }
    if(now<this.due)return;
    const span=Math.round(now-this.since);
-   // A spectator video write may coincide with a poll. Keep the live
+   // Any media write may coincide with a poll. Keep the live
    // counters until a clear poll, with no pending packet, retry timer or
    // extra traffic. Bound the window even if every poll hits a burst.
-   if(kind==='watch'&&span<13000&&link.ws.bufferedAmount>4096)return;
+   this.blocked=link.ws.bufferedAmount>4096;
+   if(this.blocked&&span<13000)return;
+   this.late=true;
    this.since=now;this.due=now+5000;
    const data={span,...source?.perfSample(),...call&&phone.perfSample()};
    // Never queue a sample ahead of time-critical controls/audio or replay
@@ -60,8 +78,12 @@ export class PairedPerformance{
    if(kind==='game'||kind==='watch')data.eco=Number(!!o.eco());
    data.pressure=Number(!!link.pressured);
    for(const [k,v] of Object.entries(data))if(!metric(k,v))delete data[k];
+   // If a deployment is rolled back it will reject unknown keys.
+   if(data.bMode!==3||!this.playback)for(const k of playbackFields)delete data[k];
    if(!Object.keys(data).some(k=>'bcg'.includes(k[0])))return;
    const packet={v:1,build,kind,ref,call,data};
-   if(JSON.stringify(packet).length<=1220&&link.send('perf',packet))this.nextSend=now+5000
+   if(JSON.stringify(packet).length<=1220&&link.send('perf',packet)){
+     this.sentAt??=now;this.late=false;this.nextSend=now+5000
+   }
  }
 }

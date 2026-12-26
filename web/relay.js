@@ -25,7 +25,13 @@ export class Link {
    // Age it out gradually as the mobile route changes.
    this.floor=Math.min(this.floor+1.5,sample,...this.history);
    const extra=sample-this.floor;
-   if(extra>85||(extra>40&&this.rising))this.trimUntil=t()+8000;
+   // A delayed control ping can be one long JS task. When a separate
+   // game lane is healthy, require a second high reading before cutting
+   // picture quality. A real backlog or major spike still acts immediately.
+   const game=this.lanes?.G;
+   const isolated=this.match&&game?.live&&!game.busy&&!(game.pending>24000)&&
+     (this.ws?.bufferedAmount||0)<8192;
+   if(extra>(isolated?180:85)||(extra>40&&this.rising))this.trimUntil=t()+8000;
    this.rising=extra>40
  }
  status(life){this.life=life;this.ev.signal(life,this.ping)}
@@ -245,7 +251,7 @@ export class Link {
      // key must have been sent on this round before another can qualify.
      const release=pad&&this.padHeld&&!(data.a.k&255)&&
        performance.now()-(this.releaseAt??-Infinity)>=125&&
-       Object.keys(data.a).every(k=>k==='k'||k==='slow')&&
+       Object.keys(data.a).every(k=>k==='k'||k==='slow'||k==='paint'&&data.a.paint===1)&&
        Object.keys(data).every(k=>k==='round'||k==='q'||k==='a');
      const stop=t==='follow'&&data?.op==='end'||t==='leave'||t==='returnLobby'||t==='hide'&&data?.on===true||
        t==='call'&&(data?.op==='end'||data?.op==='decline')||

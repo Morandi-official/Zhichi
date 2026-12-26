@@ -3,7 +3,7 @@ import {paceCamera,reduced} from './rtc-pace.js';
 import {key,native,read,store} from '../platform.js';
 import {volume} from './volume.js';
 import {CallView} from './view.js';
-import {CallStats} from './stats.js';
+import {CallStats,primaryVideo} from './stats.js';
 import {SmoothMeter} from './smooth.js';
 import {CallRelay,profiles,capabilities} from './relay.js';
 
@@ -40,6 +40,14 @@ function ceiling(s,dims){
   while(cap>0&&profiles[cap].height>short)cap--
  }
  return cap
+}
+// A brief G-only burst should not prevent the independent camera encoder
+// from finishing its one in-flight frame. Calling this per capture is cheap.
+function relayPressure(link,s){
+ if(!link.pressured)return false;
+ const lanes=link.lanes;
+ return !s.playing||!lanes?.G?.live||!lanes.C?.live||lanes.C.busy||
+  link.ws?.bufferedAmount>32000||s.gameBusyAt!=null&&performance.now()-s.gameBusyAt>=1400
 }
 const audio={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1};
 // The gain remains a local fader. Both direct and relayed speech then
@@ -452,7 +460,7 @@ export class Phone{
    stagger:!s.caller,small:()=>!!s.mini,camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,playing:()=>s.playing,
    queued:()=>this.link.mediaPending?.('C')??this.link.ws?.bufferedAmount??Infinity,
    voiceQueue:()=>this.link.ws?.bufferedAmount??Infinity,
-   pressured:()=>this.link.pressured||this.urgent,
+   pressured:()=>this.urgent||relayPressure(this.link,s),
    send:bytes=>this.s===s&&this.link.media(bytes),
    requestKey:()=>{
     const now=performance.now(),repeated=now-s.lastRequest<1900;
@@ -517,7 +525,8 @@ export class Phone{
    // One local snapshot for both directions, including receive-only calls.
    const report=await (pc.getStats?pc.getStats():sender?.getStats?.());
    if(!report||this.s!==s||s.pc!==pc||s.sender!==sender||s.camera!==camera)return;
-   let limited=false,voiceRisk=false,roundTrip,videoOut;
+   let limited=false,voiceRisk=false,roundTrip;
+   const selected=primaryVideo(report,!pc.getStats),videoOut=camera&&selected.tx;
    const sample={at:now,camera};
    report.forEach(stat=>{
     if(stat.type==='transport'){
@@ -530,15 +539,12 @@ export class Phone{
        voiceRisk=true;
      return
     }
-    const out=stat.type==='outbound-rtp';
-    if(!out&&stat.type!=='inbound-rtp')return;
-    const kind=stat.kind||stat.mediaType;
-    if((kind?kind!=='video':!!pc.getStats)||stat.active===false)return;
-    if(out&&camera&&!/\/(?:rtx|red|ulpfec|flexfec)/i.test(report.get?.(stat.codecId)?.mimeType||'')&&
-       (!videoOut||(stat.bytesSent||0)>(videoOut.bytesSent||0)))videoOut=stat;
-    if(out&&camera&&['cpu','bandwidth'].includes(stat.qualityLimitationReason))limited=true;
-    if(out?camera:s.peer.video)sample[out?'send':'receive']=rtcLine(report,stat,out)
    });
+   if(videoOut){
+    limited=['cpu','bandwidth'].includes(videoOut.qualityLimitationReason);
+    sample.send=rtcLine(report,videoOut,true)
+   }
+   if(s.peer.video&&selected.rx)sample.receive=rtcLine(report,selected.rx,false);
    s.rtcSample=sample;
    if(limited&&s.rtcLimited)s.rtcBusyUntil=performance.now()+3000;
    s.rtcLimited=limited;
@@ -553,7 +559,7 @@ export class Phone{
    observeRtc(s,videoOut,now);
    if(videoOut?.qualityLimitationReason==='cpu')s.cpuUntil=now+4500;
    if(voiceRisk)s.rtcSpeechUntil=performance.now()+3100;
-   if(perf&&s.perf===perf)perf.rtc(report,now,s)
+   if(perf&&s.perf===perf)perf.rtc(report,now,s,selected)
   }catch{}finally{s.inspecting=false}
  }
  tune(s,force=false){
@@ -578,7 +584,10 @@ export class Phone{
   s.queueHigh=high;
   const cameraBusy=!!(s.relay&&this.link.lanes?.C?.busy);
   const pressure=cameraBusy||now<s.slowUntil||now<s.relay?.slowUntil;
-  const isolated=!!(s.pc&&!s.relay&&this.link.lanes?.G?.live);
+  // A stall on G alone does not prove either video-call transport is
+  // blocked. This applies to both independent RTC and a live camera lane.
+  const lanes=this.link.lanes;
+  const isolated=!!(lanes?.G?.live&&(s.relay?lanes.C?.live:s.pc));
   const gameBacklog=game&&this.link.pressured;
   const emergency=gameBacklog&&(!isolated||this.urgent||(this.link.ws?.bufferedAmount||0)>32000);
   const severe=game&&(emergency||queue>32000||now<s.slowUntil);
@@ -586,6 +595,13 @@ export class Phone{
   // ease the upload. Reserve the emergency tier for real link pressure.
   const busy=game?severe||queue>14000||pressure||now<s.peerLagUntil:backedUp||pressure;
   if(emergency)this.feedback(s,false,true);
+  // Do not rebuild camera tracks for a single picture burst. Sustained
+  // game pressure still trims the encoder, and the existing voice, control
+  // and camera overload signals still take effect on the first poll.
+  const separateBacklog=isolated&&gameBacklog&&!busy&&!this.urgent;
+  if(!separateBacklog)s.gameBusyAt=null;
+  else s.gameBusyAt??=now;
+  const trimGame=separateBacklog&&now-s.gameBusyAt>=1400;
   // Start games conservatively. Earn the 720p ceiling only after an
   // uninterrupted interval with clean audio, input and hardware headroom.
   if(game&&!s.tier&&s.camera&&s.connected){
@@ -593,11 +609,13 @@ export class Phone{
    // on an uncongested route. Require calm media and audio receipts.
    const stable=isolated&&s.cadence?.camera===s.camera&&s.cadence.game===s.playing&&
     !(now<s.cpuUntil)&&!(now<s.holdUntil)&&!this.urgent&&!(now<s.slowUntil);
-   const bad=s.hot||busy||(!stable&&this.congested)||queue>8192||this.link.pressured||now<s.relay?.easeUntil||
-    !s.peer.fhd||!!s.relay&&!s.relay.fullHD;
+   const bad=s.hot||busy||(!stable&&this.congested)||queue>8192||now<s.relay?.easeUntil||
+    !s.peer.fhd||!!s.relay&&!(s.relay.videoHD??s.relay.fullHD);
    if(bad){
     s.clearSince=null;
     if(s.gameHD){s.gameHD=false;s.retryHD=now+24000}
+   }else if(separateBacklog){
+    s.clearSince=null
    }else{
     if(s.clearSince==null)s.clearSince=now;
     if(now-s.clearSince>=(s.motion?.limit>=720?3500:8000)&&now>=(s.retryHD||0))s.gameHD=true
@@ -637,7 +655,7 @@ export class Phone{
   // An isolated picture stall can compete for uplink capacity, but
   // signals and speech still flow. Trim resolution one step, without
   // repeatedly telling the other camera to switch to emergency mode.
-  const softCap=gameBacklog&&isolated&&!severe?Math.min(2,cap):cap;
+  const softCap=trimGame?Math.min(2,cap):separateBacklog?Math.min(s.quality,cap):cap;
   let q=Math.min(softCap,s.quality);
   if(busy){
    if(severe)q=0;

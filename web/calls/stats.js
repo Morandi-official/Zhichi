@@ -1,5 +1,5 @@
 // Numeric summaries only. No media, ICE addresses, device labels, codec
-// implementation strings, stream identifiers or RTC reports survive a poll.
+// implementation strings, stream identifiers or RTC reports are exported.
 const good=x=>Number.isFinite(x)&&x>=0;
 function set(o,k,x,scale=1){
  if(good(x)&&Number.isFinite(x*scale))o[k]=Math.round(x*scale)/scale
@@ -14,7 +14,32 @@ function acceleration(name){
  return /^Hardware(?:Video)?(?:Encoder|Decoder)?(?:\b|$)/i.test(name)?2:0
 }
 const codecs={h264:1,vp8:2,jpeg:3,vp9:4,av1:5,h265:6,hevc:6};
+// Select the same primary video stream for adaptation, UI and reporting.
+// RTX/FEC may have its own RTP stats object listed after the actual video.
+// Prefer a stream with current frames to a retired SSRC with more bytes.
+export function primaryVideo(report,senderOnly=false){
+ const selected={},rank={};
+ report.forEach(stat=>{
+  const tx=stat.type==='outbound-rtp';
+  if(!tx&&stat.type!=='inbound-rtp'||stat.active===false)return;
+  const kind=stat.kind||stat.mediaType;
+  if(kind?kind!=='video':!senderOnly||!tx)return;
+  const codec=report.get?.(stat.codecId)?.mimeType;
+  if(/\/(?:rtx|red|ulpfec|flexfec)/i.test(codec||''))return;
+  const key=tx?'tx':'rx',bytes=tx?'bytesSent':'bytesReceived';
+  const score=(stat.framesPerSecond>0?4:0)+(stat.frameWidth>0?2:0)+
+   ((tx?stat.framesEncoded:stat.framesDecoded)>0?1:0);
+  if(!selected[key]||score>rank[key]||score===rank[key]&&(stat[bytes]||0)>(selected[key][bytes]||0)){
+   selected[key]=stat;rank[key]=score
+  }
+ });
+ return selected
+}
 function rtcStream(report,stat,out,prev,now){
+ // A codec renegotiation or track replacement may swap counters. Keep
+ // identity only in the local previous sample, never on the wire.
+ const ssrc=stat.ssrc??stat.id;
+ if(ssrc!==prev?.ssrc)prev=null;
  const p=out?'cTx':'cRx',v={};
  const frames=out?stat.framesEncoded:stat.framesDecoded;
  const bytes=out?stat.bytesSent:stat.bytesReceived;
@@ -39,7 +64,7 @@ function rtcStream(report,stat,out,prev,now){
   const gap=lost-prev.lost,ok=received-prev.received;
   if(!out&&gap>=0&&ok>=0&&gap+ok>0)set(v,'cLost',1000*gap/(gap+ok))
  }
- return {v,frames,bytes,duration,lost,received,time,jb,emitted}
+ return {v,frames,bytes,duration,lost,received,time,jb,emitted,ssrc}
 }
 function stream(){return {frames:0,bytes:0,total:0,timed:0}}
 function add(s,w,h,codec,preferred,bytes,ms){
@@ -119,7 +144,7 @@ export class CallStats{
   add(this.rx,w,h,codec,preferred,this.pending[i+1],performance.now()-this.pending[i+2]);
   this.pending[i+1]=0
  }
- rtc(report,now,s){
+ rtc(report,now,s,video=primaryVideo(report)){
   const cur={at:now};
   report.forEach(stat=>{
    if(stat.type==='transport'){
@@ -130,14 +155,11 @@ export class CallStats{
     else if(local&&remote)cur.ice=1;
     if(good(rtt))set(cur,'rtt',rtt*1000)
    }
-   const out=stat.type==='outbound-rtp';
-   if((stat.kind||stat.mediaType)!=='video'||stat.active===false)return;
-   if(stat.type==='remote-inbound-rtp'&&!('rtt' in cur)&&good(stat.roundTripTime))set(cur,'rtt',stat.roundTripTime*1000);
-   if(out?s.camera:stat.type==='inbound-rtp'&&s.peer.video){
-    const key=out?'tx':'rx';
-    cur[key]=rtcStream(report,stat,out,this.last?.[key],now)
-   }
+   if(stat.type==='remote-inbound-rtp'&&(stat.kind||stat.mediaType)==='video'&&
+      !('rtt' in cur)&&good(stat.roundTripTime))set(cur,'rtt',stat.roundTripTime*1000)
   });
+  if(s.camera&&video.tx)cur.tx=rtcStream(report,video.tx,true,this.last?.tx,now);
+  if(s.peer.video&&video.rx)cur.rx=rtcStream(report,video.rx,false,this.last?.rx,now);
   this.last=cur
  }
  sample(s,now,load){

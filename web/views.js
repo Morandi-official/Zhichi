@@ -260,7 +260,7 @@ function cloudStats(s){
  return '<section class="sync-stats">'+button('toggle/perf','<span>记录性能日志并自动录入云端</span><i></i>',
   'toggle '+(s.prefs.perf?'on':''),'role="switch" aria-checked="'+!!s.prefs.perf+'" aria-describedby="perfPrivacy"')+
   '<small id="perfPrivacy">仅双人同步时上传帧率、清晰度、延迟和编解码统计。服务器保留 7 天，不含音视频、按键或账号信息。</small>'+
-  '<small>本次启动已上传 <b id="perfCount">'+(s.perfCount||0)+'</b> 份</small></section>'
+  '<small><span id="perfHint">'+E(s.perfHint||(s.prefs.perf?'等待双人同步':'已关闭'))+'</span> · 本次启动云端已确认 <b id="perfCount">'+(s.perfCount||0)+'</b> 份</small></section>'
 }
 const settings=s=>{
  const quality=s.prefs.quality||'auto';

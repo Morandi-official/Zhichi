@@ -275,11 +275,11 @@ function refreshSeats(previous,current){
 function frame(m){
  if(m.t==='sandReward'){session?.fx.sand?.reward?.(m);return}
  if(m.t==='perfOk'){
-   s.perfCount++;
+   s.perfCount++;diagnostics.ack();
    const meter=id('perfCount');if(meter)meter.textContent=String(s.perfCount);
    return
  }
- if(m.t==='hello'){diagnostics.ready=m.perf===1;s.returnLobby=m.returnLobby===1}
+ if(m.t==='hello'){diagnostics.ready=m.perf===1;diagnostics.playback=m.perfBT===1;s.returnLobby=m.returnLobby===1}
  if(m.t==='snap'||m.t==='pad')return dispatchFrame(m);
  try{return dispatchFrame(m)}
  finally{if(['room','left','replace','spectate','call','cinema'].includes(m.t)&&m.op!=='data')diagnostics.check()}
@@ -443,6 +443,7 @@ const party=new Together({
 });
 const diagnostics=new PairedPerformance({
  link,phone,live,cinema,room:sharedRoom,session:()=>session,
+ describe:hint=>{s.perfHint=hint;const tag=id('perfHint');if(tag)tag.textContent=hint},
  permitted:()=>prefs.perf,vitals:active=>native?.pairedStats?.(!prefs.perf?0:active?2:1),
  enabled:()=>prefs.perf&&!hidden&&s.net==='online',quality:()=>prefs.quality,eco:()=>prefs.fps30
 });

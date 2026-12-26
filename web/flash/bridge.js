@@ -165,7 +165,7 @@
   if(index>=0)return table[0][index][0];
   return table[1].some(key=>key[0]===code)?null:code
  }
- function send(k,on){
+ function send(k,on,pressed){
   const [code,keyCode]=table[k>>3][k&7]||[];if(!code||!player)return;
   const target=container();
   if(!target)return;
@@ -176,18 +176,24 @@
   const key=code.startsWith('Key')?code[3].toLowerCase():(punctuation[code]??(code.startsWith('Numpad')?code.slice(-1):code));
   if(on)target.focus({preventScroll:true});
   target.dispatchEvent(new KeyboardEvent(on?'keydown':'keyup',{bubbles:true,composed:true,cancelable:true,key,code,keyCode,which:keyCode,charCode:0}));
+  if(on)pressed?.();
  }
  function drain(k){
   const q=pending.get(k);if(!q||!q.length)return;
-  const left=(held.get(k)?65:36)-(performance.now()-(edges.get(k)??-1000));
+  // Blade polls its action buttons at 30 Hz. Leave each edge visible
+  // for a full tick plus a margin without adding 101 ms per tap to a
+  // burst. Neither its direction hold nor the rescue cadence changes.
+  const bladeFace=game==='blade'&&((k&7)===4||(k&7)===5);
+  const left=(held.get(k)&&!bladeFace?65:36)-(performance.now()-(edges.get(k)??-1000));
   if(left>1){setTimeout(()=>{if(pending.get(k)===q)drain(k)},left);return}
-  send(k,q.shift());if(q.length)drain(k)
+  const edge=q.shift();
+  send(k,edge.on,edge.pressed);if(q.length)drain(k)
  }
  // Ice has a single direction. Blade can combine vertical and horizontal
  // but an opposite direction must replace the old one in the same event.
  // Give short taps a sample even if key down/up arrive in one network burst.
  const steer=Array.from({length:4},()=>({key:-1,timer:0}));
- function direction(side,axis,dirs,cancel){
+ function direction(side,axis,dirs,cancel,pressed){
   const stick=steer[side*2+axis],old=stick.key;
   const next=dirs?side*8+31-Math.clz32(dirs&-dirs):-1;
   if(next===old){
@@ -214,7 +220,7 @@
    send(old,false)
   }
   stick.key=next;
-  if(next!==-1)send(next,true)
+  if(next!==-1)send(next,true,pressed)
  }
  // 128 is an explicit hold on the local '挣脱' face. It never turns
  // into an attack after recovery, even with delayed guest packets.
@@ -225,7 +231,7 @@
   clearTimeout(task.timer);rescue[side]=null;
   direction(side,1,0,true)
  }
- function struggle(side,bits,cancel){
+ function struggle(side,bits,cancel,pressed){
   if(cancel||!(bits&128)||!statues[side]){
    stopRescue(side);return bits&127
   }
@@ -233,7 +239,7 @@
   const task=rescue[side]={dir:4};
   const tick=()=>{
    if(rescue[side]!==task||!statues[side]||!ready||halt)return;
-   direction(side,1,task.dir,true);task.dir^=12;
+   direction(side,1,task.dir,true,pressed);pressed=null;task.dir^=12;
    task.timer=setTimeout(tick,94)
   };
   // Release attack and jump before alternating. No network repeat
@@ -269,25 +275,32 @@
   // Avoid key dispatch re-entering AVM2 during an ActionScript trace.
   if(!statues[side]&&rescue[side])setTimeout(()=>{if(!statues[side])stopRescue(side)},0)
  }
- function pad(side,bits,cancel=false){
+ function pad(side,bits,cancel=false,onPress){
   if(!ready||halt||!table[side]||side===1&&singleMap)return;
+  // A command may change several keys. Mark its first real keydown
+  // exactly once, even if a short previous tap is still being delivered.
+  const pressed=onPress?()=>{const notify=onPress;onPress=null;notify?.()}:null;
   if(game==='blade'){
-   bits=struggle(side,bits,cancel);
+   bits=struggle(side,bits,cancel,pressed);
    if(bits===null)return
   }
   if(game==='ice')direction(side,0,bits&15,cancel);
   else{
-   direction(side,0,bits&3,cancel);
-   direction(side,1,bits&12,cancel)
+   direction(side,0,bits&3,cancel,pressed);
+   direction(side,1,bits&12,cancel,pressed)
   }
   for(let j=4;j<8;j++){
    if(!table[side]?.[j])continue;
    const k=side*8+j,on=!!(bits&(1<<j));
    let q=pending.get(k);if(!q){q=[];pending.set(k,q)}
-   const prev=q.length?q[q.length-1]:!!held.get(k);
+   const prev=q.length?q[q.length-1].on:!!held.get(k);
    if(prev===on)continue;
-   if(q.length>3)q.length=1;
-   q.push(on);if(q.length===1)drain(k)
+   if(q.length>3){
+    // Under an extreme burst discard a complete press/release pair.
+    // Keep the edge already scheduled and the newest target state.
+    if(game==='blade')q.splice(1,2);else q.length=1
+   }
+   q.push({on,pressed:on?pressed:null});if(q.length===1)drain(k)
   }
  }
  // The optional compact keyboard only injects original game keys inside

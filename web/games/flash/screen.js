@@ -26,7 +26,9 @@ function applyInput(id,fx,cancel){
    // Do not postpone the next decoder presentation just because the
    // guest's stick HUD was drawn within the last five milliseconds.
    m.quickUntil=performance.now()+200;
-   if(fx.net?.perf)a.paint=1
+   // Blade releases can share a movie tick with their preceding press.
+   // A release must not overwrite the press that started the measurement.
+   if(fx.net?.perf&&(id!=='blade'||bits&~(m.sent||0)))a.paint=1
   }
   m.sent=bits;
   return a
@@ -114,8 +116,15 @@ function begin(id,s,fx,now){
    }
    m.lastPad=performance.now();m.remote=msg.k&(id==='box'?127:id==='blade'?191:63);
    // Inject the control before any codec negotiation or reconfiguration.
-   m.movie?.pad(1,m.remote);
-   if(m.loaded&&msg.q)m.up?.markInput(msg.q);
+   const q=m.loaded&&msg.q;
+   if(id==='blade'&&q){
+    // The movie bridge can defer a repeated attack to a later tick.
+    // Do not label a picture before the key reaches the player.
+    m.movie?.pad(1,m.remote,false,()=>m.up?.markInput(q))
+   }else{
+    m.movie?.pad(1,m.remote);
+    if(q)m.up?.markInput(q)
+   }
    m.up?.codec(!!(msg.k&256))
   };
   mount(id,m,fx)

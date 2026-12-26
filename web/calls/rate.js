@@ -86,8 +86,11 @@ export function highGame(s,now){
 export function wanted(s,h,now){
  const r=s.motion;
  if(h<720||!r||r.track!==s.camera||s.hot||r.limit<h||now<r.pauseUntil||
-    h===1080&&now<r.hdUntil||s.relay&&(!s.relay.fullHD||s.peer?.cam60!==1||
-    !s.peer.camAvc||!globalThis.VideoEncoder?.isConfigSupported))return 30;
+    h===1080&&now<r.hdUntil)return 30;
+ if(s.relay){
+  const supported=h===1080?s.relay.fullHD:s.relay.videoHD??s.relay.fullHD;
+  if(!supported||s.peer?.cam60!==1||!s.peer.camAvc||!globalThis.VideoEncoder?.isConfigSupported)return 30
+ }
  return 60
 }
 export function sending(s,quality,now,dims){

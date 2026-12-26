@@ -170,7 +170,7 @@ export class BrowseVideo {
   }
  }
  pause(){
-  this.cancelReads();
+  this.cancelReads();this.binaryHealthy=0;
   if(this.epoch)this.c.call(this.c.host?'stream':'panel','0');
   this.cancelRepair();
   this.epoch=0;this.sent.clear();this.dropDecoder();this.pending=null;
@@ -201,7 +201,8 @@ export class BrowseVideo {
   }
   if(this.c.host){
    if(this.busy()){this.pace.pressure(t,true);this.setRate()}
-   if(this.c.stalled){this.lastAck=t;return}
+   if(this.c.stalled){this.lastAck=t;this.binaryHealthy=0;return}
+   if(this.binaryBlocked&&this.binaryRetryAt)this.retryBinary(t);
    if(this.waitKey&&t-this.start>450)this.requestKey();
    // A failed initial codec negotiation can fall back. Silence after
    // proven presentation is a different event: recover on a fresh IDR.
@@ -301,18 +302,39 @@ export class BrowseVideo {
    clearTimeout(row.timer);row.abort?.abort()
   }
  }
- readFailed(q){
+ // A single delayed local GET should not force large Base64 conversions
+ // for an entire viewing session. After healthy confirmed delivery, permit
+ // one new attempt per pipe, without rebuilding the encoder or key chain.
+ retryBinary(t){
+  if(!this.binaryBlocked||!this.binaryRetryAt||this.binaryRetried||!this.epoch||
+     !this.enabled||!this.c.host||this.c.stalled||this.busy()||this.c.phone?.congested||
+     this.c.pipe?.readyState!==1||this.c.pipe.bufferedAmount>16384||this.waitKey||
+     this.actual<60||this.pace.cut||!this.acknowledged||this.receipts<8||
+     t-this.lastAck>550||t-this.lastSent>550||!bridgeAllowed()){
+   this.binaryHealthy=0;return
+  }
+  if(!this.binaryHealthy)this.binaryHealthy=t;
+  if(t<this.binaryRetryAt||t-this.binaryHealthy<1500)return;
+  this.binaryRetried=true;this.binaryRetryAt=0;
+  this.binaryBlocked=false;this.c.call('binary','1')
+ }
+ readFailed(q,recoverable=false){
   if(q!==this.reads)return;
   this.cancelReads();
-  this.binaryBlocked=true;
+  const first=!this.binaryBlocked;
+  if(first){
+   this.binaryBlocked=true;this.binaryHealthy=0;
+   this.binaryRetryAt=recoverable&&!this.binaryRetried?clock()+8000:0
+  }
   if(!this.epoch||!this.enabled||!this.c.host)return;
-  this.c.call('binary','0');this.requestKey()
+  if(first)this.c.call('binary','0');
+  this.requestKey()
  }
  ingest(packet,binary=false){
   if(!this.enabled||!this.epoch||!this.c.host||this.c.stalled)return;
   if(!binary&&!this.reads?.length)return this.send(packet);
   const q=this.reads||(this.reads=[]);
-  if(q.length>=3)return this.readFailed(q);
+  if(q.length>=3)return this.readFailed(q,true);
   const row={packet,ready:!binary};
   q.push(row);
   if(binary)this.readFrame(q,row)
@@ -323,11 +345,11 @@ export class BrowseVideo {
    if(!bridgeAllowed()||this.binaryBlocked||typeof key!=='string'||!(/^[a-f0-9]{32}$/).test(key))
     return this.readFailed(q);
    row.abort=new AbortController();
-   row.timer=setTimeout(()=>this.readFailed(q),72);
+   row.timer=setTimeout(()=>this.readFailed(q,true),72);
    const r=await fetch('/ui/_duo_frame/'+key,{mode:'same-origin',credentials:'omit',redirect:'error',
     cache:'no-store',referrerPolicy:'no-referrer',signal:row.abort.signal});
    if(this.reads!==q)return;
-   if(!r.ok)return this.readFailed(q);
+   if(!r.ok)return this.readFailed(q,r.status===410);
    const raw=new Uint8Array(await r.arrayBuffer());
    if(this.reads!==q)return;
    if(raw.length<5||raw.length>MAX||raw[0]||raw[1]||!(raw[2]===1||!raw[2]&&raw[3]===1))
@@ -335,7 +357,7 @@ export class BrowseVideo {
    clearTimeout(row.timer);
    row.packet=[raw,...row.packet.slice(1)];row.ready=true;
    while(this.reads===q&&q[0]?.ready)this.send(q.shift().packet)
-  }catch{this.readFailed(q)}
+  }catch{this.readFailed(q,true)}
  }
  send(packet){
   const c=this.c,ws=c.pipe;

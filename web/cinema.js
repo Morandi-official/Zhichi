@@ -2,6 +2,7 @@ import {arrivalCheck} from './views.js';
 import {key,esc,native,now,icon as I} from './platform.js';
 import {BrowseViewport} from './browse-viewport.js';
 import {BrowseVideo} from './browse-video.js';
+import {PlaybackMeter,stalled} from './cinema-meter.js';
 import {CinemaDock} from './cinema-dock.js';
 import {Follower,project,publish,media,xtId,RoomTime} from './cinema-sync.js';
 const btn=(op,name,cls='')=>'<button data-bt="'+op+'" class="'+cls+'">'+name+'</button>';
@@ -39,7 +40,7 @@ export class Cinema {
    if(b)this.command(b.dataset.bt);
    else if(e.target===this.el&&!this.active)this.back()
   };
-  window.duoBT=(sid,k,value)=>{if(this.active&&sid===this.nativeSid)this.receive(k,value)};
+  window.duoBT=(sid,k,value,local)=>{if(this.active&&sid===this.nativeSid)this.receive(k,value,local)};
   const resize=()=>{this.dock?.resize();this.viewport?.resize()};
   window.addEventListener('resize',resize);
   window.addEventListener('duoInsets',resize);
@@ -58,11 +59,18 @@ export class Cinema {
  // The paired session controller owns this switch. Neither public media
  // IDs nor native labels enter a counter or a telemetry result.
  set perfActive(on){
-  if(!on||!this.perfOn)this.driftWindow=this.perfWindow=null;
-  this.perfOn=!!on
+  if(!on||!this.perfOn)this.playerMeter=this.driftWindow=this.perfWindow=null;
+  this.perfOn=!!on;
+  this.syncPlayerStats()
  }
  get perfActive(){
   return !!(this.perfOn&&this.active&&this.agreed&&!this.local&&!this.hide&&!this.protected)
+ }
+ syncPlayerStats(){
+  const on=!!(this.nativeSid&&this.perfActive&&!this.xt&&this.mode==='player'&&!this.skipped);
+  if(on!==!!this.monitorPlayer){
+   this.monitorPlayer=on;this.call('playerStats',on?'1':'0')
+  }
  }
  browseStats(t){
   if(!this.perfActive||this.mode!=='browse')return null;
@@ -101,8 +109,9 @@ export class Cinema {
    this.perfWindow=null;
    if(!this.perfActive||this.mode!=='player'||this.skipped)return {};
    const r=this.follow.ref,p=this.host?this.sent:this.recent;
-   if(!p||!(t-p.at<2300)||!this.host&&(!r||p.id!==r.id||!(t-r.received<2300)))return {bMode:3,bStall:1};
-   const out={bMode:3,bStall:+(!p.ready||!this.host&&!r.ready)};
+   const stale=!p||!(t-p.at<2300)||!this.host&&(!r||p.id!==r.id||!(t-r.received<2300));
+   const out={bMode:3,bStall:+(stale||stalled(p)||!this.host&&stalled(r))};
+   this.playerMeter?.write(out,t);
    if(!this.host&&!out.bStall&&Number.isFinite(this.follow.drift)){
     out.bDrift=ms(this.follow.drift);p95(out,'bDriftP95',drift)
    }
@@ -211,7 +220,8 @@ export class Cinema {
    case 'fold':this.dock?.fold();this.expand(false);return;
    case 'shrink':this.expand(false);return;
    case 'hide':
-    this.perfWindow=null;this.hide=!this.hide;this.stalled=false;this.ack=this.uploaded='';this.call('shield',this.hide?'1':'0');
+    this.playerMeter=this.driftWindow=this.perfWindow=null;this.hide=!this.hide;this.stalled=false;this.ack=this.uploaded='';this.call('shield',this.hide?'1':'0');
+    this.syncPlayerStats();
     if(this.hide)this.video?.pause();else this.video?.resume();
     this.refreshHost();this.toggle();return;
    case 'retry':
@@ -406,7 +416,7 @@ export class Cinema {
   if(this.pending)this.withdraw();
   if(notify&&this.sid&&!this.local)this.send('end');
   const was=this.active;
-  this.offered=false;this.agreed=false;
+  this.offered=false;this.agreed=false;this.syncPlayerStats();
   if(was){
    this.closePipe();
    if(this.host)this.call('detail','0');
@@ -522,7 +532,7 @@ export class Cinema {
    this.data('loading');this.status('正在打开视频')
   }
  }
- receive(k,v){
+ receive(k,v,local){
   switch(k){
   case 'fail':this.end('暂时无法打开内置 '+this.product,true);break;
   case 'background':this.end('',true);break;
@@ -530,7 +540,7 @@ export class Cinema {
    if(this.host||this.local)this.end('',true);
    else if(this.opened){
     this.waitNote();this.skipped=this.opened;this.opened=null;this.status('已退出播放 · 点此跟随');
-    this.report('back')
+    this.playerMeter=this.driftWindow=null;this.syncPlayerStats();this.report('back')
    }
    break;
   case 'surface':
@@ -544,11 +554,15 @@ export class Cinema {
    this.stalled=v;this.ack=this.uploaded='';this.refreshHost();break;
   case 'shield':
    if(!this.host)return;
-   this.perfWindow=null;this.protected=v;if(v)this.stalled=false;this.ack=this.uploaded='';
+   this.playerMeter=this.driftWindow=this.perfWindow=null;this.protected=v;this.syncPlayerStats();if(v)this.stalled=false;this.ack=this.uploaded='';
    if(v)this.video?.pause();else this.video?.resume();
    this.refreshHost();this.toggle();break;
   case 'mode':
-   this.mode=v;this.meter=this.driftWindow=this.perfWindow=null;
+   this.mode=v;this.meter=this.playerMeter=this.driftWindow=this.perfWindow=null;
+   // Native may have just re-attached an Activity, including after an
+   // asynchronous local-to-shared handoff. Re-arm only while paired.
+   if(v==='player')this.monitorPlayer=false;
+   this.syncPlayerStats();
    if(this.host){
     this.sent=null;this.protected=this.stalled=false;this.ack=this.uploaded='';
     this.video?.pause();this.video?.resume();this.toggle();this.refreshHost()
@@ -573,12 +587,20 @@ export class Cinema {
    break;
   case 'sample':
    if(this.hide||this.local||!media(v)||xtId(v.id)!==this.xt)return;
-   this.sample(v);break
+   this.sample(v,local);break
   }
  }
- sample(v){
+ sample(v,local){
   const t=now(),at=t-Math.min(200,Math.max(0,Date.now()-(v.stamp||Date.now())));
   delete v.stamp;
+  // Native decoder measurements arrive separately. Never include them in
+  // either the BT or XT media object, even during a cache/track switch.
+  if(this.perfActive&&this.mode==='player'&&!this.skipped&&
+     (this.host||this.follow.ref?.id===v.id)){
+   const previous=this.host?this.sent:this.recent;
+   if(previous&&previous.id!==v.id)this.playerMeter=this.driftWindow=null;
+   (this.playerMeter??=new PlaybackMeter()).update(v,at,local)
+  }
   if(this.host){
    if(!this.xt&&!v.live&&!v.ready&&!v.cid)return;
    if(!publish(this.sent,v,at))return;
@@ -605,7 +627,7 @@ export class Cinema {
   const snapshot={...local,ms:project(local,t)};
   if(!local.ready){this.follow.adjust(local,t);this.report('busy');this.status('视频缓冲中');return}
   const change=this.follow.adjust(snapshot,t);
-  if(this.perfActive&&ref.ready&&Number.isFinite(this.follow.drift))
+  if(this.perfActive&&ref.ready&&ref.running&&snapshot.running&&Number.isFinite(this.follow.drift))
    sample(this,'driftWindow',Math.abs(this.follow.drift));
   if(change)this.call('adjust',change);
   if(ref.live){
@@ -656,7 +678,9 @@ export class Cinema {
   }
   if(d.kind==='media'){
    const t=now(),estimate=((this.link.ping||0)+(Number.isFinite(d.latency)?d.latency:0))*.5;
+   const previous=this.follow.ref;
    if(xtId(d.id)!==this.xt||!this.follow.receive(d,t,this.clock.at(t),estimate))return;
+   if(previous?.id!==d.id)this.playerMeter=this.driftWindow=null;
    if(this.mode!=='player'){this.video?.pause();this.clearImage()}else this.waitNote();
    this.mode='player';
    if(this.skipped===d.id)return;
@@ -686,7 +710,7 @@ export class Cinema {
    if(this.waitSince){this.waitSince=0;this.lastImage=now();this.waitNote()}
    if(d.kind==='browse'&&this.shown&&d.picture===this.shown){this.lastImage=now();this.waitNote()}
   }
-  this.mode=d.kind;
+  this.mode=d.kind;this.syncPlayerStats();
   if(d.kind!=='browse'||changed){this.clearImage();if(d.kind==='browse')this.lastImage=now()}
   if(d.kind==='browse')this.video?.generation(d.v||0);
   else this.video?.pause();
@@ -763,7 +787,7 @@ export class Cinema {
    this.canvas.hidden=true;this.canvas.width=this.canvas.height=1
   }
  }
- clearImage(){this.meter=this.driftWindow=this.perfWindow=null;this.viewport?.reset();this.clearCanvas();this.clearJpeg()}
+ clearImage(){this.meter=this.playerMeter=this.driftWindow=this.perfWindow=null;this.viewport?.reset();this.clearCanvas();this.clearJpeg()}
  clearJpeg(){
   if(this.url){URL.revokeObjectURL(this.url);this.url=null}
   this.waitNote();this.decoding=false;this.nextFrame=null;

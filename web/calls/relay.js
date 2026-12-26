@@ -1,6 +1,7 @@
 // Media relay for peers behind incompatible NATs. Every packet is bound to
 // the accepted two-seat invitation by the server and by the receiving client.
 // Header C, kind, session[8], sequence[4], width/rate[2], height/samples[2].
+import {onPictureLoss} from '../video-lane.js';
 import {fastModes} from './rate.js';
 import {VoiceBuffer,VoiceCapture} from './audio-worklet.js';
 import {cameraPlan,encoderConfig,hardware,codecFromSps,CameraFrames,FrameMeter} from './hardware.js';
@@ -96,6 +97,15 @@ export class CallRelay{
   this.key=Uint8Array.from(opts.id.match(/../g),s=>parseInt(s,16));
   this.seq=0;this.audio=0;this.time=0;this.due=0;this.nextKey=0;this.last=0;this.need=true;
   this.blockDeltas=true;this.slowUntil=0;this.jobs=[];
+  // The lane's rejection receipt arrives before the far end can request
+  // repair. Never restart a newer key chain or chase an old camera.
+  this.rejected=seq=>{
+   if(this.done||this.blockDeltas||!this.o.camera()||seq<this.sentKey)return;
+   const now=performance.now();
+   if(now-this.lastRejection<1000)this.lost();
+   else {this.blockDeltas=true;this.nextKey=0}
+   this.lastRejection=now
+  };
   this.paths=new Map();this.failedDecoders=new Map();this.decodeJobs=[];
   this.sheet=document.createElement('canvas');
   this.g=this.sheet.getContext('2d',{alpha:false});
@@ -333,9 +343,11 @@ export class CallRelay{
   this.capturePTS=undefined;this.retryLost=now;
   this.blockDeltas=true;this.nextKey=0
  }
+ get videoHD(){
+  return !!(this.o.cap.vp&&!this.noVP&&globalThis.VideoEncoder&&globalThis.VideoFrame)
+ }
  get fullHD(){
-  return this.o.cap.fhd===true&&!!this.o.cap.vp&&!this.noVP&&!this.noFHD&&
-   !!(globalThis.VideoEncoder&&globalThis.VideoFrame)
+  return this.videoHD&&this.o.cap.fhd===true&&!this.noFHD
  }
  disableAvc(){
   this.avc=false;this.noAvc=true;this.path=null;this.resetVideo()
@@ -382,6 +394,10 @@ export class CallRelay{
   this.writePicture(data,key,config,at)
  }
  writePicture(data,key,config,at){
+  // A queued delta can outlive the rejection of its reference frame.
+  if(!key&&this.blockDeltas)return;
+  const seq=new DataView(data.buffer,data.byteOffset,HEADER).getUint32(10);
+  onPictureLoss(data,seq,this.rejected);
   if(!this.o.send(data))return this.lost();
   this.fastSent=(this.fastSent||0)+1;
   this.busyAt=undefined;
@@ -389,7 +405,7 @@ export class CallRelay{
   const avc=config.codec!==VP;
   this.perf?.sent(w,h,avc?1:2,hw,data.length-HEADER,at);
   this.tx.add(w,h,(avc?'H.264':'VP8')+(hw?' 优先硬编':' 自动'));
-  if(key){this.largeAt=null;this.blockDeltas=false}
+  if(key){this.sentKey=seq;this.largeAt=null;this.blockDeltas=false}
  }
  draw(now,source,mediaTime){
   const v=this.o.local;
