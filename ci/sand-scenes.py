@@ -54,7 +54,14 @@ def run():
     span=min(w/k-32,938)
     row=min((h/k-493)/5,span/5+64)
     if page>=20:
-        current=action('chapter',(page//20-2)*span/5,185)
+        tabs=min(span,w/k-142)
+        tx=(page//20+.5)*tabs/5-span/2
+        current=action('chapter',tx,185,3.5)
+        sample=scene(current)
+        gold=sum(r>225 and g>137 and b<140 for r,g,b in
+                 [sample.rgb(round(cx+(tx+x)*k),round((185+y)*k))
+                  for x in range(-45,46,4) for y in range(-25,26,4)])
+        check(gold>=78,'chapter-not-selected')
     for i in range(page%20):
         current=action('next%d'%i,span/2-112,h/k-87,1.2)
     tile=(level-1)%25
@@ -89,7 +96,7 @@ def run():
     stage('board-visible')
     # The level pack uses four front positions. Pick a front pail, not a
     # specific colour, so shuffle and randomised layouts remain testable.
-    point=(round(cx-210*k),round(cy+192*k))
+    point=(round(cx+(210 if level==71 else -210)*k),round(cy+192*k))
     check(p.owner('first-bucket',pid),'tappable')
     shots=p.burst(pid,point,False)
     stage('recorded-%d-motion-frames'%len(shots))
@@ -106,12 +113,25 @@ def run():
         if level in (2201,2219):
             fx,fy=(-72,470) if level==2201 else (218,601)
             action('wing',fx,cy/k+fy,2.5)
-        action('remove-mode',-145,h/k-74,2.5)
-        action('remove-target',70,cy/k+338,4)
+        def prop(name,x):
+            action(name+'-mode',x,h/k-74,5)
+            raw=see(name+'-card',1.5)
+            m=scene(raw)
+            count=sum(g>160 and g>r+44 and b<159 for r,g,b in
+                      [m.rgb(round(cx+i*k),round(cy+(225+j)*k))
+                       for i in range(-135,136,7) for j in range(-48,49,6)])
+            if count>=170:
+                action(name+'-confirmed',0,cy/k+225,4)
+            else:
+                stage('no-confirm-'+name)
+        prop('remove',-145)
+        action('remove-target',70,cy/k+338,5)
         if level==2046:
-            action('shuffle',0,h/k-74,5)
-            action('magnet-mode',145,h/k-74,2.5)
+            prop('shuffle',0)
+            see('shuffled',4)
+            prop('magnet',145)
             action('magnet-target',-70,cy/k+195,4)
+            see('prop-result',4)
     check(p.owner('review',pid),'end-process')
     check(len(shots)>=2 and after!=still and paused!=resumed,'images')
     check((out/'throw.mp4').is_file(),'clip')
