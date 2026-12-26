@@ -20,7 +20,7 @@ def run():
     signal.alarm(580)
     check(p.SERIAL=='emulator-5554' and any(p.adb('shell','getprop',prop).strip()==b'1' for prop in ['ro.kernel.qemu','ro.boot.qemu']),'device')
     p.SAFE=True
-    p.WIDTH,p.HEIGHT=w,h=map(int,re.findall(rb'(\d+)x(\d+)',p.adb('shell','wm','size'))[-1])
+    p.WIDTH,p.HEIGHT=w,h=tuple(map(int,re.findall(rb'(\d+)x(\d+)',p.adb('shell','wm','size'))[-1]))
     check((w,h) in ((540,1200),(530,750)),'size')
     k=min(w/750,h/1334)
     cx,cy=w/2,h/2
@@ -107,6 +107,6 @@ if __name__=='__main__':
     try:run()
     except Exception as e:
         stage('scene-interrupted')
-        (out/'probe-line.txt').write_text(str([(Path(f.filename).name,f.lineno) for f in traceback.extract_tb(e.__traceback__)]))
+        (out/'probe-line.txt').write_text(type(e).__name__+' '+str([(Path(f.filename).name,f.lineno) for f in traceback.extract_tb(e.__traceback__)]))
         if p.SAFE:p.screenshot('last')
         sys.exit(1)
