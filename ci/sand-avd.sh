@@ -25,6 +25,7 @@ if unzip -p "$base/unsigned.apk" assets/app.js | grep -F 'sandShortcut/' >/dev/n
 fi
 # Extra post-session checks for the themed Unity modals. Detect this
 # feature without relying on a version number or altering older probes.
+check_art=0
 if unzip -p "$base/unsigned.apk" classes.dex | LC_ALL=C grep -aF 'cn/twoplay/arcade/SandPrize;' >/dev/null; then
     export SAND_CARDS=1
     # Bind expected rewards to the reviewed package version, never to the
@@ -34,6 +35,16 @@ if unzip -p "$base/unsigned.apk" classes.dex | LC_ALL=C grep -aF 'cn/twoplay/arc
     if ((version>=115)); then export SAND_FIXED_COINS=1; fi
     if ((version>=116)); then export SAND_SIGN_EDGES=1; fi
     if ((version>=118)); then export SAND_WIN_CARD=1; fi
+    # Only the full Unity lesson has all three board samples, the paused
+    # board, a moving bucket and a real victory. No secrets or signing
+    # access here. Use the reviewed checks from main, never app sources.
+    if ((version>=122)) && [[ "${SAND_PROBE_SECONDS:-545}" == 1350 && "${HOLIDAY_PROBE:-}" != 1 && "${PROFILE_UPGRADE_ONLY:-}" != 1 ]]; then
+        check_art=1
+        if ! /usr/bin/python3 -IB -c 'from PIL import Image' 2>/dev/null; then
+            sudo -n apt-get -o Acquire::Retries=2 -qq update
+            sudo -n apt-get -o Acquire::Retries=2 -qq install -y --no-install-recommends python3-pil
+        fi
+    fi
 fi
 install_image() {
     image="system-images;android-$1;google_apis;x86_64"
@@ -157,4 +168,9 @@ timeout "$budget" python3 -IB "$GITHUB_WORKSPACE/ci/sand-probe.py" "$base/eviden
 kill "$sampler" 2>/dev/null || true
 wait "$sampler" 2>/dev/null || true
 adb logcat -d -b crash -t 300 >evidence/avd-crash.log 2>/dev/null || true
+if [[ "$rc" == 0 && "${check_art:-0}" == 1 ]]; then
+    /usr/bin/python3 -IB "$GITHUB_WORKSPACE/ci/sand-rim.py" evidence >evidence/frame-audit.txt
+    /usr/bin/python3 -IB "$GITHUB_WORKSPACE/ci/sand-animal.py" "$base/unsigned.apk" evidence >>evidence/frame-audit.txt
+    echo "Verified native Sand frame, belt, pause, restore and victory"
+fi
 exit "$rc"
