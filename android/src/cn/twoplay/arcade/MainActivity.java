@@ -474,7 +474,9 @@ public final class MainActivity extends Activity {
         int code=event.getKeyCode();
         if(code!=KeyEvent.KEYCODE_VOLUME_UP && code!=KeyEvent.KEYCODE_VOLUME_DOWN &&
                 code!=KeyEvent.KEYCODE_VOLUME_MUTE)return false;
-        if(!separateAudio() || !visibleApp(game))return false;
+        if(!separateAudio())return false;
+        if(code==KeyEvent.KEYCODE_VOLUME_UP && cinema.raiseVideo(event))return true;
+        if(!visibleApp(game))return false;
         if(event.getAction()==KeyEvent.ACTION_DOWN &&
                 (code!=KeyEvent.KEYCODE_VOLUME_MUTE || event.getRepeatCount()==0))
             mediaStep(code==KeyEvent.KEYCODE_VOLUME_UP?5:code==KeyEvent.KEYCODE_VOLUME_DOWN?-5:0);
@@ -746,6 +748,7 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void pairedStats(int mode){vitals.paired(mode);}
         @JavascriptInterface public String sessionVitals(){return vitals.report();}
+        @JavascriptInterface public String btAudioLevels(){return owner==game?cinema.audioLevels():"";}
         @JavascriptInterface public String browseCodec(){return BtEncoder.activeCodec();}
         @JavascriptInterface public void cameraBudget(final int fps){
             runOnUiThread(()->{

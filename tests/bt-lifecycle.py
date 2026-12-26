@@ -99,7 +99,8 @@ class LifecycleCheck {
         void visibility(boolean on){hidden=on;}
         boolean atHome(){return foreground;}
         final Calls calls=new Calls();
-        static class Calls {boolean prompting(){return false;}}
+        static class Calls {boolean prompting(){return false;}void pause(){}}
+        final Calls dayMedia=new Calls(),dayVoice=new Calls();
         final Sand sand=new Sand();
         static class Sand {
             void activity(boolean visible){}
@@ -152,6 +153,7 @@ class LifecycleCheck {
         void clearListener(){}
         void refreshKeys(){}
         void updateAudioMode(){}
+        void clearLevels(){}
         void rate(Activity a){}
         void event(String key,String value){events.add(key);}
 """ + section(session, '    private WebView web;', '    private Runnable unlisten;') + section(

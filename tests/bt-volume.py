@@ -49,6 +49,10 @@ STUBS.update({
         public class Activity extends android.content.Context implements Window.Callback {
             final Window window=new Window();
             public Activity(){window.setCallback(this);}
+            public final android.media.AudioManager audio=new android.media.AudioManager();
+            public <T>T getSystemService(Class<T> type){return type.cast(audio);}
+            public boolean focused=true;
+            public boolean hasWindowFocus(){return focused;}
             public boolean isFinishing(){return false;}
             public boolean isDestroyed(){return false;}
             public void runOnUiThread(Runnable task){task.run();}
@@ -59,12 +63,33 @@ STUBS.update({
             public int untouched(int a){return a;}
             public boolean swipe=true;
         }""",
+    "android.os.SystemClock": """
+        public class SystemClock {
+            public static long now;
+            public static long elapsedRealtime(){return now;}
+        }""",
+    "android.media.AudioManager": """
+        public class AudioManager {
+            public static final int STREAM_MUSIC=3, ADJUST_RAISE=1, FLAG_SHOW_UI=1;
+            public boolean fixed,limited,blocked;
+            public int level=7,steps,reads;
+            public boolean isVolumeFixed(){if(blocked)throw new SecurityException();return fixed;}
+            public int getStreamMaxVolume(int stream){assert stream==3;return 15;}
+            public int getStreamVolume(int stream){assert stream==3;reads++;return level;}
+            public void adjustStreamVolume(int stream,int direction,int flags){
+                assert stream==3 && direction==1 && flags==1;
+                assert !fixed && !blocked;
+                steps++;
+                if(!limited) level=Math.min(level+1,15);
+            }
+        }""",
     "android.media.audiofx.LoudnessEnhancer": """
         public class LoudnessEnhancer {
-            public static int attached,gain;
-            public LoudnessEnhancer(int id){assert id>0; if(id==13)throw new UnsupportedOperationException();attached=id;}
+            public static int attached,gain,attempts;public static boolean unavailable;
+            public LoudnessEnhancer(int id){assert id>0;attempts++; if(id==13)throw new UnsupportedOperationException();attached=id;}
             public void setTargetGain(int g){gain=g;}
-            public int setEnabled(boolean enabled){return 0;}
+            public int setEnabled(boolean enabled){assert enabled;return 0;}
+            public boolean getEnabled(){return !unavailable;}
             public void release(){attached=0;gain=0;}
         }""",
     "a.G0": """public class G0 {public Object e=0,f=0;}""",
@@ -106,10 +131,14 @@ session = (APP / "BtSession.java").read_text()
 assert 'case "volume"' not in session and 'case "mediaLevel"' not in session
 assert 'if(mediaKey(event))return true;' in main
 assert 'cinema.setMediaLevel(percent);' in main
+assert 'private int mediaLevel = 100;' in session
+assert 'volatile String levels=' in session
+assert 'String btAudioLevels(){return owner==game?cinema.audioLevels():"";}' in main
 STUBS["cn.twoplay.arcade.MainActivity"] = """
     import android.view.KeyEvent;
     public class MainActivity {
         boolean inCall, mediaReady, visible=true;
+        final BtSession cinema=new BtSession(this);
         boolean visibleApp(Sink target){return visible;}
         Sink game = new Sink();
         static class Sink {
@@ -123,6 +152,8 @@ STUBS["cn.twoplay.arcade.MainActivity"] = """
 STUBS["cn.twoplay.arcade.BtSession"] = """
     import android.view.*;
     import android.app.Activity;
+    import android.os.SystemClock;
+    import android.media.AudioManager;
     import java.lang.reflect.*;
     public class BtSession {
         private static final String BT="com.chinasoul.bt.";
@@ -132,16 +163,18 @@ STUBS["cn.twoplay.arcade.BtSession"] = """
             void postDelayed(Runnable task, int ms){assert pending==null;pending=task;}
         }
         final Timer handler=new Timer();
-        final MainActivity home=new MainActivity();
+        final MainActivity home;
+        BtSession(MainActivity owner){home=owner;}
         final BtPlayer.Volume volume=new BtPlayer.Volume();
         Activity front;
         boolean inPlayer=true;
-        boolean xt;
+        boolean xt,covered,privateVisit;
         static class XtPlayer { static class Volume {
             boolean apply(Activity a,int percent){throw new AssertionError();}
             void restore(Activity a){throw new AssertionError();}
         }}
-        int mediaLevel=65;
+        int mediaLevel=100;
+        boolean visible(){return front!=null&&front.hasWindowFocus();}
         boolean active(){return true;}
         """ + session[session.index("    private VolumeWindow keys;"):session.index("    private WebView web;")] + """
         static Runnable intercept(MainActivity home, Activity screen) {
@@ -155,7 +188,89 @@ import android.app.Activity;
 import android.view.*;
 import com.chinasoul.bt.*;
 import java.util.Arrays;
+import android.media.audiofx.LoudnessEnhancer;
 public class VolumeCheck {
+    static void hardware(){
+        MainActivity owner=new MainActivity();
+        BtSession session=owner.cinema;
+        NativePlayerActivity vod=new NativePlayerActivity();
+        vod.k=new a.gl();session.front=vod;
+        owner.inCall=true;owner.mediaReady=true;
+        session.setMediaLevel(95);
+        session.updateAudioMode();
+        Window.Callback proxy=vod.getWindow().getCallback();
+        assert proxy!=vod && session.audioLevels().equals("95,47,-1");
+        assert vod.audio.reads==1 && vod.audio.steps==0;
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        assert owner.game.steps.equals(Arrays.asList(5));
+        session.setMediaLevel(100);
+        // A held + crossing the app ceiling cannot change the system mixer.
+        for(int i=1;i<=8;i++)proxy.dispatchKeyEvent(new KeyEvent(24,0,i));
+        proxy.dispatchKeyEvent(new KeyEvent(24,1,0));
+        assert vod.audio.steps==0 && session.audioLevels().equals("100,47,-1");
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,1));
+        proxy.dispatchKeyEvent(new KeyEvent(24,1,0));
+        assert vod.audio.steps==1 && vod.audio.level==8;
+        assert owner.game.steps.equals(Arrays.asList(5));
+        session.setMediaLevel(100);
+        assert session.audioLevels().equals("100,53,-1");
+        proxy.dispatchTouchEvent(new MotionEvent(0,700));
+        proxy.dispatchTouchEvent(new MotionEvent(2,100));
+        proxy.dispatchTouchEvent(new MotionEvent(1,100));
+        assert vod.systemWrites==0 && vod.audio.steps==1;
+        proxy.dispatchKeyEvent(new KeyEvent(25,0,0));
+        proxy.dispatchKeyEvent(new KeyEvent(164,0,0));
+        assert owner.game.steps.equals(Arrays.asList(5,20,-5,0));
+        session.covered=true;
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        session.covered=false;vod.focused=false;
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        vod.focused=true;vod.audio.fixed=true;
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        vod.audio.fixed=false;vod.audio.blocked=true;
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        assert vod.audio.steps==1;
+        vod.audio.blocked=false;vod.audio.limited=true;
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        assert vod.audio.steps==2 && vod.audio.level==8;
+        session.privateVisit=true;
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        session.setMediaLevel(100);
+        assert session.audioLevels().isEmpty();
+        session.privateVisit=false;session.xt=true;
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        session.xt=false;session.inPlayer=false;
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        assert vod.audio.steps==2;
+        session.inPlayer=true;session.setMediaLevel(60);
+        assert session.audioLevels().equals("60,53,0");
+        owner.inCall=false;session.updateAudioMode();
+        assert session.audioLevels().isEmpty() && vod.audio.steps==2;
+    }
+    static void retry(){
+        long[] now={0};
+        BtLoudness b=new BtLoudness(Runnable::run,()->now[0]);
+        LoudnessEnhancer.attempts=0;LoudnessEnhancer.unavailable=true;
+        b.set(43,100);
+        assert b.status()==2 && LoudnessEnhancer.attached==0;
+        for(int i=0;i<500;i++){now[0]=i;b.set(43,100);}
+        assert LoudnessEnhancer.attempts==1;
+        LoudnessEnhancer.unavailable=false;
+        now[0]=500;b.set(43,100);
+        assert b.status()==1 && LoudnessEnhancer.attempts==2 && LoudnessEnhancer.gain==600;
+        b.set(13,100);
+        assert b.status()==2;
+        for(int i=0;i<100;i++){now[0]+=5000;b.set(13,100);}
+        assert LoudnessEnhancer.attempts==6 && b.status()==2;
+        b.set(81,90);assert b.status()==1 && LoudnessEnhancer.gain==300;
+        b.clear();assert b.status()==0 && LoudnessEnhancer.attached==0;
+        java.util.List<Runnable> delayed=new java.util.ArrayList<>();
+        BtLoudness queued=new BtLoudness(delayed::add,()->now[0]);
+        queued.set(45,100);queued.set(47,99);queued.clear();
+        delayed.forEach(Runnable::run);
+        assert queued.status()==0 && LoudnessEnhancer.attached==0 && LoudnessEnhancer.attempts==7;
+    }
     static void inputs(Activity screen) throws Exception {
         MainActivity owner=new MainActivity();
         assert !owner.mediaKey(new KeyEvent(24,0,0));
@@ -243,7 +358,8 @@ public class VolumeCheck {
         assert android.media.audiofx.LoudnessEnhancer.attached==0;
         boost.set(51,100);boost.clear();
         assert android.media.audiofx.LoudnessEnhancer.attached==0;
-        BtSession s=new BtSession();
+        retry();hardware();
+        BtSession s=new MainActivity().cinema;
         NativePlayerActivity vod=new NativePlayerActivity();vod.k=new a.gl();
         s.front=vod;s.home.mediaReady=true;s.setMediaLevel(0);s.updateAudioMode();
         assert vod.k.changes==0 && s.handler.pending==null && vod.getWindow().getCallback()==vod;
@@ -260,7 +376,7 @@ public class VolumeCheck {
         s.front=vod;s.updateAudioMode();
         assert vod.k.p0==1 && s.handler.pending==null;
         inputs(first);inputs(live);inputs(new Activity());
-        System.out.println("BT local VOD/live volume, two devices, keys, mute, replacement, swipes and teardown passed.");
+        System.out.println("BT local VOD/live volume, two devices, hardware fallback, safe limits, gain retries, mute, replacement, swipes and teardown passed.");
     }
 }
 """

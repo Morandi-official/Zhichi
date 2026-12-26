@@ -1,14 +1,17 @@
 import {read,store} from '../platform.js';
 // These are local playback levels. Neither is applied to the outgoing microphone
 // or to the host's pre-fader copy of the Flash soundtrack.
-// The video fader only mixes BT during a call. Do not import an old
-// game's mute or quiet level into BT, or apply it to standalone playback.
-const initial={game:65,video:65,call:100};
-let media='game';
+// Only the in-call mixer uses this fader. BT and XT share explicit video
+// preferences, not their defaults. Merely visiting a player never saves one.
+const initial={game:65,video:100,call:100},xtDefault=65;
+let media='game',videoSaved=false,videoPreset;
 const levels={...initial};
 for(const key of Object.keys(levels)){
  const n=read('level-'+key);
- if(Number.isInteger(n)&&n>=0&&n<=100)levels[key]=n
+ if(Number.isInteger(n)&&n>=0&&n<=100){
+  levels[key]=n;
+  if(key==='video')videoSaved=true
+ }
 }
 export const volume=kind=>levels[kind]/100;
 export function volumeSliders(){
@@ -17,8 +20,15 @@ export function volumeSliders(){
   return '<label><span>'+name+'</span><input aria-label="'+name+'" type="range" min="0" max="100" step="1" data-level="'+k+'" value="'+levels[k]+'"><output>'+levels[k]+'%</output></label>'
  }).join('')+'</div>'
 }
-export function mediaLabel(watching){
+export function mediaLabel(watching,xt=false){
  media=watching?'video':'game';
+ if(watching&&!videoSaved){
+  const preset=xt?xtDefault:initial.video;
+  if(levels.video!==preset){
+   levels.video=preset;
+   videoPreset?.(preset)
+  }
+ }
  const label=watching?'视频音量':'游戏音量';
  for(const slider of document.querySelectorAll('#duocall input[data-level="game"],#duocall input[data-level="video"]')){
   slider.dataset.level=media;
@@ -29,9 +39,13 @@ export function mediaLabel(watching){
  }
 }
 export function listenLevels(onChange){
- const last={game:levels.game||initial.game,video:levels.video||initial.video};
+ // A previously saved mute has no persisted unmute target. Retain the
+ // old fallback instead of jumping to full volume when the user unmutes.
+ const last={game:levels.game||initial.game,video:levels.video||xtDefault};
+ videoPreset=v=>{last.video=v;onChange('video',volume('video'))};
  function update(k,v){
   if(!Number.isFinite(v)||v<0||v>100)return;
+  if(k==='video')videoSaved=true;
   levels[k]=v;store('level-'+k,v);
   for(const input of document.querySelectorAll('input[data-level="'+k+'"]')){
    if(input.valueAsNumber!==v)input.value=v;

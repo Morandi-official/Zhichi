@@ -18,9 +18,11 @@ allow('cGlass cGlass95 cJbuf cDispMs gInputMs gInputP95 gInputMax bBridge bAgeP9
 allow('gInputN',65535);allow('bMotionFps bCap',480);allow('bBinary',1);
 // Paired player windows only. Deliberately omit media ids, URLs and decoder names.
 export const playbackFields=['bSrcFps','bDropN','bSkipN','bBufferMs','bRunMs','bSource'];
+export const volumeFields=['bAppVol','bSysVol','bLift'];
+allow('bAppVol bSysVol',100);allow('bLift',2);
 allow('bSrcFps',480);allow('bDropN bSkipN',65535);
 allow('bBufferMs bRunMs',15000);allow('bSource',3);
 export function metric(k,v){
  const max=limits.get(k);
- return !!max&&Number.isFinite(v)&&v>=0&&v<=max&&(max>6||Number.isInteger(v))
+ return !!max&&Number.isFinite(v)&&v>=0&&v<=max&&(max>6&&!volumeFields.includes(k)||Number.isInteger(v))
 }

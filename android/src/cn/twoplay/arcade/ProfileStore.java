@@ -72,7 +72,11 @@ public final class ProfileStore {
             try {
                 String value=preferences.getString(key,null);
                 if(value!=null && value.length()<=limit(key))snapshot.put(key,value);
-            } catch(JSONException | RuntimeException ignored){}
+                else if(value!=null && "self".equals(key))snapshot.put(key,JSONObject.NULL);
+            } catch(JSONException | RuntimeException ignored){
+                // A failed read must not look like a clean installation.
+                if("self".equals(key))return "";
+            }
         }
         return snapshot.toString();
     }
@@ -85,6 +89,19 @@ public final class ProfileStore {
         return 512;
     }
 
+    private static String owner(String row){
+        if(row==null||row.length()<2||row.length()>limit("self")||
+                (row.charAt(0)!='0'&&row.charAt(0)!='1'))return null;
+        try {
+            JSONObject identity=new JSONObject(row.substring(1));
+            Object name=identity.opt("name"),avatar=identity.opt("avatar"),key=identity.opt("key");
+            if(!(name instanceof String)||((String)name).trim().isEmpty()||((String)name).length()>80||
+                    !(avatar instanceof Integer)||(Integer)avatar<0||(Integer)avatar>=20||
+                    !(key instanceof String)||!((String)key).matches("[0-9a-f]{32}"))return null;
+            return (String)key;
+        } catch(JSONException invalid){return null;}
+    }
+
     // The first character marks an outstanding WebView quota/write failure.
     // All updates are small. Persist identity before acknowledging a name change.
     @JavascriptInterface public synchronized boolean save(String token,String key,String record){
@@ -92,9 +109,14 @@ public final class ProfileStore {
                 record==null || record.length()<2 || record.length()>limit(key) ||
                 (record.charAt(0)!='0' && record.charAt(0)!='1'))return false;
         try {
-            SharedPreferences.Editor change=preferences.edit().putString(key,record);
-            if("self".equals(key))return change.commit();
-            change.apply();
+            if("self".equals(key)){
+                synchronized(ProfileStore.class){
+                    String next=owner(record),current=owner(preferences.getString(key,null));
+                    if(next==null||(current!=null&&!current.equals(next)))return false;
+                    return preferences.edit().putString(key,record).commit();
+                }
+            }
+            preferences.edit().putString(key,record).apply();
             return true;
         } catch(RuntimeException ignored){return false;}
     }

@@ -7,7 +7,9 @@ const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const pick=(v,names)=>Object.fromEntries(names.filter(k=>Object.hasOwn(v,k)).map(k=>[k,v[k]]));
 const prefKeys=['music','sfx','haptic','reduce','fps30','quality','perf',
  'bladeKeys','iceKeys','slimeKeys','boxKeys','papaKeys'];
-const identity=v=>object(v)&&typeof v.key==='string'&&/^[0-9a-f]{32}$/.test(v.key);
+const identity=v=>object(v)&&typeof v.key==='string'&&/^[0-9a-f]{32}$/.test(v.key)&&
+ typeof v.name==='string'&&v.name.length<=80&&v.name.trim().length>0&&
+ Number.isInteger(v.avatar)&&v.avatar>=0&&v.avatar<20;
 function project(k,v){
  switch(k){
  case 'self':return identity(v)?pick(v,['key','name','avatar']):undefined;
@@ -34,16 +36,19 @@ function project(k,v){
 }
 export let dayNative=null;
 function boot(){
+ if(typeof window==='undefined')return;
  try{
   if(window!==window.top||location.origin!=='https://appassets.androidplatform.net'||
      location.pathname!=='/ui/index.html')return;
   const tag=document.querySelector('meta[name="duo-profile"]');
-  if(!tag)return;
+  // No bridge on a normal website. A missing capability in the Android
+  // shell, however, must never be interpreted as an empty first install.
+  if(!tag)return window.DuoProfile||window.Duo?.dayAction?{unavailable:true}:undefined;
   const token=tag.content;
   tag.remove();
   const api=window.DuoProfile;
   const records=JSON.parse(api.open(token));
-  if(!object(records))return;
+  if(!object(records))return {unavailable:true};
   if(typeof window.Duo?.dayAction==='function'){
    const call=window.Duo;
    dayNative=(op,args={})=>{
@@ -51,7 +56,7 @@ function boot(){
    }
   }
   return {records,save:(k,v)=>api.save(token,k,v)}
- }catch{}
+ }catch{return {unavailable:true}}
 }
 
 export function profileStore(storage,bridge=boot()){
@@ -67,7 +72,7 @@ export function profileStore(storage,bridge=boot()){
   }catch{return false}
  }
  function mirror(k,v,written){
-  if(!bridge||!keys.has(k))return false;
+  if(!bridge?.save||!keys.has(k))return false;
   try{
    const json=JSON.stringify(v==null?null:project(k,v));
    if(json===undefined)return false;
@@ -77,20 +82,51 @@ export function profileStore(storage,bridge=boot()){
    return true
   }catch{return false}
  }
- function read(k,fallback=null){
-  const value=load(k);
-  if(!bridge||!keys.has(k))return value??fallback;
+ function backup(k){
   const row=records[k];
-  let recovered;
   if(typeof row==='string'&&/^[01]/.test(row)){
    try{
     const decoded=JSON.parse(row.slice(1));
-    recovered=decoded===null?null:project(k,decoded)
+    return decoded===null?null:project(k,decoded)
    }catch{}
   }
-  // Normally WebView wins (including migrations from an older build). A
-  // pending edit wins over a stale WebView value until that write succeeds.
-  if(recovered!==undefined&&(row[0]==='1'||value==null||project(k,value)===undefined)){
+ }
+ // Resolve ownership before progress.js reads life during module loading.
+ // A failed read is not evidence of a new installation. Never match a name.
+ const fresh=Symbol('new profile');
+ let conflict=false;
+ function resolve(){
+  const native=backup('self');
+  let raw,web;
+  try{
+   raw=storage().getItem('duo_self');
+   web=project('self',JSON.parse(raw))
+  }catch{}
+  if(native){
+   conflict=!!web&&web.key!==native.key;
+   if(conflict||!web||records.self[0]==='1'){
+    if(write('self',native))mirror('self',native,true);
+    return native
+   }
+  }
+  // The same owner's complete WebView edit may predate native mirroring.
+  if(web){mirror('self',web,true);return web}
+  if(raw!==null||bridge?.unavailable||Object.hasOwn(records,'self'))return null;
+  try{
+   if(Object.hasOwn(records,'life')||['life','sand-pass-dec26','sand-cloud-passes-v1'].some(
+      k=>storage().getItem('duo_'+k)!=null))return null
+  }catch{return null}
+  return fresh
+ }
+ let account=resolve();
+ function read(k,fallback=null){
+  if(k==='self')return account===fresh?fallback:account&&{...account};
+  const value=load(k);
+  if(!bridge||!keys.has(k)||!account)return value??fallback;
+  const row=records[k],recovered=backup(k);
+  // During owner recovery, don't overwrite another owner's native progress
+  // with stale WebView data. Only restore fields in the profile allowlist.
+  if(recovered!==undefined&&(conflict||row[0]==='1'||value==null||project(k,value)===undefined)){
    if(write(k,recovered))mirror(k,recovered,true);
    return recovered??fallback
   }
@@ -98,6 +134,13 @@ export function profileStore(storage,bridge=boot()){
   return value??fallback
  }
  function store(k,v){
+  if(k==='self'){
+   if(!account||!identity(v)||account!==fresh&&v.key!==account.key)return false;
+   const next=project('self',v),ok=write(k,next);
+   if(!mirror(k,next,ok)&&!ok)return false;
+   account=next;
+   return true
+  }
   const ok=write(k,v);
   return mirror(k,v,ok)||ok
  }

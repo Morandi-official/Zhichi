@@ -813,6 +813,7 @@ async def cinema(p,q):
   assert len(clip)==60
   for j in (p,q):await j.evaluate("Duo.browseHz=()=>120")
  xt='--xt' in sys.argv
+ video_level=65 if xt else 100
  entry='cinema/xt' if xt else 'cinema'
  prefix='xt:' if xt else ''
  if xt:
@@ -844,7 +845,7 @@ async def cinema(p,q):
  await p.evaluate('duoVisibility(false)')
  await inject(p,'surface',True)
  assert await p.evaluate('br.filter(v=>v.k==="begin").length===1&&!br.some(v=>v.k==="end"||v.k==="share")')
- assert await p.evaluate('vols.length>0&&vols.every(v=>v===65)')
+ assert await p.evaluate('n=>vols.at(-1)===n&&localStorage.getItem("duo_level-video")===null',video_level)
  await dock(p,'',True)
  bar=await p.locator('.bt-badge').bounding_box()
  await p.mouse.move(bar['x']+bar['width']/2,bar['y']+bar['height']/2)
@@ -905,8 +906,8 @@ async def cinema(p,q):
  assert await q.evaluate('edges.at(-1)===true')
  assert await q.evaluate('document.querySelector("#duocall [data-level=video]").ariaLabel==="视频音量"')
  await q.evaluate('duoMediaKey(-5)')
- assert await q.evaluate('vols.at(-1)===60')
- assert await p.evaluate('vols.at(-1)===65')
+ assert await q.evaluate('n=>vols.at(-1)===n',video_level-5)
+ assert await p.evaluate('n=>vols.at(-1)===n',video_level)
  await q.locator('.cw-move').tap();await q.locator('[data-cmd=more]').tap()
  await q.locator('#duocall [data-level=video]').fill('21')
  await q.locator('#duocall [data-level=call]').fill('74')
@@ -917,7 +918,7 @@ async def cinema(p,q):
  assert await q.evaluate('vols.at(-1)===0')
  await q.evaluate('duoMediaKey(0)')
  assert await q.evaluate('vols.at(-1)===21')
- assert await p.evaluate('vols.at(-1)===65&&localStorage["duo_level-call"]!=="74"')
+ assert await p.evaluate('n=>vols.at(-1)===n&&localStorage["duo_level-call"]!=="74"',video_level)
  call_audio.clear();call_video.clear()
  await inject(p,'surface',True);await inject(p,'mode','browse')
  await p.wait_for_function('()=>br.some(v=>v.k==="rects" && JSON.parse(v.v).length===2)')

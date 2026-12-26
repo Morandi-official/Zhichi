@@ -1,3 +1,4 @@
+import {btLevels,btLimitHint} from './bt-levels.js';
 import {dayNative} from './profile-store.js';
 import {dayStore} from './day-store.js';
 import {mountDay} from './day.js';
@@ -23,14 +24,25 @@ import {record,trophies,together,activity} from './progress.js';
 import {nickname,heroName,passRecipient} from './friends.js';
 import * as ui from './views.js';
 import {reservePasses,accountPasses} from './games/sand-grant.js';
-const legacyPasses=reservePasses(read,store,passRecipient);
-const createSelf=()=>{
- const v=read('self');if(v&&/^[0-9a-f]{32}$/.test(v.key))return v;
+const firstInstall=Symbol('new profile');
+const prior=read('self',firstInstall);
+function createSelf(){
+ if(prior!==firstInstall)return prior;
  const n=crypto.getRandomValues(new Uint8Array(1))[0],avatar=n%8;
  const user={avatar,name:nickname(avatar),key:key()};
- store('self',user);return user
-};
-const self=createSelf(),prefs=read('prefs',{music:true,sfx:true,haptic:true,reduce:matchMedia('(prefers-reduced-motion:reduce)').matches,fps30:false,quality:'auto'});
+ return store('self',user)?user:null
+}
+const self=createSelf();
+if(!self){
+ // Do not start a network session, evaluate awards, or write a new profile
+ // when either store failed and there is no verified recovery copy.
+ const page=id('pages');
+ page.innerHTML='<section role="alert" style="margin:auto;padding:24px;text-align:center"><h2>暂时无法读取个人资料</h2><p>请确认手机有可用空间后重试。请勿清除应用数据或卸载。</p><button class="button primary">重新读取</button></section>';
+ page.querySelector('button').onclick=()=>location.reload();
+ window.duoBack=()=>native?.exit?.()
+}else{
+const legacyPasses=prior!==firstInstall&&reservePasses(read,store,passRecipient);
+const prefs=read('prefs',{music:true,sfx:true,haptic:true,reduce:matchMedia('(prefers-reduced-motion:reduce)').matches,fps30:false,quality:'auto'});
 const sandPasses=accountPasses(self,legacyPasses,read,store);
 prefs.perf=prefs.perf!==false;
 let s={self,prefs,perfCount:0,net:'idle',ping:null,room:null,page:'home',focus:ui.featureChoices()[0],cat:'all',fav:read('favorites',[]).filter(k=>Object.hasOwn(games,k)),detail:null,code:read('room')};
@@ -284,7 +296,7 @@ function frame(m){
    const meter=id('perfCount');if(meter)meter.textContent=String(s.perfCount);
    return
  }
- if(m.t==='hello'){diagnostics.ready=m.perf===1;diagnostics.playback=m.perfBT===1;s.returnLobby=m.returnLobby===1}
+ if(m.t==='hello'){diagnostics.ready=m.perf===1;diagnostics.playback=m.perfBT===1;diagnostics.levels=m.perfLevels===1;s.returnLobby=m.returnLobby===1}
  if(m.t==='snap'||m.t==='pad')return dispatchFrame(m);
  try{return dispatchFrame(m)}
  finally{if(['room','left','replace','spectate','call','cinema'].includes(m.t)&&m.op!=='data')diagnostics.check()}
@@ -403,7 +415,7 @@ const phone=new Phone(link,phoneRoom,notice,on=>{
  if(!on)link.resetMedia()
 },()=>!hidden&&(nativeVisibility||!document.hidden));
 const cinema=new Cinema(link,()=>s.room,phone,notice,handle,on=>{
- mediaLabel(on);
+ mediaLabel(on,cinema.xt);
  if(on){clearDialog();desk.suspend()}else if(!hidden)desk.resume()
 });
 const live=new Spectate(link,desk,phone,{
@@ -447,7 +459,7 @@ const party=new Together({
  }
 });
 const diagnostics=new PairedPerformance({
- link,phone,live,cinema,room:sharedRoom,session:()=>session,
+ link,phone,live,cinema,room:sharedRoom,session:()=>session,audio:()=>btLevels(native),
  describe:hint=>{s.perfHint=hint;const tag=id('perfHint');if(tag)tag.textContent=hint},
  permitted:()=>prefs.perf,vitals:active=>native?.pairedStats?.(!prefs.perf?0:active?2:1),
  enabled:()=>prefs.perf&&!hidden&&s.net==='online',quality:()=>prefs.quality,eco:()=>prefs.fps30
@@ -456,14 +468,19 @@ setInterval(()=>diagnostics.check(),1000);
 setInterval(()=>together(live.active&&!hidden?live.game:activity(lobby?{...s,room:lobby}:s,hidden,cinema,phone.ready)),1000);
 const adjustMedia=listenLevels((k,value)=>{
  if(k==='call')phone.playback();
- else if(k==='video')native?.mediaLevel?.(Math.round(value*100));
+ else if(k==='video'){
+  native?.mediaLevel?.(Math.round(value*100));
+  if(value===1&&cinema.active&&!cinema.xt&&phone.ready){
+   const msg=btLimitHint(native);if(msg)notice(msg)
+  }
+ }
  else {
   desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value);session?.fx.sand?.volume(value)
  }
 });
 window.duoMediaKey=step=>{
  const level=adjustMedia(step);
- if(level!=null)notice((cinema.active?'视频音量 ':'游戏音量 ')+level+'%')
+ if(level!=null&&!(level===100&&cinema.active&&!cinema.xt&&phone.ready&&btLimitHint(native)))notice((cinema.active?'视频音量 ':'游戏音量 ')+level+'%')
 };
 native?.mediaLevel?.(Math.round(volume('video')*100));
 function transmit(k,data){
@@ -714,3 +731,4 @@ if(dayNative){
  if(s.page!=='day'&&!dayNative('pending')?.length)dayStore(self,()=>{},notice,{native:dayNative}).collect()
 }
 if(typeof __PLAY_HOST__==='undefined')window.arcadeQA={party,live,cinema,get phone(){return phone},get session(){return session},get room(){return s.room},get game(){return session?.g},get page(){return s.page},link,frame,handle,visibility,startPractice,go:goto};
+}

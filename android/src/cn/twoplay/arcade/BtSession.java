@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.Intent;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -40,7 +41,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private final HashSet<Activity> started = new HashSet<>();
     private final BtBrowse browse;
     private final BtPlayer.Volume volume = new BtPlayer.Volume();
-    private int mediaLevel = 65;
+    private int mediaLevel = 100;
     private int streamFps, outstanding, bridgeRev;
     private boolean needKey, panelRequested;
     void resumePanel() {
@@ -140,6 +141,51 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private VolumeWindow keys;
     private final BtLoudness lift=new BtLoudness();
     private final XtPlayer.Volume xtVolume = new XtPlayer.Volume();
+    // Published on the UI thread. The WebView bridge only reads this immutable
+    // snapshot, never an Activity, an audio session ID or an AudioManager.
+    private volatile String levels="";
+    private int systemLevel=-1;
+    private long nextSystemRead;
+    String audioLevels(){return levels;}
+    private boolean pairedVideo(){
+        return active()&&!xt&&!privateVisit&&!covered&&inPlayer&&front!=null&&home.separateAudio();
+    }
+    private void clearLevels(){levels="";systemLevel=-1;nextSystemRead=0;}
+    private void publishLevels(){
+        if(!pairedVideo()){clearLevels();return;}
+        long now=SystemClock.elapsedRealtime();
+        if(now>=nextSystemRead){
+            nextSystemRead=now+1500;
+            systemLevel=-1;
+            try{
+                AudioManager a=front.getSystemService(AudioManager.class);
+                if(a!=null&&!a.isVolumeFixed()){
+                    int max=a.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int current=a.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    if(max>0&&current>=0&&current<=max)systemLevel=Math.round(100f*current/max);
+                }
+            }catch(RuntimeException unavailable){}
+        }
+        int status=mediaLevel>80&&volume.audioSession()<=0?-1:lift.status();
+        levels=mediaLevel+","+systemLevel+","+status;
+    }
+    // Only a fresh hardware key-down at the app ceiling can reach this path.
+    // Let Android handle the media step, safe-listening limits and system UI.
+    // Never try the default stream (which can be the ongoing conversation).
+    boolean raiseVideo(KeyEvent key){
+        if(key.getKeyCode()!=KeyEvent.KEYCODE_VOLUME_UP||mediaLevel!=100||
+                !active()||xt||privateVisit||!inPlayer||front==null||!home.separateAudio())return false;
+        if(key.getAction()!=KeyEvent.ACTION_DOWN||key.getRepeatCount()!=0||
+                covered||!visible()||front.isDestroyed())return true;
+        try{
+            AudioManager a=front.getSystemService(AudioManager.class);
+            if(a!=null&&!a.isVolumeFixed()){
+                a.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_RAISE,AudioManager.FLAG_SHOW_UI);
+                nextSystemRead=0;
+            }
+        }catch(RuntimeException restricted){}
+        return true;
+    }
     private boolean mixVolume() {
         if(xt){lift.clear();return xtVolume.apply(front,mediaLevel);}
         boolean applied=volume.apply(front,mediaLevel);
@@ -150,7 +196,10 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     void setMediaLevel(int percent) {
         if (percent < 0 || percent > 100) return;
         mediaLevel = percent;
-        if (home.separateAudio() && inPlayer && front != null) mixVolume();
+        if (home.separateAudio() && inPlayer && front != null) {
+            mixVolume();
+            publishLevels();
+        }
     }
 
     // Independent from the network sampler. BT can create or replace
@@ -159,6 +208,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         @Override public void run() {
             if (active() && inPlayer && front != null && home.separateAudio()) {
                 boolean applied = mixVolume();
+                publishLevels();
                 // SurfaceView playback need not schedule a view redraw.
                 handler.postDelayed(this, !applied ? 24 : mediaLevel==0 ? 40 : 160);
             }
@@ -168,6 +218,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     void updateAudioMode() {
         refreshKeys();
         handler.removeCallbacks(applyVolume);
+        if (!pairedVideo()) clearLevels();
         if (front==null || !inPlayer || !home.separateAudio()) lift.clear();
         if (front==null || !inPlayer) return;
         if (home.separateAudio()) applyVolume.run();
@@ -352,7 +403,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             case "shield":
                 if(!host)break;
                 covered="1".equals(value);
-                if(covered){stopVideo();browse.stop();clearListener();}
+                if(covered){clearLevels();stopVideo();browse.stop();clearListener();}
                 else if(sharing())browse.bind(front);
                 else if(inPlayer&&front!=null)changed.run();
                 break;
@@ -514,7 +565,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         }
     }
     void close(){
-        lift.clear();
+        clearLevels();lift.clear();
         if(web==null)return;
         // A remote end can arrive after the last onStop but before the
         // delayed lostForeground callback. Closing cancels that callback.
@@ -572,6 +623,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     @Override public void onActivityResumed(Activity a){
         if(!active() || (a!=home && !isBt(a)))return;
         markStarted(a);
+        clearLevels();
         handler.removeCallbacks(applyVolume);
         if(a==home){
             lift.clear();
@@ -606,7 +658,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     }
     @Override public void onActivityPaused(Activity a){
         if(front==a){
-            lift.clear();
+            clearLevels();lift.clear();
             if (fastWindow==a) rate(null);
             front=null;
             handler.removeCallbacks(noteMode);
