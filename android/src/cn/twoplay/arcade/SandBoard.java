@@ -21,11 +21,12 @@ import java.io.InputStream;
  * coordinate space, regardless of the destination canvas' pixel density.
  */
 final class SandBoard {
-    private static final int[] CUT={0,40,78,118};
-    private static final float[] X={-291,-251,251,291};
-    // The gates reach 87 design units above the centre of Unity's stage.
-    // Leave their full width, both moving bucket rims and the belt to Unity.
-    private static final float LANE_TOP=96;
+    // The supplied levelSHCfg cycles ten backgrounds in groups of five.
+    // This is independent of the album's much larger unlock chapters.
+    static int themeFor(int level){return 1+(level-1)/5%10;}
+    static float headTop(int theme){return theme==1?-313:theme==10?-356:-343;}
+    private static final int[] CUT={0,33,85,118};
+    private static final float[] X={-290,-257,257,290};
     private final View owner;
     private final Paint sprite=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint title=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
@@ -99,7 +100,7 @@ final class SandBoard {
     boolean update(int level,int percent,int score,int combo,int flags,int fine){
         if(level<1||level>2500||percent<0||percent>100||score<0||combo<0||
                 flags<0||flags>7||owner.getWidth()<=0||owner.getHeight()<=0||
-                !ready(1+(level-1)/500)){
+                !ready(themeFor(level))){
             clear();
             return false;
         }
@@ -151,37 +152,19 @@ final class SandBoard {
         c.drawBitmap(b,null,dst,sprite);
     }
 
-    // The frame follows the resized picture on short screens, but the
-    // conveyor follows the full 750 x 1334 design scale. Convert once.
-    static float railEnd(float height,float scale,float top,float unit){
-        return (height*.5f-LANE_TOP*scale-top)/unit;
-    }
-
-    private void surround(Canvas c,float end){
-        int saved=c.save();
-        // Preserve every live sand pixel. The original di sprites are sliced
-        // so the beveled corners and their shadows stay at source thickness.
-        // Android is composited *after* the entire Unity surface. An overlay
-        // across the bottom would cut through every moving bucket and grain.
-        // Use only the header and two capped rails. Unity's own lower frame is
-        // already behind the belt, including during throws and wraparound.
-        c.clipOutRect(-265,0,265,end);
-        for(int row=0;row<3;row++){
-            float top=row==0?-89:row==1?-49:end-40;
-            float bottom=row==0?-49:row==1?end-40:end;
-            for(int col=0;col<3;col++){
-                if(row!=0&&col==1)continue;
-                src.set(CUT[col],CUT[row],CUT[col+1],CUT[row+1]);
-                dst.set(X[col],top,X[col+1],bottom);
-                c.drawBitmap(frame,src,dst,sprite);
-            }
+    // The original, complete nine-sliced di node lives in Unity, below
+    // all moving objects. Only extend the top edge up to the title bar.
+    // Never draw over the sides or lower part of the native picture.
+    private void crown(Canvas c){
+        for(int col=0;col<3;col++){
+            src.set(CUT[col],0,CUT[col+1],30);
+            dst.set(X[col],-89,X[col+1],-59);
+            c.drawBitmap(frame,src,dst,sprite);
+            src.set(CUT[col],30,CUT[col+1],78);
+            dst.set(X[col],-59,X[col+1],0);
+            c.drawBitmap(frame,src,dst,sprite);
         }
-        // Only the top strip of the central slice is above the live board.
-        src.set(40,40,78,78);
-        dst.set(-251,-49,251,0);
-        c.drawBitmap(frame,src,dst,sprite);
-        c.restoreToCount(saved);
-        image(c,head,-359,chapter==1?-313:-343,718,368);
+        image(c,head,-359,headTop(chapter),718,368);
     }
 
     private void counter(Canvas c){
@@ -230,7 +213,7 @@ final class SandBoard {
         c.clipOutPath(button);
         c.translate(0,innerTop/k);
         c.scale(unit/k,unit/k);
-        surround(c,railEnd(h,k,innerTop,unit));
+        crown(c);
         image(c,levelPlate,-165.5f,-88,331,64);
         c.drawText(label,0,-64,title);
         if(fine>0){

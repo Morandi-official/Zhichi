@@ -2,27 +2,37 @@ package cn.twoplay.arcade;
 
 // Compile with SandBoard.java and android.jar. Only geometry runs, no device.
 public final class SandLayerCheck {
+    // Last nonempty row (exclusive) of each original 718x368 texture.
+    private static final int[] END={334,331,328,350,357,322,316,358,344,368};
     private static void check(int w, int h, int gate, int bucket, int belt) {
         float k=Math.min(w/750f,h/1334f);
         float bottom=h*.5f-32*k;
         float size=Math.max(.35f*556*k,Math.min(556*k,bottom-213*k));
         float unit=size/556f;
         float top=bottom-size+13*unit;
-        float end=SandBoard.railEnd(h,k,top,unit);
-        float screenY=top+end*unit;
-        if(end<=40 || end>=530 || screenY>h*.5f-90*k)
-            throw new AssertionError("Invalid side rails for "+w+"x"+h+" at "+screenY);
-        if(gate>0 && (Math.ceil(screenY)>=gate || screenY>=bucket || screenY>=belt))
-            throw new AssertionError("Native conveyor obscured at "+w+"x"+h);
+        // Only the opaque animal and its title can overlap the upper part
+        // of the picture. The lower three edges are entirely in the scene.
+        for(int theme=1;theme<=10;theme++){
+            float last=top+Math.max(0,SandBoard.headTop(theme)+END[theme-1])*unit;
+            if(last>top+24*unit || last>=h*.5f-96*k)
+                throw new AssertionError("Header crosses picture: "+w+"x"+h);
+            if(gate>0 && (Math.ceil(last)>=gate || last>=bucket || last>=belt))
+                throw new AssertionError("Conveyor obscured at "+w+"x"+h);
+        }
+        // 580x600 behind 530x530, centre 4 units up, all share one scale.
+        float floor=top+530*unit, rim=top+(265+300-4)*unit;
+        if(rim<=floor+15*unit || rim>=h*.5f)
+            throw new AssertionError("Open lower border");
     }
     public static void main(String[] args) {
-        // First occupied scan lines in ci.111 trial 1 bucket-7 on each device.
+        for(int i=1;i<=2500;i++)if(SandBoard.themeFor(i)!=(i-1)%50/5+1)
+            throw new AssertionError("Wrong game theme: "+i);
         check(540,1200,537,563,582);
         check(530,750,326,346,361);
         check(2120,3000,0,0,0);
         check(3000,2120,0,0,0);
         for(int h=320;h<=3500;h+=9)
             for(int w=320;w<=3500;w+=11) check(w,h,0,0,0);
-        System.out.println("Sand layer bounds OK");
+        System.out.println("Sand artwork: 2500 levels, 10 themes, header and native rim geometry OK");
     }
 }

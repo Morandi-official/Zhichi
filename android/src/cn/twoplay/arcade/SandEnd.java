@@ -40,7 +40,7 @@ final class SandEnd {
     private Bitmap board,box,close,coin,pile,amber,green,cry,over,home,lock,track,fill;
     private int panel,progress=-1,reward=-1,until=-1;
     private String percent,amount,remaining,forfeit;
-    private long since;
+    private long since,clearedAt;
     private boolean missing,cleared,framePending;
     private final Runnable animate=this::nextFrame;
 
@@ -67,20 +67,17 @@ final class SandEnd {
         }
     }
 
-    /** Missing artwork leaves the whole original Unity panel usable. */
-    boolean warm(){
-        if(green!=null)return true;
-        if(missing)return false;
+    /** If memory is tight, keep the same controls with bitmap-free paint. */
+    private void warm(){
+        if(green!=null||missing)return;
         try{
             board=load("bg");box=load("box");close=load("cross");
             coin=load("coins");pile=load("pile");amber=load("orange");cry=load("cry");
             over=load("over");home=load("home");lock=load("padlock");
             won=load("won");track=load("bar");fill=load("fill");green=load("green");
-            return true;
         }catch(IOException|RuntimeException|OutOfMemoryError failed){
             missing=true;
             release();
-            return false;
         }
     }
 
@@ -93,13 +90,14 @@ final class SandEnd {
     /** Use -1 when the engine cannot supply a value. Never simulate payouts. */
     void show(int id,int progress,int reward,int untilUnlock,boolean clear,int level){
         if(id!=VICTORY&&id!=EXIT&&id!=FAILURE){hide();return;}
-        if(!warm())return;
+        warm();
         if(progress<0||progress>100)progress=-1;
         if(reward<=0)reward=-1;
         if(untilUnlock<=0)untilUnlock=-1;
         if(id!=VICTORY||level<1||level>2500)level=0;
         if(this.level==level&&cleared==clear&&panel==id&&this.progress==progress&&this.reward==reward&&until==untilUnlock)return;
         if(panel!=id)since=SystemClock.uptimeMillis();
+        if(clear&&(panel!=id||!cleared))clearedAt=panel==id?SystemClock.uptimeMillis():0;
         panel=id;cleared=clear;
         this.progress=progress;this.reward=reward;until=untilUnlock;
         percent=progress<0?null:progress+"%";
@@ -108,7 +106,7 @@ final class SandEnd {
             this.level=level;
             ++request;
             work=null;caption=null;
-            if(level>0)fetch(level,request);
+            if(level>0&&!missing)fetch(level,request);
         }
         heading=level>0?"第 "+level+" 关":"沙画完成";
         forfeit=amount==null?null:amount+" 金币";
@@ -168,12 +166,19 @@ final class SandEnd {
 
     private void button(Canvas c,String s,float x,float y,float w,float h,float sz,boolean primary){
         Bitmap b=primary?green:amber;
-        // Keep the border round even on the shorter Android buttons.
-        int save=c.save();
-        c.translate(x,y);
-        c.scale(h/160f,h/160f);
-        panel(c,b,0,0,w*160/h,160,80,65,65);
-        c.restoreToCount(save);
+        if(b==null){
+            ink.setColor(0xfffff5de);
+            c.drawRoundRect(x-w/2,y-h/2,x+w/2,y+h/2,38,38,ink);
+            ink.setColor(primary?0xff64cb19:0xffff9f11);
+            c.drawRoundRect(x-w/2+5,y-h/2+5,x+w/2-5,y+h/2-5,34,34,ink);
+        }else{
+            // Keep the border round even on the shorter Android buttons.
+            int save=c.save();
+            c.translate(x,y);
+            c.scale(h/160f,h/160f);
+            panel(c,b,0,0,w*160/h,160,80,65,65);
+            c.restoreToCount(save);
+        }
         text(c,s,x,y-3,sz,0xffffffff,primary?0xff358e00:0xffca6306,5);
     }
 
@@ -327,8 +332,51 @@ final class SandEnd {
         button(c,"返回主页",0,406,440,92,33,false);
     }
 
+    // Only the original card footprint needs to be opaque while Unity
+    // processes HUD_READY. Keep the outer level visible, then ease out this
+    // backing after two confirmed engine frames. The card never changes size.
+    private void backing(Canvas c){
+        long elapsed=cleared?SystemClock.uptimeMillis()-clearedAt:0;
+        if(cleared&&(clearedAt==0||elapsed>=96))return;
+        int alpha=255-(int)(255*elapsed/96);
+        ink.setColor((alpha<<24)|0x17223a);
+        float x=panel==EXIT?321:327;
+        float y=panel==EXIT?-40:0;
+        float radius=panel==EXIT?351:panel==VICTORY?512:502;
+        c.drawRoundRect(-x,y-radius,x,y+radius,30,30,ink);
+        if(cleared)host.postInvalidateOnAnimation();
+    }
+
+    // The Unity buttons remain authoritative, including their positions.
+    // Do not re-enter the bitmap loader, create a preview or open an OS dialog.
+    private void compact(Canvas c){
+        ink.setColor(0xff1484d7);
+        c.drawRoundRect(-321,-250,321,277,56,56,ink);
+        ink.setColor(0xfffff1d4);
+        c.drawRoundRect(-312,-165,312,268,48,48,ink);
+        text(c,panel==EXIT?"退出关卡":panel==VICTORY?"沙画完成":"游戏结束",0,-207,45,0xffffffff,0xff14537d,4);
+        if(panel==EXIT){
+            button(c,"×",262,-324,64,64,43,false);
+            text(c,"退出会中断连胜！",0,-87,39,0xff783b21,0,0);
+            text(c,amount==null?"将放弃本关奖励":"将放弃本关奖励 "+forfeit,0,8,32,0xff965334,0,0);
+            button(c,"认输",-150,199,244,102,38,false);
+            button(c,"继续游戏",121,199,292,102,38,true);
+        }else if(panel==VICTORY){
+            button(c,"主页",-268,-442,60,60,21,true);
+            text(c,heading,0,-65,45,0xff783b21,0,0);
+            text(c,amount==null?"通关奖励 100 金币":"本关奖励 "+amount+" 金币",0,60,37,0xff175c99,0,0);
+            button(c,"下一关",0,405,280,98,39,true);
+        }else{
+            button(c,"主页",-270,-429,67,67,22,true);
+            if(percent!=null)text(c,"关卡进度 "+percent,0,-65,37,0xff783b21,0,0);
+            text(c,"再试一次，这次一定可以",0,60,34,0xff965334,0,0);
+            button(c,"重新开始",0,290,440,109,42,true);
+            button(c,"返回主页",0,406,440,92,33,false);
+        }
+    }
+
     void draw(Canvas c){
-        if(!visible()||green==null)return;
+        if(!visible())return;
         int w=host.getWidth(),h=host.getHeight();
         if(w<=0||h<=0)return;
         int save=c.save();
@@ -338,11 +386,13 @@ final class SandEnd {
         // Keep the board visible across the native/UI two-frame hand-off.
         ink.setColor(0x9c100e21);
         c.drawRect(-w/(2*k),-h/(2*k),w/(2*k),h/(2*k),ink);
-        if(panel==EXIT)warning(c);
+        backing(c);
+        if(missing)compact(c);
+        else if(panel==EXIT)warning(c);
         else if(panel==VICTORY)victory(c);
         else failure(c);
         c.restoreToCount(save);
         // The screen and the spectator share one animation clock.
-        if(panel!=EXIT&&!framePending)framePending=host.postDelayed(animate,40L);
+        if(!missing&&panel!=EXIT&&!framePending)framePending=host.postDelayed(animate,40L);
     }
 }

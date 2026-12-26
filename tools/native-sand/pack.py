@@ -50,20 +50,27 @@ def local_game(source):
         assets,catalog=prices.build(z.read(prices.BUNDLE),z.read(prices.CATALOG),lib,source=z)
     return {DATA:game,prices.BUNDLE:assets,prices.CATALOG:catalog,rank_config.DATA:rank}
 
-def victory_title(bundle):
-    """Decode only the supplied game's win title. Keep its alpha and pixels."""
+def board_art(bundle):
+    """Use original pixels for the win card and all ten level headers."""
     from io import BytesIO
     import UnityPy
+    wanted={'settlement_gxtg':(498,137)}
+    for k in range(6,11):
+        wanted['di'+str(k)]=(118,118)
+        wanted['ding'+str(k)]=(718,368)
+    artwork={}
     for obj in UnityPy.load(bundle).objects:
-        if obj.path_id != 986549925800181643 or obj.type.name != 'Texture2D':
-            continue
-        title=obj.read()
-        if (title.m_Name,title.m_Width,title.m_Height)!=('settlement_gxtg',498,137):
-            raise ValueError('Unexpected Unity victory title')
+        if obj.type.name!='Texture2D':continue
+        name=obj.peek_name()
+        if name not in wanted:continue
+        texture=obj.read()
+        if name in artwork or (texture.m_Width,texture.m_Height)!=wanted[name]:
+            raise ValueError('Unexpected Unity board art: '+name)
         png=BytesIO()
-        title.image.save(png,format='PNG')
-        return png.getvalue()
-    raise ValueError('Missing Unity victory title')
+        texture.image.save(png,format='PNG')
+        artwork[name]=png.getvalue()
+    if wanted.keys()!=artwork.keys():raise ValueError('Missing Unity board art')
+    return artwork
 
 def bridge(source,root):
     # Build a small ARM64 adapter. Neither an NDK sysroot nor libc is required.
@@ -105,8 +112,11 @@ def append(source,root):
         # local_game has loaded UnityPy from the pinned private SDK. The
         # original title texture is unmodified by the offline shop edits.
         import prices
-        out.writestr('assets/sand_story/sand_end_won.png',victory_title(edits[prices.BUNDLE]),
-                     compress_type=ZIP_DEFLATED)
+        for key,data in board_art(edits[prices.BUNDLE]).items():
+            name='sand_end_won' if key=='settlement_gxtg' else key
+            path='assets/sand_story/'+name+'.png'
+            if path in out.NameToInfo:raise ValueError('Duplicate header: '+name)
+            out.writestr(path,data,compress_type=ZIP_DEFLATED)
         out.write(adapter,'lib/arm64-v8a/'+adapter.name,compress_type=ZIP_DEFLATED)
         content.add(source,out,edits)
     content.verify(source,apk,edits)

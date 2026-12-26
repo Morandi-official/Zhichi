@@ -150,14 +150,16 @@ final class SandMenu extends View {
         }
         if(page!=0||mask!=0)return false;
         boolean live=level>0&&active;
-        boolean over=live&&(popup==6||popup==7||popup==12)&&ending.warm();
+        // A missing settlement sprite must not invalidate a valid board.
+        // SandEnd can paint all three cards even without its bitmap atlas.
+        boolean over=live&&(popup==6||popup==7||popup==12);
         modal=over?popup:0;
         if(over)ending.show(popup,percent,reward,until,cleared,level);else ending.hide();
         // Repaint immediately with the last reported values, including
         // the winning score. 'cleared' only means Unity has finished hiding
         // its old popup. It must never control the level artwork beneath it.
-        if(live&&(popup==0||over)){
-            boardPaused=(flags&6)!=0||over;
+        if(live){
+            boardPaused=(flags&6)!=0||popup!=0;
             boardVisible=board.update(level,percent,score,combo,flags,fine);
         }else clearBoard();
         if(transition>=0&&live){
@@ -166,7 +168,7 @@ final class SandMenu extends View {
             else if(leaveAt<0)leaveAt=Math.max(transition+495,SystemClock.uptimeMillis());
         }
         present();
-        return boardVisible||over;
+        return popup==0?boardVisible:over;
     }
     private boolean startHit(MotionEvent e){
         float w=getWidth(),h=getHeight(),k=Math.min(w/750f,h/1334f);

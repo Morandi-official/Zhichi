@@ -32,11 +32,14 @@ void **il2cpp_domain_get_assemblies(void *domain, usize *n) {
 void *il2cpp_assembly_get_image(void *assembly) { return assembly; }
 const char *il2cpp_image_get_name(void *image) { return image; }
 // The class and method tokens below are unique by identity.
+static char di, rim, rim_type, target;
+static int activated, intercept, disabled, other_kind, failed, absent;
 static char mgr, loading, binding, main_ui, game_ui, other_ui, boolean, uid, component;
 void *il2cpp_class_from_name(void *image, const char *ns, const char *name) {
     if (equal(image,"mscorlib.dll")) return equal(ns,"System") && equal(name,"Boolean") ? &boolean : NULL;
     if (equal(ns,"UnityEngine") && equal(name,"Vector2")) return &vector;
     if (equal(ns,"UnityEngine.UI") && equal(name,"Button")) return &cls_button;
+    if (equal(ns,"SandArtMatch.Port") && equal(name,"SandArtImage")) return &rim_type;
     if (equal(ns,"Core.Mgr") && equal(name,"UIMgr")) return &mgr;
     if (equal(ns,"SandArtMatch.Port") && equal(name,"PortLoading")) return &loading;
     if (equal(ns,"") && equal(name,"UIID")) return &uid;
@@ -49,6 +52,7 @@ void *il2cpp_class_from_name(void *image, const char *ns, const char *name) {
     return NULL;
 }
 void *il2cpp_object_get_class(void *obj) {
+    if (obj==&rim && !other_kind) return &rim_type;
     if (obj == ui.xy) return &vector;
     if (obj == &popup) return &social;
     if (obj == &manager) return &mgr;
@@ -93,9 +97,16 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
         return ui.rank && (id==5 || id==ui.other) ? &popup : NULL;
     }
     if (equal(m,"GetComponent")) {
+        if(obj==&di && args[0]==&rim_type)return &rim;
         assert(obj==&close_button && args[0]==&cls_button);
         return &close_button;
     }
+    if (equal(m,"get_raycastTarget")) {
+        assert(obj==&rim);
+        if(failed)*error=&rim;
+        return truth(intercept);
+    }
+    if (equal(m,"get_enabled")) { assert(obj==&rim); return truth(!disabled); }
     if (equal(m,"IsInteractable")) return truth(!ui.disabled);
     if (equal(m,"get_onClick")) { assert(obj==&close_button); return &clicked; }
     if (equal(m,"Invoke")) {
@@ -116,11 +127,19 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
         return NULL;
     }
     if (equal(m,"Path")) {
+        if(obj==&root && equal(args[0],"ui3d/targetController"))return &target;
+        if(obj==&target && equal(args[0],"di"))return absent?NULL:&di;
+        if(obj==&target && equal(args[0],"BeachSandFrame"))return NULL;
         assert(obj==&row);
         if(equal(args[0],"videoBtn"))return &video;
         assert(equal(args[0],"nextBtn"));return &next;
     }
     if (equal(m,"SetActive")) {
+        if(obj==&di){
+            assert(*(unsigned char *)args[0]==1);
+            activated++;
+            return NULL;
+        }
         assert(!*(unsigned char *)args[0]);
         if(obj==&video)ui.hiddenVideo++;
         else {assert(obj==&wheel);ui.hiddenWheel++;}
@@ -146,12 +165,19 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
 }
 void *il2cpp_object_unbox(void *box) { return box; }
 void *il2cpp_string_new(const char *s) { return (void *)s; }
-void *il2cpp_class_get_type(void *p) { assert(p==&cls_button); return p; }
-void *il2cpp_type_get_object(void *p) { assert(p==&cls_button); return p; }
+void *il2cpp_class_get_type(void *p) { assert(p==&cls_button||p==&rim_type); return p; }
+void *il2cpp_type_get_object(void *p) { assert(p==&cls_button||p==&rim_type); return p; }
 int il2cpp_string_length(void *p) { (void)p; assert(0); return 0; }
 const unsigned short *il2cpp_string_chars(void *p) { (void)p; assert(0); return NULL; }
 
 int main(void) {
+    // Only the GameUI's non-interactive decorative image may be restored.
+    for(int i=0; i<32; i++){
+        disabled=i&1; absent=i&2; intercept=i&4; other_kind=i&8; failed=i&16;
+        hud_frame(&view,"Assembly-CSharp.dll","UnityEngine.CoreModule.dll",&boolean);
+        assert(activated==1);
+    }
+    disabled=absent=intercept=other_kind=failed=0;
     // Reject unrecognised and already repositioned status bars.
     Point3 gear={312,0,0},life={-233,0,0},cash={22,0,0};
     assert(portrait_slots(gear,life,cash));

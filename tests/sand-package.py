@@ -238,7 +238,7 @@ def check_home_nodes(env):
     # Verify object paths in the shipped serialized scene. Checking the names
     # of the standalone sprites alone would miss a broken reference or parent.
     roots = {Path(a).stem:p.read() for a,p in env.container.items()
-             if a.endswith(('/mainUI.prefab','/mainView.prefab','/shopView.prefab',
+             if a.endswith(('/gameUI.prefab','/mainUI.prefab','/mainView.prefab','/shopView.prefab',
                             '/collectView.prefab','/collectViewItem.prefab','/shopViewItem.prefab'))}
     def components(node):
         return [r.component.deref().read(check_read=False) for r in node.m_Component]
@@ -272,6 +272,15 @@ def check_home_nodes(env):
         assert script.m_Enabled
         return script.object_reader.read_typetree()
 
+    target='gameUI/ui3d/targetController'
+    tr, = (c for c in components(follow(target)) if hasattr(c,'m_Children'))
+    assert [r.read().m_GameObject.read().m_Name for r in tr.m_Children]==['di','bg','sandBoard','ding']
+    layer=behaviour(target+'/di','SandArtImage')
+    assert not layer['m_RaycastTarget'] and layer['m_Type']==1 and layer['m_FillCenter']
+    rim, = (c for c in components(follow(target+'/di')) if hasattr(c,'m_Children'))
+    assert (rim.m_AnchoredPosition.x,rim.m_AnchoredPosition.y)==(0,4)
+    assert (rim.m_SizeDelta.x,rim.m_SizeDelta.y)==(580,600)
+
     # The prefab lays out the first frame before the virtual grid takes over.
     # Check the actual hierarchy independently of the build-time PathIDs.
     grid = behaviour('collectView/scrollView/view/content', 'SandArtLayout')
@@ -300,6 +309,32 @@ def check_beach_art(env):
     assert hashlib.sha256(home.get_image_data()).hexdigest() == (
         '08f2fd947657bc16ad904a4dd4ef2a88fff80e124c4e5a59525d9babf2db2422')
 
+
+def check_rim_art(env, apk):
+    from io import BytesIO
+    from PIL import Image
+    files={path:ptr for path,ptr in env.container.items() if '/uiSprites/game/' in path}
+    for i in range(1,11):
+        for key,sz in [('di',(118,118)),('ding',(718,368))]:
+            name=f'{key}{i}.png'
+            address='Assets/Addressables/SandArt/Raw/uiSprites/game/'+name
+            texture=next(ptr for path,ptr in env.container.items()
+                         if path==address and ptr.deref().type.name=='Texture2D')
+            original=texture.read().image.convert('RGBA')
+            with Image.open(BytesIO(apk.read('assets/sand_story/'+name))) as actual:
+                assert actual.size==original.size==sz
+                assert actual.convert('RGBA').tobytes()==original.tobytes(),name
+            if key=='di':
+                sprite=files['Assets/Addressables/SandArt/Generated/Sprites/uiSprites/game/'+name+'.asset'].read()
+                b=sprite.m_Border
+                assert (b.x,b.y,b.z,b.w)==(33,40,33,30)
+    path,=(p for p in apk.namelist() if p.startswith("assets/aa/Android/sandartlevelcontent_assets_all_"))
+    levels,=(json.loads(o.read().m_Script) for o in UnityPy.load(apk.read(path)).objects
+             if o.type.name=='TextAsset' and o.peek_name()=='levelSHCfg')
+    assert len(levels)==2500
+    for i,row in enumerate(sorted(levels.values(),key=lambda v:int(v['id']))):
+        assert int(row['id'])==i+101 and int(row['bg'])==int(row['ui'])==1+i//5%10
+    print('Unity scene order, ten sliced frames/headers and 2500 theme assignments OK')
 
 original = Path(os.environ['DUO_SAND_APK'])
 apk = Path(sys.argv[1])
@@ -334,6 +369,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     check_prefabs(env)
     check_home_nodes(env)
     check_beach_art(env)
+    check_rim_art(env,z)
     records = {k:json.loads(v.read().m_Script) for k,v in prices.text_assets(env).items()}
     settings = records[prices.CONSTANTS]
     assert settings['9']['value'] == ['100', '100']

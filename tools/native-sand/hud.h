@@ -71,12 +71,22 @@ static int hud_until(void *assembly,void *config,void *integer,int level) {
 
 extern void il2cpp_field_set_value(void *,void *,void *);
 
-// BeachGameHUD.Build puts this decorative panel first, behind sandBoard and
-// the conveyor. Retain its cream fill, geometry, shadow and sibling order.
-// Change only the stock blue outline to the outer bevel colour of di1.png.
-static void hud_frame(void *game,void *assembly,void *core) {
-    if (!core || !assembly) return;
-    void *node=at_path(read_property(game,"get_transform"),"ui3d/targetController/BeachSandFrame");
+// GameUI has its own non-interactive, sliced frame (di). PortGameTheme
+// binds its chapter sprite asynchronously, but BeachGameHUD.Build hides
+// the object when it creates BeachSandFrame. Show di in its existing slot,
+// underneath bg, sandBoard, particles, buckets and gates. SandArtImage
+// emits no mesh until its sprite is ready. Leave the original panel as a
+// backing during that interval. No extra loader or new canvas/sorting order.
+static void hud_frame(void *game,void *assembly,void *core,void *boolean) {
+    if (!core || !assembly || !boolean) return;
+    void *target=at_path(read_property(game,"get_transform"),"ui3d/targetController");
+    void *di=at_path(target,"di");
+    void *image=il2cpp_class_from_name(assembly,"SandArtMatch.Port","SandArtImage");
+    void *rim=component_of(di,image);
+    if (rim && il2cpp_object_get_class(rim)==image &&
+        hud_bool(read_property(rim,"get_raycastTarget"),boolean)==0 &&
+        hud_bool(read_property(rim,"get_enabled"),boolean)==1) reveal_node(di);
+    void *node=at_path(target,"BeachSandFrame");
     void *panel=il2cpp_class_from_name(assembly,UI,"BeachPanelGraphic");
     void *graphic=component_of(node,panel);
     if (!graphic || il2cpp_object_get_class(graphic)!=panel) return;
@@ -299,7 +309,7 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     // and no extra frame lookup on subsequent score/animation samples.
     int replaced=0;
     if (!hud_widgets(widgets,boolean,(acknowledged&4095)!=level,&replaced)) goto original;
-    if (replaced) hud_frame(game,assembly,core);
+    if (replaced) hud_frame(game,assembly,core,boolean);
     int covered=hud_fade(guide,group,single,boolean,1,cover);
     hud_lesson_ink(guide,core,covered);
     board_hud.panel=modal>0?modal:0;
