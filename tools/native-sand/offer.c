@@ -330,6 +330,13 @@ int sand_ready(void) {
     return ready > 0 ? ready : 0;
 }
 
+// A delayed Android response must not mutate a board, shop, popup or a
+// changed collection. Recheck all of these on the UnityMain transaction.
+int sand_album_open(int expected){
+    int value=inspect_ui(REVISIT,-1);
+    return value>0&&(value&15)==9&&((value>>4)&4095)==expected;
+}
+
 // Rebuilding a PortMainUI after a level exit does not trigger a wallet read.
 // A bounded UnityMain event may refresh that UI without changing readiness.
 __attribute__((visibility("default")))

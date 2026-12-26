@@ -103,7 +103,8 @@ cls('android.content.Intent','''
 cls('android.content.ServiceConnection','void onServiceConnected(ComponentName c,android.os.IBinder b);void onServiceDisconnected(ComponentName c);void onBindingDied(ComponentName c);void onNullBinding(ComponentName c);',typ='interface')
 cls('android.content.res.Configuration','public Configuration(){}public Configuration(Configuration c){}')
 cls('android.content.pm.ServiceInfo','public boolean enabled=true,exported;public String processName="cn.twoplay.arcade.unity:sand";')
-cls('android.content.pm.PackageManager','public ServiceInfo info=new ServiceInfo();public ServiceInfo getServiceInfo(android.content.ComponentName c,int f){return info;}')
+cls('android.content.pm.PackageInfo','public long firstInstallTime;')
+cls('android.content.pm.PackageManager','public PackageInfo pkg=new PackageInfo(); public PackageInfo getPackageInfo(String n,int flags){return pkg;} public ServiceInfo info=new ServiceInfo();public ServiceInfo getServiceInfo(android.content.ComponentName c,int f){return info;}')
 cls('android.content.Context','''
  public java.io.File internalDir,externalDir;
  public java.io.File getFilesDir(){return internalDir;}
@@ -480,6 +481,12 @@ cls(unity+'LocalGame','''
   // A later IPC transfer from the still-valid host can supply a new one.
   if(invalidateBeforePlay){invalidateBeforePlay=false;surface.valid=false;}
  }
+ public void initializeWallet(boolean legacy,Consumer<int[]> cb){
+    if(legacy)events.add("upgrade");sync(5200,3,3,3,0,cb);
+ }
+ public void voucher(int level,int cleared,int serial,Consumer<int[]> cb){
+    events.add("pass"+level+"/"+cleared+"/"+serial);cb.accept(new int[]{serial});
+ }
  public void sync(int g,int a,int b,int c,int d,Consumer<int[]> cb){events.add("read"+g);cb.accept(new int[]{g<0?720:g,3,3,3,2,root});}
  public void commit(int a,int b,int c,int d,Consumer<int[]> cb){cb.accept(new int[]{c,3,3,d,2,root});}
  public void qualityChanged(int hz,int gain){events.add("quality"+hz+"/"+gain);}
@@ -554,6 +561,7 @@ home=base/'home'
 home.mkdir()
 local=(Path('tools/native-sand/optional/LocalGame.java').read_text()
  .replace('System.loadLibrary("duo_sand");','')
+ .replace('native int selectLevel(int level,int expectedCleared,int voucherIndex);','int selectLevel(int n,int c,int v){return UnityPlayer.pass(n,c,v);}')
  .replace('native int scrollAlbum(int chapter);','int scrollAlbum(int chapter){return UnityPlayer.scroll(chapter);}')
  .replace('native int pressRank(int close);','int pressRank(int close){return UnityPlayer.rank(close);}')
  .replace('native int refreshHome();','int refreshHome(){return UnityPlayer.inspect();}')

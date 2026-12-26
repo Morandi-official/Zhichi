@@ -1,3 +1,4 @@
+import {onPictureLoss} from './video-lane.js';
 import {codecFromSps,hardware} from './calls/hardware.js';
 import {Uplink,Downlink,RABBIT_AVC} from './games/flash/media.js';
 
@@ -189,6 +190,11 @@ export class NativeSandCaster {
   this.live=live;
   this.seq=0;this.refreshes=0;
   this.avc=!!net.vp;
+  this.lost=seq=>{
+   if(this.closed||!this.avc||this.waitKey||seq<this.lastSentKey)return;
+   this.waitKey=true;
+   this.sand.codec(true)
+  };
   sand.shareVideo((data,w,h,ms)=>this.frame(data,w,h,ms));
   sand.codec(this.avc)
  }
@@ -234,6 +240,7 @@ export class NativeSandCaster {
   v.setUint16(2,net.round&65535);v.setUint32(4,++this.seq);
   if(avc){
    v.setUint32(8,SAND_AVC);v.setUint16(12,w);v.setUint16(14,h);
+   onPictureLoss(out,this.seq,this.lost);
    this.lastAVC=performance.now()
   }
   out.set(bytes,head);
@@ -241,7 +248,7 @@ export class NativeSandCaster {
    if(avc){this.waitKey=true;this.sand.codec(true)}
    return false
   }
-  if(key)this.waitKey=false;
+  if(key){this.waitKey=false;this.lastSentKey=this.seq}
   net.perf?.video(w,h,avc?1:3,avc,ms,out.byteLength);
   return pending<14000&&!net.pressured?.()
  }
@@ -259,7 +266,7 @@ export class GameViewer extends Downlink{
  constructor(net,canvas,desk){
   const board=net.board??['air','drift','sand'].includes(net.game);
   const link={
-   board,game:net.game,round:net.round,deferVP:net.game==='rabbit'&&!!net.avc,
+   board,spectator:true,game:net.game,round:net.round,deferVP:net.game==='rabbit'&&!!net.avc,
    rabbitScale:net.game==='rabbit'&&!!net.avc,
    // A decoder error may race a pause, when refresh messages are muted.
    // Repeat the downgrade on resume and subsequent key requests.
@@ -309,23 +316,23 @@ export class GameViewer extends Downlink{
   if(this.avcFailed||!(this.net.game==='rabbit'?this.validSize(w,h):fitsSand(w,h)))return;
   this.net.perf?.incoming(seq,v.byteLength);
   const bytes=new Uint8Array(v.buffer,16);
-  const busy=this.avc?.decodeQueueSize>2;
+  const busy=this.fullDecoder(this.avc,key&&(this.need||seq!==this.seq+1));
   if(!key&&(!this.avc||this.need||busy||seq!==this.seq+1||w!==this.aw||h!==this.ah)){
-   this.refresh();return
+   this.missingReference();return
   }
   if(key){
    const spec=codecFromSps(bytes);
    if(!spec){if(this.net.deferVP)this.failAVC();else this.refresh();return}
    if(!this.avc||this.spec!==spec||this.aw!==w||this.ah!==h||busy){
     // Release VP8 and stale still-frame jobs before claiming another codec.
-    super.fallback();this.closeAVC();
+    super.fallback();this.closeAVC();this.decodeTickets.length=0;
     this.latest=this.activeJob=null;
     this.avcHW=!this.avcAuto;
     this.aw=w;this.ah=h;this.spec=spec;
     try{
      const decoder=this.avc=new VideoDecoder({
       output:frame=>{
-       if(this.closed||this.avc!==decoder||this.need||frame.timestamp<this.floor||
+       if(this.closed||this.avc!==decoder||!this.usable(frame.timestamp)||
           frame.displayWidth!==w||frame.displayHeight!==h){frame.close();return}
        this.net.perf?.decoded(Math.round(frame.timestamp/33333),w,h,1,this.avcHW);
        this.put(frame)
@@ -336,9 +343,9 @@ export class GameViewer extends Downlink{
       ...(this.avcHW?{hardwareAcceleration:hardware}:{})})
     }catch{this.failAVC();return}
    }
-   this.need=false;this.still=false;this.floor=seq*33333
+   this.need=false;this.still=false;this.tailUntil=0;this.floor=seq*33333
   }
-  this.incoming('avc',now);this.seq=seq;
+  this.incoming('avc',now);this.seq=seq;this.decodeTickets.push(seq*33333);
   try{
    this.avc.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:seq*33333,data:bytes}))
   }catch{this.failAVC()}
@@ -378,7 +385,7 @@ export class GameViewer extends Downlink{
    if(this.closed||!this.ctx)return;
    // On a burst, skip redundant GPU uploads inside one display
    // interval. Always paint the last picture in a decoded run.
-   if(this.net.game!=='sand'&&this.status==='ready'&&frame.timestamp<this.seq*33333&&
+   if(this.status==='ready'&&frame.timestamp<this.seq*33333&&
       performance.now()-this.lastAt<6)return;
    const w=frame.displayWidth||frame.width,h=frame.displayHeight||frame.height;
    if(!this.validSize(w,h))return;

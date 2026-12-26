@@ -2,6 +2,8 @@
 // namespace. Its own clear() should never affect room identity or other saves.
 (()=>{
  'use strict';
+ let eligible=false;
+ try{eligible=window.Duo?.oldSandWallet?.()===true}catch{}
  try{Object.defineProperty(window,'Duo',{value:undefined})}catch{}
  let saved,storageError=false;
  const native=location.hash==='#unity';
@@ -17,16 +19,31 @@
  // stays in ext137. Never re-import its mirror on a later launch.
  function balance(){
   const data=read(world),a=JSON.parse(data.album||'{}');
+  const existing=Number.isSafeInteger(a.coins);
+  let commit=false,legacy=existing;
   if(a.shared!==1){
    // Unity always begins a transfer before opening its classic frame.
    // A missing native ledger is not permission for a second starter grant.
    if(native)throw Error('missing Unity wallet');
    let old;
    try{old=JSON.parse(read(classic)?.ext137||'{}')}catch{}
+   legacy=legacy||Number.isSafeInteger(old?.coin);
    a.coins=Math.min(9999999,count(a.coins,9999999,Number.isSafeInteger(old?.coin)?0:startingCoins)+count(old?.coin,9999999));
    a.items=[0,1,2].map(i=>count(a.items?.[i],99999,3));
    a.items[2]=Math.min(99999,a.items[2]+count(old?.PropBucket,99999));
-   a.shared=1;data.album=JSON.stringify(a);
+   a.shared=1;commit=true
+  }
+  // This is the separate recovery save. Never add coins to the Unity
+  // transfer mirror. Store the receipt and the balance in a single write.
+  if(!native&&a.starter!==2){
+   if(eligible&&legacy){
+    if(!Number.isSafeInteger(a.coins)||a.coins<0||a.coins>9995319)throw Error('invalid balance');
+    a.coins+=4680
+   }
+   a.starter=2;commit=true
+  }
+  if(commit){
+   data.album=JSON.stringify(a);
    saved.setItem(world,JSON.stringify(data))
   }
   if(key===world)save.album=data.album;

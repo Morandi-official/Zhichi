@@ -1,3 +1,4 @@
+import {paceCamera,reduced} from './rtc-pace.js';
 import {key,native,read,store} from '../platform.js';
 import {volume} from './volume.js';
 import {CallView} from './view.js';
@@ -16,17 +17,18 @@ function selectedTier(){
 function captureHeight(s){
  if(s.tier===2||(!s.tier&&s.playing&&!s.gameHD))return 360;
  if(s.hot)return s.playing?360:540;
- if(s.tier===4||s.captureLimited||!s.tier&&(s.warming||s.playing))return 720;
+ if(s.tier===4||s.captureLimited||reduced(s)||!s.tier&&(s.warming||s.playing))return 720;
  if((s.phase==='talk'||s.phase==='incoming')&&!s.peer.fhd||s.relay&&!s.relay.fullHD)return 720;
  return 1080
 }
 const face=(front,height)=>({facingMode:{ideal:front?'user':'environment'},
- width:{ideal:height*16/9},height:{ideal:height},frameRate:{ideal:30,max:30}});
+ width:{ideal:height*16/9},height:{ideal:height},frameRate:{ideal:30,max:30},
+ advanced:[{frameRate:{min:30}},{frameRate:{min:24}}]});
 // The user setting is a ceiling. Don't advertise 1080p or waste encoder
 // bandwidth when the camera delivered 720p or the peer lacks support.
 function ceiling(s,dims){
  let cap=s.tier?s.tier-1:s.playing?(s.gameHD?3:1):4;
- if(cap===4&&(!s.peer.fhd||s.relay&&!s.relay.fullHD))cap=3;
+ if(cap===4&&(reduced(s)||!s.peer.fhd||s.relay&&!s.relay.fullHD))cap=3;
  if(dims?.width&&dims.height){
   const short=Math.min(dims.width,dims.height);
   while(cap>0&&profiles[cap].height>short)cap--
@@ -98,8 +100,8 @@ function rtcLine(report,stat,out){
  return line?(out?'发送 ':'接收 ')+line:''
 }
 export class Phone{
- constructor(link,room,notice,mix){
-  this.link=link;this.room=room;this.notice=notice;this.mix=mix;
+ constructor(link,room,notice,mix,foreground){
+  this.link=link;this.room=room;this.notice=notice;this.mix=mix;this.foreground=foreground;
   this.view=new CallView(cmd=>this.action(cmd))
  }
  peer(){const r=this.room();return r&&!r.solo?r.players[1-r.seat]:null}
@@ -114,6 +116,9 @@ export class Phone{
   if(changed)this.tune(s);
   this.draw()
  }
+ // BT, XT and Unity can temporarily detach the WebView while the same
+ // Android activity is foreground. Follow the same owner as app visibility.
+ get visible(){return this.foreground?.()??!document.hidden}
  get ready(){return this.s?.phase==='talk'}
  // The room-level owner enables counters only while a pair is syncing.
  // Clear both directions immediately at an opt-out or a path transition.
@@ -196,27 +201,29 @@ export class Phone{
   if(!peer?.online){if(!incoming)this.notice('请先等伙伴进入房间');return}
   if(this.s){this.s.mini=false;this.draw();return}
   const tier=selectedTier();
-  const s=this.s={phase:incoming?'incoming':'start',id:incoming?.id||key().slice(0,16),name:peer.name,code:r.code,game:r.game,playing:['play','count'].includes(r.phase),
+  const s=this.s={phase:incoming?'incoming':'prepare',id:incoming?.id||key().slice(0,16),name:peer.name,code:r.code,game:r.game,playing:['play','count'].includes(r.phase),
    peer:incoming?.data||{},front:true,caller:!incoming,arrival,quality:2,tier,warming:true,since:performance.now(),candidates:[]};
-  if(incoming||arrival)s.timer=setTimeout(()=>this.expire(s),incoming?45000:40000);
-  if(arrival){this.request(s,true);return}
-  this.draw()
+  s.timer=setTimeout(()=>this.expire(s),incoming?45000:40000);
+  if(!incoming||arrival)this.request(s);
+  else this.draw()
  }
  expire(s){if(this.s===s&&!this.ready)this.finish('通话邀请已超时',true)}
- async request(s,video){
+ async request(s){
   const answering=!s.caller;
   if(!navigator.mediaDevices?.getUserMedia){this.finish('请更新 Android 系统 WebView 后重试',true);return}
   s.phase='prepare';this.draw();
   try{
    s.ctx=new AudioContext({latencyHint:'interactive'});
    s.ctx.resume().catch(()=>{});
-   const input=await getTracks(true,video?face(true,s.captureHeight=captureHeight(s)):false,s.arrival);
+   const input=await getTracks(true,face(true,s.captureHeight=captureHeight(s)),s.arrival);
    if(this.s!==s){input.getTracks().forEach(hangup);return}
    s.mic=input.getAudioTracks()[0];s.camera=input.getVideoTracks()[0];
-   if(!s.mic||s.arrival&&(!s.camera||document.hidden||this.room()?.code!==s.code||!this.peer()?.online))throw Error('capture');
+   if(!s.mic||!s.camera||!this.visible||this.room()?.code!==s.code||!this.peer()?.online)throw Error('capture');
    s.mic.onended=()=>{if(this.s===s)this.finish('麦克风已断开',true)};
    this.preview(s);
-   const data=info(s);
+   // Only exchange this capability on invite/accept. An old client
+   // granted access to video only, not automatic following.
+   const data={...info(s),pairView:1};
    if(s.arrival&&!answering)data.arrival=1;
    if(!this.send(s,answering?'accept':'invite',data))throw Error('offline');
    if(answering)this.connect(s);
@@ -226,15 +233,7 @@ export class Phone{
    }
   }catch{
    if(this.s!==s)return;
-   if(s.arrival){
-    this.finish('视频通话未开启，可检查权限后手动发起',true);return
-   }
-   if(video&&!s.mic){
-    s.ctx?.close().catch(()=>{});s.ctx=null;
-    s.phase=answering?'incoming':'start';this.draw();
-    this.notice('相机或麦克风不可用，可检查权限或选择语音');return
-   }
-   this.finish('无法通话，请检查麦克风权限和网络',true)
+   this.finish('视频通话未开启，请检查相机、麦克风权限和网络',true)
   }
  }
  preview(s){
@@ -291,8 +290,8 @@ export class Phone{
  action(cmd){
   const s=this.s;if(!s)return;
   switch(cmd){
-   case 'video':case 'voice':
-    if(['incoming','start'].includes(s.phase))this.request(s,cmd==='video');return;
+   case 'video':
+    if(s.phase==='incoming')this.request(s);return;
    case 'reject':this.send(s,'decline');this.finish();return;
    case 'end':this.finish('',true);return;
    case 'close':if(!this.ready){this.finish('',true);return}s.mini=true;s.details=false;break;
@@ -314,13 +313,16 @@ export class Phone{
  async event({op,id,data}){
   const s=this.s;
   if(op==='invite'){
-   if(s?.phase==='start')this.finish();
+   if(data?.video!==true){this.link.send('call',{op:'decline',id,data:{reason:'unsupported'}});return}
    if(this.s){this.link.send('call',{op:'decline',id,data:{reason:'busy'}});return}
    this.open({id,data});if(this.s)this.mix('ring');return
   }
   if(!s||s.id!==id)return;
   if(op==='end'||op==='decline'){this.finish(reason[data.reason]||(op==='decline'?'对方未接听':'通话已结束'));return}
-  if(op==='accept'&&s.phase==='wait'&&s.caller){s.peer=data;this.connect(s);return}
+  if(op==='accept'&&s.phase==='wait'&&s.caller){
+   if(data?.video!==true)return this.finish('请对方用视频接听',true);
+   s.peer=data;this.connect(s);return
+  }
   if(!this.ready)return;
   if(op==='mode'){
    if(data.noAvc===true)s.relay?.disableAvc();
@@ -377,7 +379,7 @@ export class Phone{
  connect(s){
   clearTimeout(s.timer);
   s.output=speechOutput(s.ctx);s.output.gain.value=volume('call');
-  s.phase='talk';s.since=performance.now();s.mini=s.playing||!!s.arrival;
+  s.phase='talk';s.since=performance.now();s.mini=true;
   this.mix(true);native?.callActive?.(true);native?.cameraActive?.(!!s.camera);this.draw();
   this.tune(s,true);s.tick=setInterval(()=>this.tune(s),1000);
   this.rtc(s).catch(()=>this.fallback(s))
@@ -492,7 +494,7 @@ export class Phone{
    // One local snapshot for both directions, including receive-only calls.
    const report=await (pc.getStats?pc.getStats():sender?.getStats?.());
    if(!report||this.s!==s||s.pc!==pc||s.sender!==sender||s.camera!==camera)return;
-   let limited=false,voiceRisk=false,roundTrip;
+   let limited=false,voiceRisk=false,roundTrip,videoOut;
    const sample={at:now,camera};
    report.forEach(stat=>{
     if(stat.type==='transport'){
@@ -509,6 +511,8 @@ export class Phone{
     if(!out&&stat.type!=='inbound-rtp')return;
     const kind=stat.kind||stat.mediaType;
     if((kind?kind!=='video':!!pc.getStats)||stat.active===false)return;
+    if(out&&camera&&!/\/(?:rtx|red|ulpfec|flexfec)/i.test(report.get?.(stat.codecId)?.mimeType||'')&&
+       (!videoOut||(stat.bytesSent||0)>(videoOut.bytesSent||0)))videoOut=stat;
     if(out&&camera&&['cpu','bandwidth'].includes(stat.qualityLimitationReason))limited=true;
     if(out?camera:s.peer.video)sample[out?'send':'receive']=rtcLine(report,stat,out)
    });
@@ -522,6 +526,8 @@ export class Phone{
     s.bestTrip=Math.min((s.bestTrip??Infinity)+.003,roundTrip);
     if(roundTrip>s.bestTrip+.16&&roundTrip>.24)voiceRisk=true
    }
+   paceCamera(s,videoOut,now,voiceRisk);
+   if(videoOut?.qualityLimitationReason==='cpu')s.cpuUntil=now+4500;
    if(voiceRisk)s.rtcSpeechUntil=performance.now()+3100;
    if(perf&&s.perf===perf)perf.rtc(report,now,s)
   }catch{}finally{s.inspecting=false}
@@ -559,7 +565,11 @@ export class Phone{
   // Start games conservatively. Earn the 720p ceiling only after an
   // uninterrupted interval with clean audio, input and hardware headroom.
   if(game&&!s.tier&&s.camera&&s.connected){
-   const bad=s.hot||busy||this.congested||queue>8192||this.link.pressured||now<s.relay?.easeUntil||
+   // A bandwidth flag at the initial 450 kb/s cap can persist even
+   // on an uncongested route. Require calm media and audio receipts.
+   const stable=isolated&&s.cadence?.camera===s.camera&&s.cadence.game===s.playing&&
+    !(now<s.cpuUntil)&&!(now<s.holdUntil)&&!this.urgent&&!(now<s.slowUntil);
+   const bad=s.hot||busy||(!stable&&this.congested)||queue>8192||this.link.pressured||now<s.relay?.easeUntil||
     !s.peer.fhd||!!s.relay&&!s.relay.fullHD;
    if(bad){
     s.clearSince=null;
@@ -635,9 +645,12 @@ export class Phone{
       const a=p.encodings[0];
       const scale=Math.max(1,Math.min(dims?.width||720,dims?.height||720)/plan.height);
       const fps=q>0&&!s.hot?30:plan.fps;
-      if(a.maxBitrate!==plan.rate||a.maxFramerate!==fps||a.scaleResolutionDownBy!==scale){
+      // Allow movement and dark scenes to use 30 Hz at 360p on a
+      // direct link, without increasing relay or emergency budgets.
+      const rate=isolated&&q===1&&!busy&&!this.urgent?620000:plan.rate;
+      if(a.maxBitrate!==rate||a.maxFramerate!==fps||a.scaleResolutionDownBy!==scale){
        const epoch=s.paramEpoch=(s.paramEpoch||0)+1;
-       const assign=enc=>Object.assign(enc,{maxBitrate:plan.rate,maxFramerate:fps,scaleResolutionDownBy:scale});
+       const assign=enc=>Object.assign(enc,{maxBitrate:rate,maxFramerate:fps,scaleResolutionDownBy:scale});
        assign(a);
        const retry=()=>{
         if(this.s!==s||s.sender!==v||epoch!==s.paramEpoch)return;
@@ -663,7 +676,7 @@ export class Phone{
  }
  finish(text,notify=false){
   const s=this.s;if(!s)return;
-  if(notify&&s.phase!=='start')this.send(s,s.phase==='incoming'?'decline':'end');
+  if(notify)this.send(s,s.phase==='incoming'?'decline':'end');
   this.s=null;this.syncPerf(s);
   this.stopInset(s);s.insetMeter=null;s.insetSnapshot='';
   clearTimeout(s.deadline);clearTimeout(s.timer);clearInterval(s.tick);

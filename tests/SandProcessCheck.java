@@ -548,6 +548,12 @@ public class SandProcessCheck {
   assert Arrays.equals(rows.get(1),new int[]{720,3,3,3,2,1});
   proc.sync(true,rows::add);tick(0);check("read5200");assert rows.get(2)[0]==5200;
   proc.commit(5200,3,5130,6,rows::add);tick(0);assert Arrays.equals(rows.get(3),new int[]{5130,3,3,6,2,1});
+  app.svc.getPackageManager().pkg.firstInstallTime=1798199471999L;
+  proc.sync(true,i->{});tick(0);check("upgrade","read5200");
+  app.svc.getPackageManager().pkg.firstInstallTime=1798199472000L;
+  proc.sync(true,i->{});tick(0);check("read5200");
+  proc.voucher(0,0,0,i->{assert i[0]==0;});tick(0);check("pass0/0/0");
+  proc.voucher(750,31,2,i->{assert i[0]==2;});tick(0);check("pass750/31/2");
   proc.view().touch(22);proc.view().touch(111);proc.focus(false);proc.focus(true);tick(0);
   check("touch22","touch111","focusfalse","focustrue");
   proc.pausePlay();proc.view().touch(4);tick(0);check("focusfalse","pause");

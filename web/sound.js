@@ -1143,14 +1143,14 @@ export class SoundDesk{
       if(this._air){this._air.stop(.047);this._air=null;}
       volume(this._musicGain,0,c.currentTime,.042);
       const output=gain(c,this._main,0);
-      volume(output,this._call?.24:1,c.currentTime,.062);
+      volume(output,this._call?.5:1,c.currentTime,.062);
       this._studioBus=Object.freeze({ctx:c,output});
       return this._studioBus;
     }
     if(changed){
       if(this._studioBus)volume(this._studioBus.output,0,c.currentTime,.04);
       this._studioBus=null;
-      volume(this._musicGain,this._music?(this._call?.24:1):0,c.currentTime,.088);
+      volume(this._musicGain,this._music?(this._call?.5:1):0,c.currentTime,.088);
       this._sync();
     }
     return null;
@@ -1273,8 +1273,8 @@ export class SoundDesk{
     this._ctx=c;this._studioBus=null;
     const main=gain(c,c.destination,MIX_HEADROOM*this._gameVolume);
     this._main=main;
-    this._musicGain=gain(c,main,this._music&&!this._studioOpen?(this._call?.24:1):0);
-    this._effectsGain=gain(c,main,this._sfx?(this._call?.55:1):0);
+    this._musicGain=gain(c,main,this._music&&!this._studioOpen?(this._call?.5:1):0);
+    this._effectsGain=gain(c,main,this._sfx?(this._call?.85:1):0);
     this._external=gain(c,this._musicGain,this._externalGame()?1:0);
     this._bus=Object.freeze({ctx:c,out:this._external,effects:this._effectsGain});
     const bank=tables;
@@ -1384,9 +1384,9 @@ export class SoundDesk{
   duck(on){
     this._call=on;
     if(this._ctx){
-      if(this._studioBus)volume(this._studioBus.output,on?.24:1,this._ctx.currentTime,.08);
-      volume(this._musicGain,this._music&&!this._studioOpen?(on?.24:1):0,this._ctx.currentTime,.08);
-      volume(this._effectsGain,this._sfx?(on?.55:1):0,this._ctx.currentTime,.06)
+      if(this._studioBus)volume(this._studioBus.output,on?.5:1,this._ctx.currentTime,.08);
+      volume(this._musicGain,this._music&&!this._studioOpen?(on?.5:1):0,this._ctx.currentTime,.08);
+      volume(this._effectsGain,this._sfx?(on?.85:1):0,this._ctx.currentTime,.06)
     }
   }
   set(musicBool,sfxBool){
@@ -1394,8 +1394,8 @@ export class SoundDesk{
     if(music===this._music&&sfx===this._sfx)return;
     this._music=music;this._sfx=sfx;
     const c=this._ctx;if(!c||c.state==='closed')return;
-    volume(this._musicGain,music&&!this._studioOpen?(this._call?.24:1):0,c.currentTime,.026);
-    volume(this._effectsGain,sfx?(this._call?.55:1):0,c.currentTime,.016);
+    volume(this._musicGain,music&&!this._studioOpen?(this._call?.5:1):0,c.currentTime,.026);
+    volume(this._effectsGain,sfx?(this._call?.85:1):0,c.currentTime,.016);
     if(!music)this._retire(.029);
     if(!sfx){
       this._effects.stop(c.currentTime+.017);

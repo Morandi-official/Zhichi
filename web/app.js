@@ -17,8 +17,10 @@ import {listenLevels,volume,mediaLabel} from './calls/volume.js';
 import {Phone} from './calls/phone.js';
 import {SoundDesk} from './sound.js';
 import {record,trophies,together,activity} from './progress.js';
-import {nickname,heroName} from './friends.js';
+import {nickname,heroName,passRecipient} from './friends.js';
 import * as ui from './views.js';
+import {reservePasses} from './games/sand-grant.js';
+const sandPasses=reservePasses(read,store,passRecipient);
 const createSelf=()=>{
  const v=read('self');if(v&&/^[0-9a-f]{32}$/.test(v.key))return v;
  const n=crypto.getRandomValues(new Uint8Array(1))[0],avatar=n%8;
@@ -195,7 +197,7 @@ function activate(room){
    serviceControl:()=>link.serviceControl()||phone.s?.mic?.enabled&&phone.s?.relay?.voiceBusyUntil>now(),
    pressured:()=>link.pressured,binary:b=>link.media(b),pending:()=>link.mediaPending('G'),
    sandSwitched:()=>live.sandSwitched(),
-   sandPaused:on=>live.paused(on||!!session?.overlay),
+   sandPasses,sandPaused:on=>live.paused(on||!!session?.overlay),
    endSandShare:()=>live.end(true),
    sandRedeem:(code,request)=>room.solo&&room.game==='sand'&&session?.room===room&&
      s.net==='online'&&link.hello&&link.send('sandRedeem',{code,request}),
@@ -287,8 +289,7 @@ function dispatchFrame(m){
  if(m.t==='cinema'&&m.app==='tree'){party.treeEvent(m);return}
  if(m.t==='call'&&m.op==='invite'&&arrival.invite(m))return;
  if(m.t==='spectate'){
-  live.event(m);
-  if(party.following&&m.op==='invite'&&m.seat===sharedRoom()?.host&&live.sid===m.sid)live.action('accept');
+  live.event(m,party.following&&m.seat===sharedRoom()?.host);
   if(m.op!=='data')party.update();
   return
  }
@@ -298,8 +299,7 @@ function dispatchFrame(m){
    return notice('好友房间已断开，练习可以继续')
  }
  if(m.t==='cinema'){
-  cinema.event(m);
-  if(party.following&&m.op==='invite'&&cinema.sid===m.sid&&!cinema.local)cinema.command('accept');
+  cinema.event(m,party.following);
   if(m.op==='invite'||m.op==='end')party.update();
   return
  }
@@ -348,7 +348,7 @@ function dispatchFrame(m){
    }
    const joined=lobby&&!lobby.players[1-lobby.seat]?.online&&m.players[1-m.seat]?.online;
    creating=attempting=false;lobby=m;arrival.room(m);party.roomEvent(m);saveCode(m.code);phone.sync();live.roomChanged();
-   if(joined)notice('好友已加入，点右上角邀请观战');
+   if(joined&&!phone.s)notice('好友已加入，可开启视频同步');
    return
  }
  const r=s.room;
@@ -356,7 +356,7 @@ function dispatchFrame(m){
  saveCode(m.code);phone.sync(live.viewer?{...m,phase:'play',game:live.game}:m);
  if(m.phase==='lobby'){
    const wasMatch=s.page==='play';
-   if(wasMatch&&session?.finished&&r?.outcome&&!s.dispatch){
+   if(wasMatch&&session?.finished&&r?.outcome&&!s.dispatch&&!party.following){
      // A peer may leave the table without dismissing this player's results.
      s.nextRoom=m;
      if(dialog?.kind==='end')overlays.innerHTML=ui.dialog(s,'end',null,!!phone.s);
@@ -394,8 +394,9 @@ function phoneRoom(){
 }
 const phone=new Phone(link,phoneRoom,notice,on=>{
  if(on==='ring'){desk.play('bell');buzz(32);return}
+ party.call(on);
  if(!on)link.resetMedia()
-});
+},()=>!hidden&&(nativeVisibility||!document.hidden));
 const cinema=new Cinema(link,()=>s.room,phone,notice,handle,on=>{
  mediaLabel(on);
  if(on){clearDialog();desk.suspend()}else if(!hidden)desk.resume()
@@ -483,7 +484,6 @@ function handle(a,arg,source){
  const r=s.room;
  if(!['close','avatar','toggle'].includes(a))desk.play('tap');
  switch(a){
- case 'follow':party.toggle();break;
  case 'tree':party.openTree();break;
  case 'cinema':clearDialog();party.watch(arg==='xt');break;
  case 'call':clearDialog();arrival.reset();phone.open();break;

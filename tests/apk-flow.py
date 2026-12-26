@@ -254,6 +254,9 @@ async def create(b,slot,storage=None):
 async def tap(p,k):
  sel=p.locator('[data-action="'+k+'"]:visible').first
  await sel.tap()
+ # This suite also exercises manually initiated room activities without a
+ # call. The automatic entry flow is covered by holiday-pair.py.
+ if k=='join':await p.locator('#enter [data-arrival]').uncheck()
 async def shot(p,name):
  await asyncio.sleep(.16)
  await p.screenshot(path=out/('release-'+name+'.png'),animations='disabled')
@@ -361,13 +364,12 @@ async def talk(p,q):
  await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
  await q.locator('.room-code').wait_for()
  await p.locator('.lineup .absent').wait_for(state='hidden')
- await tap(p,'call');await do(p,'video');await do(q,'video')
+ await tap(p,'call');await do(q,'video')
  for page in (p,q):
   await page.wait_for_function('() => document.querySelector(".cw-stage canvas").width>100&&document.querySelector(".cw-silhouette").hidden')
-  await do(page,'close')
- await tap(p,'chooseNew');await tap(p,'detail/'+game);await tap(p,'choose/'+game)
- await q.locator('.roomcard').filter(has_text={'ice':'坏蛋冰淇淋','box':'僵尸危机','blade':'双刃战士'}[game]).wait_for()
- await tap(p,'ready');await tap(q,'ready')
+  await page.locator('#duocall.cw-mini').wait_for()
+ await q.locator('#sharedSurface .library').wait_for()
+ await tap(p,'detail/'+game)
  await asyncio.gather(board(p,game),board(q,game))
  await movie_ready(p)
  call_video.clear();call_audio.clear();frames.clear()
@@ -656,9 +658,8 @@ async def private_live(p,q):
  print('Live: create mid-round, same canvas, pause and resume, switch sides, end on hide OK',flush=True)
 
 async def spectate(p,q):
- # Run all nine solo games in a single two-person lobby. By default retain an
- # audio call; --calls requests video as well and --silent skips the call.
- mode=None if '--silent' in sys.argv else 'video' if '--calls' in sys.argv else 'voice'
+ # Test manual spectator invitations after the guest opts out of following.
+ mode=None if '--silent' in sys.argv else 'video'
  async def live(j,k):
   await j.locator('[data-live="'+k+'"]:visible').first.tap()
  async def call(j,k):
@@ -685,10 +686,12 @@ async def spectate(p,q):
  await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
  await asyncio.gather(same_room(p),same_room(q))
  if mode:
-  await tap(p,'call');await call(p,mode);await call(q,mode)
+  await tap(p,'call');await call(q,mode)
   for j in (p,q):
    await j.locator('#duocall.cw-live').wait_for()
-   await call(j,'close')
+  await q.locator('#stopFollow').tap()
+  await tap(p,'friends')
+  await same_room(p)
  for i,k in enumerate(games):
   if i:
    await tap(p,'chooseNew');await tap(p,'detail/'+k);await tap(p,'choose/'+k)
@@ -867,11 +870,7 @@ async def cinema(p,q):
                               ready=True,speed=1,ms=12000,duration=450000,play=True,running=True))
  assert await p.evaluate('btOut.length===1&&btOut[0].t==="keepRoom"')
  assert await q.locator('#cinema').is_hidden()
- await bt(p,'menu');await shot(p,'cinema-private');await bt(p,'call')
- for j in (p,q):await j.locator('[data-cmd="video"]:visible').first.tap()
- for j in (p,q):
-  await j.wait_for_function('() => document.querySelector(".cw-stage canvas").width>100&&document.querySelector(".cw-silhouette").hidden')
-  await j.locator('[data-cmd=close]').tap()
+ await bt(p,'menu');await shot(p,'cinema-private')
  async def offer():
   await p.wait_for_function('()=>!!document.querySelector("[data-bt=share]")')
   if not await p.locator('[data-bt=share]').is_visible():await bt(p,'menu')
@@ -895,6 +894,12 @@ async def cinema(p,q):
  await p.wait_for_function('()=>br.some(v=>v.k==="share")')
  assert await p.evaluate('v=>br.filter(x=>x.k==="begin").length===1&&br.find(x=>x.k==="begin").v===v',prefix+'local')
  await q.wait_for_function('(v)=>br.some(x=>x.k==="begin"&&x.v===v)',arg=prefix+'guest')
+ # Place a video call during an independently accepted share.
+ if not await p.locator('[data-bt=call]').is_visible():await bt(p,'menu')
+ await bt(p,'call');await q.locator('[data-cmd="video"]:visible').first.tap()
+ for j in (p,q):
+  await j.wait_for_function('() => document.querySelector(".cw-stage canvas").width>100&&document.querySelector(".cw-silhouette").hidden')
+  await j.locator('#duocall.cw-mini').wait_for()
  await q.set_viewport_size({'width':844,'height':390})
  await p.wait_for_function('()=>br.some(m=>m.k==="detail"&&m.v==="1")')
  assert await q.evaluate('edges.at(-1)===true')
@@ -1260,7 +1265,7 @@ async def native_sand(p,q):
  await tap(p,'menu');await tap(p,'emotes');await live(p,'call')
  await p.locator('#duocall').wait_for()
  await bounds('expanded')
- for j in (p,q):await j.locator('[data-cmd=video]:visible').first.tap()
+ await q.locator('[data-cmd=video]:visible').first.tap()
  for j in (p,q):
   await j.locator('#duocall.cw-live').wait_for()
   await j.wait_for_function("()=>document.querySelector('.cw-silhouette').hidden",timeout=12500)

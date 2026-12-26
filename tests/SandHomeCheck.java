@@ -10,7 +10,13 @@ final class UnityPlayer {
     final ArrayDeque<Runnable> jobs=new ArrayDeque<>();
     static boolean draining;
     static int state,root,calls,selected=-1,scrollOK;
-    static int ranks;
+    static int ranks,used;
+    static int pass(int target,int completed,int serial){
+        assert draining:"pass used outside UnityMain";
+        if(target==0)return used;
+        assert target==811&&completed==500&&serial==1;
+        return ++used;
+    }
     static int rank(int close){
         assert draining:"ranking action escaped UnityMain";
         assert close==(ranks&1);
@@ -115,6 +121,17 @@ public class SandHomeCheck {
         int seen=updates;probe(150,UnityPlayer.state);assert updates==seen;
         fresh.homeMayChange();probe(16,500<<4|9);
         assert tab==2&&mask==0&&passed==500;
+        fresh.voucher(0,0,0,r->{assert r[0]==0;});
+        player.drain();tick(0);
+        fresh.voucher(500,500,1,r->{assert r==null;});
+        fresh.voucher(501,500,1,r->{assert r==null;});
+        fresh.voucher(811,499,1,r->{assert r==null;});
+        fresh.voucher(2501,500,1,r->{assert r==null;});
+        fresh.voucher(811,500,3,r->{assert r==null;});
+        fresh.voucher(811,500,1,r->{assert r[0]==1;});
+        fresh.voucher(811,500,1,r->{assert r==null;});
+        player.drain();tick(0);
+        assert UnityPlayer.used==1;
         fresh.album(-1);fresh.album(2);fresh.album(5);idle(0);
         fresh.album(1);player.drain();tick(0);
         assert UnityPlayer.selected==1;

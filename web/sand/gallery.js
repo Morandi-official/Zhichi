@@ -29,7 +29,7 @@ function read(){
  try{s=JSON.parse(localStorage.getItem('album'))}catch{}
  const won=new Set((Array.isArray(s?.won)?s.won:[]).filter(id=>clamp(id)));
  const first=firstUncleared(won);
- return {shared:1,stage:first<=last?first:Math.max(11,clamp(s?.stage)),won,
+ return {shared:1,starter:2,stage:first<=last?first:Math.max(11,clamp(s?.stage)),won,
   daily:readDaily(s?.daily),sound:s?.sound!==false,music:s?.music!==false,vibrate:s?.vibrate!==false,
   giftDevice:/^[a-f0-9]{32}$/.test(s?.giftDevice)?s.giftDevice:'',
   gifts:(Array.isArray(s?.gifts)?s.gifts:[]).filter(id=>typeof id==='string'&&/^\d{3,4}$/.test(id)).slice(0,4096),

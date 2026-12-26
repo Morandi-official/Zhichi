@@ -140,7 +140,7 @@ export class Cinema {
    actions=btn('copy','复制房间码','bt-main')
   }else if(!host){
    title='等房主邀请你';desc='搭档发起邀请后，点「加入观影」就能看到对方在 '+app+' 里的操作。';
-   actions=btn('call',this.phone.ready?'查看通话':'发起通话','bt-main')
+   actions=btn('call',this.phone.ready?'查看通话':'视频同步','bt-main')
   }else{
    title='邀请'+esc(peer.name)+'一起看';
    desc=this.xt?'对方将看到你浏览的公开页面和搜索结果。随时可以暂停共享。':'对方接受后可看到推荐、动态、收藏和搜索。可随时暂停共享。请在单独打开 BT 时登录。';
@@ -245,7 +245,7 @@ export class Cinema {
   this.renderTools();this.toggle();
   this.status('正在开启共享');this.call('share')
  }
- event(m){
+ event(m,following=false){
   const room=this.room();
   if(!room||room.solo||room.phase!=='lobby')return;
   if(this.local)return this.privateEvent(m);
@@ -265,6 +265,7 @@ export class Cinema {
    this.sid=m.sid;this.host=host;this.local=false;this.agreed=host;this.offered=false;
    const name=esc(room.players[1-room.seat].name);
    if(this.phone.ready)this.phone.action('close');
+   if(following&&!host)return this.command('accept');
    this.modal(host?box(app,'等待'+name+'加入','对方同意后才会打开 '+app+'。邀请将在 45 秒后失效。',btn('end','撤回邀请')):
     box(app,name+' 邀你一起看','你会看到房主在 '+app+' 内的浏览和选片。播放视频时会使用你自己的网络和账号权限。',btn('accept','加入观影','bt-main')+btn('end','这次不了')));
    return
@@ -308,7 +309,7 @@ export class Cinema {
   this.heartbeat()
  }
  renderTools(){
-  const call=btn('call',I('people',18)+'通话');
+  const call=btn('call',I('people',18)+(this.phone.ready?'通话':'视频同步'));
   let tools='';
   if(this.local){
    if(this.privateState==='share')tools=btn('share','共享当前页并邀请','bt-share');

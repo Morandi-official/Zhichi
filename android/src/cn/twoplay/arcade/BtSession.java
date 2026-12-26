@@ -121,9 +121,13 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             result->{if (bridgeRev==rev && outstanding>0) outstanding--;});
     }
     private VolumeWindow keys;
+    private final BtLoudness lift=new BtLoudness();
     private final XtPlayer.Volume xtVolume = new XtPlayer.Volume();
     private boolean mixVolume() {
-        return xt ? xtVolume.apply(front,mediaLevel) : volume.apply(front,mediaLevel);
+        if(xt){lift.clear();return xtVolume.apply(front,mediaLevel);}
+        boolean applied=volume.apply(front,mediaLevel);
+        lift.set(applied?volume.audioSession():0,mediaLevel);
+        return applied;
     }
 
     void setMediaLevel(int percent) {
@@ -147,6 +151,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     void updateAudioMode() {
         refreshKeys();
         handler.removeCallbacks(applyVolume);
+        if (front==null || !inPlayer || !home.separateAudio()) lift.clear();
         if (front==null || !inPlayer) return;
         if (home.separateAudio()) applyVolume.run();
         else if (xt) xtVolume.restore(front);
@@ -472,6 +477,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         }
     }
     void close(){
+        lift.clear();
         if(web==null)return;
         // A remote end can arrive after the last onStop but before the
         // delayed lostForeground callback. Closing cancels that callback.
@@ -531,6 +537,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         markStarted(a);
         handler.removeCallbacks(applyVolume);
         if(a==home){
+            lift.clear();
             front=null;inPlayer=false;browse.stop();refreshKeys();
             event("surface","false");restore();
             if(host||privateVisit){event("returned","null");close();}
@@ -562,6 +569,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     }
     @Override public void onActivityPaused(Activity a){
         if(front==a){
+            lift.clear();
             if (fastWindow==a) rate(null);
             front=null;
             handler.removeCallbacks(noteMode);

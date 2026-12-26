@@ -2,6 +2,12 @@
 // two cameras and the game, and never queue an encoded image for a retry.
 const received=new Uint8Array([1]);
 const clock=()=>performance.now();
+// Local annotation only. The lane copies a sequence and a callback into
+// the FIFO, never the compressed picture. A close discards all callbacks.
+const recovery=new WeakMap();
+export function onPictureLoss(packet,seq,retry){
+ recovery.set(packet,{seq,retry})
+}
 export function pictureKind(bytes){
  if(bytes[0]===70&&bytes[1]!==2)return 'G';
  if(bytes[0]===67&&bytes[1]!==2&&bytes[1]!==5)return 'C';
@@ -24,6 +30,9 @@ export class VideoLane{
     const q=this.flight.shift();
     if(!q||!(b[0]===1||b[0]===2))return this.close();
     this.bytes-=q.size;
+    // 2 explicitly means the server did not forward this picture. Ask
+    // this encoder for a fresh reference without waiting a second RTT.
+    if(b[0]===2&&q.loss)q.loss.retry(q.loss.seq);
     const now=clock(),elapsed=now-q.at;
     this.floor=Math.min(this.floor+.2,elapsed);
     const extra=elapsed-this.floor;
@@ -69,7 +78,7 @@ export class VideoLane{
   if(!this.valid()||b.length>98304||this.pending>32768||this.bytes+b.length>272*1024)return false;
   const now=clock();
   this.socket.send(b);
-  this.flight.push({size:b.length,at:now});this.bytes+=b.length;
+  this.flight.push({size:b.length,at:now,loss:recovery.get(b)});this.bytes+=b.length;
   return true
  }
 }

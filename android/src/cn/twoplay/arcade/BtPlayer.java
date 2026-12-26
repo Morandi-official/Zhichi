@@ -76,6 +76,25 @@ final class BtPlayer {
     static final class Volume {
         private Field playerField, volumeField;
         private Method setVolume;
+        private Field sessionHolder, sessionUi, sessionAudio;
+        private int session;
+        int audioSession(){return session;}
+        private int publishedSession(Object player){
+            try{
+                if(sessionHolder==null){
+                    Class<?> holder=player.getClass().getField("M").getType();
+                    if(!"a.G0".equals(holder.getName()))return 0;
+                    sessionUi=holder.getField("e");
+                    sessionAudio=holder.getField("f");
+                    sessionHolder=player.getClass().getField("M");
+                }
+                Object holder=sessionHolder.get(player);
+                if(holder==null)return 0;
+                Object id=sessionUi.get(holder);
+                if(id instanceof Integer && id.equals(sessionAudio.get(holder)) && (int)id>0)return (int)id;
+            }catch(Exception|LinkageError unsupported){}
+            return 0;
+        }
         // Remember only players whose gain we changed. A video detail page
         // may remain underneath a live player while a call is in progress.
         private static final class Gain {
@@ -105,6 +124,7 @@ final class BtPlayer {
         }
 
         boolean apply(Activity owner, int percent) {
+            session=0;
             if (!player(owner) || owner.isFinishing() || owner.isDestroyed()
                     || percent < 0 || percent > 100) return false;
             try {
@@ -123,6 +143,7 @@ final class BtPlayer {
                     change.applied=desired;
                     mixed.put(instance,change);
                 }
+                if(percent>80)session=publishedSession(instance);
                 return true;
             } catch (Exception | LinkageError unavailable) {
                 return false;

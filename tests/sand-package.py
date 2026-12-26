@@ -322,7 +322,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
         ('PortPopupAds','ResetSession')]
     adapter = z.read('lib/arm64-v8a/libduo_sand.so')
     assert adapter[:6] == b'\x7fELF\x02\x01' and adapter[18:20] == b'\xb7\x00'
-    for key in ('exchange','frameNumber','quality','wallet','inventory','sceneStage','refreshHome','scrollAlbum','pressRank'):
+    for key in ('exchange','frameNumber','quality','wallet','inventory','sceneStage','refreshHome','scrollAlbum','pressRank','selectLevel'):
         assert b'Java_com_unity3d_player_LocalGame_'+key.encode()+b'\0' in adapter
     edits = {k:z.read(k) for k in (data,prices.BUNDLE,prices.CATALOG,rank_config.DATA)}
     original_data = source.read(data)

@@ -23,6 +23,7 @@ const cast=[
  ['花冠兔','玫瑰兔露茜','花园小裁缝','露茜的花冠','春天的织花师']
 ];
 const index=i=>Number.isInteger(i)&&i>=0&&i<cast.length?i:0;
+export const passRecipient=name=>name===cast[7][0]||name===cast[0][2];
 export const heroName=i=>cast[index(i)][0];
 
 // Never suggest the name that is currently in the field. The caller saves

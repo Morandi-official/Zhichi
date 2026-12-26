@@ -77,6 +77,9 @@ export class BrowsePace{
    this.cutAt=t;this.hold=t+4600;this.cool=0;this.lastUp=-Infinity
   }
   if(call||excess>235)return this.pressure(t,call);
+  // Mild WebRTC adaptation is common with a live camera. Give it
+  // bitrate headroom, but let sustained scrolling recover towards 60.
+  if(camera&&!this.cut&&this.fps<60){this.cut=1;this.cutAt=t}
   const jitter=excess>48;
   this.variable=jitter?Math.min(6,this.variable+1):Math.max(0,this.variable-1);
   if(jitter){
@@ -85,7 +88,7 @@ export class BrowsePace{
     const ceiling=excess>110?3:2;
     if(this.cut<ceiling){this.cut++;this.cutAt=t}
    }
-  }else if(this.cut&&painted>=5&&excess<36&&!renderSlow&&!camera){
+  }else if(this.cut>(camera?1:0)&&painted>=5&&excess<36&&!renderSlow){
    if(++this.cool>=5&&t-this.cutAt>=1700&&t>=this.hold){
     this.cut--;this.cool=0;this.lastUp=this.cutAt=t
    }
@@ -102,7 +105,7 @@ export class BrowsePace{
    // The source deliberately idles between scrolls. Short motion bursts
    // with healthy feedback can recover to 60 even after a long pause.
    // Above 60 require sustained delivery and full image quality.
-   const headroom=this.fps<60?painted>=6&&!camera&&excess<48:
+   const headroom=this.fps<60?painted>=(camera?8:6)&&excess<48:
      !this.cut&&!camera&&painted>=this.fps*.75&&excess<26;
    if(!headroom)this.good=0;
    else if(++this.good>=(this.fps<60?4:6)&&t>=this.recover&&this.fps<this.max){

@@ -6,8 +6,12 @@ from tempfile import TemporaryDirectory
 shell = Path(__file__).resolve().parent.parent / 'android/src/cn/twoplay/arcade'
 s = (shell/'SandHost.java').read_text()
 release = s[s.index('    private AlbumRelease releasing;'):s.index('    private void sync()')]
+ticket_gate = s[s.index('    private boolean passes;'):s.index('    private long pressAt;')]
+# Run the real pre-wallet dispatch, including the Sand token and grant path.
+wallet_gate = s[s.index('    void wallet(String id,'):s.index('        Consumer<int[]> reply=data->')]+"    }"
 test = """
 import java.util.*;
+import java.util.function.Consumer;
 class Check{
     static final class Build {static final class VERSION {static int SDK_INT=35;}}
     static final class MotionEvent{
@@ -27,6 +31,11 @@ class Check{
         ArrayList<Runnable> frames=new ArrayList<>();
         int starts;
         void albumReleased(){starts++;}
+        boolean album;
+        int shown,spent,failures;
+        boolean inAlbum(){return album;}
+        void passes(int count){shown=count;}
+        void passResult(boolean ok){if(ok)spent++;else failures++;}
         boolean enteringAlbum(){return active;}
         boolean isHardwareAccelerated(){return true;}
         SandMenu getViewTreeObserver(){return this;}
@@ -37,7 +46,7 @@ class Check{
         void removeCallbacks(Runnable next){if(timeout==next)timeout=null;}
         void invalidate(){}
     }
-    static final class Engine {
+    static class Engine {
         int taps,cancels;
         Engine view(){return this;}
         void dispatchTouchEvent(MotionEvent ev){
@@ -47,10 +56,50 @@ class Check{
             else throw new AssertionError();
         }
     }
+    static class SandProcess extends Engine{
+        int reads,writes;
+        Consumer<int[]> answer;
+        void voucher(int level,int completed,int serial,Consumer<int[]> callback){
+            if(level==0){assert completed==0&&serial==0;reads++;}
+            else{assert level==9&&completed==5&&serial==2;writes++;}
+            answer=callback;
+        }
+    }
+    boolean owns(String id){return "mounted".equals(id);}
+    boolean live(){return foreground;}
+    boolean rendered=true,foreground=true;
     SandMenu panel=new SandMenu();
     boolean resumed=true,blocked=false;
     Engine engine=new Engine();
-""" + release + """
+""" + release + ticket_gate + wallet_gate + """
+    void grant(){wallet("mounted",0,"passes",2,0,0,0);}
+    void exercisePasses(){
+        SandProcess process=new SandProcess();
+        engine=process;
+        checkPasses();assert process.reads==0;
+        wallet("stale",0,"passes",2,0,0,0);
+        wallet("mounted",0,"passes",3,0,0,0);
+        wallet("mounted",1,"passes",2,0,0,0);
+        wallet("mounted",0,"passes",2,1,0,0);
+        foreground=false;grant();assert !passes;
+        foreground=true;grant();assert passes&&process.reads==0;
+        panel.album=true;blocked=true;checkPasses();
+        assert process.reads==0;
+        blocked=false;checkPasses();grant();assert process.reads==1;
+        process.answer.accept(null);
+        assert panel.shown==0&&process.reads==1;
+        panel.timeout.run();assert process.reads==2;
+        process.answer.accept(new int[]{1});assert panel.shown==1;
+        grant();assert process.reads==2&&panel.shown==1;
+        passRequest(9,5,1);assert process.writes==0&&panel.failures==1;
+        passRequest(9,5,2);assert process.writes==1&&panel.spent==0;
+        grant();assert process.reads==2&&process.writes==1;
+        process.answer.accept(new int[]{2});assert panel.spent==1&&panel.shown==0;
+        grant();passRequest(9,5,2);
+        assert process.writes==1&&panel.spent==1&&process.reads==2;
+        passUsed=-1;checkPasses();assert process.reads==3;
+        panel=new SandMenu();process.answer.accept(new int[]{0});assert panel.shown==0;
+    }
     AlbumRelease begin(){
         MotionEvent e=new MotionEvent();
         AlbumRelease r=new AlbumRelease(e);r.schedule();e.recycle();
@@ -80,7 +129,8 @@ class Check{
     }
     public static void main(String[] args){
         new Check().exercise();
-        System.out.println("Unity tab release: commit ordering, duplicates, blocked, cancellation, replacement and API 26 passed");
+        new Check().exercisePasses();
+        System.out.println("Unity tab release: ticket/receipt gating, commit ordering, duplicates, blocked, cancellation, replacement and API 26 passed");
     }
 }
 """

@@ -334,7 +334,13 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
         pending.put(n,cb);
         Bundle b=new Bundle();b.putIntArray("args",args);
         send(WALLET,n,op,b);
-        target.postDelayed(()->pending.remove(n),2500);
+        target.postDelayed(()->{
+            Consumer<int[]> lost=pending.remove(n);
+            if(op==4&&lost!=null)lost.accept(null);
+        },2500);
+    }
+    void voucher(int level,int cleared,int serial,Consumer<int[]> cb){
+        wallet(4,new int[]{level,cleared,serial},cb);
     }
     @Override public void sync(boolean first,Consumer<int[]> cb){wallet(first?1:0,null,cb);}
     @Override public void commit(int a,int b,int c,int d,Consumer<int[]> cb){wallet(2,new int[]{a,b,c,d},cb);}

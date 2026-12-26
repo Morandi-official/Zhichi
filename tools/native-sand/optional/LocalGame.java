@@ -47,6 +47,31 @@ public final class LocalGame {
     private static native int refreshHome();
     private static native int scrollAlbum(int chapter);
     private static native int pressRank(int close);
+    private static native int selectLevel(int level,int expectedCleared,int voucherIndex);
+    private boolean selecting;
+    // Read and spend on the same Unity thread as the actual chapter and
+    // wallet. Never change progress during a background or stale operation.
+    public void voucher(int level,int cleared,int serial,Consumer<int[]> callback){
+        boolean read=level==0&&cleared==0&&serial==0;
+        if(!sceneReady||!live()||selecting||buying||
+           !read&&(lastTab!=2||cleared!=lastCleared||level<=cleared+1||level>2500||
+                    serial<1||serial>2)){callback.accept(null);return;}
+        selecting=true;
+        int epoch=walletEpoch;
+        player.queueGLThreadEvent(()->{
+            int count=-1;
+            if(epoch==walletEpoch&&live()&&linked()){
+                try{count=selectLevel(level,cleared,serial);}catch(LinkageError ignored){}
+            }
+            final int used=count;
+            main.post(()->{
+                if(epoch!=walletEpoch||!live()){callback.accept(null);return;}
+                selecting=false;
+                callback.accept(used>=0&&used<=2&&(read||used==serial)?new int[]{used}:null);
+                if(!read)homeMayChange();
+            });
+        });
+    }
     private int lastTab=-1,lastCleared,lastMask;
     private int rankPending,rankTicket;
     private boolean quickMenu;
@@ -277,6 +302,11 @@ public final class LocalGame {
         if(!read&&(cleared<0||cleared>2500)){cb.accept(null);return;}
         requestWallet(read?0:1,coins,erase,shuffle,magnet,cb);
     }
+    public void initializeWallet(boolean legacy,Consumer<int[]> cb){
+        // The V1 and V2 markers in the Unity save are the authority. A prior
+        // installation only permits migration, never an unconditional grant.
+        requestWallet(legacy?3:1,5200,3,3,3,cb);
+    }
     public void commit(int oldCoins,int oldMagnet,int coins,int magnet,Consumer<int[]> cb){
         requestWallet(2,oldCoins,oldMagnet,coins,magnet,cb);
     }
@@ -332,7 +362,7 @@ public final class LocalGame {
         current=null;
         walletEpoch++;
         ++selection;
-        lastTab=-1;lastMask=0;rankPending=0;
+        lastTab=-1;lastMask=0;rankPending=0;selecting=false;
         main.removeCallbacks(pollBoard);
         hudEnabled=hudQueued=false;
         hudLevel=hudAck=0;

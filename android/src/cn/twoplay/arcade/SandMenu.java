@@ -13,6 +13,7 @@ import android.view.View;
 final class SandMenu extends View {
     interface Actions {
         void chapter(int n);
+        void travel(int level,int cleared,int serial);
         void press(float x,float y);
         void social(int n);
         void rank(boolean close);
@@ -20,6 +21,16 @@ final class SandMenu extends View {
     }
     private final Actions actions;
     private final SandAlbum album;
+    private final SandPassport passport;
+    boolean inAlbum(){return page==2;}
+    void passes(int count){passport.available(count);}
+    void passResult(boolean spent){
+        if(passport.finish(spent)&&active&&inAlbum())returnToBeach();
+    }
+    private void returnToBeach(){
+        float k=Math.min(getWidth()/750f,getHeight()/1334f);
+        if(k>0)actions.press(.5f,1-82*k/getHeight());
+    }
     private final SandBeach beach;
     private final SandBoard board;
     private final SandStory story;
@@ -58,6 +69,7 @@ final class SandMenu extends View {
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         album=new SandAlbum(this,actions::chapter);
+        passport=new SandPassport(this,actions);
         beach=new SandBeach(this,i->{
             if(i<=2)actions.social(i);
             else if(i==3)actions.rank(false);
@@ -76,6 +88,7 @@ final class SandMenu extends View {
             modal=0;
             boardVisible=false;board.clear();ending.hide();
         }
+        if(next!=2)passport.hide();
         page=next;mask=bits;
         card=page==0 && (mask>=16 || mask>=2&&mask<=11) && settings.warm();
         if(card && mask>=16)settings.show(mask);else settings.hide();
@@ -143,7 +156,7 @@ final class SandMenu extends View {
     void display(boolean on,boolean cast){
         active=on;
         if(!on)prize.cancel();
-        if(!on){transition=-1;launchDown=false;tabDown=false;pendingAlbumUntil=0;if(album.previewing())album.hide();}
+        if(!on){passport.cancel();transition=-1;launchDown=false;tabDown=false;pendingAlbumUntil=0;if(album.previewing())album.hide();}
         if(stream!=cast){stream=cast;lastMirror=0;}
         present();
     }
@@ -164,7 +177,7 @@ final class SandMenu extends View {
         if(!active)return false;
         if(card)return mask>=16?settings.back():prize.back();
         if(page==0&&mask==1){actions.rank(true);return true;}
-        return page==2&&album.back();
+        return page==2&&(passport.back()||album.back());
     }
     private boolean onAlbum(MotionEvent e){
         float w=getWidth(),h=getHeight(),k=Math.min(w/750f,h/1334f);
@@ -189,6 +202,7 @@ final class SandMenu extends View {
         // Keep the reward sheet's whole-screen listener and any unrelated
         // Unity gestures intact. Never dispatch both a raw and a mapped tap.
         if(card)return mask>=16?settings.touch(event):prize.touch(event);
+        if(page==2&&album.chapter()==0&&passport.touch(event,progress))return true;
         if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
             pendingAlbumUntil=0;
             // A real touch on the new board can always dismiss a trailing
@@ -225,7 +239,10 @@ final class SandMenu extends View {
     private void paintMenu(Canvas c){
         if(card){
             if(mask>=16)settings.draw(c);else prize.draw(c);
-        }else if(page==2||album.previewing())album.draw(c);
+        }else if(page==2||album.previewing()){
+            if(!passport.open())album.draw(c);
+            if(page==2&&album.chapter()==0)passport.draw(c,progress);
+        }
         else if(page==1)beach.draw(c);
         else{
             if(boardVisible)board.draw(c);

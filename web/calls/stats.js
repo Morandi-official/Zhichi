@@ -10,6 +10,7 @@ function acceleration(name){
  if(typeof name!=='string')return 0;
  if(/^(?:libvpx|libaom|OpenH264|libdav1d|dav1d|FFmpeg|libgav1|Software(?:Video)?(?:Encoder|Decoder)?)(?:\b|$)/i.test(name))return 3;
  if(/^(?:OMX\.google\.|c2\.android\.)/i.test(name))return 3;
+ if(/^(?:c2|OMX)\.(?:mtk|qcom|qti|exynos|amlogic|hisi)\.(?!.*(?:software|\bsw\b)).*(?:enc|dec)/i.test(name))return 2;
  return /^Hardware(?:Video)?(?:Encoder|Decoder)?(?:\b|$)/i.test(name)?2:0
 }
 const codecs={h264:1,vp8:2,jpeg:3,vp9:4,av1:5,h265:6,hevc:6};

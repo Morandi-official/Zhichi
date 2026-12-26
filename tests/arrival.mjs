@@ -72,10 +72,10 @@ for(const host of [0,1]){
  g.a.arm();g.a.room(g.r);g.a.room(g.r);assert.equal(captures,before);
  h.a.room(h.r);h.a.room(h.r);await flush();
  assert.equal(captures,before+1);assert.equal(h.messages.length,1);
- const offer=h.messages[0];assert.equal(offer.data.arrival,1);assert(offer.data.video);
+ const offer=h.messages[0];assert.equal(offer.data.arrival,1);assert(offer.data.video);assert.equal(offer.data.pairView,1);
  assert(g.a.invite(offer));assert(g.a.invite(offer));await flush();
  assert.equal(captures,before+2);assert.equal(g.messages.length,1);
- assert.equal(g.messages[0].op,'accept');assert(!('arrival' in g.messages[0].data));
+ assert.equal(g.messages[0].op,'accept');assert(!('arrival' in g.messages[0].data));assert.equal(g.messages[0].data.pairView,1);
  await h.phone.event(g.messages[0]);
  for(const side of [h,g]){
   assert(side.phone.ready&&side.phone.s.mini);
@@ -123,4 +123,22 @@ for(const seat of [0,1])for(const why of ['denied','missing-camera','end','timeo
 }
 assert.equal(captures,grants.filter(x=>x==='consume').length);
 assert.equal(timers.size,0);assert(!grants.includes('manual'));
+// A manual caller needs one tap. Only explicit video acceptance can open
+// the second camera. A missing camera must never fall back to a voice call.
+{
+ const h=team(0),g=team(1),before=captures;
+ g.phone.open();await flush();
+ assert.equal(captures,before+1);
+ const offer=g.messages.at(-1);assert.equal(offer.op,'invite');
+ assert.equal(offer.data.pairView,1);assert(offer.data.video);assert(!('arrival' in offer.data));
+ await h.phone.event(offer);h.phone.action('voice');await flush();
+ assert.equal(captures,before+1);assert.equal(h.phone.s.phase,'incoming');
+ h.phone.action('video');await flush();assert.equal(captures,before+2);
+ await g.phone.event(h.messages.at(-1));assert(g.phone.ready&&h.phone.ready);
+ for(const peer of [h,g]){assert(peer.phone.s.mini);peer.phone.action('end')}
+ await h.phone.event({...offer,data:{video:false}});
+ assert(!h.phone.s);assert.equal(h.messages.at(-1).op,'decline');
+ nextStream=()=>stream(false);h.phone.open();await flush();
+ assert(!h.phone.s);assert(tracks.every(t=>t.stopped));assert.equal(timers.size,0)
+}
 console.log('One-shot room video, permission failures, opt-outs, manual invitations and cleanup passed');

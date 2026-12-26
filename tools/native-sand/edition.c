@@ -127,52 +127,35 @@ static int set_gold(void *klass,void *user,int target){
 }
 static jlong pair(const Wallet *w){return ((jlong)w->gold<<32)|w->item[2];}
 
-// 0: inspect, 1: seed a pristine local profile once, 2: compare and
-// commit only coins and magnets after an exclusive classic game / gift.
-// No level setter, fabricated completion or external account is involved.
+#include "progress.h"
+
+// 0: inspect, 1: current profile, 2: CAS for the exclusive classic
+// game or gifts, 3: old install eligible for the one-time difference.
 JNI jlong Java_com_unity3d_player_LocalGame_wallet(void *env,void *clazz,
                                                  int mode,int a,int b,int c,int d){
  // PortUIFlow.get_User may create a save. Let Load.Awake and Main.Start
  // finish independently before the first read or any initial grant.
- if(mode<0||mode>2||(!profile_open&&mode==2))return -1;
- if((!profile_open||mode==1)&&!sand_ready())return -1;
+ if(mode<0||mode>3||(!profile_open&&mode==2))return -1;
+ if((!profile_open||mode==1||mode==3)&&!sand_ready())return -1;
  void *klass=0,*user=local_user(&klass);
  Wallet before,after;
  if(!snapshot(klass,user,&before))return -1;
  profile_open=1;
  if(mode==0)return pair(&before);
  if(pending||!valid(a,9999999)||!valid(b,99999)||!valid(d,99999))return -1;
- int target;
- if(mode==1){
-    if(!valid(c,99999))return -1;
-    if(before.gold||before.passed||before.item[0]!=1||before.item[1]!=1||before.item[2]!=1)
-       return pair(&before);
-    int marked=count(klass,user,"GetSandRecord",initial_key);
-    if(marked<0)return -1;
-    if(marked)return pair(&before);
-    target=a;
- }else if(mode==2){
-    if(!valid(c,9999999)||before.gold!=a||before.item[2]!=b)return -1;
-    target=c;
- }else return -1;
- // On a net spend, debit first. Re-read and compensate if a setter fails.
- if(target<before.gold&&!set_gold(klass,user,target))goto failed;
- if(mode==1&&(!set_item(klass,user,0,b)||!set_item(klass,user,1,c)))goto failed;
- if(!set_item(klass,user,2,d)||!set_gold(klass,user,target))goto failed;
- if(!snapshot(klass,user,&after)||after.gold!=target||after.item[2]!=d||
-    after.item[0]!=(mode==1?b:before.item[0])||after.item[1]!=(mode==1?c:before.item[1])||
-    after.passed!=before.passed)goto failed;
- if(mode==1){
-    void *key=il2cpp_string_new(initial_key);
-    if(!key||!invoke(klass,user,"AddSandRecord",key,0)||
-       count(klass,user,"GetSandRecord",initial_key)!=1)goto failed;
+ if(mode==1||mode==3){
+    if(a!=5200||b!=3||c!=3||d!=3)return -1;
+    return open_wallet(klass,user,&before,mode==3);
  }
+ if(!valid(c,9999999)||before.gold!=a||before.item[2]!=b)return -1;
+ // Debit first on spend. Read back and compensate if a setter fails.
+ if(c<before.gold&&!set_gold(klass,user,c))goto failed;
+ if(!set_item(klass,user,2,d)||!set_gold(klass,user,c))goto failed;
+ if(!snapshot(klass,user,&after)||after.gold!=c||after.item[2]!=d||
+    after.item[0]!=before.item[0]||after.item[1]!=before.item[1]||
+    after.passed!=before.passed)goto failed;
  return pair(&after);
 failed:
- if(mode==1){
-    set_item(klass,user,0,before.item[0]);
-    set_item(klass,user,1,before.item[1]);
- }
  set_item(klass,user,2,before.item[2]);
  set_gold(klass,user,before.gold);
  return -1;

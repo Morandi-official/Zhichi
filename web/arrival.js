@@ -3,12 +3,11 @@ import {native} from './platform.js';
 // A single foreground entry can start a single video call. Never persist this
 // intent with the room code, the profile, or the WebSocket recovery state.
 const opted=p=>p?.online===true&&p.follow===1&&p.autoVideo===1&&p.call===1;
-const visible=()=>!document.hidden;
 const seat=n=>n===0||n===1;
 export class Arrival{
  constructor(phone){this.phone=phone}
  arm(){
-  if(this.phone.s||!visible()){this.reset();return false}
+  if(this.phone.s||!this.phone.visible){this.reset();return false}
   this.reset();
   this.pending={};
   this.wait(300000);
@@ -35,7 +34,7 @@ export class Arrival{
  }
  current(r){
   const p=this.pending;
-  return !!p&&visible()&&!this.phone.s&&performance.now()<p.until&&r&&!r.solo&&
+  return !!p&&this.phone.visible&&!this.phone.s&&performance.now()<p.until&&r&&!r.solo&&
    seat(r.seat)&&seat(r.host)&&r.code&&r.players?.length===2&&opted(r.players[r.seat])&&
    (!p.code||p.code===r.code&&p.seat===r.seat&&p.host===r.host)
  }

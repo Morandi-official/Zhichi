@@ -64,7 +64,9 @@ export function walletPort(host,token){
    catch{finish(null)}
   })
  }
- return {send,block(on){
+ return {send,passes(){
+  if(!closed)host.sandWallet(token,0,'passes',2,0,0,0)
+ },block(on){
   if(!closed)host.sandWallet(token,++ticket,on?'block':'touch',0,0,0,0)
  },close(){
   closed=true;

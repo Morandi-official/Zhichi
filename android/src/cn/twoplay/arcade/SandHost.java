@@ -43,6 +43,46 @@ final class SandHost implements SandFrames.Listener {
     private WebView ui;
     private SandMenu panel;
     private boolean panelGesture;
+    private boolean passes;
+    private int passSerial,passUsed=-1,passRetries;
+    private boolean passPending;
+    // Only the foreground, token-matched page may report a grant. A grant
+    // is a ceiling, not the number of spends left. The saved Unity receipt
+    // controls that number even if an entitlement is replayed or redelivered.
+    private void checkPasses(){
+        if(!passes||!rendered||!resumed||blocked||passPending||panel==null||
+                !panel.inAlbum()||passUsed>=0||!(engine instanceof SandProcess))return;
+        passRequest(0,0,0);
+    }
+    private void passRequest(int level,int cleared,int serial){
+        SandMenu menu=panel;
+        Engine source=engine;
+        if(!passes||menu==null||!menu.inAlbum()||!resumed||blocked||!live()||passPending||
+                !(source instanceof SandProcess)||level>0&&(passUsed<0||passUsed>=2||serial!=passUsed+1)){
+            if(menu!=null&&level>0)menu.passResult(false);
+            return;
+        }
+        passPending=true;
+        int epoch=++passSerial;
+        ((SandProcess)source).voucher(level,cleared,serial,row->{
+            if(passSerial!=epoch||engine!=source||panel!=menu)return;
+            passPending=false;
+            int count=row!=null&&row.length==1?row[0]:-1;
+            if(count<0||count>2||level>0&&count!=serial){
+                passUsed=-1;
+                if(level>0)menu.passResult(false);
+                if(++passRetries<=3)menu.postDelayed(()->{
+                    if(passSerial==epoch&&engine==source&&panel==menu)checkPasses();
+                },280L*passRetries);
+                else menu.passes(0);
+                return;
+            }
+            passUsed=count;
+            passRetries=0;
+            if(level>0)menu.passResult(true);
+            menu.passes(2-count);
+        });
+    }
     private long pressAt;
     void menu(Engine source,int tab,int cleared,int mask){
         if(!active()||engine!=source||!live())return;
@@ -52,6 +92,9 @@ final class SandHost implements SandFrames.Listener {
                 @Override public void chapter(int n){
                     if(engine==source&&resumed&&!blocked&&n>0&&n<=5&&source instanceof SandProcess)
                         ((SandProcess)source).album(n-1);
+                }
+                @Override public void travel(int level,int cleared,int serial){
+                    if(engine==source)passRequest(level,cleared,serial);
                 }
                 @Override public void rank(boolean close){
                     if(engine==source&&resumed&&!blocked&&source instanceof SandProcess)
@@ -74,6 +117,7 @@ final class SandHost implements SandFrames.Listener {
         }
         panel.scene(tab,cleared,mask);
         panel.display(visible()&&rendered&&!blocked,sharing);
+        if(tab==2){passRetries=0;checkPasses();}
     }
     boolean hud(Engine source,int level,int percent,int score,int combo,int flags,int fine,
                 int popup,int reward,int until,boolean cleared){
@@ -312,11 +356,16 @@ final class SandHost implements SandFrames.Listener {
         resumed=start;
         if(start){
             engine.resumePlay();
+            checkPasses();
             engine.focus(home.hasWindowFocus());
             rate(home.fastGame());
             if(rendered){ui.removeCallbacks(recheck);ui.postDelayed(recheck,8000);}
         }else{
             if(ui!=null)ui.removeCallbacks(recheck);
+            if(passPending){
+                ++passSerial;passPending=false;passUsed=-1;
+                if(panel!=null){panel.passResult(false);panel.passes(0);}
+            }
             touching=panelGesture=false;engine.focus(false);engine.pausePlay();
         }
     }
@@ -366,13 +415,20 @@ final class SandHost implements SandFrames.Listener {
         if(owns(id)&&capture!=null)capture.codec(hardware);
     }
     void wallet(String id,int ticket,String command,int a,int b,int c,int d){
-        if(!owns(id)||!live()||ticket<1||ticket>1000000)return;
+        if(!owns(id)||!live())return;
+        if(ticket==0&&"passes".equals(command)&&a==2&&b==0&&c==0&&d==0){
+            passes=true;checkPasses();return;
+        }
+        if(ticket<1||ticket>1000000)return;
         Consumer<int[]> reply=data->{
             if(!owns(id)||!live())return;
             String payload=data!=null&&data.length==6?java.util.Arrays.toString(data):"null";
             ui.evaluateJavascript("window.duoSandWallet&&window.duoSandWallet('"+id+"',"+ticket+","+payload+")",null);
         };
-        if("touch".equals(command)){if(rendered){launch.finish(0);blocked=false;sync();}return;}
+        if("touch".equals(command)){
+            if(rendered){launch.finish(0);blocked=false;sync();checkPasses();}
+            return;
+        }
         if("block".equals(command)){blocked=true;sync();return;}
         if(engine==null||!resumed||!rendered){reply.accept(null);return;}
         if("read".equals(command)||"init".equals(command)){
@@ -405,6 +461,7 @@ final class SandHost implements SandFrames.Listener {
     void stop() {
         if(!active())return;
         launch.finish(0);
+        ++passSerial;passPending=passes=false;passUsed=-1;passRetries=0;
         if(releasing!=null)releasing.finish(true);
         if(panel!=null){panel.close();parent.removeView(panel);panel=null;}
         pressAt=0;panelGesture=false;

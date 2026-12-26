@@ -95,10 +95,10 @@ const id='13579bdf02468ace';
  const settings=new Map();
  globalThis.localStorage={getItem:k=>settings.get(k),setItem:(k,v)=>settings.set(k,v)};
  const room=()=>({players:[{},{online:true,call:1}],seat:0,phase:'lobby'});
- const phone=Object.assign(Object.create(Phone.prototype),{room,draw(){}});
+ const phone=Object.assign(Object.create(Phone.prototype),{room,draw(){},request(){}});
  for(const [stored,current] of [[1,2],[3,4],[0,0],[2,2],[4,4],[5,5]]){
   settings.set('duo_callQuality',String(stored));
-  phone.open();assert.equal(phone.s.tier,current);
+  phone.open();assert.equal(phone.s.tier,current);clearTimeout(phone.s.timer);
   assert.equal(settings.get('duo_callQuality'),String(current));
   phone.s=null
  }

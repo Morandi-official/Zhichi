@@ -90,7 +90,7 @@ function profileView(page,data){
  const rows=list(hist,8).map(row=>{
   const [j,m,d,t]=list(row)
   const k=Number.isInteger(j)?memoryIds[j]:null,g=catalog[k]
-  const title=g?.name||({watch:'一起看',call:'语音与视频通话',christmas:'星愿圣诞'})[k]||'曾一起玩过'
+  const title=g?.name||({watch:'一起看',call:'视频通话',christmas:'星愿圣诞'})[k]||'曾一起玩过'
   const art=g?ui.img(k,'thumb'):'<i class="thumb together-icon">'+I(k==='watch'?'play':'heart',24)+'</i>'
   const tag=g?'button':'div'
   return '<'+tag+' class="change">'+art+'<div><b>'+E(title)+'</b><small>'+bounded(m,12)+' 月 '+bounded(d,31)+' 日</small></div><span>'+span(t)+'</span></'+tag+'>'
@@ -277,7 +277,7 @@ function pageState(d,s){
  const self={name:str(d.u,15),avatar:bounded(d.a,19)}
  const focus=d.f==='tree'?'tree':game(d.f)||ids[0]
  return {page:d.p,cat:filters[bounded(d.c,4)],detail:game(d.g)||game(focus)||ids[0],focus,
-   self,room,follow:true,fav:ids.filter((_,i)=>marked(d.b,i)),prefs:{},
+   self,room,inCall:true,fav:ids.filter((_,i)=>marked(d.b,i)),prefs:{},
    net:'online',ping:d.n===null?null:bounded(d.n,9999),code:room?.code||''}
 }
 let sharedSheets

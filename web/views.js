@@ -134,16 +134,12 @@ function cinemaEntry(s,location){
  const star=room?'':button('tree','<span class="cinema-caption"><b>星愿圣诞</b><small>一起赏星'+I('right',13)+'</small></span>','cinema-pick star-pick','aria-label="打开星愿圣诞"');
  return '<div class="cinema-entry cinema-'+location+'">'+star+entry(false,theatre,'B 站')+entry(true,balloon,'小红书')+'</div>'
 }
-export const arrivalCheck=()=>'<label class="arrival-check"><input type="checkbox" data-arrival checked>两人到齐时开启视频通话</label>';
+export const arrivalCheck=()=>'<label class="arrival-check"><input type="checkbox" data-arrival checked>两人到齐时视频通话，同步房主的智齿画面</label>';
 const winter=()=>button('tree','<span><small>今日　✦　特别放映</small><strong>星愿圣诞</strong><i>轻触圣诞树，飞入银河 '+I('right',15)+'</i></span>','spotbtn winter','aria-label="星愿圣诞"');
-function syncKey(s){
- const r=s.room;
- if(!r||r.solo||r.seat!==r.host||!r.players[1-r.seat]?.online)return '';
- return button('follow',I('cast',18)+'<span>'+(s.follow?'停止同步':'同步画面')+'</span>','button syncKey','aria-pressed="'+!!s.follow+'"')
-}
+const phoneKey=(s,small=false)=>button('call',sign('video')+'<span>'+(s.inCall?'通话中':'视频同步')+'</span>',small?'button mini':'cw-entry');
 export function home(s){
  const filtered=filter(s);
- const actions=s.room?syncKey(s):button('join',I('join',18)+'加入房间','button mini');
+ const actions=s.room?(s.room.players[1-s.room.seat]?.online?phoneKey(s,true):''):button('join',I('join',18)+'加入房间','button mini');
  const title=top(s,'智齿组合',null,actions);
  const tabs='<div class="tabs">'+categories.map(([a,b])=>button('cat/'+a,b,s.cat===a?'on':'','aria-pressed="'+(s.cat===a)+'"')).join('')+'</div>';
  return '<main class="scroll library">'+title+'<section class="apps"><h2>应用</h2>'+cinemaEntry(s,'home')+'</section>'+spotlight(s)+'<div class="collection"><h2>游戏</h2><div class="signal" data-net>'+linkText(s)+'</div></div>'+tabs+
@@ -192,7 +188,6 @@ export function friends(s){
 export function joinField(){
  return '<form id="enter"><label for="code" class="hidden">房间码</label><input class="field code" maxlength="56" type="text" id="code" placeholder="输入 6 位房间码" inputmode="numeric" autocomplete="off">'+arrivalCheck()+'<button type="submit" class="button primary full">加入房间 '+I('arrow',18)+'</button></form>'
 }
-const phoneKey=()=>button('call',sign('video')+'语音与视频','cw-entry');
 export function lobby(s){
  const r=s.room,g=games[r.game],me=r.players[r.seat],together=r.players.every(x=>x?.online);
  const cards=r.players.map((p,i)=>'<div class="player '+(p?'':'absent')+'">'+
@@ -201,11 +196,11 @@ export function lobby(s){
  return '<main class="scroll duo-room">'+top(s,'双人房',null,'<span class="signal" data-net>'+linkText(s)+'</span>'+button('quit','退出房间','link leave-room'))+
  '<div class="room-code">'+button('copy','<span>房间码</span><strong>'+r.code+'</strong>'+I('copy',20),'copycode','aria-label="复制房间码 '+r.code+'"')+'</div>'+
  '<div class="lineup">'+cards+'<span class="pair">'+I(g.single?'cast':g.coop?'heart':'swords',22,true)+'</span></div>'+
- (together?'<div class="pair-actions">'+phoneKey()+syncKey(s)+'</div>':'<div class="pair-actions" hidden><div class="cw-entry" hidden></div></div>')+cinemaEntry(s,'room')+
+ (together?'<div class="pair-actions">'+phoneKey(s)+'</div>':'<div class="pair-actions" hidden><div class="cw-entry" hidden></div></div>')+cinemaEntry(s,'room')+
  '<div class="panel roomcard">'+button('chooseNew',img(g.id,'thumb')+'<div><b>'+g.name+'</b><small>'+g.genre+' · '+g.duration+'</small></div><span>换游戏 '+I('right',16)+'</span>','change')+
  (g.save&&r.save?'<div class="checkpoint">'+I('save',18)+'<div><b>'+E(r.save)+'</b><small>'+(r.restore?'继续房主进度':'新开一局会替换此进度')+'</small></div>'+(r.seat===r.host?button('saveMode',r.restore?'新开':'继续','link'):'')+'</div>':'')+
  '<div class="glance">'+E(g.hint)+button('how','玩法','link')+'</div></div>'+
- '<div class="muted center statusline">'+(g.single?'进入游戏后可邀请好友观战':!together?'可先单人游玩，好友加入后一起准备':me?.ready?'已准备，等待好友':'双方准备后自动开始，单人游玩可邀请观战')+'</div><div class="rowacts">'+
+ '<div class="muted center statusline">'+(g.single?'同步时，搭档自动观战':!together?'可先单人游玩，好友加入后一起准备':me?.ready?'已准备，等待好友':'同步时由房主开始，单人游玩自动观战')+'</div><div class="rowacts">'+
  button('practice/'+g.id,I('play',17,true)+'单人游玩',g.single?'button primary':'button')+
  (g.single?'':button('ready',I('check',20)+(me?.ready?'取消准备':'准备好了'),'button primary'))+'</div></main>'+nav(s);
 }
@@ -217,7 +212,7 @@ function spanTime(n){
 function memory(x){
  const g=games[x.id],watch=x.id==='watch',day=x.day.split('-');
  const art=g?img(x.id,'thumb'):'<i class="thumb together-icon">'+I(watch?'play':'heart',24)+'</i>';
- const title=g?g.name:watch?'一起看':x.id==='call'?'语音与视频通话':'曾一起玩过';
+ const title=g?g.name:watch?'一起看':x.id==='call'?'视频通话':'曾一起玩过';
  const line=art+'<div><b>'+title+'</b><small>'+day[1]+' 月 '+day[2]+' 日</small></div><span>'+spanTime(x.seconds)+'</span>';
  return g?button('detail/'+x.id,line,'change'):'<div class="change">'+line+'</div>'
 }
@@ -319,8 +314,8 @@ export function dialog(s,kind,arg,calling=false){
  }
  case 'practice':{
    const m=games[arg];
-   if(m.id==='air'){title='单机起飞';body='<p class="muted">独自挑战八个空域。点右上角直播图标，可以邀请好友观看。</p>'+submit('solo0/air','单人开始');break}
-   if(m.flash){title='原版单人模式';body='<p class="muted">单人使用一号手柄。点游戏右上角的直播图标，可邀请一位好友观看。</p>'+submit('solo0/'+arg,'单人开始');break}
+   if(m.id==='air'){title='单机起飞';body='<p class="muted">独自挑战八个空域。同步时搭档会自动观战。</p>'+submit('solo0/air','单人开始');break}
+   if(m.flash){title='原版单人模式';body='<p class="muted">单人使用一号手柄。同步时搭档会自动观战。</p>'+submit('solo0/'+arg,'单人开始');break}
    title='单人练习';body='<p class="muted">另一位角色由电脑操控。点游戏右上角的直播图标，可邀请好友观看。</p>'+
    (practiceSlot(m)?submit('soloResume/'+arg,'继续 · '+E(practiceSlot(m).label))+'<p class="muted">新开练习将替换上次进度</p>':'')+
    '<div class="pairbuttons">'+button('solo0/'+arg,'一号位','button')+button('solo1/'+arg,'二号位','button')+'</div>';break
@@ -346,7 +341,7 @@ export function dialog(s,kind,arg,calling=false){
  case 'menu':
    title=g.name;
    body='<div class="menurow"><span>'+(r.solo?(g.id==='sand'?'游戏已暂停':'练习已暂停'):'房间 '+r.code+' · 联机仍在进行')+'</span>'+(r.solo?'':'<span data-net>'+linkText(s)+'</span>')+'</div>'+
-    (r.solo?button('emotes',I('cast',19)+'好友观战与通话','button full live-practice'):phoneKey())+bladeTools(g,r.solo||r.host===r.seat)+'<div class="menuactions">'+button('how',I('help',19)+'玩法','button')+(g.id==='sand'?'':button('settings',I('settings',19)+'设置','button'))+button('quit',I('leave',19)+'退出','button')+'</div>'+submit('close','继续游戏');break;
+    (r.solo?button('emotes',I('cast',19)+'好友观战与通话','button full live-practice'):phoneKey(s))+bladeTools(g,r.solo||r.host===r.seat)+'<div class="menuactions">'+button('how',I('help',19)+'玩法','button')+(g.id==='sand'?'':button('settings',I('settings',19)+'设置','button'))+button('quit',I('leave',19)+'退出','button')+'</div>'+submit('close','继续游戏');break;
  case 'emotes':title='快捷语';body='<div class="chatgrid">'+emotions.map((a,i)=>button('say/'+i,a,'button')).join('')+'</div>';break;
  case 'resume':title='回到上次的房间';body='<p class="muted">房间码 '+E(s.code)+'</p>'+submit('resume','重新连接')+button('escape','放弃重连','button full');break;
  case 'error':title='本局已中断';body='<p>画面加载失败，请重新进入。</p>'+submit('returnLobby',r&&!r.solo&&s.returnLobby?'回到房间':'退出游戏');break;

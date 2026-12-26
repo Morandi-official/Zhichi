@@ -1,4 +1,4 @@
-"""Exercise SandAlbum, SandMenu and SandPrize with a virtual Android clock.
+"""Exercise SandAlbum, SandMenu, SandPassport and SandPrize with a virtual Android clock.
 
 Run with python3 -IB tests/sand-album.py and a JDK plus tools/ecj.jar.
 Fixtures record text, clipping geometry and gesture routing. No Android, GPU,
@@ -22,7 +22,27 @@ public class Resources{public static class NotFoundException extends RuntimeExce
  public int getIdentifier(String x,String y,String z){return x.startsWith("sand_chapter")?1:0;}}
 """,
     "android.content.res.AssetManager": """
-public class AssetManager{public java.io.InputStream open(String s)throws java.io.IOException{return null;}}
+public class AssetManager{public java.io.InputStream open(String s)throws java.io.IOException {
+ if(s.startsWith("sand/levels/"))return new java.io.ByteArrayInputStream(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+ return null;}}
+""",
+    "org.json.JSONArray": """
+public class JSONArray{
+ final int page;
+ public JSONArray(String path){page=Integer.parseInt(path.substring(path.lastIndexOf('/')+1,path.indexOf('.')));}
+ public int length(){return 25;}
+ public JSONObject getJSONObject(int i){return new JSONObject(25*page+i+1);}}
+""",
+    "org.json.JSONObject": """
+ public class JSONObject{
+  final int id;
+  public JSONObject(int id){this.id=id;}
+  public int getInt(String k){assert "id".equals(k);return id;}
+  public String getString(String k){
+   if(k.equals("name"))return "甜趣香蕉";
+   assert k.equals("map");return new String(new char[6400]).replace((char)0,'A');}
+  public boolean optBoolean(String k){return id%7==0;}
+ }
 """,
     "android.graphics.Bitmap": """
 public class Bitmap{
@@ -30,6 +50,8 @@ public class Bitmap{
  int w=64,h=64;
  public boolean covered;
  public static Bitmap createBitmap(int w,int h,Config c){Bitmap b=new Bitmap();b.w=w;b.h=h;return b;}
+ public static Bitmap createBitmap(int[] colors,int w,int h,Config c){
+  assert colors.length==6400&&w==80&&h==80;return createBitmap(w,h,c);}
  public int getWidth(){return w;}
  public int getHeight(){return h;}
  public void eraseColor(int color){covered=false;}
@@ -220,7 +242,8 @@ public class Check{
    menu.display(true,true);
   }
   public void chapter(int n){chapters.add(n);}
-  int signPress;
+  int signPress, spending, target, base, serial;
+  public void travel(int level,int cleared,int seq){spending++;target=level;base=cleared;serial=seq;}
   float deliveredX,deliveredY;
   public void press(float x,float y){
    signPress++;
@@ -243,6 +266,67 @@ public class Check{
   boolean index(int ms){return frame(ms).texts.contains("总收藏进度:500/2500");}
   boolean sign(float x,float y,int action){
    return menu.touch(new MotionEvent(menu.w*.5f+x*s,menu.h*.5f+y*s,action));
+  }
+  void tapPass(float x,float y){
+   assert sign(x,y-h/2,0):x+" "+y;
+   assert sign(x,y-h/2,1):x+" "+y;
+  }
+  void loaded(){
+   try{
+    java.lang.reflect.Field f=SandPassport.class.getDeclaredField("LOADER");
+    f.setAccessible(true);
+    java.util.concurrent.ExecutorService service=(java.util.concurrent.ExecutorService)f.get(null);
+    service.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+   }catch(Exception e){throw new AssertionError(e);}
+  }
+  void checkPasses(){
+   float w=Math.min(view.w/s-32,938),row=Math.min((h-493)/5,w/5+64),top=h/2-2*row-5;
+   menu.scene(2,0,0);
+   assert !frame(0).texts.contains("选关券 ×2");
+   menu.passes(2);
+   assert frame(0).texts.contains("选关券 ×2");
+   tapPass(261,182);loaded();
+   assert frame(0).texts.containsAll(Arrays.asList("选关图鉴","1 / 100","1","25","剩余 2 张"));
+   tapPass(-2*w/5,top);
+   assert frame(0).texts.contains("这是当前关卡，返回主页即可开始");
+   tapPass(-w/5,top);
+   assert frame(0).texts.containsAll(Arrays.asList("前往第 2 关","+100 金币","甜趣香蕉"));
+   tapPass(-145,h/2+249);
+   assert !frame(0).texts.contains("确认使用")&&spending==0;
+   assert sign(100,0,0)&&sign(-100,0,1);loaded();
+   assert frame(0).texts.containsAll(Arrays.asList("2 / 100","26"));
+   assert menu.back()&&!frame(0).texts.contains("选关图鉴");
+   tapPass(261,182);tapPass(w*2/5,185);loaded();
+   assert frame(0).texts.containsAll(Arrays.asList("81 / 100","2001"));
+   for(int j=0;j<19;j++)tapPass(w/2-112,h-87);
+   loaded();
+   assert frame(0).texts.containsAll(Arrays.asList("100 / 100","2500"));
+   tapPass(w*2/5,top+4*row);
+   assert frame(0).texts.containsAll(Arrays.asList("前往第 2500 关","+249900 金币"));
+   assert sign(145,249,0)&&sign(145,249,3)&&spending==0;
+   tapPass(145,h/2+249);tapPass(145,h/2+249);
+   assert spending==1&&serial==1&&target==2500&&base==0&&signPress==0;
+   assert menu.back()&&frame(0).texts.contains("正在保存…");
+   menu.passResult(false);
+   assert !frame(0).texts.contains("正在保存…")&&signPress==0;
+   tapPass(w*2/5,top+4*row);
+   tapPass(145,h/2+249);
+   assert spending==2&&serial==1;
+   menu.passResult(true);menu.passes(1);
+   assert signPress==1&&Math.abs(deliveredY-h/2+82)<1&&deliveredX==0;
+   assert !frame(0).texts.contains("选关图鉴");
+   menu.scene(1,2002,0);menu.scene(2,2002,0);
+   tapPass(261,182);loaded();
+   assert frame(0).texts.containsAll(Arrays.asList("81 / 100","剩余 1 张"));
+   tapPass(-2*w/5,top);
+   assert frame(0).texts.contains("这幅作品已收集，不会重复获得奖励");
+   tapPass(w/5,top);
+   assert frame(0).texts.contains("+100 金币");
+   tapPass(145,h/2+249);
+   assert spending==3&&serial==2&&target==2004&&base==2002;
+   menu.passResult(true);menu.passes(0);
+   assert signPress==2&&!frame(0).texts.contains("选关券 ×1");
+   menu.close();
   }
   void checkSign(){
    for(int mode:new int[]{3,4}){
@@ -413,12 +497,17 @@ public class Check{
   }
  }
  static final Set<String> fail=new LinkedHashSet<>();
- public static void main(String[] args){
+ public static void main(String[] args)throws Exception{
+ char[] tiles=new char[6400];Arrays.fill(tiles,'A');tiles[1]='B';tiles[80]='C';tiles[6399]='R';
+ int[] pixels=SandPassport.raster(new String(tiles));
+ assert pixels[1]==0xff46d9ff&&pixels[80]==0xff30d183&&pixels[6399]==0xffc5ffe4;
+ tiles[13]='Z';try{SandPassport.raster(new String(tiles));throw new AssertionError();}catch(java.io.IOException ok){}
  for(int[] wh:new int[][]{
    {350,623},{528,940},{1080,2400},{1220,2712},{1440,3168},{1620,2880},
    {2120,3000},{2120,2874},{1680,3000},{1800,2530},{750,1695},{750,1334}}){
   int w=view.w=wh[0];view.h=wh[1];s=Math.min(w/750f,view.h/1334f);g=(w/s-750)/2;h=view.h/s;
   new MenuCase().check();
+  new MenuCase().checkPasses();
   assert !tap(300,300);
   a.warm(499);assert !a.previewing()&&draw().texts.isEmpty()&&!tap(300,300);
   a.preview(499);assert a.previewing()&&draw().texts.contains("499/500")&&!tap(300,300);
@@ -475,7 +564,7 @@ public class Check{
   }
  }
  assert fail.isEmpty():fail;
- System.out.println("Sand album: 12 phone/tablet viewports, 5 chapter boundaries, late Unity confirmation,"
+ System.out.println("Sand album: 12 phone/tablet viewports, 5 chapter boundaries, ticket preview / spend / cancel / double taps, late Unity confirmation,"
   +" sign-in edges, cancellation, stale claims, observer cover, cancel/back, scroll and tab routing passed.");
 }
 }
@@ -551,6 +640,6 @@ with TemporaryDirectory(prefix="sand-album-") as folder:
         files.append(src)
     run(["java", "-Xmx128m", "-Djava.io.tmpdir=" + str(temp), "-jar", root / "tools/ecj.jar",
          "-source", "8", "-target", "8", "-warn:none", "-proc:none", "-encoding", "UTF-8",
-         "-d", out, android / "SandAlbum.java", android / "SandMenu.java", android / "SandPrize.java",
+         "-d", out, android / "SandAlbum.java", android / "SandMenu.java", android / "SandPrize.java", android / "SandPassport.java",
          *files], check=True)
     run(["java", "-ea", "-Djava.awt.headless=true", "-cp", out, "cn.twoplay.arcade.Check"], check=True)

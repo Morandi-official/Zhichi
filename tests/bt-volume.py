@@ -59,9 +59,18 @@ STUBS.update({
             public int untouched(int a){return a;}
             public boolean swipe=true;
         }""",
+    "android.media.audiofx.LoudnessEnhancer": """
+        public class LoudnessEnhancer {
+            public static int attached,gain;
+            public LoudnessEnhancer(int id){assert id>0; if(id==13)throw new UnsupportedOperationException();attached=id;}
+            public void setTargetGain(int g){gain=g;}
+            public int setEnabled(boolean enabled){return 0;}
+            public void release(){attached=0;gain=0;}
+        }""",
+    "a.G0": """public class G0 {public Object e=0,f=0;}""",
     "a.gl": """
         public class gl {
-            public float p0=1;
+            public a.G0 M=new a.G0();public float p0=1;
             public int changes;
             public void h0(float value){
                 assert Thread.currentThread()==a.BF.ui;
@@ -218,6 +227,22 @@ public class VolumeCheck {
         first.k.p0=1f;assert local.apply(first,10);first.k.p0=.5f;local.restore(first);assert first.k.p0==.5f;
         // The last call was muted. Opening BT without a call must not touch
         // the player, intercept its controls or schedule a mixer callback.
+        BtLoudness boost=new BtLoudness(Runnable::run);
+        assert local.apply(first,100) && local.audioSession()==0;
+        first.k.M.e=51;
+        assert local.apply(first,100) && local.audioSession()==0;
+        first.k.M.f=51;
+        assert local.apply(first,100) && local.audioSession()==51;
+        boost.set(local.audioSession(),100);
+        assert android.media.audiofx.LoudnessEnhancer.attached==51 && android.media.audiofx.LoudnessEnhancer.gain==600;
+        boost.set(71,90);
+        assert android.media.audiofx.LoudnessEnhancer.attached==71 && android.media.audiofx.LoudnessEnhancer.gain==300;
+        boost.set(71,80);
+        assert android.media.audiofx.LoudnessEnhancer.attached==0;
+        boost.set(13,100);boost.set(0,100);
+        assert android.media.audiofx.LoudnessEnhancer.attached==0;
+        boost.set(51,100);boost.clear();
+        assert android.media.audiofx.LoudnessEnhancer.attached==0;
         BtSession s=new BtSession();
         NativePlayerActivity vod=new NativePlayerActivity();vod.k=new a.gl();
         s.front=vod;s.home.mediaReady=true;s.setMediaLevel(0);s.updateAudioMode();
@@ -251,7 +276,7 @@ def run():
             (work / f"{simple}.java").write_text(f"package {package};\n{text}")
         (work / "VolumeCheck.java").write_text(CHECK)
         subprocess.run(["java", "-jar", ROOT / "tools/ecj.jar", "-17", "-proc:none", "-encoding",
-                        "UTF-8", "-d", work, APP / "BtPlayer.java", *work.glob("*.java")],
+                        "UTF-8", "-d", work, APP / "BtPlayer.java", APP / "BtLoudness.java", *work.glob("*.java")],
                        check=True, timeout=30)
         subprocess.run(["java", "-ea", "-cp", work, "cn.twoplay.arcade.VolumeCheck"],
                        check=True, timeout=20)

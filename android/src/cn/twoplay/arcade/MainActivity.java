@@ -578,6 +578,14 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void sandCodec(final String id,final boolean avc){
             runOnUiThread(()->{if(trusted(owner))sand.codec(id,avc);});
         }
+        // Compatibility frames cannot read the installation timestamp.
+        // Only expose the same one-bit cutover used by the native wallet.
+        @JavascriptInterface public boolean oldSandWallet(){
+            try{
+                long first=getPackageManager().getPackageInfo(getPackageName(),0).firstInstallTime;
+                return first>0 && first<1798199472000L;
+            }catch(Exception unavailable){return false;}
+        }
         @JavascriptInterface public void sandWallet(final String id, final int ticket, final String command,
                                                    final int a, final int b, final int c, final int d){
             runOnUiThread(()->{if(trusted(owner))sand.wallet(id,ticket,command,a,b,c,d);});

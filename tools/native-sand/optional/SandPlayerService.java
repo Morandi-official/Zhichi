@@ -418,6 +418,15 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         player.windowFocusChanged(false);
         player.pausePlay();
     }
+    // ci.116 was the first distributed 5,200-coin edition. Both previous
+    // grant amounts used the same V1 key. Never infer eligibility from gold
+    // remaining, stage number or quantity of any item.
+    private boolean predatesRaise(){
+        try{
+            long first=getPackageManager().getPackageInfo(getPackageName(),0).firstInstallTime;
+            return first>0&&first<1798199472000L;
+        }catch(Exception missing){return false;}
+    }
     private void wallet(int n,int mode,int[] args){
         Consumer<int[]> complete=row->{
             if(dead)return;
@@ -445,7 +454,9 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             }
         }
         if(mode==0)player.game.sync(-1,-1,-1,-1,-1,complete);
-        else if(mode==1&&settled)player.game.sync(5200,3,3,3,0,complete);
+        else if(mode==1&&settled)player.game.initializeWallet(predatesRaise(),complete);
+        else if(mode==4&&settled&&args!=null&&args.length==3)
+            player.game.voucher(args[0],args[1],args[2],complete);
         else if(mode==2&&settled&&args!=null&&args.length==4)
             player.game.commit(args[0],args[1],args[2],args[3],complete);
         else complete.accept(null);

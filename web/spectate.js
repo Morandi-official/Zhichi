@@ -128,14 +128,14 @@ export class Spectate{
   const unity=s.fx.sand?.native;
   const hint=this.cast?'只有 '+esc(p?.name||'好友')+' 能看到本局游戏。结束直播后可以继续玩。':
    this.sid?'邀请 45 秒内有效。等待时可以继续游戏。':
-   !r?'创建双人房，把房间码发给好友。对方加入后，再邀请观看当前这局。':
-   !online?'把房间码发给好友，等好友加入后再邀请。':
+   !r?'把房间码发给好友。接通视频后，搭档会自动观战。':
+   !online?'把房间码发给好友。同步时，搭档会自动观战。':
    '邀请 '+esc(p.name)+(unity?' 看你的游戏画面。对方不能操作游戏。':' 看你的游戏画面并听游戏声。对方不能操作游戏。');
   const action=this.sid?btn('stop',this.cast?'结束直播':'取消邀请'):
    !r?btn('create','创建观战房','primary'):online?btn('invite','邀请观战','primary'):'';
   this.show('<div class="panel live-card"><small>'+icon('cast',18)+' '+s.g.name+'</small><h2>'+caption+'</h2><p>'+hint+(unity?' 仅共享游戏画面，通话声音独立。':'')+'</p>'+
    (r?'':arrivalCheck())+(r&&!this.sid?btn('copy','房间码　<b>'+r.code+'</b>　'+icon('copy',16),'full live-code'):'')+
-   '<div>'+btn('back','继续游戏')+(online?btn('call','通话'):'')+action+'</div></div>','manage');
+   '<div>'+btn('back','继续游戏')+(online?btn('call',this.phone.ready?'通话':'视频同步'):'')+action+'</div></div>','manage');
   s.hold(true);
   this.paused(true)
  }
@@ -197,7 +197,7 @@ export class Spectate{
   else this.end(true);
   return true
  }
- event(m){
+ event(m,following=false){
   const r=this.ui.room(),s=this.ui.session();
   if(m.op==='error'){this.offered=false;this.ui.notice(m.text);return}
   if(m.op==='invite'){
@@ -208,6 +208,7 @@ export class Spectate{
    }
    this.sid=m.sid;this.game=m.game;this.own=own;this.offered=false;
    if(own){this.ui.notice('邀请已发出，可以继续游戏');return}
+   if(following)return this.action('accept');
    const name=esc(r.players[m.seat]?.name||'好友');
    this.show('<div class="panel live-card"><small>'+icon('cast',18)+' 好友观战</small><h2>'+name+' 邀你看「'+catalog[m.game].name+'」</h2><p>一起看游戏画面，边看边聊。由好友操作，你可以随时离开。</p><div>'+btn('stop','暂不观看')+btn('accept','加入观战','primary')+'</div></div>');
    this.desk.play('bell');return
@@ -260,7 +261,7 @@ export class Spectate{
     this.ui.view(true);
     this.desk.scene('blade');
     this.show('<canvas id="live-board"></canvas><span class="live-status">正在连接画面…</span>'+
-     '<div class="live-tools"><strong><i></i>'+catalog[m.game].name+'</strong>'+btn('audio','静音游戏')+btn('call','通话')+btn('stop','退出观战')+'</div>','view');
+     '<div class="live-tools"><strong><i></i>'+catalog[m.game].name+'</strong>'+btn('audio','静音游戏')+btn('call',this.phone.ready?'通话':'视频同步')+btn('stop','退出观战')+'</div>','view');
     this.board=this.el.querySelector('canvas');
     if(m.game==='air'||m.game==='sand')this.el.classList.add('portrait');
     if(m.game==='ice')this.board.style.imageRendering='pixelated';

@@ -168,17 +168,15 @@ async def wait(page, test):
         raise
 
 
-async def start_call(host, guest, video=True, in_cinema=False):
+async def start_call(host, guest, in_cinema=False):
     if in_cinema:
         await tap(host,'menu','bt')
         await tap(host,'call','bt')
     else:
         await tap(host, 'call')
-    action = 'video' if video else 'voice'
-    await tap(host, action, 'cmd')
-    await tap(guest, action, 'cmd')
+    await tap(guest, 'video', 'cmd')
     for page in (host, guest):
-        await wait(page, 'arcadeQA.phone.s?.connected' + ('&&arcadeQA.phone.s.picture' if video else ''))
+        await wait(page, 'arcadeQA.phone.s?.connected&&arcadeQA.phone.s.picture')
         await page.evaluate("""()=>{
           const s=window.original=arcadeQA.phone.s;
           window.transport=s.pc||s.relay;
@@ -252,9 +250,21 @@ async def scenario(browser, base, port, hub, mode, repeat):
     p,q = pages
     await tap(p,'detail/drift');await tap(p,'create/drift')
     code = await p.locator('.copycode strong').inner_text()
-    await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
+    await tap(q,'join');await q.locator('#enter [data-arrival]').uncheck();await q.fill('#code',code);await q.locator('#enter button').tap()
     await wait(p, 'arcadeQA.room.players[1]?.online')
-    await start_call(p,q)
+    if mode=='relay':
+        # A call starts while the host is already browsing privately.
+        await tap(p,'cinema/xt');await tap(p,'local','bt')
+        await wait(p,'arcadeQA.cinema.local&&arcadeQA.cinema.surface')
+        await start_call(p,q,in_cinema=True)
+        for j in pages:
+            await wait(j,'arcadeQA.cinema.active&&!arcadeQA.cinema.local')
+        await intact(pages,'already open XT becomes shared with no second invite')
+        await tap(q,'menu','bt');await tap(q,'end','bt')
+        for j in pages:await wait(j,'!arcadeQA.cinema.active')
+        await tap(p,'chooseNew')
+    else:
+        await start_call(p,q)
     expected=None if mode=='auto' else mode
     for j in pages:
         path = await j.evaluate('arcadeQA.phone.s.relay?"relay":"direct"')
@@ -266,6 +276,7 @@ async def scenario(browser, base, port, hub, mode, repeat):
             # browsers where no host ICE candidates are made available.
             assert await j.evaluate("events.includes('setRemoteDescription')&&events.includes('setLocalDescription')")
     await intact(pages,path+' connected')
+    await wait(q,'arcadeQA.party.viewing')
     for turn in range(repeat):
         for label,end in [('BT',p),('XT',q)]:
             if label=='XT':
@@ -273,42 +284,36 @@ async def scenario(browser, base, port, hub, mode, repeat):
                 await tap(p,'close','cmd')
                 await wait(q,'arcadeQA.phone.s.peer.mute')
             await tap(p,'cinema' if label=='BT' else 'cinema/xt')
-            await tap(p,'invite','bt');await tap(q,'accept','bt')
             for j in pages:
                 await wait(j,'arcadeQA.cinema.active')
                 await j.evaluate('window.detached=0')
             await tap(end,'menu','bt');await tap(end,'end','bt')
             for j in pages:
                 await wait(j,'!arcadeQA.cinema.active&&window.detached===1')
+            await wait(q,'arcadeQA.party.viewing')
             if label=='XT':
                 assert await p.evaluate('original.muted&&!original.mic.enabled')
                 await p.locator('.cw-move').tap();await tap(p,'mic','cmd')
                 await tap(p,'close','cmd')
                 await wait(q,'!arcadeQA.phone.s.peer.mute')
             await intact(pages,label+' ended, same call after WebView handoff')
-        await tap(p,'ready')
-        await wait(q,'arcadeQA.room.players[0].ready')
-        await tap(q,'ready')
+        await tap(p,'detail/drift' if await p.evaluate("arcadeQA.page==='home'") else 'ready')
         for j in pages:
             await wait(j,"arcadeQA.room.phase==='play'")
         await tap(q,'menu');await tap(q,'quit')
         await tap(q,'returnLobby')
         for j in pages:
             await wait(j,"arcadeQA.room.phase==='lobby'&&!arcadeQA.session")
-            assert await j.locator('.copycode strong').inner_text()==code
+            assert await j.evaluate("document.querySelector('#pages .copycode strong').innerText")==code
         await intact(pages,'guest leaves game, both seats back in same room')
-        await tap(p,'ready')
-        await wait(q,'arcadeQA.room.players[0].ready')
-        await tap(q,'ready')
+        await tap(p,'detail/drift' if await p.evaluate("arcadeQA.page==='home'") else 'ready')
         await wait(q,"arcadeQA.room.phase==='play'")
         hub.stdin.write('end\n');hub.stdin.flush();assert hub.stdout.readline().strip()=='ok'
-        await tap(p,'returnLobby');await tap(q,'table')
+        await tap(p,'returnLobby')
+        await wait(q,"arcadeQA.room.phase==='lobby'&&!arcadeQA.session")
         await intact(pages,'result dismissal')
-        await tap(q,'chooseNew');await tap(q,'detail/air');await tap(q,'choose/air')
-        await wait(p,"arcadeQA.room.game==='air'")
-        await tap(p,'practice/air');await tap(p,'solo0/air')
+        await tap(p,'practice/drift');await tap(p,'solo0/drift')
         await wait(p,"arcadeQA.room.solo")
-        await tap(p,'emotes');await tap(p,'invite','live');await tap(q,'accept','live')
         await wait(q,'!!arcadeQA.live.viewer')
         await tap(q,'stop','live')
         await wait(p,'!arcadeQA.live.active')
@@ -316,9 +321,8 @@ async def scenario(browser, base, port, hub, mode, repeat):
         for j in pages:
             await wait(j,"arcadeQA.room.phase==='lobby'&&!arcadeQA.session")
         await intact(pages,'spectator stop and solo exit')
-        await tap(p,'chooseNew');await tap(p,'detail/drift');await tap(p,'choose/drift')
-        await wait(q,"arcadeQA.room.game==='drift'")
-        await intact(pages,'new game selected')
+        await tap(p,'chooseNew');await q.locator('#sharedSurface .library').wait_for()
+        await intact(pages,'application list restored')
         print('Peak intervals (ms), blocked probes and control queue (bytes)',
               [await k.evaluate('gaps') for k in pages],flush=True)
     await q.locator('.cw-move').tap();await tap(q,'end','cmd')
@@ -329,26 +333,26 @@ async def scenario(browser, base, port, hub, mode, repeat):
     for reason,script in [('real background','duoVisibility(true)'),('socket drop','arcadeQA.link.ws.close()')]:
         if reason=='real background':
             # Reverse order: establish sharing first and let the viewer
-            # initiate a voice-only call from the sharing controls.
+            # initiate a video call from the sharing controls.
             await tap(p,'cinema');await tap(p,'invite','bt');await tap(q,'accept','bt')
             for j in pages:
                 await wait(j,'arcadeQA.cinema.active')
                 await j.evaluate('window.detached=0')
-            await start_call(q,p,False,in_cinema=True)
+            await start_call(q,p,in_cinema=True)
             await tap(p,'menu','bt');await tap(p,'end','bt')
             for j in pages:
                 await wait(j,'!arcadeQA.cinema.active&&window.detached===1')
-            await intact(pages,'voice started inside BT survives end of sharing')
+            await intact(pages,'video started inside BT survives end of sharing')
         else:
-            await start_call(p,q,False)
+            await start_call(p,q)
         await p.evaluate(script);await stopped(pages)
         await p.evaluate('duoVisibility(false)')
         for j in pages:
             await wait(j,"arcadeQA.link.hello&&arcadeQA.room?.players.every(p=>p?.online)")
             assert await j.evaluate('!arcadeQA.phone.s&&captured.every(t=>t.readyState==="ended")')
         print('OK', reason,'does not reopen capture',flush=True)
-    await start_call(p,q,False)
-    await tap(p,'quit');await tap(p,'leaveCall')
+    await start_call(p,q)
+    await tap(p,'friends');await tap(p,'quit');await tap(p,'leaveCall')
     await stopped(pages)
     await wait(q,'arcadeQA.room.players.filter(Boolean).length===1')
     for j in pages:

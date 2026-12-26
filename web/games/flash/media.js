@@ -4,6 +4,7 @@
 // A window exists only during a connected two-person session. Never
 // retain inputs or frames. Exact sequence matches avoid timing the wrong
 // command after snapshot coalescing, a skipped decode or a reconnect.
+import {onPictureLoss} from '../../video-lane.js';
 const bounded=(n,max=60000)=>Math.round(Math.min(max,Math.max(0,n))*10)/10;
 export class GameStats{
  constructor(){
@@ -121,6 +122,9 @@ function packet(round,type,seq,size){
 export class Uplink{
  constructor(net,W,H){
   this.net=net;this.width=W;this.height=H;this.seq=0;this.audioSeq=0;
+  this.lost=seq=>{
+   if(!this.closed&&this.vp&&seq>=this.lastSentKey)this.waitKey=this.wantKey=true
+  };
   this.rabbit=net.game==='rabbit';
   // A spectator can re-negotiate on refresh too. Keep a late Ruffle
   // draw or one stalled encoder from locking playback into idle-time
@@ -229,9 +233,10 @@ export class Uplink{
       v.setUint32(8,RABBIT_AVC);v.setUint16(12,this.width);v.setUint16(14,this.height)
      }
      chunk.copyTo(out.subarray(8+extra));
+     onPictureLoss(out,this.seq,this.lost);
      if(!this.net.write(out))this.waitKey=this.wantKey=true;
      else{
-      if(key)this.waitKey=false;
+      if(key){this.waitKey=false;this.lastSentKey=this.seq}
       if(this.retryVp)noteVpSuccess(this);
       this.net.perf?.video(this.config.width,this.config.height,this.avc?1:2,this.activeHW,elapsed,out.byteLength)
      }
@@ -444,7 +449,7 @@ export class Downlink{
   this.net=net;this.fx=fx;this.need=true;this.seq=0;this.lastAt=0;
   // A solo spectator has a separate negotiation loop in GameViewer.
   this.blade=net.game==='blade'&&!!net.act;
-  if(this.blade)this.decodeTickets=[];
+  if(this.blade||net.spectator)this.decodeTickets=[];
   this.voices=new Set();this.playAt=0;
   if(!net.deferVP&&globalThis.VideoDecoder&&globalThis.EncodedVideoChunk){
    this.startDecoder();
@@ -453,24 +458,36 @@ export class Downlink{
    })
   }
  }
+ // Mobile radios often deliver 4 consecutive pictures together. Bound
+ // accepted work (including driver jobs invisible to decodeQueueSize)
+ // and still admit a new independent key on a shorter recovery budget.
+ fullDecoder(decoder,resync){
+  const pending=Math.max(decoder?.decodeQueueSize||0,this.decodeTickets?.length||0);
+  return pending>=(this.decodeTickets&&!resync?5:3)
+ }
+ missingReference(){
+  if(!this.need&&this.decodeTickets?.length)this.tailUntil=performance.now()+90;
+  this.refresh()
+ }
+ usable(timestamp){
+  const jobs=this.decodeTickets;
+  if(jobs){
+   if(timestamp>this.seq*33333)return false;
+   while(jobs.length&&jobs[0]<=timestamp)jobs.shift()
+  }
+  // The last intact predecessor is displayable briefly during recovery.
+  // A new key supersedes all earlier pictures regardless of the deadline.
+  if(this.still||timestamp<this.floor)return false;
+  return !this.need||(
+   timestamp===this.seq*33333&&performance.now()<this.tailUntil)
+ }
  startDecoder(){
    try{
     const decoder=new VideoDecoder({
      output:frame=>{
-      if(this.decoder!==decoder||this.blade&&frame.timestamp>this.seq*33333){
-       frame.close();return
-      }
-      if(this.blade){
-       this.waiting=null;
-       const jobs=this.decodeTickets;
-       while(jobs.length&&jobs[0]<=frame.timestamp)jobs.shift()
-      }
-      // A missing delta does not invalidate the last picture submitted
-      // before it. Show only that one, briefly, until a fresh key arrives.
-      const tail=this.blade&&this.need&&frame.timestamp===this.seq*33333&&performance.now()<this.tailUntil;
-      if((this.need&&!tail)||this.still||frame.timestamp<this.floor)frame.close();
+      if(this.decoder!==decoder||!this.usable(frame.timestamp))frame.close();
       else{
-       if(this.blade)noteVpSuccess(this);
+       if(this.blade){this.waiting=null;noteVpSuccess(this)}
        this.net.perf?.decoded(Math.round(frame.timestamp/33333),frame.displayWidth,frame.displayHeight,2,this.activeHW);
        this.put(frame)
       }
@@ -478,7 +495,7 @@ export class Downlink{
      error:()=>{if(this.decoder===decoder&&!this.closed)this.decoderError()}
     });
     this.decoder=decoder;
-    if(this.blade){this.waiting=null;this.decodeTickets.length=0;this.tailUntil=0}
+    if(this.decodeTickets){this.waiting=null;this.decodeTickets.length=0;this.tailUntil=0}
     this.decoder.configure(decoding)
    }catch{this.fallback()}
  }
@@ -595,30 +612,22 @@ export class Downlink{
   }
   if(!this.decoder||kind!==3&&kind!==4)return;
   const key=kind===3;
-  // Five 550x400 VP8 pictures can arrive together after a short
-  // radio delay. Bound work already accepted by the platform as well
-  // as the public queue. Do not request a key for a 4-picture burst.
-  // Keep the shorter queue for a resync key that supersedes old
-  // pictures. A periodic key in a continuous burst needs no reset.
   const resync=key&&(this.need||seq!==this.seq+1);
-  const depth=this.decoder.decodeQueueSize||0;
-  const backlog=this.blade?Math.max(depth,this.decodeTickets.length):depth;
-  const overloaded=this.blade&&!resync?backlog>=5:backlog>2;
+  const overloaded=this.fullDecoder(this.decoder,resync);
   if(overloaded)this.slowUntil=performance.now()+3200;
   if(!key&&(this.need||seq!==this.seq+1||overloaded)){
-   if(this.blade&&!this.need&&this.decodeTickets.length)this.tailUntil=performance.now()+90;
-   this.refresh();return
+   this.missingReference();return
   }
   if(key){
    if(data.length<10||!this.validSize(v.getUint16(14,true)&16383,v.getUint16(16,true)&16383))return;
    const activate=!!this.prefer&&!this.activeHW;
-   if(this.blade&&overloaded&&!this.decoder.reset){this.decoderError();return}
+   if(this.decodeTickets&&overloaded&&!this.decoder.reset){this.decoderError();return}
    const restart=this.blade&&seq<=this.seq;
    if(restart)this.waiting=null;
    if(activate||restart||overloaded&&this.decoder.reset){
     try{
      this.decoder.reset?.();
-     if(this.blade)this.decodeTickets.length=0;
+     if(this.decodeTickets)this.decodeTickets.length=0;
      this.activeHW=!!this.prefer;
      this.decoder.configure(this.activeHW?{...decoding,hardwareAcceleration:'prefer-hardware'}:decoding)
     }catch{this.decoderError();return}
@@ -627,9 +636,11 @@ export class Downlink{
    this.need=false;this.still=false;this.latest=this.activeJob=null;
   }
   this.seq=seq;
-  if(this.blade){
+  if(this.decodeTickets){
    if(key)this.tailUntil=0;
-   this.decodeTickets.push(seq*33333);
+   this.decodeTickets.push(seq*33333)
+  }
+  if(this.blade){
    const now=performance.now();
    this.lastPicture=seq;this.pictureAt=now;
    if(this.waiting==null||now-this.submitted>=450)this.waiting=now;

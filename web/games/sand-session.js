@@ -115,8 +115,14 @@ export function playSand(board,fx,opt,compat){
   if(closed)return;
   if(!row){fail();return}
   try{
-   if(!ledger.load().base)row=await port.send('init')||row;
-   if(!await settle(row))notify('上次余额尚未核对，请稍后重试')
+   // Return any outstanding classic transfer before changing native gold.
+   // A lost callback can safely retry both operations on the next launch.
+   if(!await settle(row))notify('上次余额尚未核对，请稍后重试');
+   else if(!closed){
+    const initialized=await port.send('init');
+    if(!initialized)notify('余额暂未核对，下次进入将重试');
+    else if(opt.sandPasses)port.passes()
+   }
   }catch{notify('本机存储不可用，暂时无法切换玩法')}
   if(closed)return;
   localStorage.removeItem(launchFlag);

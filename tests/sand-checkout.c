@@ -10,7 +10,8 @@
 
 enum { USER, FLOW, HANDLER, ACTION, INSTANCE, CALLBACK, CURRENT, READ, WRITE,
        APPLY, BOOLEAN, STRING, PLAYER, SCREEN, FIRST, SECOND, PASSED, GET, ADD, MARK, SETMARK,
-       APP, TARGET, COUNT };
+       APP, TARGET, RAW, SAND, RAWCLASS, SANDCLASS, GETRAW, GETSAND, GOLD, LEVEL, CURRENTID,
+       PROPS, PROPCLASS, SETITEM, IDS, OWN, LISTCLASS, LENGTH, APPEND, POP, CONTAINS, COUNT };
 static unsigned char keys[COUNT];
 #define ID(name) (&keys[name])
 static struct {
@@ -19,6 +20,7 @@ static struct {
     int fail_root, fail_write, fail_apply;
     int prop[3], changes, ready, marks, passes, fail_change, fail_mark, unavailable;
     int reads, mixes, rate, cold;
+    int v1, used, current, album, fail_add, after_stamp, count[2], lists[2][2500];
 } ui;
 
 // Use distinct addresses for types, fields, methods and instances.
@@ -36,17 +38,31 @@ void *il2cpp_class_from_name(void *img, const char *ns, const char *name) {
     assert(!same(name,"LocalizationUtils"));
     if (same(ns,"UnityEngine") && same(name,"Application")) return ID(APP);
     if (same(ns,"Core.Mgr") && same(name,"AdHandler")) return ID(HANDLER);
+    if (same(ns,"Game.Datas") && same(name,"UserRunData")) return ID(RAWCLASS);
+    if (same(ns,"Game.Datas") && same(name,"SandUserRunData")) return ID(SANDCLASS);
     if (same(ns,"Game.Datas") && same(name,"UserData")) return ID(USER);
     if (same(ns,"SandArtMatch.Port.UI") && same(name,"PortUIFlow")) return ID(FLOW);
     return NULL;
 }
 void *il2cpp_object_get_class(void *obj) {
+    if (obj == ID(RAW)) return ID(RAWCLASS);
+    if (obj == ID(SAND)) return ID(SANDCLASS);
+    if (obj == ID(PROPS)) return ID(PROPCLASS);
+    if (obj == ID(IDS) || obj == ID(OWN)) return ID(LISTCLASS);
     if (obj == ID(PLAYER)) return ID(USER);
     if (obj == ID(SCREEN)) return ID(HANDLER);
     assert(obj == ID(FIRST) || obj == ID(SECOND));
     return ID(ACTION);
 }
 void *il2cpp_class_get_field_from_name(void *cls, const char *name) {
+    if (cls == ID(RAWCLASS) && same(name,"level")) return ID(LEVEL);
+    if (cls == ID(SANDCLASS)) {
+        if (same(name,"gold")) return ID(GOLD);
+        if (same(name,"curLevelId")) return ID(CURRENTID);
+        if (same(name,"props")) return ID(PROPS);
+        if (same(name,"ownCollects")) return ID(OWN);
+        if (same(name,"playedLevelIds")) return ID(IDS);
+    }
     assert(cls == ID(HANDLER));
     if (same(name,"Instance")) return ID(INSTANCE);
     assert(same(name,"callback"));
@@ -54,6 +70,9 @@ void *il2cpp_class_get_field_from_name(void *cls, const char *name) {
 }
 unsigned il2cpp_field_get_flags(void *field) { return field == ID(INSTANCE) ? 22 : 6; }
 void *il2cpp_field_get_value_object(void *field, void *obj) {
+    if (obj == ID(SAND)) {
+        assert(field==ID(IDS)||field==ID(OWN)||field==ID(PROPS));return field;
+    }
     if (field == ID(INSTANCE) && !obj) return ID(SCREEN);
     assert(field == ID(CALLBACK) && obj == ID(SCREEN));
     return ui.request;
@@ -63,6 +82,15 @@ void il2cpp_field_set_value_object(void *obj, void *field, void *value) {
     ui.request = NULL;
 }
 void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
+    if (cls == ID(USER) && !argc && same(name,"GetRawData")) return ID(GETRAW);
+    if (cls == ID(USER) && !argc && same(name,"get_Sand")) return ID(GETSAND);
+    if (cls == ID(PROPCLASS) && argc==2 && same(name,"set_Item")) return ID(SETITEM);
+    if (cls == ID(LISTCLASS)) {
+        if (!argc && same(name,"get_Count")) return ID(LENGTH);
+        if (argc==1 && same(name,"Add")) return ID(APPEND);
+        if (argc==1 && same(name,"RemoveAt")) return ID(POP);
+        if (argc==1 && same(name,"Contains")) return ID(CONTAINS);
+    }
     if (cls == ID(APP) && same(name,"set_targetFrameRate") && argc == 1) return ID(TARGET);
     if (cls == ID(FLOW) && same(name,"get_User") && !argc) return ID(CURRENT);
     if (cls == ID(USER) && same(name,"get_Gold") && !argc) return ID(READ);
@@ -79,7 +107,24 @@ void *il2cpp_method_get_param(void *method, unsigned i) {
     assert(method == ID(APPLY) && i < 2);
     return i ? ID(STRING) : ID(BOOLEAN);
 }
-int il2cpp_type_get_type(void *type) { return type == ID(BOOLEAN) ? 2 : 14; }
+void *il2cpp_field_get_type(void *field){return field;}
+int il2cpp_type_get_type(void *type) {
+    if (type==ID(GOLD)||type==ID(LEVEL)||type==ID(CURRENTID)) return 8;
+    if (type==ID(IDS)||type==ID(OWN)||type==ID(PROPS)) return 21;
+    return type == ID(BOOLEAN) ? 2 : 14;
+}
+void il2cpp_field_get_value(void *obj,void *field,void *out) {
+    assert(obj==(field==ID(LEVEL)?ID(RAW):ID(SAND)));
+    *(int *)out=field==ID(LEVEL)?ui.passes+1:field==ID(GOLD)?ui.gold:ui.current;
+}
+void il2cpp_field_set_value(void *obj,void *field,void *value) {
+    int v=*(int *)value;
+    assert(obj==(field==ID(LEVEL)?ID(RAW):ID(SAND)));
+    if (field==ID(LEVEL)) ui.passes=v-1;
+    else if (field==ID(GOLD)) ui.gold=v;
+    else {assert(field==ID(CURRENTID));ui.current=v;}
+}
+int sand_album_open(int expected){return ui.album && ui.passes==expected;}
 void *il2cpp_string_new(const char *s) { return (void *)s; }
 void *il2cpp_object_unbox(void *box) { return box; }
 unsigned il2cpp_gchandle_new(void *obj, unsigned char pinned) {
@@ -99,22 +144,49 @@ void *il2cpp_runtime_invoke(void *method, void *obj, void **args, void **error) 
     if (method == ID(TARGET)) { assert(!obj); ui.rate=*(int *)args[0]; return NULL; }
     if (method == ID(CURRENT)) { ++ui.reads; return ui.unavailable ? NULL : ID(PLAYER); }
     if (method == ID(PASSED)) { assert(obj == ID(PLAYER));return &ui.passes; }
-    if (method == ID(GET) || method == ID(ADD)) {
-        assert(obj == ID(PLAYER));
+    if (method == ID(GETRAW)) return ID(RAW);
+    if (method == ID(GETSAND)) return ID(SAND);
+    if (obj == ID(OWN) || obj == ID(IDS)) {
+        int type=obj==ID(OWN);
+        int *list=ui.lists[type], *n=&ui.count[type];
+        if (method==ID(LENGTH))return n;
+        int v=*(int*)args[0];
+        if (method==ID(APPEND)){
+            assert(*n<2500);list[(*n)++]=v;
+            if (ui.fail_add==v)*error=&ui;
+        }else if (method==ID(POP)){
+            assert(v==*n-1);--*n;
+        }else{
+            assert(method==ID(CONTAINS));
+            static unsigned char found;found=0;
+            for(int i=0;i<*n;i++)if(list[i]==v){found=1;break;}
+            return &found;
+        }
+        return NULL;
+    }
+    if (method == ID(GET) || method == ID(ADD) || method == ID(SETITEM)) {
+        assert(obj == (method==ID(SETITEM)?ID(PROPS):ID(PLAYER)));
         int slot = same(args[0],"remove") ? 0 : same(args[0],"refresh") ? 1 :
                    same(args[0],"magnet") ? 2 : -1;
         assert(slot >= 0);
-        if (method == ID(ADD)) {
-            ui.prop[slot]+=*(int *)args[1];
+        if (method != ID(GET)) {
+            ui.prop[slot]=(method==ID(ADD)?ui.prop[slot]:0)+*(int *)args[1];
             assert(ui.prop[slot]>=0);
             if (++ui.changes == ui.fail_change) *error=&ui;
         }
         return &ui.prop[slot];
     }
     if (method == ID(MARK) || method == ID(SETMARK)) {
-        assert(obj == ID(PLAYER) && same(args[0],"zhichiWalletV1"));
-        if (method == ID(SETMARK)) { if (ui.fail_mark) *error=&ui; else ++ui.marks; }
-        return &ui.marks;
+        assert(obj==ID(PLAYER));
+        int *marker=same(args[0],"zhichiWalletV1")?&ui.v1:
+            same(args[0],"zhichiWalletV2")?&ui.marks:
+            same(args[0],"zhichiLevelPassV1")?&ui.used:NULL;
+        assert(marker);
+        if (method == ID(SETMARK)) {
+            if (ui.fail_mark) *error=&ui;
+            else {++*marker;if(ui.after_stamp)*error=&ui;}
+        }
+        return marker;
     }
     if (method == ID(READ)) { assert(obj == ID(PLAYER)); return &ui.gold; }
     if (method == ID(WRITE)) {
@@ -223,7 +295,7 @@ static void check_wallet(void) {
     reset();ui.ready=1;ui.prop[1]=0;
     assert(seed()==1 && !ui.writes && ui.prop[1]==0);
     reset();ui.ready=1;ui.gold=17;
-    assert(seed()==(((jlong)17<<32)|1) && !ui.writes && !ui.marks);
+    assert(seed()==(((jlong)17<<32)|1) && !ui.writes && ui.marks==1);
     reset();ui.ready=1;ui.fail_change=2;
     assert(seed()<0 && !ui.marks && !ui.gold && ui.prop[0]==1 && ui.prop[1]==1 && ui.prop[2]==1);
     reset();ui.ready=1;ui.fail_mark=1;
@@ -238,9 +310,62 @@ static void check_wallet(void) {
     assert(commit(200,0,700,1)<0 && ui.gold==200 && !ui.writes); // pending popup
     reject(quote,-1,200);
 }
+static jlong upgrade(void) {
+    return Java_com_unity3d_player_LocalGame_wallet(NULL,NULL,3,5200,3,3,3);
+}
+static int choose(int n,int old,int serial) {
+    return Java_com_unity3d_player_LocalGame_selectLevel(NULL,NULL,n,old,serial);
+}
+static void check_progress(void) {
+    reset();ui.ready=1;ui.v1=1;ui.passes=14;ui.gold=123;ui.prop[0]=9;ui.prop[1]=0;
+    assert(upgrade()==(((jlong)4803<<32)|1));
+    assert(ui.prop[0]==9 && ui.prop[1]==0 && ui.passes==14 && ui.marks==1);
+    jlong got=upgrade();assert(got==seed() && ui.gold==4803 && ui.marks==1);
+    ui.gold=0;assert(upgrade()==1 && ui.marks==1); // no grant after spending down
+    reset();ui.ready=1;ui.v1=1;
+    assert(upgrade()==(((jlong)4680<<32)|1) && ui.marks==1);
+    reset();ui.ready=1;ui.v1=1;ui.gold=5200;
+    got=seed();assert(got==upgrade() && ui.gold==5200 && ui.marks==1); // ci.116
+    reset();ui.ready=1;ui.passes=2;ui.gold=17;ui.fail_mark=1;
+    assert(upgrade()<0 && ui.gold==17 && !ui.marks && ui.passes==2);
+    ui.fail_mark=0;ui.after_stamp=1;
+    assert(upgrade()>0 && ui.gold==4697 && ui.marks==1);
+    assert(upgrade()>0 && ui.gold==4697 && ui.marks==1);
+    reset();ui.ready=1;ui.gold=9999999;
+    assert(upgrade()<0 && ui.gold==9999999 && !ui.marks);
+    reset();ui.ready=1;
+    assert(upgrade()>0 && ui.gold==5200 && ui.prop[2]==3 && ui.marks==1);
+    ui.current=101;
+    assert(choose(0,0,0)==0 && choose(10,0,1)<0); // not in album
+    ui.album=1;
+    assert(choose(1,0,1)<0 && choose(2501,0,1)<0 && choose(10,2,1)<0);
+    assert(choose(10,0,2)<0 && !ui.used && !ui.passes);
+    ui.fail_add=109;
+    assert(choose(10,0,1)<0 && !ui.used && !ui.passes && ui.gold==5200);
+    assert(!ui.count[0] && !ui.count[1] && ui.current==101);
+    ui.fail_add=0;ui.fail_mark=1;
+    assert(choose(10,0,1)<0 && !ui.used && !ui.passes && ui.gold==5200);
+    assert(!ui.count[0] && !ui.count[1] && ui.current==101);
+    ui.fail_mark=0;ui.after_stamp=1;
+    assert(choose(10,0,1)==1 && ui.passes==9 && ui.gold==6100 && ui.current==110);
+    assert(choose(0,0,0)==1 && choose(10,0,1)==1 && ui.gold==6100);
+    assert(choose(10,9,2)<0 && choose(8,9,2)<0 && choose(20,9,1)<0 && ui.used==1);
+    ui.after_stamp=0;
+    assert(choose(2500,9,2)==2 && ui.passes==2499 && ui.gold==255100);
+    assert(ui.count[0]==2499 && ui.count[1]==2499 && ui.current==2600);
+    for(int i=0;i<2499;i++)assert(ui.lists[0][i]==101+i && ui.lists[1][i]==1+i);
+    assert(choose(0,0,0)==2 && choose(2500,9,2)==2 && ui.gold==255100);
+    assert(choose(2500,9,3)<0 && ui.used==2);
+    reset();ui.ready=1;ui.album=1;ui.passes=4;ui.current=105;ui.gold=390;
+    ui.count[0]=ui.count[1]=1;ui.lists[0][0]=106;ui.lists[1][0]=6;
+    assert(choose(9,4,1)==1 && ui.passes==8 && ui.gold==690); // skip 5, 7 and 8 only
+    assert(ui.count[0]==4 && ui.count[1]==4 && ui.current==109);
+    assert(ui.prop[0]==1 && ui.prop[1]==1 && ui.prop[2]==1);
+}
 int main(void) {
     check_startup();
     check_wallet();
+    check_progress();
     int offers[]={101,201,202,301,302,303,401,501,801,3001,3002};
     int costs[]={120,200,380,160,200,380,240,40,20,50,380};
     for (unsigned i=0;i<sizeof(offers)/sizeof(*offers);i++) {

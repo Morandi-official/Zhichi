@@ -1003,10 +1003,7 @@ html:not(.sand-unity) #stage.sand-stage:has(.sand-wrap[data-classic]) .playhead{
 .actions.entry-actions{flex-wrap:wrap;row-gap:2px;padding-top:1px}
 .entry-actions>.arrival-check{flex:1 0 100%;min-height:34px}
 .pair-actions{display:flex;align-items:stretch;gap:9px;margin:10px 0}
-.pair-actions .cw-entry,.pair-actions .syncKey{flex:1;width:auto;margin:0;min-height:46px;font-size:14px;gap:6px;padding:0 6px}
-.syncKey{color:#b6fff0;border:1px solid #69f3dd33;background:#1b454e}
-header .syncKey{min-height:39px;font-size:13px;border-radius:14px}
-.syncKey[aria-pressed="true"]{color:#ffdbdd;background:#602f45;border-color:#fb9bac38}
+.pair-actions .cw-entry{flex:1;width:auto;margin:0;min-height:46px;font-size:14px;gap:6px;padding:0 6px}
 #sharedSurface{position:fixed;inset:0;z-index:11;overflow:hidden;background:#101127;pointer-events:none}
 #sharedShield{position:fixed;inset:0;z-index:12;touch-action:none}
 #stopFollow{position:fixed;z-index:13;display:flex;align-items:center;gap:7px;min-height:40px;border-radius:30px;bottom:max(13px,env(safe-area-inset-bottom));right:max(12px,env(safe-area-inset-right));padding:0 14px;background:#13152ef0;color:#f8f9ff;border:1px solid #fff3;box-shadow:0 5px 16px #0005;font-size:13px}

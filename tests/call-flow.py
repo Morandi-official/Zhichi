@@ -14,7 +14,7 @@ async def page(b,force):
  p.on('pageerror',lambda e:errors.append(str(e)))
  p.on('console',lambda m:print(m.type,m.text[:150]) if m.type=='error' else None)
  await p.add_init_script("""window.WebSocket=class extends WebSocket{
-  constructor(){super("ws://127.0.0.1:%d/v1/play")}
+  constructor(url){super(String(url).replace('127.0.0.1:4316','127.0.0.1:%d'))}
  };
  window.tracks=[];const real=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
  navigator.mediaDevices.getUserMedia=async v=>{let s=await real(v);tracks.push(...s.getTracks());return s};
@@ -32,17 +32,17 @@ async def run(b,force):
  p,q=await asyncio.gather(page(b,force),page(b,force))
  await tap(p,'detail/air');await tap(p,'create/air')
  code=await p.locator('.copycode strong').inner_text()
- await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
+ await tap(q,'join');await q.locator('#enter [data-arrival]').uncheck();await q.fill('#code',code);await q.locator('#enter button').tap()
  await q.locator('.room-code').wait_for()
  await p.wait_for_function('arcadeQA.room.players[1]?.online')
  await shot(p,'lobby')
- await tap(p,'call');await call(p,'video')
+ await tap(p,'call')
  await q.locator('[data-cmd=reject]').wait_for()
  assert await q.evaluate('!tracks.length')
  await shot(q,'incoming')
  await call(q,'reject')
  await p.wait_for_function('!arcadeQA.phone.s && tracks.every(t=>t.readyState==="ended")')
- await tap(p,'call');await call(p,'video');await call(q,'video')
+ await tap(p,'call');await call(q,'video')
  for j in (p,q):
   await j.wait_for_function('arcadeQA.phone.ready && arcadeQA.phone.s.connected && arcadeQA.phone.s.picture')
   path=await j.evaluate('arcadeQA.phone.s.relay?"relay":"direct"')
@@ -50,6 +50,7 @@ async def run(b,force):
   if path=='relay':await j.wait_for_function('document.querySelector(".cw-stage canvas").width>100')
   else:await j.wait_for_function('document.querySelector(".cw-remote").videoWidth>0')
  print(path,'video ok',flush=True)
+ for j in (p,q):await j.locator('#duocall .cw-move').tap()
  await shot(p,path+'-simple')
  assert not await p.locator('.cw-settings').is_visible()
  assert await p.locator('.cw-buttons button:visible').count()==4
@@ -69,22 +70,20 @@ async def run(b,force):
  await call(q,'mic');await call(p,'camera');await q.wait_for_function('!arcadeQA.phone.s.peer.video')
  await call(p,'camera');await q.wait_for_function('arcadeQA.phone.s.peer.video')
  await p.locator('.cw-options select').select_option('0');await call(p,'more');assert not await p.locator('.cw-settings').is_visible();await call(p,'close');await call(q,'close')
- await tap(p,'chooseNew');await tap(p,'detail/drift');await tap(p,'choose/drift')
- await q.wait_for_function("arcadeQA.room.game==='drift'")
- await asyncio.sleep(.3)
- await tap(p,'ready');await tap(q,'ready')
+ await q.locator('#sharedSurface .library').wait_for()
+ await tap(p,'detail/drift')
  await p.wait_for_function("arcadeQA.room.phase==='play'")
  await shot(p,'play')
  for j in (p,q):assert await j.evaluate("arcadeQA.phone.ready && arcadeQA.phone.s.mini")
  await q.locator('.cw-move').tap();await call(q,'end')
  for j in (p,q):await j.wait_for_function('!arcadeQA.phone.s && tracks.every(t=>t.readyState==="ended")')
- await tap(p,'menu');await tap(p,'call');await call(p,'voice');await call(q,'voice')
+ await tap(p,'menu');await tap(p,'call');await call(q,'video')
  await p.wait_for_function('arcadeQA.phone.ready && arcadeQA.phone.s.connected')
- assert await p.evaluate('tracks.filter(t=>t.readyState==="live").every(t=>t.kind==="audio")')
+ assert await p.evaluate('tracks.filter(t=>t.readyState==="live").some(t=>t.kind==="video")')
  await p.evaluate("arcadeQA.visibility(true)")
  for j in (p,q):await j.wait_for_function('!arcadeQA.phone.s && tracks.every(t=>t.readyState==="ended")')
  await p.close();await q.close()
- print(path,'consent, camera, quality, mute, game switch, lobby, voice and teardown ok',flush=True)
+ print(path,'consent, camera, quality, mute, game switch, lobby, in-game video and teardown ok',flush=True)
 errors=[]
 async def main():
  async with async_playwright() as driver:
