@@ -11,7 +11,7 @@ spec.loader.exec_module(p)
 out=p.OUT
 stage=p.stage
 level=int(os.environ['SAND_SCENE'])
-assert level in (51,56,61,66,71,76,81,86,91,96,2001,2046)
+assert level in (51,56,61,66,71,76,81,86,91,96,2001,2046,2201,2219)
 def check(ok,reason):
     if not ok:
         stage('failed-'+reason)
@@ -70,7 +70,7 @@ def run():
         if p.full_home(replay):break
         replay=see('recheck-home-%d'%i,3)
     check(p.full_home(replay),'return-home')
-    if level>2000:
+    if level==2001:
         action('all-covers',-w/(3*k),h/k-82,4)
         p.adb('shell','input','swipe',int(cx),round(h-278*k),int(cx),round(245*k),600)
         see('all-bottom',2)
@@ -99,6 +99,19 @@ def run():
     paused=action('paused',-304,44,4)
     see('paused-still',1.5)
     resumed=action('resumed',143,cy/k+198,4)
+    if level in (2046,2201,2219):
+        # Test only this empty, disposable profile's free starting items.
+        # Preserve the original screenshots before trying a special pail.
+        see('before-prop',2)
+        if level in (2201,2219):
+            fx,fy=(-72,470) if level==2201 else (218,601)
+            action('wing',fx,cy/k+fy,2.5)
+        action('remove-mode',-145,h/k-74,2.5)
+        action('remove-target',70,cy/k+338,4)
+        if level==2046:
+            action('shuffle',0,h/k-74,5)
+            action('magnet-mode',145,h/k-74,2.5)
+            action('magnet-target',-70,cy/k+195,4)
     check(p.owner('review',pid),'end-process')
     check(len(shots)>=2 and after!=still and paused!=resumed,'images')
     check((out/'throw.mp4').is_file(),'clip')
