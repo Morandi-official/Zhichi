@@ -249,6 +249,53 @@ def check_prefabs(env):
     assert not expected
 
 
+def check_queue_art(env):
+    # Walk each *instantiated prefab path* independently of the patch's IDs.
+    # The separate key used during unlock must retain its authored transform.
+    roots = {Path(a).stem: p.read() for a,p in env.container.items()
+             if a.endswith(('/entities/bucketKey.prefab','/entities/bucketLock.prefab'))}
+    def transform(path):
+        parent,*parts = path.split('/')
+        node = roots[parent]
+        for child in parts:
+            tr, = (r.component.deref().read() for r in node.m_Component
+                   if r.component.deref().type.name=='Transform')
+            result, = (c.deref() for c in tr.m_Children
+                       if c.read().m_GameObject.read().m_Name==child)
+            node = result.read().m_GameObject.read()
+        return result
+    def floats(v):
+        return struct.pack('<3f',v.x,v.y,v.z)
+
+    key = transform('bucketKey/keyPoint')
+    lock = transform('bucketLock/model/suo')
+    target = transform('bucketLock/keyPoint')
+    assert floats(key.read().m_LocalPosition)==struct.pack('<3f',0,1.98,-.62)
+    assert floats(key.read().m_LocalScale)==struct.pack('<3f',.7,.7,.7)
+    assert floats(lock.read().m_LocalScale)==struct.pack('<3f',.112,.112,.112)
+    assert floats(target.read().m_LocalPosition)==struct.pack('<3f',0,1,-.5)
+    # Restore just the seven changed float32 fields in the hash input.
+    # The entire decompressed stream must then match ci.126, including the
+    # old shop edits, colliders, animation clips and all shared objects.
+    files = list(env.file.files.values())
+    assert lock.assets_file is key.assets_file is files[0]
+    blocks = [(lock.byte_start+40, struct.pack('<3f',.155,.155,.155)),
+              (key.byte_start+36, struct.pack('<4f',-0.,1,1,1))]
+    stream = memoryview(files[0].reader.bytes)
+    h = hashlib.sha256()
+    pos = 0
+    for start,old in sorted(blocks):
+        assert pos<=start and start+len(old)<=len(stream)
+        h.update(stream[pos:start])
+        h.update(old)
+        pos = start+len(old)
+    h.update(stream[pos:])
+    for member in files[1:]:
+        h.update(member.reader.bytes if hasattr(member,'reader') else member.bytes)
+    assert h.hexdigest()=='51a9f41702fd05e374c73c96ed3228285a82dec7eb5bf687dde9b81f860e5a79'
+    print('Queue art: only seven local transform fields differ from ci.126')
+
+
 def check_home_nodes(env):
     # Verify object paths in the shipped serialized scene. Checking the names
     # of the standalone sprites alone would miss a broken reference or parent.
@@ -435,6 +482,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
     check_game_contract(edits[rank_config.DATA],adapter)
     env = UnityPy.load(edits[prices.BUNDLE])
     check_prefabs(env)
+    check_queue_art(env)
     check_home_nodes(env)
     check_beach_art(env)
     check_rim_art(env,z)
@@ -457,7 +505,7 @@ with content.original(original) as (source,_), ZipFile(apk) as z:
         assert 2*prices.PRICES[item,3]==5*prices.PRICES[item,1]
     desc = prices.locations(json.loads(edits[prices.CATALOG]))[-1][Path(prices.BUNDLE).name][-1]
     assert desc['m_Crc']==0 and not desc['m_UseUWRForLocalBundles']
-    assert prices.inspect(env)==prices.OFFLINE_CRC==3442251602
+    assert prices.inspect(env)==prices.OFFLINE_CRC==1980144211
     assert z.getinfo(prices.BUNDLE).compress_type==0
     del env
     check_local_catalog(source, z, edits[prices.CATALOG])

@@ -264,7 +264,7 @@ final class SandBoard {
         // through the wooden plate for a dialog which is not visible yet.
         // A skinned sheet draws on top in this same canvas pass. If only
         // the Unity sheet is available, leave its whole slot label to Unity.
-        if(nativeSheet)c.clipRect(-w/(2*k),0,w/(2*k),h*.5f/k-448);
+        if(nativeSheet)c.clipRect(-w/(2*k),0,w/(2*k),h*.5f/k-466);
         else badge(c,h*.5f/k);
         c.translate(0,innerTop/k);
         c.scale(unit/k,unit/k);

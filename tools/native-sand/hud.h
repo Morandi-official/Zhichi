@@ -127,10 +127,51 @@ static int hud_decoration(void *node,void *image,void *boolean) {
         hud_bool(read_property(art,"get_enabled"),boolean)==1;
 }
 
-// dik is a flat 750 x 227 colour strip already bound by PortGameTheme.
-// At its prefab position only the top 43.5 units peek above the lower edge.
-// Refuse a layout that could cover the bucket row. On wider tablets extend
-// the strip horizontally only; never move the safe-area control container.
+// Keep the original strip and its input-transparent component. The dock
+// begins at the seam after the last full preview row. Centres are about
+// 136 design units apart. The first opaque pixel is six units below the
+// top of dik. No clipping, repositioning or relabelling of playable pails.
+static float preview_seam(float height) {
+    if (!(height>=1333 && height<=3200)) return 0;
+    float room=height*.5f;
+    float edge=543; // third row on a 1334-unit tablet
+    while (edge+136<=room-124) edge+=136;
+    float reveal=room-edge+6;
+    return reveal<130 ? 130 : reveal>213 ? 213 : reveal;
+}
+
+// Unity hides propsRoot when selecting a pail. Lower its backdrop as
+// well. Do not obscure free-pick flying buckets on the late boards.
+// All references are resolved on UnityMain. No cross-frame object cache.
+static void preview_dock(void *game,void *core,void *boolean,int level) {
+    if (!game || !core || level<3 || level>=2201) return;
+    void *root=read_property(game,"get_transform");
+    void *bar=at_path(root,"BeachPropControls/propsRoot");
+    void *strip=at_path(root,"bottom/dik");
+    if (!bar || !strip || !active(read_property(strip,"get_gameObject"),"get_activeSelf",boolean)) return;
+    void *rect=il2cpp_class_from_name(core,"UnityEngine","Rect");
+    void *vector=il2cpp_class_from_name(core,"UnityEngine","Vector3");
+    void *canvas=read_property(root,"get_rect"),*bounds=read_property(strip,"get_rect");
+    if (!rect || !vector || !canvas || !bounds || il2cpp_object_get_class(canvas)!=rect ||
+        il2cpp_object_get_class(bounds)!=rect) return;
+    const float *r=il2cpp_object_unbox(canvas),*b=il2cpp_object_unbox(bounds);
+    if (!r || !b || b[3]!=227 || b[2]<749 || b[2]>3600) return;
+    float shelf=preview_seam(r[3]);
+    Point3 pos,parent;
+    if (!shelf || !local_point(strip,vector,&pos) || pos.x!=0 ||
+        !local_point(at_path(root,"bottom"),vector,&parent)) return;
+    float offset=parent.y-r[1];
+    if (!(offset>=49 && offset<=51 && pos.y>=-120 && pos.y<=51)) return;
+    float y=active(read_property(bar,"get_gameObject"),"get_activeInHierarchy",boolean)
+        ? shelf-offset-113.5f : -120.f;
+    if (pos.y<y-.1f || pos.y>y+.1f) {
+        pos.y=y;
+        move_to(strip,pos);
+    }
+}
+
+// Initially restore the stock 43.5-unit lip, including during the lesson.
+// Widen artwork on tablets without touching the controls or input bounds.
 static void hud_footer(void *root,void *image,void *core,void *boolean) {
     void *bottom=at_path(root,"bottom"),*strip=at_path(bottom,"dik");
     if (!core || !hud_decoration(strip,image,boolean) ||
@@ -398,6 +439,12 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
         if (!panel) continue;
         if (id!=16) {
             flags|=4;
+            // PanelProps (10) owns its title and content in the Unity
+            // surface. Bit 8 is otherwise used ONLY by unpaused staging
+            // (LocalGame.stagedHeader returns early for bits 2 or 4).
+            if (id==10 && active(panel,"get_isActiveAndEnabled",boolean) &&
+                il2cpp_object_get_class(panel)==il2cpp_class_from_name(assembly,UI,"PortPopupUI"))
+                flags|=8;
             if ((id==4 || id==6 || id==7 || id==12) && active(panel,"get_isActiveAndEnabled",boolean))
                 cover=1;
             // A pending ExitLevel can retain Settings behind it.
@@ -447,6 +494,7 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
         hud_background(game,assembly,core,ui,integer,string,boolean,hud_theme(assembly,config,string,"bg"));
         hud_controls(game,header,assembly,core,boolean,hud_theme(assembly,config,string,"ui"));
     }
+    preview_dock(game,core,boolean,level);
     int covered=hud_fade(guide,group,single,boolean,1,cover);
     hud_lesson_ink(guide,core,covered);
     board_hud.panel=modal>0?modal:0;

@@ -183,6 +183,9 @@ final class SandPassport {
     }
     private float scale(){return Math.min(owner.getWidth()/750f,owner.getHeight()/1334f);}
     private float span(){return Math.min(owner.getWidth()/scale()-32,938);}
+    // Leave the WebView's floating menu (and its touch slop) clear.
+    // Only the chapter tabs share its vertical band, not the 5x5 tiles.
+    private float tabs(){return Math.min(span(),owner.getWidth()/scale()-142);}
     private float row(){return Math.min((owner.getHeight()/scale()-493)/5,span()/5+64);}
     private float top(){return (owner.getHeight()/scale()-row()*5)*.5f-5;}
     private int hit(float x,float y){
@@ -199,7 +202,7 @@ final class SandPassport {
         }
         if(Math.abs(x-half+56)<59&&Math.abs(y-76)<54)return CLOSE;
         float l=x+half;
-        if(Math.abs(y-185)<51&&l>=0&&l<sw)return JUMP+(int)(l*5/sw);
+        if(Math.abs(y-185)<51&&l>=0&&l<tabs())return JUMP+(int)(l*5/tabs());
         if(Math.abs(y-h+87)<65){
             if(Math.abs(x+half-112)<120&&page>0)return PREV;
             if(Math.abs(x-half+112)<120&&page<PAGES-1)return NEXT;
@@ -376,10 +379,11 @@ final class SandPassport {
         paint(GOLD);c.drawCircle(half-56,76,43,ink);
         paint(pressed==CLOSE?0xffb0371b:0xfff23a22);c.drawCircle(half-56,76,37,ink);
         text(c,"×",half-56,72,59,WHITE,0);
+        float tab=tabs()/5;
         for(int i=0;i<5;i++){
-            float x=(i-2)*w/5;
-            box(c,x,185,w/5-8,70,21,chapter==i?GOLD:0xff48547b);
-            text(c,CHAPTERS[i],x,184,26,chapter==i?COCOA:WHITE,0);
+            float x=(i+.5f)*tab-half;
+            box(c,x,185,tab-8,70,21,chapter==i?GOLD:0xff48547b);
+            text(c,CHAPTERS[i],x,184,Math.min(26,(tab-20)/4),chapter==i?COCOA:WHITE,0);
         }
         if(sheet!=null)for(int i=0;i<PER;i++)tile(c,i,cleared,w/5,row());
         else if(loading)text(c,"正在打开画册…",0,h/2,30,WHITE,0);

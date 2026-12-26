@@ -38,7 +38,7 @@ final class SandMenu extends View {
     private final SandSettings settings;
     private final SandPrize prize;
     final SandOffer offer;
-    private boolean boardPaused;
+    private boolean boardPaused,propSheet;
     // A modal over a level is still part of that level. Only an actual
     // scene change replaces the animal frame and its last live counters.
     private boolean gameSettings(){return page==0&&(mask&24)==24;}
@@ -135,7 +135,7 @@ final class SandMenu extends View {
         if(active&&page==1){story.warm();settings.warm();}
     }
     private void clearBoard(){
-        boardVisible=boardPaused=false;
+        boardVisible=boardPaused=propSheet=false;
         board.clear();
     }
     boolean hud(int level,int percent,int score,int combo,int flags,int fine,
@@ -170,6 +170,10 @@ final class SandMenu extends View {
         // the winning score. 'cleared' only means Unity has finished hiding
         // its old popup. It must never control the level artwork beneath it.
         if(live){
+            // The running-stage handshake never carries a modal bit.
+            // A confirmed Unity tool card must occlude the score, combo
+            // and wooden slot badge on the host and the spectator layer.
+            propSheet=stage&&(flags&4)!=0&&popup==0;
             boardPaused=(flags&6)!=0||popup!=0;
             boardVisible=board.update(level,percent,score,combo,flags,fine);
         }else clearBoard();
@@ -311,7 +315,7 @@ final class SandMenu extends View {
         // Only tint our sprites in those cases. SandEnd draws its own scrim.
         if(boardVisible){
             boolean sheet=gameSettings();
-            board.draw(c,sheet||boardPaused&&!ending.visible(),sheet&&!card);
+            board.draw(c,sheet||boardPaused&&!ending.visible(),sheet&&!card||propSheet&&!sheet);
         }
         if(card){
             if(mask>=16)settings.draw(c);else prize.draw(c);

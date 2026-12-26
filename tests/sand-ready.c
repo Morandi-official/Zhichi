@@ -91,7 +91,7 @@ void il2cpp_field_set_value(void *obj,void *f,void *value) {
 void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
     if (equal(name,"GetOverride")) assert(cls==&gm_class && argc==2);
     else if (equal(name,"Set")) assert(cls==&bind_class && argc==2);
-    else if (equal(name,"set_sizeDelta")) assert(argc==1);
+    else if (equal(name,"set_sizeDelta") || equal(name,"set_localPosition")) assert(argc==1);
     else if (equal(name,"get_IsTransitioning")) assert(cls == &loading && !argc);
     else if (equal(name,"GetViewById")) assert(cls == &mgr && argc == 1);
     else if (equal(name,"GetComponent")) assert(cls == &component && argc==1);
@@ -114,6 +114,7 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
             return args[1];
         }
         if(equal(m,"Path")){
+            if(obj==&root && equal(args[0],"bottom/dik"))return &foot;
             if(obj==&root && equal(args[0],"bottom"))return &bottom;
             if(obj==&bottom && equal(args[0],"dik"))return &foot;
             if(obj==&root && equal(args[0],"BeachPropControls/propsRoot"))return legacy?NULL:&tray;
@@ -135,6 +136,11 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
             snprintf(want,sizeof(want),"Assets/Addressables/SandArt/Raw/uiSprites/game/%s%d.png",names[i],code);
             assert(equal(args[1],want));writes|=1<<i;
             return NULL;
+        }
+        if(equal(m,"get_activeInHierarchy") && obj==&tray)return truth(!blocked);
+        if(equal(m,"set_localPosition")){
+            assert(obj==&foot);
+            foot_at=*(Point3*)args[0];return NULL;
         }
         if(equal(m,"get_localPosition"))return obj==&bottom?&bottom_at:&foot_at;
         if(equal(m,"get_rect"))return obj==&root?canvas_bounds:foot_bounds;
@@ -256,6 +262,21 @@ static void check_themes(void) {
     bottom_at.y-=130;writes=0;canvas_bounds[0]=-530;canvas_bounds[2]=1060;
     hud_controls(&view,&header,&ui,&ui,&boolean,code);
     assert(writes==13 && shown && scaled==1);
+    blocked=legacy=0;
+    assert(preview_seam(1334)==130 && preview_seam(1666)==160);
+    for (int h=1334;h<=2400;h++)
+        assert(preview_seam(h)>=130 && preview_seam(h)<=213 && h*.5f-preview_seam(h)>=536);
+    preview_dock(&view,&ui,&boolean,1);
+    preview_dock(&view,&ui,&boolean,2201);
+    assert(foot_at.y==-120);
+    preview_dock(&view,&ui,&boolean,61);
+    assert(foot_at.y==-33.5f);
+    blocked=1;
+    preview_dock(&view,&ui,&boolean,61);
+    assert(foot_at.y==-120);
+    blocked=0;canvas_bounds[1]=-833;canvas_bounds[3]=1666;bottom_at.y=-783;
+    preview_dock(&view,&ui,&boolean,61);
+    assert(foot_at.y==-3.5f);
     testing=0;
 }
 

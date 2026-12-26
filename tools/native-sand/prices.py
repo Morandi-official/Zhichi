@@ -1,6 +1,7 @@
 """Build the offline Unity coin shop and restore the 1.0.2 home artwork.
 
-Update two coin tables and the initial presentation of collection and shop cards.
+Update two coin tables, the initial presentation of collection and shop cards,
+and the two visual anchors for resting keys and locks on the waiting rows.
 No SDK or ad callbacks are simulated. Recompute the Addressables CRC and
 content version for the new bundle. Point the runtime beach background at
 the existing mainView texture; no images are resampled or copied.
@@ -77,9 +78,9 @@ def text_assets(env):
 
 
 # CRC32 of this exact edition's decompressed game data after applying the
-# coin tables and the collection/shop defaults. Re-evaluate when changing
+# coin tables, card defaults and the two entity transforms. Re-evaluate when changing
 # the edition, never from an unverified catalog received at runtime.
-OFFLINE_CRC = 3442251602
+OFFLINE_CRC = 1980144211
 
 # mainView, shopSHCfg and levelSHCfg depend on all three bundles. Unity
 # would otherwise expand another 71,508,988 bytes to verify the two local
@@ -142,6 +143,35 @@ def card_defaults(first):
         yield obj
 
 
+def queue_art(first):
+    # Only these two transforms in the pinned 1.0.2 prefabs. Never change
+    # bucket roots, colliders, shared key models or the lock's flight target.
+    # SyncKeys instantiates a key under bucketKey/keyPoint and resets the
+    # instance, not this parent. Negative local Z moves its silhouette down
+    # in the 58-degree camera while keeping it above the bucket in world Y.
+    for ident, label, binding, path, node, digest, scale in (
+        (-5487800391322940059, 'keyPoint', -4575694935515387267, 'bucketKey', 27,
+         'd9c168c4d9ee92ec64f1b3449f8088d7ff2575efac2d8eeb3dcc7b306a2bdea3', 0.70),
+        (-5534655687995821916, 'suo', 345426104825519101, 'bucketLock', 9,
+         'c956cc2b4cf7fd14fa56f8f9655222e0d3c4ba0bb94df08222d0f227c9cf5bc8', 0.112),
+    ):
+        obj = first.objects[ident]
+        check(obj.type.name == 'Transform' and hashlib.sha256(obj.get_raw_data()).hexdigest() == digest,
+              'unexpected queue art transform')
+        data = obj.read_typetree()
+        owner = data['m_GameObject']['m_PathID']
+        source = first.objects[binding].read_typetree()
+        check(first.objects[owner].peek_name() == label and
+              source['m_GameObject']['m_PathID'] == owner and
+              source['sourceFile'] == 'level/entities/' + path + '.prefab' and
+              source['sourceNodeId'] == node, 'unexpected queue art binding')
+        if path == 'bucketKey':
+            data['m_LocalPosition']['z'] = -0.62
+        data['m_LocalScale'] = dict.fromkeys('xyz', scale)
+        obj.save_typetree(data)
+        yield obj
+
+
 def edits(env):
     targets = text_assets(env)
     original = {k: obj.read().m_Script for k, obj in targets.items()}
@@ -158,8 +188,8 @@ def edits(env):
         asset.save()
         check(obj.data and len(obj.data) == obj.byte_size, 'unexpected serialized size')
         changes.append((obj.byte_start, obj.get_raw_data(), obj.data))
-    for obj in card_defaults(first):
-        check(obj.data and len(obj.data) == obj.byte_size, 'card record size changed')
+    for obj in (*card_defaults(first), *queue_art(first)):
+        check(obj.data and len(obj.data) == obj.byte_size, 'presentation record size changed')
         changes.append((obj.byte_start, obj.get_raw_data(), obj.data))
     return changes, expected
 
@@ -193,7 +223,7 @@ def repack(data, changes):
         chunks.append(chunk)
         cursor += length
         logical += size
-    check(cursor == len(data) and changed == len(changes) == 10, 'incomplete bundle edit')
+    check(cursor == len(data) and changed == len(changes) == 12, 'incomplete bundle edit')
     info = compress_lz4(index)
     output = bytearray(data[:64]) + info
     output.extend(bytes(-len(output) % 16))

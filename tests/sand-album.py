@@ -393,7 +393,10 @@ public class Check{
    assert sign(100,0,0)&&sign(-100,0,1);loaded();
    assert frame(0).texts.containsAll(Arrays.asList("2 / 100","26"));
    assert menu.back()&&!frame(0).texts.contains("选关图鉴");
-   tapPass(261,182);tapPass(w*2/5,185);loaded();
+   tapPass(261,182);
+   float fifth=Math.min(w,view.w/s-142)*.9f-w/2;
+   assert fifth<view.w/s/2-140;
+   tapPass(fifth,185);loaded();
    assert frame(0).texts.containsAll(Arrays.asList("81 / 100","2001"));
    for(int j=0;j<19;j++)tapPass(w/2-112,h-87);
    loaded();
@@ -497,6 +500,12 @@ public class Check{
      assert badge.texts.contains(qty)&&layer.text.contains(qty);
     }
    }
+   // Props sits in the Unity surface. Leave its centre clear, and
+   // re-enable the label as soon as the same live game resumes.
+   assert menu.hud(67,16,770,0,12,1630|(0x161<<16),0,-1,-1,false);
+   assert !frame(100).sprites.contains("sp")&&!layer.text.contains("1/6");
+   assert menu.hud(67,16,770,0,0,1630|(0x161<<16),0,-1,-1,false);
+   assert frame(100).sprites.contains("sp")&&layer.text.contains("1/6");
    // Stage and ACK artwork without showing a second level/score on
    // top of a delayed Unity frame. Keep it out of the cast layer too.
    assert menu.hud(501,23,998,3,8,2399,0,-1,-1,false);
