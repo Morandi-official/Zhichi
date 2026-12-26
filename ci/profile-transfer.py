@@ -179,3 +179,9 @@ sand(3)
 assert open_editor()==b
 fixture('verify')
 print('PASS Android 15 package replacement retained UID, edited nickname, identity, avatar, Blade marker, favorites, volumes, native Sand progression and coins',flush=True)
+# Disposable AVD only. The test never binds a partner or publishes an entry.
+sh('cmd','connectivity','airplane-mode','enable')
+fixture('day-write')
+fixture('day-reopen')
+fixture('verify')
+print('PASS Android 15 offline Day tab, calendar, completion, cold restart and retained identity',flush=True)

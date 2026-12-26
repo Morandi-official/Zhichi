@@ -90,11 +90,77 @@ public final class ProfileFixture extends Instrumentation {
             runOnMainSync(new Runnable(){ @Override public void run(){view.destroy();} });
         }
     }
+    // Runs only in the disposable GitHub emulator, after the package
+    // replacement. Boot the installed MainActivity and drive its actual UI.
+    // No debugger, build-time switch, data export or synthetic journal seed.
+    private WebView web(android.view.View v) {
+        if(v instanceof WebView)return (WebView)v;
+        if(v instanceof android.view.ViewGroup){
+            android.view.ViewGroup g=(android.view.ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++){
+                WebView w=web(g.getChildAt(i));
+                if(w!=null)return w;
+            }
+        }
+        return null;
+    }
+    private boolean inPage(final android.app.Activity a,final String body) throws Exception {
+        final CountDownLatch done=new CountDownLatch(1);
+        final boolean[] ok={false};
+        runOnMainSync(new Runnable(){
+            @Override public void run(){
+                WebView w=web(a.getWindow().getDecorView());
+                if(w==null||!"https://appassets.androidplatform.net/ui/index.html".equals(w.getUrl())){
+                    done.countDown();return;
+                }
+                String js="(()=>{const el=s=>document.querySelector(s),btn=k=>el('[data-day='+k+']');"
+                    +"if(!el('nav [data-action=day]'))return false;"+body+"})()";
+                w.evaluateJavascript(js,new android.webkit.ValueCallback<String>(){
+                    @Override public void onReceiveValue(String v){
+                        ok[0]="true".equals(v);done.countDown();
+                    }
+                });
+            }
+        });
+        return done.await(4,TimeUnit.SECONDS)&&ok[0];
+    }
+    private void day(Context c) throws Exception {
+        if(!c.getSharedPreferences("ephemeral_update_probe",0).contains("owner"))return;
+        final android.content.Intent intent=new android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            .setClassName(c.getPackageName(),"cn.twoplay.arcade.MainActivity")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        final android.app.Activity a=startActivitySync(intent);
+        answer="journal-launch";
+        boolean boot=false;
+        for(int i=0;i<45;i++){
+            if(inPage(a,"el('nav [data-action=day]').click();return !!btn('compose');")){boot=true;break;}
+            Thread.sleep(400);
+        }
+        if(!boot)return;
+        if("day-write".equals(phase)){
+            answer="journal-write";
+            if(!inPage(a,"btn('compose').click();btn('sky3').click();"
+                    +"if(el('#day-share').checked)return false;"
+                    +"el('#day-item').value='看晚霞 下午5点';btn('add').click();"
+                    +"el('#day-note').value='AVD130';btn('end1').click();btn('save').click();"
+                    +"btn('done0').click();return btn('done0').classList.contains('is-done');"))return;
+            Thread.sleep(2600);
+        }
+        answer="journal-restore";
+        if(!inPage(a,"const r=el('[data-owner=mine]');"
+                +"if(!r||!['AVD130','雾天','多云','17:00','看晚霞','仅自己'].every(t=>r.textContent.includes(t)))return false;"
+                +"if(!btn('done0').classList.contains('is-done'))return false;"
+                +"btn('calendar').click();el('.dy-grid .dy-now').click();"
+                +"if(!el('[data-owner=mine]'))return false;"
+                +"el('nav [data-action=home]').click();return !el('#day');"))return;
+        answer="ok";
+    }
     @Override public void onStart() {
         Context c=getTargetContext();
         if(Build.VERSION.SDK_INT==35 && Build.HARDWARE.startsWith("ranchu") &&
            "cn.twoplay.arcade.unity".equals(c.getPackageName())){
-            try {check(c);}catch(Exception e){answer="failed";}
+            try {if("day-write".equals(phase)||"day-reopen".equals(phase))day(c);else check(c);}catch(Exception e){answer="failed";}
         }
         Bundle result=new Bundle();
         result.putString("fixture",answer);
