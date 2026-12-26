@@ -111,7 +111,14 @@ def run():
         # The disposable account may see the expansion dialog. Do not buy.
         see('slot-before',1)
         action('slot-pressed',-333,cy/k-129,3.5)
-        see('slot-after',1.4)
+        card=scene(see('slot-after',1.4))
+        # Verify the centred cream dialog before touching only the X.
+        cover=sum(r>226 and g>216 and b>176 for x in (-214,214)
+                  for y in range(-298,190,6) for r,g,b in
+                  [card.rgb(round(cx+x*k),round(cy+y*k))])
+        check(cover>124,'visible-slot-dialog')
+        action('slot-dismiss',280,cy/k-368,3.5)
+        see('slot-resume',1.5)
     if level in (2046,2201,2219):
         # Test only this empty, disposable profile's free starting items.
         # Preserve the original screenshots before trying a special pail.
