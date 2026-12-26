@@ -1,0 +1,39 @@
+name: Check external WebRTC relay
+on:
+  workflow_dispatch:
+    inputs:
+      server:
+        description: Production IPv4 from the signed client
+        type: string
+        required: true
+      public_ca:
+        description: Base64 of res/raw/duo_ca.pem from the signed client (public certificate)
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  test:
+    if: >-
+      github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
+      github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - name: Test public STUN and two ephemeral TURN clients
+        env:
+          DUO_IP: ${{ inputs.server }}
+          DUO_CA: ${{ inputs.public_ca }}
+        run: |
+          set -eu
+          umask 077
+          ca="$RUNNER_TEMP/app-ca.pem"
+          printf %s "$DUO_CA" |base64 -d >"$ca"
+          echo "9a6ca59288a39dcf65382792c69df4b997f26339e397a3834cbebfec362ecd3d  $ca"|sha256sum -c --quiet -
+          unset DUO_CA
+          NODE_EXTRA_CA_CERTS="$ca" node ci/media-path.mjs
