@@ -38,7 +38,7 @@ function top(s,title,back,action){
 }
 function nav(s){
  const a=s.room&&!s.room.solo;
- return '<nav aria-label="主导航">'+[['home','game','大厅'],['friends','people',a?'房间':'好友房间'],['me','me','我的']].map(([k,ic,name])=>{
+ return '<nav aria-label="主导航">'+[['home','game','大厅'],['friends','people',a?'房间':'好友房间'],['day','sunrise','日常'],['me','me','我的']].map(([k,ic,name])=>{
    const current=s.page===k||k==='me'&&s.page==='my'||k==='friends'&&s.page==='lobby';
    return button(k,(k==='me'?portrait(s.self.avatar,24):I(ic,24))+'<span>'+name+'</span>',(current?'current ':'')+(a&&k==='friends'?'present':''),current?'aria-current="page"':'')
  }).join('')+'</nav>'
@@ -179,6 +179,9 @@ export function detail(s){
  '</div>'
 }
 export const tabsHtml=(s)=>nav(s);
+export function day(s){
+ return '<main id="day" class="scroll" aria-label="日常"></main>'+nav(s)
+}
 export function friends(s){
  const first=games[s.focus]||games[filter({...s,cat:'all'})[0]];
  return '<main class="scroll friend-page">'+top(s,'好友房间',null,'<span class="signal" data-net>'+linkText(s)+'</span>')+

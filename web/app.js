@@ -1,3 +1,4 @@
+import {mountDay} from './day.js';
 import {Together} from './together.js';
 import {Arrival} from './arrival.js';
 import {PairedPerformance} from './performance.js';
@@ -142,9 +143,9 @@ function resize(){
 window.addEventListener('resize',resize);
 window.addEventListener('duoInsets',resize);
 if(window.ResizeObserver)new ResizeObserver(resize).observe(pages);
-let unmountStudio;
+let unmountPage;
 function goto(page,keep=false){
- if(unmountStudio){unmountStudio();unmountStudio=null}
+ if(unmountPage){unmountPage();unmountPage=null}
  if(s.page==='home'&&pages.firstChild)scroll=pages.firstChild.scrollTop||0;
  clearDialog();s.page=page;
  pages.classList.toggle('playing',page==='play');
@@ -154,8 +155,9 @@ function goto(page,keep=false){
  pages.innerHTML=page==='storage'?storage(s):ui[page](s);
  if(page==='home'&&(keep||scroll))pages.firstChild.scrollTop=scroll;
  if(page!=='play')desk.scene('menu');
- if(page==='storage')unmountStudio=mountStorage(pages,notice);
- if(page==='studio')unmountStudio=mountStudio(desk,notice);
+ if(page==='storage')unmountPage=mountStorage(pages,notice);
+ if(page==='day')unmountPage=mountDay(id('day'),self,notice,buzz);
+ if(page==='studio')unmountPage=mountStudio(desk,notice);
  resize()
 }
 function refreshPause(){
@@ -490,6 +492,7 @@ function handle(a,arg,source){
  case 'call':clearDialog();arrival.reset();phone.open();break;
  case 'home':if(session)return modal('leave');goto('home');break;
  case 'friends':if(r)goto('lobby');else goto('friends');break;
+ case 'day':if(s.page!=='day')goto('day');break;
  case 'storage':goto('storage');break;
  case 'sandReport':if(s.page==='detail'&&s.detail==='sand')native?.sandReport?.();break;
  case 'studio':goto('studio');break;
@@ -619,6 +622,7 @@ function back(){
  if(cinema.back())return;
  if(dialog)return closeDialog();
  if(session){if(session.finished)modal('end');else if(session.g.back?.(session.fx))return;else modal('menu');return}
+ if(s.page==='day'&&unmountPage?.back?.())return;
  if(s.page==='storage'){
   const cancel=pages.querySelector('.device-store dialog[open] [data-store=cancel]');
   if(cancel){cancel.click();return}
