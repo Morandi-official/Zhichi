@@ -48,6 +48,7 @@ export class BrowsePace{
   this.max=limit(max);this.fps=60;this.floor=Infinity;
   this.cut=0;this.cutAt=-Infinity;this.cool=this.variable=0;
   this.excess=0;this.lastUp=this.hold=-Infinity;
+  this.receipt=this.promoted=this.squeeze=this.warm=this.retryFPS=-Infinity;
   this.recover=time+1400;this.downAt=this.repairAt=-Infinity;this.good=this.over=0
  }
  pressure(t,call=false){
@@ -77,19 +78,36 @@ export class BrowsePace{
   // route lower the bit budget first, leaving the encoder/client warm.
   // A climbing queue and two elevated receipts just after a rate
   // increase both indicate that the new rate did not fit. Give back
-  // bytes immediately, then leave a few seconds to drain. A single
-  // delayed receipt and a long, stable RTT do not qualify.
+  // bytes immediately, then leave time to drain. A sudden increase in
+  // receipt latency during motion can justify lowering the byte budget
+  // before changing frame rate. Ignore slopes across reading pauses.
   const previous=this.excess;
   this.excess=excess;
-  if(!call&&previous>50&&excess>80&&(excess>previous+18||t-this.lastUp<1300)){
-   this.cut=Math.max(this.cut,excess>120?3:2);
-   this.cutAt=t;this.hold=t+4600;this.cool=0;this.lastUp=-Infinity
+  const step=t-this.receipt;
+  this.receipt=t;
+  const rising=step>=65&&step<500&&painted>=5&&excess>82&&excess-previous>Math.max(42,step*.27);
+  if(!call&&(rising||previous>50&&excess>80&&(excess>previous+18||t-this.lastUp<1300))){
+   // A jump after promotion is a reason to return to the prior byte
+   // budget. Do not repeat the same failed probe on every scroll.
+   const repeat=t-this.squeeze<10000;
+   // A failed return from 45 to 60 Hz on the lowest byte allowance
+   // benefits from a longer hold. Leave unrelated tiers independent.
+   if(this.cut===3&&this.fps===60&&t-this.promoted<1800){
+    this.retryFPS=t+(t-this.retryFPS<8000?14500:6800)
+   }
+   this.squeeze=t;
+   this.cut=Math.max(this.cut,excess>90||rising?3:2);
+   this.cutAt=t;this.hold=t+(repeat?6900:3550);
+   this.warm=this.lastUp=-Infinity;this.cool=0
   }
   if(call||excess>235)return this.pressure(t,call);
   // Mild WebRTC adaptation is common with a live camera. Give it
   // bitrate headroom, but let sustained scrolling recover towards 60.
   if(camera&&!this.cut&&this.fps<60){this.cut=1;this.cutAt=t}
-  const jitter=excess>48;
+  // A variable return path can oscillate around the minimum without
+  // losing motion. Allow a controlled detail probe in that case.
+  const delivering=this.cut>1&&painted>=18&&!renderSlow&&excess<78;
+  const jitter=excess>48&&!delivering;
   this.variable=jitter?Math.min(6,this.variable+1):Math.max(0,this.variable-1);
   if(jitter){
    this.cool=0;
@@ -97,8 +115,8 @@ export class BrowsePace{
     const ceiling=excess>110?3:2;
     if(this.cut<ceiling){this.cut++;this.cutAt=t}
    }
-  }else if(this.cut>(camera?1:0)&&painted>=5&&excess<36&&!renderSlow){
-   if(++this.cool>=5&&t-this.cutAt>=1700&&t>=this.hold){
+  }else if(this.cut>(camera?1:0)&&painted>=5&&(excess<36||delivering)&&!renderSlow){
+   if(++this.cool>=5&&t-this.cutAt>=(t<this.warm?515:1700)&&t>=this.hold){
     this.cut--;this.cool=0;this.lastUp=this.cutAt=t
    }
   }else this.cool=0;
@@ -116,8 +134,9 @@ export class BrowsePace{
    // Above 60 require sustained delivery and full image quality.
    const headroom=this.fps<60?painted>=(camera?8:6)&&excess<48:
      !this.cut&&!camera&&painted>=this.fps*.75&&excess<26;
-   if(!headroom)this.good=0;
+   if(!headroom||this.fps===45&&t<this.retryFPS)this.good=0;
    else if(++this.good>=(this.fps<60?4:6)&&t>=this.recover&&this.fps<this.max){
+    this.promoted=t;
     this.fps=rates[rates.indexOf(this.fps)+1];this.recover=t+(this.fps<60?1100:1650);this.good=0
    }
   }
@@ -151,6 +170,11 @@ export class BrowseVideo {
   const t=clock();
   this.epoch=this.c.avcSerial=(this.c.avcSerial||0)%0xfffffffe+1;
   this.pace=new BrowsePace(Math.min(this.hz,this.peer),t);
+  // Keep the tablet's resolution and frame clock, but probe in bytes
+  // before consuming a full HD uplink at the start of a shared call.
+  if(this.c.phone?.ready){
+   this.pace.cut=3;this.pace.cutAt=t;this.pace.warm=t+2800
+  }
   if(this.busy())this.pace.pressure(t,true);
   this.start=this.lastAck=t;this.lastSent=this.timeoutAt=this.receipts=0;
   this.acknowledged=false;this.probeAt=0;this.ackSeq=this.lastIdr=this.lossSeq=0;
@@ -593,7 +617,9 @@ export class BrowseVideo {
    // advances while video and call overlays share the compositor.
    if(c.waitSince||!c.hint?.hidden){c.waitSince=0;c.waitNote()}
    this.drawn++;c.countScreen?.(w,h,0,null,Math.round(f.timestamp/10000));
-   if(t-this.lastReport>=180){
+   // A receipt references a complete displayed frame. Only increase its
+   // frequency while the screen is changing, never while idle.
+   if(t-this.lastReport>=(this.drawn>=3?95:180)){
     const slow=this.skipped>=2&&this.skipped>this.drawn*.30;
     const fps=Math.round(1000*this.drawn/(t-this.lastReport));
     c.data('report',{v:this.epoch,n:Math.round(f.timestamp/10000),slow:+slow,

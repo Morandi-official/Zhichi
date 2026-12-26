@@ -89,3 +89,31 @@ time+=6500;feed(true);receiver.pulse(time);sender.pulse(time);
 assert.equal(output.length,before+3);assert.equal(sender.epoch,0);
 sender.close();receiver.close();
 console.log('Browse outage, IDR retry, bounded speculative traffic, resumed deltas and privacy passed');
+
+// Queue growth can be invisible to WebSocket.bufferedAmount. A moving
+// tablet probes the bitrate first and keeps its frame clock running.
+{
+ const steps=[];
+ const pipe=new BrowseVideo({...active,phone:{ready:true},call:(k,v)=>steps.push([k,v])},60);
+ time=0;
+ pipe.accept({kind:'ready',avc:1,hz:60});
+ assert.equal(pipe.pace.fps,60);
+ assert.equal(pipe.pace.cut,3);
+ assert(steps.some(([k,v])=>k==='bandwidth'&&v==='3'));
+ for(let t=100;t<=3200;t+=100)pipe.pace.observe(t,165,false,false,false,59);
+ assert.equal(pipe.pace.cut,0);
+ pipe.pace.observe(3380,260,false,false,false,34);
+ assert.equal(pipe.pace.cut,3);
+ assert.equal(pipe.pace.fps,60);
+ for(let t=3500;t<6400;t+=100)pipe.pace.observe(t,165,false,false,false,56);
+ assert.equal(pipe.pace.cut,3);
+ for(let t=6400;t<=13500;t+=100)pipe.pace.observe(t,165,false,false,false,56);
+ assert.equal(pipe.pace.cut,0);
+ pipe.close();
+ const still=new BrowsePace(60,0);
+ still.observe(200,160,false,false,false,50);
+ still.observe(2900,250,false,false,false,1);
+ assert.equal(still.cut,0);
+ assert.equal(still.fps,60);
+}
+console.log('BT/XT shared-call warmup, queue feedback, idle and detail recovery passed');
