@@ -3,6 +3,7 @@ import {createServer as https} from 'node:https';
 import {WebSocketServer} from 'ws';
 import {browseClient,browseLimit} from './browse.mjs';
 import {Hub,maxPayload} from './hub.mjs';
+import {dayService} from './day.mjs';
 import {sandReports} from './sand-report.mjs';
 import {performance} from 'node:perf_hooks';
 export function listen(games,opts={}) {
@@ -13,6 +14,12 @@ export function listen(games,opts={}) {
  function request(req,res){
    res.setHeader('Cache-Control','no-store');
    res.setHeader('X-Content-Type-Options','nosniff');
+   if(req.url==='/v1/day/feed'&&req.method==='POST'){
+     day.feed(req,res).catch(()=>res.destroy());return
+   }
+   if(req.url==='/v1/day/widget'&&req.method==='POST'){
+     day.widget(req,res).catch(()=>res.destroy());return
+   }
    if(reports&&req.url==='/v1/sand-exit'&&req.method==='POST'){
      reports.receive(req,res).catch(()=>res.destroy());return
    }
@@ -24,6 +31,7 @@ export function listen(games,opts={}) {
  const srv=local?http(request):https({minVersion:'TLSv1.2',handshakeTimeout:6500,...opts.tls},request);
  srv.headersTimeout=7500;srv.requestTimeout=9000;srv.keepAliveTimeout=4000;srv.maxConnections=110;
  const previews=new WebSocketServer({noServer:true,maxPayload:browseLimit,perMessageDeflate:false});
+ const day=dayService(opts.dir,opts.day);
  const rates=new Map();
  // Only cinema JPEGs may exceed the older game and call packet size. The
  // hub enforces separate limits for controls, SDP/ICE and each media type.
@@ -32,12 +40,16 @@ export function listen(games,opts={}) {
  const deny=(socket,code)=>{socket.end('HTTP/1.1 '+code+' Rejected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')};
  srv.on('upgrade',(req,sock,head)=>{
    sock.on('error',()=>sock.destroy());sock.setNoDelay(true);
-   const preview=req.url==='/v1/browse';
-   if((!preview&&req.url!=='/v1/play')||req.method!=='GET')return deny(sock,404);
+   const preview=req.url==='/v1/browse',journal=req.url==='/v1/day';
+   if((!preview&&!journal&&req.url!=='/v1/play')||req.method!=='GET')return deny(sock,404);
    if(!local&&req.headers.origin!=='https://appassets.androidplatform.net')return deny(sock,403);
    const now=Date.now(), ip=sock.remoteAddress, slot=rates.get(ip)||{budget:40,time:now};
    slot.budget=Math.min(40,slot.budget+Math.max(0,now-slot.time)/1600)-1;slot.time=now;rates.set(ip,slot);
    if(hub.clients.size>=66||slot.budget<0)return deny(sock,429);
+   if(journal){
+     if(day.sockets.clients.size>=24)return deny(sock,429);
+     day.sockets.handleUpgrade(req,sock,head,ws=>day.open(ws,ip));return
+   }
    if(preview){
      if(previews.clients.size>=40)return deny(sock,429);
      previews.handleUpgrade(req,sock,head,ws=>browseClient(hub,ws));return
@@ -66,13 +78,13 @@ export function listen(games,opts={}) {
    timer=setTimeout(run,Math.max(1,Math.floor(dt-debt-(performance.now()-now))));
  }
  const reaper=setInterval(()=>{
-   hub.reap();
+   hub.reap();day.reap();
    for(const [ip,rate] of rates)if(Date.now()-rate.time>120000)rates.delete(ip);
  },2000);
  srv.listen(opts.port??0,local?'127.0.0.1':'0.0.0.0',()=>{then=performance.now();run();opts.ready?.(srv.address().port)});
  function close(){
    stopped=true;clearTimeout(timer);clearInterval(reaper);
-   reports?.close();hub.shutdown();wss.close();for(const ws of previews.clients)ws.terminate();previews.close();srv.close();
+   day.close();reports?.close();hub.shutdown();wss.close();for(const ws of previews.clients)ws.terminate();previews.close();srv.close();
  }
  return {hub,srv,close,perf};
 }
