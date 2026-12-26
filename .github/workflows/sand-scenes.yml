@@ -81,7 +81,7 @@ jobs:
           set -eu
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
             JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" \
-            "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out" "126" \
+            "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out" "127" \
             > "$RUNNER_TEMP/build.log" 2>&1 || {
               /usr/bin/python3 -IB "$GITHUB_WORKSPACE/ci/diagnose.py" "$RUNNER_TEMP/build.log"
               echo '::error::Compilation or regression tests failed. Private logs were withheld.'
@@ -135,7 +135,7 @@ jobs:
         run: |
           node ci/envelope.mjs open "$BINDING" "$RUNNER_TEMP/transfer/unsigned.gcm" "$RUNNER_TEMP/unsigned.apk"
           unset ZHICHI_INPUT_KEY
-          python3 -IB ci/publish.py check "$RUNNER_TEMP/unsigned.apk" "$(bash ci/sdk.sh)" "126"
+          python3 -IB ci/publish.py check "$RUNNER_TEMP/unsigned.apk" "$(bash ci/sdk.sh)" "127"
       - name: Start a disposable Android device and check native controls
         run: SAND_THEME_PROBE=1 bash ci/sand-avd.sh
       - name: Seal emulator evidence to the requesting developer

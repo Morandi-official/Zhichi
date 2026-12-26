@@ -103,22 +103,45 @@ def run():
     after=see('after',.35)
     see('travel',2)
     see('late',2.5)
+    # Synchronise on actual UI states. Unity may pause before the buttons
+    # have been mounted, especially during ARM translation on a hosted AVD.
+    def settings(m):
+        k,cx,cy=m.k,m.cx,m.cy
+        def hits(x,y,dx,dy,ok):
+            return sum(ok(*m.rgb(round(cx+(x+i)*k),round(cy+(y+j)*k))) for i in range(-dx,dx,4) for j in range(-dy,dy,4))
+        def amber(r,g,b):return r>182 and 54<g<226 and b<95 and r-g>12
+        def lime(r,g,b):return g>130 and g-r>26 and g-b>49
+        return min(hits(0,-481,145,41,amber),hits(-143,198,109,44,amber),hits(143,198,109,44,lime))>200
+    def until(key,raw,predicate):
+        for i in range(6):
+            if predicate(scene(raw)):
+                stage(key+'-confirmed')
+                return raw
+            if i<5:raw=see(key+'-loading-'+str(i),2)
+        check(False,key+'-not-confirmed')
+    def is_settings(m):
+        return not m._board_header() and settings(m)
+    def live(m):
+        return bool(m._board_header())
     paused=action('paused',-304,44,4)
-    see('paused-still',1.5)
-    resumed=action('resumed',143,cy/k+198,4)
+    until('controls',paused,is_settings)
+    check(is_settings(scene(see('paused-still',1.5))),'controls-still')
+    resumed=until('board-return',action('resumed',143,cy/k+198,4),live)
     if level in (61,76,106):
         # Check that the original Unity button, not just its image, moved.
         # The disposable account may see the expansion dialog. Do not buy.
         see('slot-before',1)
         action('slot-pressed',-333,cy/k-129,3.5)
-        card=scene(see('slot-after',1.4))
-        # Verify the centred cream dialog before touching only the X.
-        cover=sum(r>226 and g>216 and b>176 for x in (-214,214)
-                  for y in range(-298,190,6) for r,g,b in
-                  [card.rgb(round(cx+x*k),round(cy+y*k))])
-        check(cover>124,'visible-slot-dialog')
-        action('slot-dismiss',280,cy/k-368,3.5)
-        see('slot-resume',1.5)
+        def expanded(card):
+            # Verify the centred cream dialog before touching only the X.
+            cover=sum(r>226 and g>216 and b>176 for x in (-214,214)
+                      for y in range(-298,190,6) for r,g,b in
+                      [card.rgb(round(cx+x*k),round(cy+y*k))])
+            return cover>124 and not card._board_header()
+        until('visible-slot-dialog',see('slot-after',1.4),expanded)
+        left=action('slot-dismiss',280,cy/k-368,3.5)
+        until('board-after-dismiss',left,live)
+        check(live(scene(see('slot-resume',1.5))),'game-visible')
     if level in (2046,2201,2219):
         # Test only this empty, disposable profile's free starting items.
         # Preserve the original screenshots before trying a special pail.
