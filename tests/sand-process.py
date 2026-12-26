@@ -311,6 +311,9 @@ cls('android.widget.FrameLayout','''
 ''',extends='extends ViewGroup',imports='import android.view.*;')
 cls('android.view.SurfaceView','''
  SurfaceHolder holder=new SurfaceHolder();
+ public static final int SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT=2;
+ public int lifecycle;
+ public void setSurfaceLifecycle(int value){assert android.os.Build.VERSION.SDK_INT>=34;lifecycle=value;}
  public SurfaceView(android.content.Context a){}
  public SurfaceHolder getHolder(){return holder;}
  public int getWidth(){return holder.width;}

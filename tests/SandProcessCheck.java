@@ -15,6 +15,7 @@ public class SandProcessCheck {
  SurfaceHolder holder=((SurfaceView)proc.view()).getHolder();
  List<int[]> rows=new ArrayList<>();
  SandProcessCheck(){
+  assert ((SurfaceView)proc.view()).lifecycle==(Build.VERSION.SDK_INT>=34?2:0);
   pauseTimeout=detachTimeout=false;
   Looper.reset();events.clear();ready=false;root=0;failInit=false;failAttach=failInput=false;surface=null;
   Messenger.broken=false; Messenger.sender=android.os.Process.myUid();
@@ -560,7 +561,7 @@ public class SandProcessCheck {
   proc.resumePlay();tick(0);check("resume","quality120/67","focustrue");
   Surface a=surface;valid();tick(0);check("attach","surface");assert a.released;
   Surface b=surface;holder.destroy();proc.view().touch(78);tick(0);check("focusfalse","pause","detach");assert b.released;
-  valid();tick(0);check("attach","surface","resume","quality120/67","focustrue","quality120/67");
+  valid();tick(0);check("attach","surface","resume","quality120/67","focustrue");
   proc.measure(true);tick(760);assert proc.measured()==60;proc.measure(false);tick(0);assert proc.measured()==-1;
   Messenger.sender=8057;proc.view().touch(909);tick(0);check();Messenger.sender=android.os.Process.myUid();
   app.svc.playerClosed();app.svc.playerClosed();error(24);proc.onServiceDisconnected(null);error(24);
@@ -775,7 +776,39 @@ public class SandProcessCheck {
   proc.pausePlay();proc.resumePlay();tick(0);
   proc.dispose();tick(0);released();
  }
+ void restoreFence(boolean windowFirst,boolean cancel){
+  app.autoResume=true;start();root=1;proc.sync(false,rows::add);tick(0);
+  app.window.pause();proc.pausePlay();holder.destroy();tick(0);
+  events.clear();
+  displayDelay=100;
+  proc.resumePlay();valid();tick(25);
+  assert !events.contains("resume");
+  // An older display completion cannot release a newer queue.
+  holder.change(true,720,1540);tick(25);
+  if(windowFirst)app.window.resume();
+  if(cancel)proc.pausePlay();
+  tick(51);
+  assert !events.contains("resume");
+  tick(25);
+  if(!windowFirst){
+   assert !events.contains("resume");
+   app.window.resume();tick(0);
+  }
+  assert Collections.frequency(events,"resume")== (cancel?0:1):events;
+  assert host.errors.isEmpty();
+  proc.dispose();tick(20000);released();
+ }
  public static void main(String[] args)throws Exception{
+  for(int api:new int[]{26,34,35}){
+   for(int i=0;i<4;i++){
+    Build.VERSION.SDK_INT=api;
+    SandProcessCheck check=new SandProcessCheck();
+    Build.VERSION.SDK_INT=api;
+    check.restoreFence((i&1)!=0,(i&2)!=0);
+   }
+  }
+  Build.VERSION.SDK_INT=35;
+  System.out.println("Twelve display/window restore, supersede and cancellation checks passed.");
   new SandProcessCheck().homeRefreshEvents();
   new SandProcessCheck().rankMessages();
   new SandProcessCheck().startupSize();

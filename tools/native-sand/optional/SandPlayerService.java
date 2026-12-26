@@ -115,8 +115,10 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             main.post(this::waitForPlayer);
         }catch(RuntimeException|LinkageError error){fail(21);}
     }
+    private boolean windowPaused;
     void windowResumed(SandActivity activity,boolean resumed){
         if(activity!=window||dead)return;
+        windowPaused=!resumed;
         windowResumed=resumed;
         updateWindow();
     }
@@ -145,7 +147,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private void updateWindow(){
         try{
             if(playing)player.windowFocusChanged(effectiveFocus());
-            else if(first!=null&&wantsPlay)play(appFocus);
+            else if(wantsPlay&&(first!=null||settled))play(appFocus);
         }catch(RuntimeException|LinkageError failed){fail(25);}
     }
     private void closeFirst(){
@@ -316,10 +318,8 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
                 mark(DISPLAY|(handoff?HANDOFF:0));
                 // A reused Surface can rotate without a pause/resume or a touch.
                 if(first==null&&playing&&settled)player.game.homeMayChange();
-                if(first!=null){
-                    ownDisplayAck=true;
-                    if(wantsPlay&&!playing)updateWindow();
-                }
+                if(first!=null)ownDisplayAck=true;
+                if(wantsPlay&&!playing&&(first!=null||settled))updateWindow();
             });
         })){
             pendingRelease=previous;
@@ -350,6 +350,12 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
             mark(REAL_FOCUS);
         }
         if(!playing){
+            // ATTACH and PLAY are consecutive Binder messages. The render
+            // thread can still be replacing the EGL surface when PLAY
+            // reaches the service. Wait for this display epoch and any
+            // paused game window, without sleeping or blocking either UI.
+            // A later PAUSE or DETACH cancels the pending request.
+            if(settled&&first==null&&(windowPaused||(bits&DISPLAY)==0))return;
             player.duoTakeTimeout(); // A previous pause belongs to the old play interval.
             player.resumePlay();playing=true;
             mark(RESUME);

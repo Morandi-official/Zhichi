@@ -74,6 +74,11 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     SandProcess(MainActivity home,SandHost listener) {
         owner=home;host=listener;
         target=new SurfaceView(home);
+        // Keep the external Unity buffer queue across a temporary HOME /
+        // Recents visibility change. Playback still stops with the host.
+        // Removal at session end releases the surface as usual.
+        if(android.os.Build.VERSION.SDK_INT>=34)
+            target.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
         // Match the alpha-capable buffer requested by Unity's translucent
         // Activity, while keeping the game underneath the WebView controls.
         target.getHolder().setFormat(android.graphics.PixelFormat.RGBA_8888);
