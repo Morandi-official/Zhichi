@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="36dp" android:height="36dp" android:viewportWidth="40" android:viewportHeight="40">
-    <path android:fillColor="#EBCBBC" android:pathData="M10,0H30Q40,0 40,10V30Q40,40 30,40H10Q0,40 0,30V10Q0,0 10,0Z" />
-    <group android:translateX="9" android:translateY="9" android:scaleX=".92" android:scaleY=".92">
-        <path android:strokeColor="#383538" android:strokeWidth="2.1"
-            android:strokeLineCap="round" android:strokeLineJoin="round"
-            android:pathData="M2 12h20M7 12a5 5 0 1 1 10 0M12 2v1M4 5l1 1m15-1-1 1M4 16h12m3 0h2M7 20h11" />
-    </group>
+<!-- Companion to web/day-mood.js, entry 3. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="36dp" android:height="36dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:pathData="M95 50L98 53 98 56 97 59 98 62 94 64 93 66 92 69 90 71 88 73 88 76 84 76 85 81 82 82 82 85 79 87 77 88 75 90 71 90 69 92 68 95 65 97 62 97 59 98 56 97 53 95 51 98 48 95 45 97 42 97 40 95 38 92 35 92 32 93 29 91 26 92 25 87 22 87 20 86 19 82 16 82 16 78 12 78 11 75 10 72 8 70 5 69 6 65 5 62 3 60 4 57 6 54 4 51 3 49 5 46 6 43 6 41 5 38 5 35 9 33 6 29 10 27 12 26 10 21 14 20 17 19 16 15 21 16 21 12 26 14 27 10 30 10 32 8 35 8 38 8 40 6 43 6 45 4 48 2 51 3 54 2 56 3 59 2 61 6 65 4 67 6 69 9 71 11 74 10 76 13 79 14 79 17 82 18 83 21 86 22 86 25 89 27 89 30 92 31 92 34 95 36 94 39 95 42 98 44 96 47Z" android:fillColor="#c5534f" android:fillAlpha="0.42" />
+    <path android:pathData="M96 50L96 53 96 55 96 58 94 61 93 63 91 66 92 69 89 70 87 72 86 75 85 77 83 78 81 81 80 83 78 86 76 87 74 89 72 91 69 91 67 93 64 94 62 94 59 94 56 96 53 95 51 94 48 95 45 94 43 94 40 93 38 92 35 91 33 91 30 90 27 90 25 87 23 86 20 85 18 83 17 80 15 79 13 77 12 74 10 72 10 69 7 67 8 64 6 62 6 59 6 57 5 54 6 51 7 49 6 46 7 44 6 41 8 38 9 36 8 33 10 31 10 28 10 25 12 22 14 20 16 19 18 16 21 15 23 15 25 12 28 13 30 10 33 10 35 9 38 8 40 7 43 5 45 6 48 5 51 4 53 4 56 5 59 5 62 5 64 8 67 7 69 10 71 10 74 11 76 13 78 15 80 17 82 18 83 21 85 23 87 25 88 27 89 30 91 32 92 34 93 37 93 39 94 42 95 45 95 47Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="40" android:centerY="27"
+                android:gradientRadius="76" android:startColor="#f28a78" android:endColor="#c5534f" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M22 36l16 8M78 36l-16 8M42 66q8-13 17 0" android:strokeColor="#593d36" android:strokeWidth="4.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M29.3 49a3.7 3.7 0 1 0 7.4 0a3.7 3.7 0 1 0 -7.4 0Z" android:fillColor="#593d36" />
+    <path android:pathData="M63.3 49a3.7 3.7 0 1 0 7.4 0a3.7 3.7 0 1 0 -7.4 0Z" android:fillColor="#593d36" />
+    <path android:pathData="M68 18q7 1 8-6m1 14q-1-7-8-6m17-2q-7 1-7-6m7 8q-7-1-7 6" android:strokeColor="#a2383c" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M59 61Q74 57 76 68C85 57 96 67 90 74C94 84 78 88 76 80C66 83 64 70 70 69Z" android:fillColor="#fffbef" android:strokeColor="#e5c7b6" android:strokeWidth="1.2" android:strokeLineCap="round" android:strokeLineJoin="round" />
 </vector>

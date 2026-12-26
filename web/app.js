@@ -22,8 +22,8 @@ import {SoundDesk} from './sound.js';
 import {record,trophies,together,activity} from './progress.js';
 import {nickname,heroName,passRecipient} from './friends.js';
 import * as ui from './views.js';
-import {reservePasses} from './games/sand-grant.js';
-const sandPasses=reservePasses(read,store,passRecipient);
+import {reservePasses,accountPasses} from './games/sand-grant.js';
+const legacyPasses=reservePasses(read,store,passRecipient);
 const createSelf=()=>{
  const v=read('self');if(v&&/^[0-9a-f]{32}$/.test(v.key))return v;
  const n=crypto.getRandomValues(new Uint8Array(1))[0],avatar=n%8;
@@ -31,6 +31,7 @@ const createSelf=()=>{
  store('self',user);return user
 };
 const self=createSelf(),prefs=read('prefs',{music:true,sfx:true,haptic:true,reduce:matchMedia('(prefers-reduced-motion:reduce)').matches,fps30:false,quality:'auto'});
+const sandPasses=accountPasses(self,legacyPasses,read,store);
 prefs.perf=prefs.perf!==false;
 let s={self,prefs,perfCount:0,net:'idle',ping:null,room:null,page:'home',focus:ui.featureChoices()[0],cat:'all',fav:read('favorites',[]).filter(k=>Object.hasOwn(games,k)),detail:null,code:read('room')};
 let lobby=null,creating=false;

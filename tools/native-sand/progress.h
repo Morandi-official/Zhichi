@@ -130,7 +130,9 @@ static void undo_tail(LevelList *l){
  }
 }
 
-// Serial 1 and 2 identify the two granted vouchers. Re-reading after a
+enum { MAX_LEVEL_PASSES=10000 };
+// Keep zhichiLevelPassV1 across all cumulative grant batches. The Android
+// host checks entitlement; Unity owns the sequence. Re-reading after a
 // lost reply returns the already committed serial without spending again.
 // No active level is modified: require the real Collect tab with no popup.
 JNI int Java_com_unity3d_player_LocalGame_selectLevel(void *env,void *clazz,
@@ -140,9 +142,9 @@ JNI int Java_com_unity3d_player_LocalGame_selectLevel(void *env,void *clazz,
  void *klass=0,*user=local_user(&klass);
  if(!user)return -1;
  int used=count(klass,user,"GetSandRecord",level_receipt);
- if(!valid(used,2))return -1;
+ if(!valid(used,MAX_LEVEL_PASSES))return -1;
  if(!level&&!expected&&!serial)return used;
- if(serial<1||serial>2||!valid(expected,2498)||level<=expected+1||level>2500)return -1;
+ if(serial<1||serial>MAX_LEVEL_PASSES||!valid(expected,2498)||level<=expected+1||level>2500)return -1;
  Wallet before;
  if(!snapshot(klass,user,&before))return -1;
  if(serial==used&&before.passed==level-1)return used;

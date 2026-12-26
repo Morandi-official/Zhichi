@@ -44,22 +44,22 @@ final class SandHost implements SandFrames.Listener {
     private WebView ui;
     private SandMenu panel;
     private boolean panelGesture;
-    private boolean passes;
+    private int passTotal;
     private int passSerial,passUsed=-1,passRetries;
     private boolean passPending;
     // Only the foreground, token-matched page may report a grant. A grant
     // is a ceiling, not the number of spends left. The saved Unity receipt
     // controls that number even if an entitlement is replayed or redelivered.
     private void checkPasses(){
-        if(!passes||!rendered||!resumed||blocked||passPending||panel==null||
+        if(passTotal==0||!rendered||!resumed||blocked||passPending||panel==null||
                 !panel.inAlbum()||passUsed>=0||!(engine instanceof SandProcess))return;
         passRequest(0,0,0);
     }
     private void passRequest(int level,int cleared,int serial){
         SandMenu menu=panel;
         Engine source=engine;
-        if(!passes||menu==null||!menu.inAlbum()||!resumed||blocked||!live()||passPending||
-                !(source instanceof SandProcess)||level>0&&(passUsed<0||passUsed>=2||serial!=passUsed+1)){
+        if(passTotal==0||menu==null||!menu.inAlbum()||!resumed||blocked||!live()||passPending||
+                !(source instanceof SandProcess)||level>0&&(passUsed<0||passUsed>=passTotal||serial!=passUsed+1)){
             if(menu!=null&&level>0)menu.passResult(false);
             return;
         }
@@ -69,19 +69,19 @@ final class SandHost implements SandFrames.Listener {
             if(passSerial!=epoch||engine!=source||panel!=menu)return;
             passPending=false;
             int count=row!=null&&row.length==1?row[0]:-1;
-            if(count<0||count>2||level>0&&count!=serial){
+            if(count<0||count>SandPassport.MAX_GRANTS||level>0&&count!=serial){
                 passUsed=-1;
                 if(level>0)menu.passResult(false);
                 if(++passRetries<=3)menu.postDelayed(()->{
                     if(passSerial==epoch&&engine==source&&panel==menu)checkPasses();
                 },280L*passRetries);
-                else menu.passes(0);
+                else menu.passes(0,0);
                 return;
             }
             passUsed=count;
             passRetries=0;
             if(level>0)menu.passResult(true);
-            menu.passes(2-count);
+            menu.passes(passTotal,count);
         });
     }
     private long pressAt;
@@ -384,7 +384,7 @@ final class SandHost implements SandFrames.Listener {
             if(ui!=null)ui.removeCallbacks(recheck);
             if(passPending){
                 ++passSerial;passPending=false;passUsed=-1;
-                if(panel!=null){panel.passResult(false);panel.passes(0);}
+                if(panel!=null){panel.passResult(false);panel.passes(0,0);}
             }
             touching=panelGesture=false;engine.focus(false);engine.pausePlay();
         }
@@ -466,8 +466,13 @@ final class SandHost implements SandFrames.Listener {
     }
     void wallet(String id,int ticket,String command,int a,int b,int c,int d){
         if(!owns(id)||!live())return;
-        if(ticket==0&&"passes".equals(command)&&a==2&&b==0&&c==0&&d==0){
-            passes=true;checkPasses();return;
+        if(ticket==0&&"passes".equals(command)&&a>=1&&a<=SandPassport.MAX_GRANTS&&b==0&&c==0&&d==0){
+            // Older replies cannot revoke newer grants or reset the Unity serial.
+            if(a>passTotal){
+                passTotal=a;
+                if(panel!=null&&passUsed>=0)panel.passes(passTotal,passUsed);
+            }
+            checkPasses();return;
         }
         if(ticket<1||ticket>1000000)return;
         Consumer<int[]> reply=data->{
@@ -531,7 +536,7 @@ final class SandHost implements SandFrames.Listener {
     void stop() {
         if(!active())return;
         launch.finish(0);
-        ++passSerial;passPending=passes=false;passUsed=-1;passRetries=0;
+        ++passSerial;passPending=false;passTotal=0;passUsed=-1;passRetries=0;
         if(releasing!=null)releasing.finish(true);
         if(panel!=null){panel.close();parent.removeView(panel);panel=null;}
         pressAt=0;panelGesture=false;

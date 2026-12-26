@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 shell = Path(__file__).resolve().parent.parent / 'android/src/cn/twoplay/arcade'
 s = (shell/'SandHost.java').read_text()
 release = s[s.index('    private AlbumRelease releasing;'):s.index('    private void sync()')]
-ticket_gate = s[s.index('    private boolean passes;'):s.index('    private long pressAt;')]
+ticket_gate = s[s.index('    private int passTotal;'):s.index('    private long pressAt;')]
 # Run the real pre-wallet dispatch, including the Sand token and grant path.
 wallet_gate = s[s.index('    void wallet(String id,'):s.index('        Consumer<int[]> reply=data->')]+"    }"
 test = """
@@ -25,6 +25,7 @@ class Check{
         void setAction(int k){action=k;}
         void recycle(){assert !recycled;recycled=true;}
     }
+    static final class SandPassport{static final int MAX_GRANTS=10000;}
     static final class SandMenu{
         boolean enabled,frozen;
         void display(boolean running,boolean casting,boolean paused){enabled=running;frozen=paused;}
@@ -36,7 +37,7 @@ class Check{
         boolean album;
         int shown,spent,failures;
         boolean inAlbum(){return album;}
-        void passes(int count){shown=count;}
+        void passes(int total,int used){shown=Math.max(0,total-used);}
         void passResult(boolean ok){if(ok)spent++;else failures++;}
         boolean enteringAlbum(){return active;}
         boolean isHardwareAccelerated(){return true;}
@@ -59,11 +60,11 @@ class Check{
         }
     }
     static class SandProcess extends Engine{
-        int reads,writes;
+        int reads,writes,last;
         Consumer<int[]> answer;
         void voucher(int level,int completed,int serial,Consumer<int[]> callback){
             if(level==0){assert completed==0&&serial==0;reads++;}
-            else{assert level==9&&completed==5&&serial==2;writes++;}
+            else{assert level>completed+1&&serial>=1&&serial<=10000;last=serial;writes++;}
             answer=callback;
         }
     }
@@ -74,7 +75,37 @@ class Check{
     boolean resumed=true,blocked=false;
     Engine engine=new Engine();
 """ + release + ticket_gate + wallet_gate + """
-    void grant(){wallet("mounted",0,"passes",2,0,0,0);}
+    void grant(int n){wallet("mounted",0,"passes",n,0,0,0);}
+    void grant(){grant(2);}
+    void exerciseBatch(int original,int used,int total){
+        SandProcess process=new SandProcess();
+        engine=process;panel.album=true;
+        grant(original);assert process.reads==1;
+        process.answer.accept(new int[]{used});assert panel.shown==Math.max(0,original-used);
+        grant(total);grant(total);grant(original);grant(10001);
+        assert panel.shown==total-used&&passTotal==total&&process.reads==1;
+        for(int i=used;i<total;i++){
+            int prior=process.writes;
+            passRequest(i+2,i,i);passRequest(i+2,i,i+2);
+            assert process.writes==prior; // stale serial and skipped serial
+            passRequest(i+2,i,i+1);
+            assert process.writes==prior+1&&process.last==i+1;
+            grant(total);process.answer.accept(new int[]{i+1});
+            grant(total);grant(original);
+            assert panel.shown==total-i-1&&passUsed==i+1;
+        }
+        int prior=process.writes;
+        passRequest(9,5,total+1);assert process.writes==prior&&panel.shown==0;
+    }
+    void exerciseLostReceipt(){
+        SandProcess process=new SandProcess();engine=process;panel.album=true;
+        grant(2);grant(7);process.answer.accept(new int[]{1});
+        assert panel.shown==6;passRequest(9,5,2);process.answer.accept(null);
+        assert passUsed<0;panel.timeout.run();process.answer.accept(new int[]{2});
+        assert panel.shown==5;passRequest(9,5,2);
+        assert process.writes==1;passRequest(12,8,3);
+        grant(12);process.answer.accept(new int[]{3});assert panel.shown==9;
+    }
     void exercisePasses(){
         displayPanel();assert panel.enabled&&!panel.frozen;
         held=true;displayPanel();assert !panel.enabled&&panel.frozen;
@@ -85,11 +116,11 @@ class Check{
         engine=process;
         checkPasses();assert process.reads==0;
         wallet("stale",0,"passes",2,0,0,0);
-        wallet("mounted",0,"passes",3,0,0,0);
+        grant(10001);grant(0);grant(-1);
         wallet("mounted",1,"passes",2,0,0,0);
         wallet("mounted",0,"passes",2,1,0,0);
-        foreground=false;grant();assert !passes;
-        foreground=true;grant();assert passes&&process.reads==0;
+        foreground=false;grant();assert passTotal==0;
+        foreground=true;grant();assert passTotal==2&&process.reads==0;
         panel.album=true;blocked=true;checkPasses();
         assert process.reads==0;
         blocked=false;checkPasses();grant();assert process.reads==1;
@@ -137,6 +168,13 @@ class Check{
     public static void main(String[] args){
         new Check().exercise();
         new Check().exercisePasses();
+        new Check().exerciseBatch(5,0,5);
+        new Check().exerciseBatch(2,0,7);
+        new Check().exerciseBatch(2,1,7);
+        new Check().exerciseBatch(2,2,7);
+        new Check().exerciseBatch(2,4,7); // old grant arrived before a restored higher receipt
+        new Check().exerciseBatch(10000,9999,10000);
+        new Check().exerciseLostReceipt();
         System.out.println("Unity tab release: ticket/receipt gating, commit ordering, duplicates, blocked, cancellation, replacement and API 26 passed");
     }
 }

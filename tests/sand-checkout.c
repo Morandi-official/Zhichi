@@ -356,6 +356,24 @@ static void check_progress(void) {
     for(int i=0;i<2499;i++)assert(ui.lists[0][i]==101+i && ui.lists[1][i]==1+i);
     assert(choose(0,0,0)==2 && choose(2500,9,2)==2 && ui.gold==255100);
     assert(choose(2500,9,3)<0 && ui.used==2);
+    // Continue the existing V1 Unity counter across successive grants.
+    for(int initial=0;initial<=2;initial+=2){
+        reset();ui.ready=1;ui.album=1;ui.current=101;ui.used=initial;ui.gold=390;
+        for(int i=1;i<=5;i++){
+            int serial=initial+i;
+            assert(choose(0,0,0)==serial-1);
+            assert(choose(i+1,i-1,serial+1)<0 && ui.used==serial-1);
+            assert(choose(i+1,i-1,serial)==serial);
+            assert(choose(i+1,i-1,serial)==serial); // lost acknowledgement
+            assert(ui.used==serial && ui.gold==390+100*i && ui.passes==i);
+            assert(ui.count[0]==i && ui.count[1]==i);
+        }
+    }
+    reset();ui.ready=1;ui.album=1;ui.current=101;ui.used=9999;
+    assert(choose(2,0,10000)==10000 && choose(0,0,0)==10000);
+    assert(choose(3,1,10001)<0 && ui.used==10000 && ui.passes==1);
+    ui.used=10001;
+    assert(choose(0,0,0)<0 && choose(3,1,2)<0 && ui.passes==1);
     reset();ui.ready=1;ui.album=1;ui.passes=4;ui.current=105;ui.gold=390;
     ui.count[0]=ui.count[1]=1;ui.lists[0][0]=106;ui.lists[1][0]=6;
     assert(choose(9,4,1)==1 && ui.passes==8 && ui.gold==690); // skip 5, 7 and 8 only

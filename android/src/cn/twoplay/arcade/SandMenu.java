@@ -23,7 +23,7 @@ final class SandMenu extends View {
     private final SandAlbum album;
     private final SandPassport passport;
     boolean inAlbum(){return page==2;}
-    void passes(int count){passport.available(count);}
+    void passes(int total,int used){passport.available(total,used);}
     void passResult(boolean spent){
         if(passport.finish(spent)&&active&&inAlbum())returnToBeach();
     }

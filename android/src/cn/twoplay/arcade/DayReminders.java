@@ -135,8 +135,8 @@ public final class DayReminders extends BroadcastReceiver {
             long at=millis(today,clock);
             if(gap==0&&!skip){
                 offer(new Notice(kind,today+"/"+kind,morning?"compose":"evening",
-                        morning?"早安，今天想做什么？":"今天过得怎么样？",
-                        morning?"为今天写下一个小计划":"留下一句晚安，记下今天的感受",at),
+                        morning?"早安，今天的心情如何？":"今天过得怎么样？",
+                        morning?"分享一句话或一张照片":"把今天的瞬间记下来",at),
                         // Never revive an expired earlier prompt when a different alarm fires.
                         at+(firstAlarm<=at?45:0)*MINUTE);
             }
@@ -164,7 +164,33 @@ public final class DayReminders extends BroadcastReceiver {
         if(!enabled&&!p.contains("next")&&!p.contains("shown"))return;
         // Snapshot before taking the scheduler lock: a widget can edit a task while rearming.
         JSONObject data=enabled?DayData.snapshot(c):null;
-        update(c,p,enabled,data==null?null:data.optJSONArray("rows"));
+        JSONArray rows=data==null?null:data.optJSONArray("rows");
+        JSONArray posts=data==null?null:data.optJSONArray("posts");
+        if(posts!=null&&rows!=null){
+            String today=LocalDate.now().toString();
+            for(int i=0;i<posts.length();i++){
+                JSONObject post=posts.optJSONObject(i);
+                if(post==null||!post.optBoolean("mine"))continue;
+                java.time.ZonedDateTime stamp=Instant.ofEpochMilli(post.optLong("at")).atZone(ZoneId.systemDefault());
+                if(!today.equals(stamp.toLocalDate().toString()))continue;
+                try{
+                    JSONObject entry=null;
+                    for(int j=0;j<rows.length();j++){
+                        JSONObject r=rows.getJSONObject(j);
+                        if(r.optBoolean("mine")&&today.equals(r.getJSONObject("entry").optString("date"))){
+                            entry=r.getJSONObject("entry");break;
+                        }
+                    }
+                    if(entry==null){
+                        entry=new JSONObject().put("date",today);
+                        rows.put(new JSONObject().put("mine",true).put("entry",entry));
+                    }
+                    if(stamp.getHour()>=18)entry.put("end",0);
+                }catch(JSONException ignored){}
+                break;
+            }
+        }
+        update(c,p,enabled,rows);
     }
     private static synchronized void update(Context c,SharedPreferences p,boolean enabled,JSONArray rows){
         NotificationManager nm=c.getSystemService(NotificationManager.class);

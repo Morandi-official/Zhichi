@@ -8,8 +8,8 @@
     android:orientation="horizontal">
     <ImageView
         android:id="@+id/day_widget_mood"
-        android:layout_width="18dp"
-        android:layout_height="18dp"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
         android:importantForAccessibility="no"
         android:scaleType="fitCenter" />
     <TextView
@@ -20,7 +20,7 @@
         android:paddingEnd="4dp"
         android:gravity="center_vertical"
         android:singleLine="true"
-        android:maxWidth="87dp"
+        android:maxWidth="72dp"
         android:ellipsize="end"
         android:includeFontPadding="false"
         android:textSize="12sp" />
@@ -28,7 +28,7 @@
         android:id="@+id/day_widget_date"
         android:layout_width="wrap_content"
         android:layout_height="match_parent"
-        android:paddingEnd="2dp"
+        android:paddingEnd="6dp"
         android:gravity="center_vertical"
         android:singleLine="true"
         android:includeFontPadding="false"

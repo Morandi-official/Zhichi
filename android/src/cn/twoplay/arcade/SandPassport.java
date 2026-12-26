@@ -27,6 +27,7 @@ import org.json.JSONObject;
  * confirmed transaction. The normal chapter grid never exposes future art.
  */
 final class SandPassport {
+    static final int MAX_GRANTS=10000;
     private static final int WHITE=0xffffffff,INK=0xff32344b,NAVY=0xff123674,
         GOLD=0xffffc642,COCOA=0xff824421,CREAM=0xfffff0d9;
     private static final int OFFER=1,CLOSE=2,PREV=3,NEXT=4,CANCEL=5,SPEND=6,
@@ -59,7 +60,7 @@ final class SandPassport {
     }
     private Sheet sheet;
     private volatile int request;
-    private int tickets,page=-1,selected=-1,base,pressed,pointer=-1,width,height;
+    private int tickets,nextSerial,page=-1,selected=-1,base,pressed,pointer=-1,width,height;
     private float x0,y0;
     private boolean owning,dragged,loading,failed,waiting;
     private String hint;
@@ -80,8 +81,11 @@ final class SandPassport {
         }
         seal.close();
     }
-    void available(int n){
-        tickets=n==1||n==2?n:0;
+    void available(int total,int used){
+        // A top-up changes the balance only. The saved Unity receipt chooses
+        // the next serial, including when it predates this version.
+        tickets=total<=MAX_GRANTS&&used>=0&&used<total?total-used:0;
+        nextSerial=tickets>0?used+1:0;
         if(tickets==0)hide();
         owner.invalidate();
     }
@@ -228,7 +232,7 @@ final class SandPassport {
             int level=page*PER+selected+1;
             if(cleared!=base||level<=cleared+1){selected=-1;note("进度已变化，请重新选择");return;}
             waiting=true;
-            actions.travel(level,base,3-tickets);
+            actions.travel(level,base,nextSerial);
         }
         owner.invalidate();
     }
@@ -288,7 +292,7 @@ final class SandPassport {
         box(c,0,4,178,67,19,0xff1d1b32);box(c,0,1,178,67,19,0xffd2790b);
         box(c,0,-2,176,65,19,WHITE);box(c,0,-2,168,57,15,GOLD);
         paint(INK);c.drawCircle(-90,0,10,ink);c.drawCircle(90,0,10,ink);
-        text(c,"选关券 ×"+tickets,0,-2,27,COCOA,0);
+        text(c,"选关券 ×"+tickets,0,-2,tickets>=1000?20:tickets>=100?23:27,COCOA,0);
         c.restoreToCount(save);
     }
     private void pill(Canvas c,int id,String caption,float x,float y,float w,boolean primary,boolean active){
@@ -375,7 +379,7 @@ final class SandPassport {
         box(c,0,129,full,8,0,GOLD);
         int chapter=page/20;
         text(c,"选关图鉴",0,72,51,WHITE,NAVY);
-        text(c,"剩余 "+tickets+" 张",112-half,76,30,WHITE,NAVY);
+        text(c,"剩余 "+tickets+" 张",112-half,76,tickets>=1000?22:30,WHITE,NAVY);
         paint(GOLD);c.drawCircle(half-56,76,43,ink);
         paint(pressed==CLOSE?0xffb0371b:0xfff23a22);c.drawCircle(half-56,76,37,ink);
         text(c,"×",half-56,72,59,WHITE,0);

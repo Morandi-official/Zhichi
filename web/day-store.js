@@ -212,6 +212,7 @@ export function dayStore(self,onChange,notice,options={}){
    flush();changed()
  }
  function incoming(m){
+   if(m.op==='moments'&&m.pair===d.pair)return options.moments?.();
    if(m.op==='state')snapshot=m;
    else if(m.op==='history'&&snapshot&&snapshot.pair===m.pair)snapshot.entries.push(...m.entries);
    else if(m.op==='change')return update(m);

@@ -1,124 +1,385 @@
-import {esc as E,icon as I,native} from './platform.js';
+import {esc as E,icon as I,key} from './platform.js';
 import {portrait} from './friends.js';
 import {dayNative} from './profile-store.js';
-import {mountVoice} from './day-voice.js';
 import {dayStore} from './day-store.js';
-import {weather,symbol,tint,wash,horizon} from './day-sky.js';
+import {moods,face,mountDecor,mountCalendar,decorHTML} from './day-mood.js';
 
-const pad=n=>String(n).padStart(2,'0');
-const stamp=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
-const when=s=>new Date(s+'T12:00:00');
-const shift=(s,i)=>{const d=when(s);d.setDate(d.getDate()+i);return stamp(d)};
-const label=s=>+s.slice(5,7)+'月'+ +s.slice(8)+'日';
-const week=s=>'星期'+'日一二三四五六'[when(s).getDay()];
-const time=n=>pad(new Date(n).getHours())+':'+pad(new Date(n).getMinutes());
-const empty=date=>({date,sky:0,end:null,items:[],note:'',after:[]});
-const btn=(key,html,cls='',attr='')=>'<button type="button" data-day="'+key+'" class="'+cls+'" '+attr+'>'+html+'</button>';
-const round=(key,icon,name)=>btn(key,I(icon,20),'dy-icon','aria-label="'+name+'"');
-const smile=e=>e.items.length?e.items.filter(it=>it.done).length/e.items.length:0;
-const profile=(p,n=36)=>portrait(p?.avatar??0,n);
-function forecast(active,prefix){
- return '<div class="dy-weather">'+weather.map((t,i)=>btn(prefix+i,symbol(i)+'<span>'+t+'</span>','','style="--dy-c:'+tint(i)+'" aria-pressed="'+(i===active)+'"')).join('')+'</div>'
-}
-// Keep the time separate so editing the words never loses a timed plan.
-function itemValue(raw,time,keep){
- let text=raw.trim();
- if(!time){
-  const m=text.match(/(?:^|\s*)(上午|中午|下午|晚上|早上)?\s*([01]?\d|2[0-3])(?:[：:]([0-5]\d)|点(?:([0-5]?\d)分?|半)?)(?=\s|$)/);
-  if(m&&text.replace(m[0],'').trim()){
-   let h=+m[2];
-   if(h<12&&['下午','晚上','中午'].includes(m[1]))h+=12;
-   time=pad(h)+':'+pad(m[3]||m[4]||(/半/.test(m[0])?30:0));
-   text=text.replace(m[0],' ').trim()
+const base=typeof __PLAY_HOST__!=='undefined'?__PLAY_HOST__:'ws://127.0.0.1:4316/v1/play';
+const endpoint=base.replace(/^ws/,'http').replace(/play$/,'day/feed');
+const pad=i=>String(i).padStart(2,'0');
+const localDate=t=>{const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const when=t=>{
+ const d=new Date(t),y=new Date();y.setDate(y.getDate()-1);
+ const a=localDate(t),b=localDate(Date.now());
+ return (a===b?'今天':a===localDate(y)?'昨天':(a.slice(0,4)===b.slice(0,4)?'':d.getFullYear()+'年')+(d.getMonth()+1)+'月'+d.getDate()+'日')+' '+pad(d.getHours())+':'+pad(d.getMinutes())
+};
+const paths={
+ photo:'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm3 4a1.5 1.5 0 1 0 .01 0M3 17l5-5 3 3 5-6 5 6',
+ brush:'M9 14l9-11q2-2 3 1l-8 12M9 14q-4 0-4 4l-2 3q10 1 10-5Z',
+ play:'M7 4v16l13-8Z',pause:'M8 5v14m8-14v14',
+ stop:'M5 5h14v14H5Z',wave:'M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4',
+ smile:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 10v.7m6-.7v.7m-6 4q3 3 6 0',
+ paper:'M3 12 21 3l-6 18-4-7-8-2Zm8 2L21 3',
+ more:'M5 12h.01M12 12h.01M19 12h.01'
+};
+const icon=(k,n=20)=>paths[k]?'<svg width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(k==='more'?4:1.8)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>':I(k,n);
+const btn=(k,html,cls='',extra='')=>'<button type="button" data-day="'+k+'" class="'+cls+'" '+extra+'>'+html+'</button>';
+const round=(k,i,name,cls='')=>btn(k,icon(i),'dy-icon '+cls,'aria-label="'+name+'"');
+const code=id=>/^[a-f0-9]{32}$/.test(id);
+const photoLimit=9;
+const shareTime=t=>pad(new Date(t).getHours())+':'+pad(new Date(t).getMinutes());
+
+// Artwork belongs to this installation. Keep full-size photos out of WebView's
+// shared 5 MiB localStorage quota, where game saves and profiles also live.
+function decoration(owner,value){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open('zhichi_day_art',1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('walls');
+  req.onerror=()=>reject(Error('背景存储不可用'));
+  req.onsuccess=()=>{
+   const db=req.result;
+   const tx=db.transaction('walls',value?'readwrite':'readonly');
+   const table=tx.objectStore('walls');
+   const read=value?table.put(value,owner):table.get(owner);
+   tx.oncomplete=()=>{db.close();resolve(value||read.result)};
+   tx.onabort=()=>{db.close();reject(Error('未能保存装饰，请检查存储空间'))}
   }
- }
- return {text,time,done:false,keep}
+ })
 }
-
 export function mountDay(root,self,notice,buzz){
- let today=stamp(new Date()),selected='',month='',limit=24,mode='',editing,shared,ownerAtEdit;
- let lastSky,lastSun,editItem=-1,reviewDate,prevPair,seen=false,disposed=false,touchAt=0;
- const d=dayStore(self,changed,notice,{native:dayNative});
- const bell=dayNative?round('reminders','dayBell','提醒与桌面小组件'):'';
- dayNative?.('opened');
- const own=date=>d.rows().find(r=>r.mine&&r.entry.date===date);
- const find=id=>root.querySelector('#'+id);
- root.innerHTML='<div id="day-content"></div><div id="day-layer" hidden></div>';
- const layer=find('day-layer'),content=find('day-content');
- function changed(){
-  if(disposed)return;
-  if(seen&&d.pair!==prevPair){
-   if(mode==='pair'||mode==='unlink')close();
-   if(mode==='edit'||mode==='erase'||mode==='after'){
-    // A draft written for a previous relationship is always kept local.
-    shared=false;
-    const box=find('day-share');
-    if(box){box.checked=false;box.disabled=true;find('day-recipient').textContent='仅保存在本机'}
-   }
-   if(prevPair||mode!=='edit')notice(d.pair?'已与 '+(d.peer?.name||'伙伴')+' 绑定':'已解除绑定，本机日记保留')
-  }
-  if(d.status==='online'){seen=true;prevPair=d.pair}
-  paint();
-  if(mode==='pair')pairPanel();
-  if(mode==='calendar')calendar()
+ const d=dayStore(self,changed,notice,{native:dayNative,moments:invalidate});
+ root.innerHTML='<section class="mo-scene"><div class="mo-wall"></div><div id="mo-scroll"><header id="mo-head"></header><div class="mo-center"><div id="mo-compose"></div><div id="mo-feed"></div></div></div></section><div id="day-layer" hidden></div>';
+ const $=q=>root.querySelector(q),find=id=>$('#'+id),layer=find('day-layer'),feed=find('mo-feed'),scroll=find('mo-scroll');
+ const who=mine=>mine?self:d.peer||{name:'伙伴',avatar:0};
+ let alive=true,mode='',pair=d.pair,ready=false,posts=[],more=false,selected='',month='',decor,rec=null,draft=null,checking=false;
+ let generation=0,loadTicket=0,calTicket=0,posting=false,refreshTimer,playing,commenting='',commentLock=false;
+ const media=new Map(),waiting=new Map(),requests=new Set();
+ async function ask(op,args={},scope=pair){
+  if(!alive||pair!==scope)throw Error('绑定关系已改变，请重新打开');
+  const ctrl=new AbortController(),end=setTimeout(()=>ctrl.abort(),op==='upload'?60000:30000);
+  const era=generation;requests.add(ctrl);
+  try{
+   const res=await fetch(endpoint,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',
+    headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({key:self.key,pair:scope,op,...args}),signal:ctrl.signal});
+   const result=await res.json();
+   if(!alive||era!==generation)throw Error('已离开这次分享');
+   if(result.error)throw Error(result.error);
+   if(!res.ok)throw Error('同步暂不可用');
+   return result
+  }catch(e){
+   if(e instanceof TypeError||ctrl.signal.aborted||e instanceof SyntaxError)throw Error('连接不上日常，请稍后重试');
+   throw e
+  }finally{requests.delete(ctrl);clearTimeout(end)}
  }
- function rowView(r){
-  const {entry:e,mine,shared,pending,at}=r,who=mine?self:d.peer;
-  const todayRow=e.date===today,yesterday=e.date===shift(today,-1);
-  const mutable=mine&&(todayRow||yesterday);
-  const tag=pending?'等待同步':!mine?'':shared?'已分享':'仅自己';
-  const a=e.items.map((v,i)=>{
-   const text=(v.time?'<time>'+E(v.time)+'</time> ':'')+E(v.text);
-   const cls='dy-task'+(v.done?' is-done':'');
-   return {keep:v.keep,html:mutable?btn('done'+i,text,cls,'aria-pressed="'+v.done+'"'):'<span class="'+cls+'">'+text+'</span>'}
-  });
-  const list=k=>a.filter(v=>v.keep===k).map(v=>v.html).join('、');
-  const effect=e.end??e.sky;
-  const sky='<span class="dy-chip" style="background:'+wash(e)+'">'+symbol(e.sky,16)+weather[e.sky]+(e.end!=null?I('arrow',13)+symbol(e.end,16)+weather[e.end]:'')+'</span>';
-  const h=when(e.date),dt=todayRow?'今天':yesterday?'昨天':(h.getFullYear()===new Date().getFullYear()?'':h.getFullYear()+'年')+label(e.date);
-  const timeLabel=stamp(new Date(at))===e.date?' · '+time(at):'';
-  const title=profile(who,38)+'<div class="dy-by"><b>'+E(who?.name||'伙伴')+'</b><small>'+dt+timeLabel+(tag?' · '+tag:'')+'</small></div>';
-  const pen=mine?round('edit','edit',mutable?'编辑这一天':'回顾与分享'):'';
-  return '<article data-owner="'+(mine?'mine':'peer')+'" data-key="'+e.date+'" style="--dy-c:'+tint(effect)+';--dy-up:'+Math.round(smile(e)*65)+'%">'+
-    '<div class="dy-author">'+title+sky+pen+'</div>'+
-    (a.length?'<div class="dy-sentence">'+(list(false)?'想做的 '+list(false)+'。':'')+(list(true)?' 别忘了 '+list(true)+'。':'')+'</div>':'')+
-    (e.note?'<p class="dy-note">'+E(e.note)+'</p>':'')+
-    (e.after.length?'<div class="dy-reviews">'+e.after.map(b=>'<p><b>'+label(b.date)+' 回顾</b> '+E(b.text)+'</p>').join('')+'</div>':'')+
-    (yesterday&&mine&&e.items.some(v=>!v.done)?btn('yesterday','整理昨天没做完的事 '+I('right',15),'dy-quiet'):'')+
-    (mine&&e.end===null&&todayRow?btn('evening',I('sunrise',17)+' 记录晚安天气','dy-quiet'):'')+
-    '</article>'
+ function fail(e){if(alive)notice(e?.message||'请稍后重试')}
+ function off(){
+  clearTimeout(refreshTimer);generation++;loadTicket++;calTicket++;
+  for(const c of requests)c.abort();
+  for(const u of media.values())URL.revokeObjectURL(u);
+  media.clear();waiting.clear();silence();
+ }
+ function silence(){
+  if(!playing)return;
+  playing.player.pause();playing.btn.innerHTML=icon('play',16)+playing.label;playing=null;
+  if(alive&&checking&&!commenting){checking=false;invalidate()}
+ }
+ function head(){
+  const partner=pair?portrait(d.peer?.avatar??0,24)+'<b>'+E(d.peer?.name||'伙伴')+'</b>':I('people',17)+'绑定伙伴';
+  find('mo-head').innerHTML='<div class="mo-bar"><h1>Day to Day</h1>'+btn('pair',partner,'dy-pill')+
+   round('calendar','calendar','心情日历')+round('settings','more','装饰、提醒与过往日记')+'</div>';
+  const today=new Date();
+  const tag=selected?selected.replace(/-/g,' / '):(today.getMonth()+1)+'月'+today.getDate()+'日　星期'+'日一二三四五六'[today.getDay()];
+  const caption=selected?'这一天':pair?'我们的日常':'我的日常';
+  find('mo-compose').innerHTML='<div class="mo-hero"><div><small>'+tag+'</small><h2>'+caption+'</h2></div>'+
+   (selected?btn('all','全部动态','mo-button'):btn('compose',I('plus',18)+' 发动态','mo-button'))+'</div>'+
+   (!selected?btn('compose',portrait(self.avatar,38)+'<span>记录这一刻…</span>'+icon('photo',22)+icon('wave',22),'mo-quick'):'')+
+   (d.status!=='online'?btn('retry',d.status==='connecting'?'正在连接…':'已离线 · 轻点重试','dy-sync'):'')
+ }
+ function modal(name,title,body,cls=''){
+  mode=name;root.classList.add('dy-open');layer.hidden=false;
+  layer.innerHTML='<section role="dialog" aria-modal="true" aria-label="'+E(title)+'" class="dy-panel '+cls+'"><div class="dy-title"><h2>'+E(title)+'</h2>'+round('close','x','关闭')+'</div>'+body+'</section>';
+  layer.firstChild.scrollTop=0
+ }
+ function close(force=false){
+  if(posting&&!force)return;
+  cancelCapture();if(mode==='compose')silence();
+  mode='';layer.hidden=true;layer.innerHTML='';root.classList.remove('dy-open')
+ }
+ function changed(){
+  if(!alive)return;
+  if(pair!==d.pair){
+   checking=false;off();pair=d.pair;posts=[];selected='';commenting='';posting=false;
+   if(draft&&draft.scope!==pair){draft=null;notice('伙伴已变更，未发布的草稿不会转发')}
+   close(true);ready=false;feed.innerHTML='';
+   notice(pair?'已与 '+(d.peer?.name||'伙伴')+' 绑定':'已解除绑定')
+  }
+  head();
+  if(mode==='pair')pairPanel();
+  if(d.status==='online'&&!ready){ready=true;load()}
+  if(d.status!=='online')ready=false
+ }
+ function invalidate(){
+  clearTimeout(refreshTimer);
+  refreshTimer=setTimeout(()=>{
+   if(!alive||!ready)return;
+   if(mode==='calendar')calendar();
+   if(commenting||playing){checking=true;return}
+   load(false,true)
+  },320)
+ }
+ function mirror(){
+  if(!dayNative||selected)return;
+  dayNative('posts',{owner:self.key,pair,posts:posts.slice(0,15).map(p=>({id:p.id,mine:p.mine,at:p.at,
+    text:p.text.slice(0,160),mood:p.mood,media:p.media.map(m=>({mime:m.mime,duration:m.duration}))}))})
+ }
+ async function load(next=false,quiet=false){
+  const ticket=++loadTicket;
+  const query=selected?{date:selected,offset:-new Date(selected+'T12:00:00').getTimezoneOffset()}:{};
+  if(next&&posts.length)query.before=posts.at(-1).id;
+  try{
+   const wanted=next?1:Math.max(1,Math.ceil(posts.length/12)),fresh=[];
+   let r;
+   for(let page=0;page<wanted;page++){
+    r=await ask('list',query);
+    if(ticket!==loadTicket||!alive||pair!==r.pair)return;
+    fresh.push(...r.posts);
+    if(!r.more||!r.posts.length)break;
+    query.before=fresh.at(-1).id
+   }
+   if(quiet&&(playing||commenting)){checking=true;return}
+   const anchor=quiet&&scroll.scrollTop>100?[...feed.querySelectorAll('article')].find(a=>a.getBoundingClientRect().bottom>scroll.getBoundingClientRect().top):null;
+   const y=anchor?.getBoundingClientRect().top;
+   posts=next?posts.concat(fresh):fresh;more=r.more;
+   const visible=new Set(posts.flatMap(p=>p.media.map(m=>m.id)));
+   for(const [id,url] of media)if(!visible.has(id)){URL.revokeObjectURL(url);media.delete(id)}
+   if(mode==='zoom'&&!posts.some(p=>p.id===find('mo-view')?.dataset.post))close();
+   mirror();paint();
+   if(anchor){
+    const n=feed.querySelector('[data-post="'+anchor.dataset.post+'"]');
+    if(n)scroll.scrollTop+=n.getBoundingClientRect().top-y
+   }
+  }catch(e){
+   if(!alive||ticket!==loadTicket)return;
+   if(!posts.length)feed.innerHTML=btn('retry','未连上日常 · 重试','dy-more');
+   if(!quiet)fail(e)
+  }
+ }
+ function scheduleMedia(){
+  const imgs=[...feed.querySelectorAll('img[data-asset]')];
+  for(const el of imgs){
+   el.loading='lazy';
+   if(media.has(el.dataset.asset))el.src=media.get(el.dataset.asset);
+   else watcher.observe(el)
+  }
+ }
+ const watcher=new IntersectionObserver(changes=>{
+  for(const {isIntersecting,target} of changes)if(isIntersecting&&target.isConnected){
+   watcher.unobserve(target);
+   resource(target.dataset.asset).then(u=>{if(target.isConnected)target.src=u}).catch(()=>{target.alt='轻点重试'})
+  }
+ },{root:scroll,rootMargin:'150px'});
+ let downloading=0;
+ const waitingSlots=[];
+ async function download(id){
+  const era=generation;
+  if(downloading>=3)await new Promise(res=>waitingSlots.push(res));
+  else downloading++;
+  try{
+   if(era!==generation||!alive)throw Error('已离开这次分享');
+   const r=await ask('media',{id});
+   if(era!==generation||!alive||!posts.some(p=>p.media.some(m=>m.id===id)))throw Error('附件已不可用');
+   return r
+  }finally{if(waitingSlots.length)waitingSlots.shift()();else downloading--}
+ }
+ async function resource(id){
+  if(!code(id))throw Error('附件不可用');
+  if(media.has(id))return media.get(id);
+  if(waiting.has(id))return waiting.get(id);
+  const task=download(id).then(({data,mime})=>{
+   if(!['image/jpeg','audio/mp4'].includes(mime))throw Error('附件格式不可用');
+   const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type:mime}));
+   media.set(id,url);return url
+  }).finally(()=>{if(waiting.get(id)===task)waiting.delete(id)});
+  waiting.set(id,task);return task
+ }
+ function audioButton(asset,local=false){
+  return btn(local?'hear':'listen',icon('play',16)+icon('wave',19)+' '+Math.ceil(asset.duration)+'″','mo-sound','data-id="'+E(asset.id||'')+'"')
  }
  function paint(){
-  const all=d.rows(),me=all.find(r=>r.mine&&r.entry.date===today)?.entry;
-  const rows=selected?all.filter(r=>r.entry.date===selected):all;
-  const partner=d.pair?profile(d.peer,25)+'<b>'+E(d.peer?.name||'已绑定')+'</b>':I('people',17)+'绑定伙伴';
-  const current=me?.end??me?.sky??0;
-  const sun=me?smile(me):0;
-  const top='<div class="dy-hero">'+horizon(current,lastSky===current?lastSun:sun)+
-   '<div class="dy-top"><h1>Day to Day</h1>'+btn('pair',partner,'dy-pill')+bell+round('calendar','calendar','查看日历')+'</div>'+
-   '<div class="dy-date"><span>'+today.slice(0,4)+' 年　'+week(today)+'</span><h2>'+label(today)+'</h2>'+
-   btn('compose',I(me?'edit':'plus',18)+(me?'编辑今天':'写下今天'),'dy-start')+'</div></div>';
-  const status=d.status!=='online'||d.pending?btn('retry',d.status==='connecting'?'正在连接…':d.status==='offline'?'已离线 · 重连':d.pending+' 条待同步','dy-sync'):'';
-  const intro=me?'':'<section class="dy-first"><h3>今天的心情，是什么天气？</h3>'+forecast(-1,'begin')+'</section>';
-  const head='<div class="dy-head"><h3>'+(selected?label(selected):d.pair?'我们的日常':'我的日常')+'</h3>'+status+(selected?btn('all','查看全部 '+I('x',15),'dy-quiet'):'')+'</div>';
-  const blank='<div class="dy-blank">'+(selected?'这一天还没有记录。':d.pair?'把今天的心情和计划，留给彼此。':'写下想做的事，完成后轻点划掉。<br>绑定伙伴后，你们分享的日子会出现在这里。')+'</div>';
-  const from=lastSun;lastSun=sun;lastSky=current;
-  content.innerHTML=top+'<div class="dy-stream">'+(selected?'':intro)+head+(rows.length?rows.slice(0,limit).map(rowView).join(''):blank)+
-   (rows.length>limit?btn('more','更早的日子','dy-more'):'')+'</div>';
-  if(from!==sun){
-   const orb=content.querySelector('.dy-orb');
-   requestAnimationFrame(()=>requestAnimationFrame(()=>{orb.style.transform='translateY('+(-48*sun)+'px)'}))
+  silence();watcher.disconnect();
+  const text=$('#mo-reply')?.value||'';
+  const focused=$('#mo-reply')===document.activeElement;
+  const cards=posts.map(p=>{
+   const author=who(p.mine);
+   const photos=p.media.filter(m=>m.mime==='image/jpeg'),voice=p.media.find(m=>m.mime==='audio/mp4');
+   const mood=Number.isInteger(p.mood)?face(p.mood,p.mine,40):'';
+   const gallery=photos.map((a,i)=>btn('zoom','<img alt="照片 '+(i+1)+'" data-asset="'+a.id+'">','','data-i="'+i+'"')).join('');
+   const authorLink='<div class="mo-person">'+portrait(author.avatar,40)+'<div><strong>'+E(author.name)+'</strong><time>'+when(p.at)+(p.shared?'':' · 仅自己')+'</time></div>'+mood+'</div>';
+   const comments=p.comments.map(c=>'<div class="mo-reply"><b>'+E(who(c.mine).name)+'</b> '+E(c.text)+' <small>'+when(c.at)+'</small>'+
+    (c.mine?btn('uncomment',icon('x',13),'','aria-label="删除评论" data-id="'+c.id+'"'):'')+'</div>').join('');
+   const input=p.id===commenting?'<div class="dy-input"><input id="mo-reply" placeholder="说点什么…" aria-label="评论" value="'+E(text)+'" maxlength="400" enterkeyhint="send">'+btn('send',icon('paper',19),'dy-add','aria-label="发送评论"')+'</div>':'';
+   return '<article class="mo-card" data-post="'+p.id+'" data-owner="'+(p.mine?'mine':'peer')+'">'+authorLink+
+    (p.text?'<p class="mo-text">'+E(p.text)+'</p>':'')+
+    (photos.length?'<div class="mo-photos count-'+photos.length+'">'+gallery+'</div>':'')+
+    '<div class="mo-actions">'+(voice?audioButton(voice):'')+'<i></i>'+(p.mine?btn('erase','删除','mo-delete'):'')+
+    btn('comment',icon('chat',17)+(p.comments.length||'评论'),'mo-comment')+'</div>'+
+    (comments?'<div class="mo-comments">'+comments+'</div>':'')+input+'</article>'
+  }).join('');
+  feed.innerHTML=(cards||(selected?'<div class="mo-blank">这一天还没有动态</div>':
+    '<section class="mo-empty"><div>'+face(0,true,55)+face(8,false,55)+'</div><h3>把喜欢的瞬间留在这里</h3><p>'+(pair?'发给 '+E(who(false).name)+' 一张照片，或者说句话。':'未绑定时，发出的动态仅自己可见。')+'</p>'+
+    (pair?'':btn('pair',I('people',18)+' 绑定伙伴','dy-quiet'))+'</section>'))+
+    (more?btn('more','更早的动态','dy-more'):'');
+  scheduleMedia();
+  if(focused&&$('#mo-reply'))$('#mo-reply').focus()
+ }
+ async function listen(el,source){
+  const old=playing;silence();if(old?.btn===el)return;
+  const player=new Audio();
+  const label=el.innerHTML.replace(/^<svg.*?<\/svg>/,'');
+  playing={btn:el,player,label};
+  el.innerHTML=icon('pause',16)+label;
+  player.onended=()=>{if(playing?.player===player)silence()};
+  player.onerror=()=>{if(playing?.player===player){silence();notice('无法播放这段录音，请重试')}};
+  try{
+   const url=source||await resource(el.dataset.id);
+   if(playing?.player!==player)return;
+   player.src=url;await player.play()
+  }catch(e){if(playing?.player===player){silence();notice('录音暂时无法播放')}}
+ }
+ async function zoom(post,i){
+  const photos=post.media.filter(m=>m.mime==='image/jpeg');
+  const ticket=++calTicket;
+  modal('zoom',(i+1)+' / '+photos.length,'<div id="mo-view">正在加载照片…</div>'+
+   (photos.length>1?'<div class="mo-viewbar">'+btn('prevImg','上一张')+btn('nextImg','下一张')+'</div>':''),'mo-lightbox');
+  const viewer=find('mo-view');viewer.dataset.post=post.id;viewer.dataset.index=i;
+  try{
+   const url=await resource(photos[i].id);
+   if(mode==='zoom'&&ticket===calTicket)viewer.innerHTML=btn('close','<img alt="查看照片" src="'+url+'">')
+  }catch(e){viewer.textContent='暂时无法打开这张照片';fail(e)}
+ }
+ function cancelCapture(){
+  if(!rec)return;
+  const r=rec;rec=null;clearInterval(r.timer);
+  dayNative?.(r.channel,{op:'cancel',id:r.id});
+  r.resolve(null)
+ }
+ function capture(op){
+  if(!dayNative){notice('请在智齿安卓应用中使用');return Promise.resolve(null)}
+  if(rec||posting)return Promise.resolve(null);
+  silence();
+  return new Promise(resolve=>{
+   const id=key(),channel=op==='dictate'?'voice':'media';
+   rec={id,channel,op,resolve,chunks:[]};
+   if(!dayNative(channel,{op:op==='dictate'?'start':op,id})){
+    cancelCapture();notice('请重新点按');return
+   }
+   recording('正在准备…')
+  })
+ }
+ function recording(msg=''){
+  const hint=find('mo-record');
+  if(!hint)return;
+  hint.hidden=!msg;hint.textContent=msg;
+  for(const [k,title] of [['record','录音'],['dictate','转文字']]){
+   const b=$('[data-day='+k+']');if(!b)continue;
+   const active=rec?.op===k;
+   b.innerHTML=icon(active?'stop':k==='record'?'wave':'dayMic',18)+(active?'完成':title);
+   b.classList.toggle('active',active)
   }
  }
- function modal(name,title,body){
-  const old=mode===name?layer.querySelector('.dy-panel')?.scrollTop||0:0;
-  mode=name;
-  root.classList.add('dy-open');layer.hidden=false;
-  layer.innerHTML='<section role="dialog" aria-modal="true" aria-label="'+title+'" class="dy-panel"><div class="dy-title"><h2>'+title+'</h2>'+round('close','x','关闭')+'</div>'+body+'</section>';
-  layer.firstChild.scrollTop=old;
+ function dayEvent({detail:m}){
+  if(!alive||!m)return;
+  if(m.type==='dayResume'){
+   if(d.collect().length&&mode==='archive')archive();
+   if(d.status==='online')invalidate();else d.retry();
+   permissions()
+  }
+  if(m.type==='daySettings')permissions();
+  if(m.type==='dayHelp')notice('请从系统设置或桌面小组件列表操作');
+  if(!rec||rec.id!==m.id||!['dayMedia','voice'].includes(m.type))return;
+  const r=rec;
+  if(m.state==='chunk'){r.chunks.push(m.data);return}
+  if(m.state==='recording'){
+   const at=Date.now();
+   const update=()=>recording('正在录音  '+pad(Math.min(60,Math.floor((Date.now()-at)/1000)))+'″ / 60″');
+   update();r.timer=setInterval(update,300);return
+  }
+  if(m.state==='processing'){clearInterval(r.timer);recording('正在处理…');return}
+  if(m.state==='listening'||m.state==='partial'){recording(m.text||'请说话…');return}
+  if(!['result','error','cancel'].includes(m.state))return;
+  rec=null;clearInterval(r.timer);recording();
+  if(m.state==='error')notice(m.text||'录入失败，请重试');
+  r.resolve(m.state!=='result'?null:r.channel==='voice'?m.text:{mime:m.mime,data:r.chunks.join(''),duration:m.duration||0})
  }
- function close(){
-  voice?.cancel();mode='';layer.hidden=true;layer.innerHTML='';root.classList.remove('dy-open')
+ function compose(){
+  silence();
+  if(!draft)draft={text:'',mood:null,scope:pair,images:[],audio:null,nonce:key()};
+  modal('compose','发动态','<textarea id="mo-write" maxlength="2000" rows="4" placeholder="此刻想分享什么？" aria-label="动态文字">'+E(draft.text)+'</textarea>'+
+   '<div id="mo-picks"></div><div id="mo-record" role="status" hidden></div><div class="mo-toolbar">'+btn('photo',icon('photo',18)+'照片')+btn('record',icon('wave',18)+'录音')+
+   btn('dictate',icon('dayMic',18)+'转文字')+'</div><h3>此刻心情 <small>选填</small></h3><div class="mo-moods">'+moods.map((m,i)=>btn('mood',face(i,true,39)+'<span>'+E(m)+'</span>','','data-i="'+i+'" aria-pressed="'+(draft.mood===i)+'"')).join('')+
+   '</div><div class="mo-recipient">'+(pair?portrait(who(false).avatar,24)+' 分享给 '+E(who(false).name):'仅自己可见 · 存于云端')+'</div>'+
+   btn('publish','发布','dy-primary')+btn('discard','清空草稿','dy-danger'),'mo-editor');
+  find('mo-write').oninput=e=>{draft.text=e.target.value};
+  picks()
+ }
+ const local=m=>'data:'+m.mime+';base64,'+m.data;
+ function picks(){
+  const el=find('mo-picks');if(!el||!draft)return;
+  const a=draft.audio;
+  el.innerHTML='<div class="mo-thumbs">'+draft.images.map((p,i)=>'<div><img src="'+local(p)+'" alt="照片 '+(i+1)+'">'+
+   btn('dropPhoto',I('x',15),'','aria-label="移除照片" data-i="'+i+'"')+'</div>').join('')+'</div>'+
+   (a?'<div class="mo-audio">'+audioButton(a,true)+round('dropVoice','x','删除录音')+'</div>':'')
+ }
+ async function add(op){
+  if(rec){
+   if(rec.op===op&&op!=='photo')dayNative(rec.channel,{op:'stop',id:rec.id});
+   return
+  }
+  const t=draft;
+  if(op==='photo'&&t.images.length>=photoLimit)return notice('一条动态最多 9 张图片');
+  if(op==='record'&&t.audio)return notice('请先移除上一次的录音');
+  const result=await capture(op);
+  if(!result||mode!=='compose'||t!==draft)return;
+  if(op==='photo')t.images.push(result);
+  else if(op==='record')t.audio=result;
+  else{
+   t.text=(t.text+(t.text?' ':'')+result).slice(0,2000);find('mo-write').value=t.text
+  }
+  picks()
+ }
+ async function publish(el){
+  if(posting||!draft)return;
+  if(rec)return notice('请先完成录入');
+  const t=draft,files=t.images.concat(t.audio?[t.audio]:[]);
+  if(!files.length&&!t.text.trim()&&t.mood==null)return notice('写点什么、添加照片或录音，也可以只选心情');
+  if(!ready){d.retry();return notice('等待联网后再发布，草稿已保留')}
+  posting=true;layer.firstChild.inert=true;
+  try{
+   const ids=[];
+   for(const f of files){
+    el.textContent='上传中 '+(ids.length+1)+' / '+files.length;
+    if(!f.remote||Date.now()-f.uploaded>90*60000){
+     const {id}=await ask('upload',{mime:f.mime,duration:f.duration,data:f.data},t.scope);
+     f.remote=id;f.uploaded=Date.now()
+    }
+    ids.push(f.remote)
+   }
+   el.textContent='正在发布…';
+   // Never acknowledge an edited draft with the id of a previous, lost response.
+   const body={text:t.text.trim(),mood:t.mood,media:ids};
+   const attempt=JSON.stringify(body);
+   if(t.attempt&&t.attempt!==attempt){
+    t.nonce=key();
+    for(const f of files)delete f.remote;
+    t.attempt=null;
+    throw Error('上次发送未确认。请先查看动态，修改已保留，再发将创建新动态')
+   }
+   t.attempt=attempt;
+   await ask('publish',{nonce:t.nonce,...body},t.scope);
+   if(!alive||t!==draft)return;
+   draft=null;posting=false;close();selected='';scroll.scrollTop=0;head();buzz(10);notice('已发布');await load()
+  }catch(e){fail(e)}
+  finally{if(t===draft){posting=false;if(el.isConnected){layer.firstChild.inert=false;el.textContent='发布'}}}
  }
  function pairPanel(){
   const value=find('day-join')?.value||'';
@@ -126,135 +387,18 @@ export function mountDay(root,self,notice,buzz){
   const offline=d.status!=='online',disabled=d.busy||offline?'disabled':'';
   const tip=offline?btn('retry',d.status==='connecting'?'正在连接…':'网络未连接，点此重试','dy-quiet'):'';
   if(d.pair){
-   modal('pair','我的日常伙伴','<div class="dy-duet">'+profile(self,57)+I('heart',21,true)+profile(d.peer,57)+'</div>'+
-    '<h3 class="dy-center">'+E(d.peer?.name||'已绑定')+'</h3><p class="dy-help">只有你们两人能看到分享的日记。编辑某天的日记，关掉分享后保存，即可撤回。</p>'+tip+
+   modal('pair','我的日常伙伴','<div class="dy-duet">'+portrait(self.avatar,57)+I('heart',21,true)+portrait(d.peer?.avatar??0,57)+'</div>'+
+    '<h3 class="dy-center">'+E(d.peer?.name||'已绑定')+'</h3><p class="dy-help">新动态只有你们两人能看到。解除绑定后，各自保留自己的动态，旧评论会被清除。</p>'+tip+
     btn('unlink','解除绑定','dy-danger',disabled));
   }else{
-   const code=d.code?'<div class="dy-ticket"><strong id="day-code">'+d.code.slice(0,4)+' '+d.code.slice(4)+'</strong><span>一次有效 · '+time(d.expires)+' 前使用</span>'+
+   const code=d.code?'<div class="dy-ticket"><strong id="day-code">'+d.code.slice(0,4)+' '+d.code.slice(4)+'</strong><span>一次有效 · '+shareTime(d.expires)+' 前使用</span>'+
     '<div>'+btn('copy',I('copy',16)+' 复制邀请码','dy-quiet')+btn('cancelInvite','撤销','dy-quiet',disabled)+'</div></div>':
     btn('invite',I('plus',18)+' 生成邀请码','dy-primary',disabled);
-   modal('pair','绑定日常伙伴','<p class="dy-help">把邀请码发给一个人，对方输入后即绑定。彼此分享的日记会同步到同一条时间线。已有日记保持私密。</p>'+code+tip+
+   modal('pair','绑定日常伙伴','<p class="dy-help">把邀请码发给一个人，对方输入后即绑定。彼此分享的动态会同步到同一条时间线。已有动态保持私密。</p>'+code+tip+
     '<div class="dy-alt">或输入对方的邀请码</div><div class="dy-input"><input id="day-join" autocomplete="off" inputmode="numeric" maxlength="12" placeholder="8 位邀请码" value="'+E(value)+'">'+btn('join','绑定','dy-add',disabled)+'</div>');
    if(focused)find('day-join')?.focus()
   }
  }
- function calendar(){
-  const m=when(month+'-01'),n=new Date(m.getFullYear(),m.getMonth()+1,0).getDate();
-  const byDate=new Map();
-  for(const {entry:e,mine} of d.rows()){
-   const v=byDate.get(e.date)||[];v[mine?0:1]=wash(e);byDate.set(e.date,v)
-  }
-  let grid='日一二三四五六'.split('').map(v=>'<span>'+v+'</span>').join('');
-  grid+='<i></i>'.repeat(m.getDay());
-  for(let i=1;i<=n;i++){
-   const date=month+'-'+pad(i),swatches=byDate.get(date)||[];
-   grid+=btn('pick',swatches.filter(Boolean).map(c=>'<i style="background:'+c+'"></i>').join('')+'<b>'+i+'</b>',date===today?'dy-now':'',
-     'data-date="'+date+'" aria-label="'+date+'" '+(date>today?'disabled':''))
-  }
-  modal('calendar','以前的日子','<div class="dy-month">'+round('prev','back','上个月')+month.slice(0,4)+' 年 '+ +month.slice(-2)+' 月'+btn('next',I('arrow',19),'dy-icon','aria-label="下个月" '+(month>=today.slice(0,7)?'disabled':''))+'</div><div class="dy-grid">'+grid+'</div>'+
-    '<p class="dy-help">颜色来自每天的心情。'+(d.pair?'同一天的两片天空，左边是你，右边是伙伴。':'轻点日期，回顾当天的记录。')+'</p>'+btn('all','回到全部日常','dy-primary'))
- }
-
- function showEditor(date=today,sky){
-  const row=own(date);
-  editing=structuredClone(row?.entry||empty(date));
-  if(sky!=null)editing.sky=sky;
-  ownerAtEdit=d.pair;
-  shared=!!d.pair&&(row?row.shared:true);editItem=-1;
-  drawEditor()
- }
- function drawEditor(){
-  const e=editing;
-  const past=e.date<shift(today,-1);
-  const dictate=dayNative?btn('mic',I('dayMic',21),'dy-icon dy-mic','aria-label="语音输入" aria-pressed="false"'):'';
-  const hint=dayNative?'<div id="day-speech" role="status" hidden></div><div class="dy-dictate">长按 ＋ 说话，上滑取消。优先使用本机识别，系统语音服务可能联网。</div>':'';
-  const input='<div id="day-plans"></div><div class="dy-input"><input id="day-item" autocomplete="off" maxlength="80" placeholder="加一件事，例如 散步 下午3点" enterkeyhint="done">'+dictate+btn('add',I('plus'),'dy-add','aria-label="添加事项"')+'</div>'+hint+
-     '<div class="dy-type"><label><input type="checkbox" id="day-keep">别忘了</label><label>'+I('time',17)+'<input aria-label="时间" id="day-time" type="time"></label></div>';
-  const note='<textarea wrap="soft" id="day-note" rows="3" maxlength="400" placeholder="想记下的一句话…" aria-label="一句话">'+E(e.note)+'</textarea>';
-  const share='<label class="dy-publish"><span id="day-recipient">'+(d.pair&&ownerAtEdit===d.pair?'分享给 '+E(d.peer?.name||'绑定伙伴'):'仅保存在本机')+'</span><input type="checkbox" id="day-share" '+(shared?'checked ':'')+(d.pair&&ownerAtEdit===d.pair?'':'disabled')+'></label>';
-  modal('edit',e.date===today?'写下今天':label(e.date)+' · '+week(e.date),
-    (!past?'<h3>开始时的天气</h3>'+forecast(e.sky,'sky')+'<h3>想做的事</h3>'+input+
-     '<details id="day-end" '+(e.end!=null?'open':'')+'><summary>一天结束时的天气 <span>'+(e.end==null?'选填':weather[e.end])+'</span></summary>'+forecast(e.end,'end')+'</details>'+note:
-     '<p class="dy-help">过去的日子保持原样，可以补写今天的回顾。</p>')+
-    (e.date<today&&e.after.length<8?'<textarea id="day-after" maxlength="200" rows="2" placeholder="补一句回顾，记在 '+label(today)+'…" aria-label="回顾"></textarea>':'')+
-    share+btn('save','保存','dy-primary')+(own(e.date)?btn('erase','删除这一天','dy-danger'):''));
-  plans()
- }
- function plans(){
-  const el=find('day-plans');if(!el)return;
-  el.innerHTML=editing.items.map((v,i)=>'<div class="dy-plan">'+btn('line'+i,(v.keep?'别忘了 · ':'')+E(v.text)+(v.time?'　'+E(v.time):''),i===editItem?'dy-active':'')+round('del'+i,'x','移除事项')+'</div>').join('')
- }
- function startItem(i=-1){
-  const item=editing.items[i];editItem=i;
-  find('day-item').value=item?.text||'';
-  find('day-time').value=item?.time||'';
-  find('day-keep').checked=!!item?.keep;
-  root.querySelector('[data-day="add"]').innerHTML=I(item?'check':'plus');
-  plans();if(item)find('day-item').focus()
- }
- function capture(){
-  const el=find('day-item');
-  if(el){
-   const item=itemValue(el.value,find('day-time').value,find('day-keep').checked);
-   if(!item.text){notice('写下一件想做的事');el.focus();return false}
-   if(editItem>=0)editing.items[editItem]={...item,done:editing.items[editItem].done};
-   else if(editing.items.length>=16){notice('一天最多 16 件事');return false}
-   else editing.items.push(item);
-   startItem()
-  }
-  return true
- }
- function saveEditor(){
-  if(find('day-speech')&&!find('day-speech').hidden)return notice('请先结束语音输入，等文字显示后再保存');
-  const el=find('day-item');
-  if(el&&(el.value.trim()||editItem>=0)&&!capture())return;
-  const note=find('day-note'),text=find('day-after')?.value.trim();
-  if(note)editing.note=note.value.trim();
-  const next=structuredClone(editing);
-  if(text)next.after.push({date:today,text});
-  const share=!!d.pair&&d.pair===ownerAtEdit&&find('day-share').checked;
-  if(d.save(next,share)){
-   if(selected!==next.date){selected='';root.scrollTop=0}
-   buzz(12);close();paint();
-   if(d.status!=='online'&&d.pending)notice('已存本机，联网后回到日常自动同步')
-  }
- }
- function leftovers(){
-  const row=own(shift(today,-1));
-  if(!row||!row.entry.items.some(t=>!t.done)){close();return}
-  reviewDate=row.entry.date;
-  modal('yesterday','昨天没做完的事',row.entry.items.map((it,i)=>it.done?'':'<div class="dy-left"><strong>'+E(it.text)+'</strong><div>'+
-    btn('move'+i,'挪到今天')+btn('finish'+i,'其实做了')+btn('drop'+i,'放下')+'</div></div>').join(''))
- }
- function resolve(action,index){
-  const row=own(reviewDate);
-  if(!row||row.entry.date!==shift(today,-1))return close();
-  const old=structuredClone(row.entry),it=old.items[index];
-  if(!it||it.done)return;
-  if(action==='move'){
-   const to=own(today),next=structuredClone(to?.entry||empty(today));
-   if(next.items.length>=16)return notice('今天的事项已满');
-   if(to?.shared&&!row.shared&&!mode.startsWith('confirm')){
-    modal('confirm','移到分享中的日记？','<p class="dy-help">今天的日记已分享，伙伴也会看到这件事。</p>'+btn('confirm'+index,'确认移入','dy-primary'));return
-   }
-   next.items.push(it);
-   if(!d.save(next,!!to?.shared))return
-  }
-  if(action==='finish')it.done=true;else old.items.splice(index,1);
-  if(d.save(old,row.shared))leftovers()
- }
- function paintChoice(group,choice){
-  for(const [i,b] of [...group.querySelectorAll('button')].entries())b.setAttribute('aria-pressed',String(i===choice))
- }
- function speech(parts){
-  if(mode!=='edit'||!find('day-item'))return;
-  const proposed=parts.map(p=>itemValue(p,'',find('day-keep').checked));
-  if(proposed.some(i=>!i.text||[...i.text].length>80))return notice('一句最多 80 字，请分开说');
-  if(proposed.length+editing.items.length>16)return notice('剩余位置不足，一天最多 16 件事');
-  editing.items.push(...proposed);plans();buzz(10);
-  notice('已加到草稿，轻点事项可以修改')
- }
- const voice=dayNative?mountVoice(root,(op,id)=>dayNative('voice',{op,id}),speech,notice):null;
  function permissions(){
   const box=find('day-permission');if(!box)return;
   const cfg=dayNative('settings');
@@ -265,146 +409,182 @@ export function mountDay(root,self,notice,buzz){
  function reminders(){
   const cfg=dayNative('settings');
   if(!cfg)return notice('提醒设置暂不可用');
-  const clock=(key,title,i)=>'<div class="dy-setting">'+symbol(i,22)+'<label for="day-'+key+'">'+title+'</label><input id="day-'+key+'" type="time" value="'+E(cfg[key])+'">'+btn('clear'+key,I('x',15),'dy-clear','aria-label="关闭'+title+'"')+'</div>';
+  const clock=(key,title,i)=>'<div class="dy-setting">'+face(i,true,24)+'<label for="day-'+key+'">'+title+'</label><input id="day-'+key+'" type="time" value="'+E(cfg[key])+'">'+btn('clear'+key,I('x',15),'dy-clear','aria-label="关闭'+title+'"')+'</div>';
   const opts=[-1,0,5,10,15,30].map(v=>'<option value="'+v+'" '+(cfg.lead===v?'selected':'')+'>'+(v<0?'关闭':v===0?'准时':'提前 '+v+' 分钟')+'</option>').join('');
-  const hours=clock('morning','早安计划',0)+clock('evening','晚安回顾',3)+'<div class="dy-setting">'+I('time',21)+'<label for="day-lead">我的待办</label><select id="day-lead">'+opts+'</select></div>';
+  const hours=clock('morning','早间提醒',0)+clock('evening','晚间提醒',3)+ (d.rows().some(r=>r.mine&&r.entry.items.length)?'<div class="dy-setting">'+I('time',21)+'<label for="day-lead">旧待办</label><select id="day-lead">'+opts+'</select></div>':'<input type="hidden" id="day-lead" value="-1">');
   const pin=cfg.pin?btn('pin',I('plus',16)+' 添加到桌面','dy-quiet'):'<p class="dy-help">长按桌面空白处，在小组件中选择「智齿组合 · 日常」。</p>';
   modal('reminders','提醒与桌面','<div class="dy-settings">'+hours+'</div>'+
-   '<div class="dy-dictate">留空关闭早晚提醒。已写计划或记录晚安，当天不再提醒。待办只提醒自己，完成即取消。</div><div id="day-permission"></div>'+
-   '<section class="dy-widget-info"><h3>我们的日常</h3><p>桌面会显示自己的记录（含仅自己可见的内容）和伙伴的分享。轻点圆圈即可勾选或撤销自己的事项。</p>'+
-   '<div class="dy-mini" aria-hidden="true">'+weather.map((v,i)=>'<i style="background:'+tint(i)+'">'+symbol(i,18)+'</i>').join('')+'</div>'+pin+'</section>'+
+   '<div class="dy-dictate">留空关闭早晚提醒。旧待办仅提醒自己，完成即取消。</div><div id="day-permission"></div>'+
+   '<section class="dy-widget-info"><h3>我们的日常</h3><p>桌面会显示自己的记录（含仅自己可见的内容）和伙伴的分享。轻点心情即可发动态。</p>'+
+   '<div class="dy-mini" aria-hidden="true">'+moods.slice(0,7).map((v,i)=>face(i,true,28)).join('')+'</div>'+pin+'</section>'+
    btn('saveReminders','保存提醒','dy-primary'));
   permissions()
  }
- function dailyEvent(e){
-  const type=e.detail?.type;
-  if(type==='dayHelp')notice('请从系统设置或桌面小组件列表操作');
-  if(type==='daySettings'||type==='dayResume')permissions();
-  if(type==='daySettings'&&mode!=='reminders'){
-   const c=dayNative('settings');
-   if(c&&!c.granted&&(c.morning||c.evening||c.lead>=0))notice('已保存，请在系统设置中开启通知')
-  }
-  if(type==='dayResume')rollover()
+ function archive(){
+  modal('archive','过往日记',d.rows().map(({mine,entry:e,shared})=>'<section class="mo-old" data-date="'+e.date+'"><h3>'+e.date+' · '+E(who(mine).name)+'</h3>'+
+    '<p>'+E(e.note)+'</p>'+e.items.map((v,i)=>mine&&e.date>=localDate(Date.now()-86400000)?btn('tick',(v.done?'☑ ':'☐ ')+E(v.time+' '+v.text),'dy-quiet','data-i="'+i+'"'):'<p>'+(v.done?'☑ ':'☐ ')+E(v.time+' '+v.text)+'</p>').join('')+
+    e.after.map(a=>'<p>'+E(a.text)+'</p>').join('')+(mine&&shared?btn('unshare','撤回分享','dy-quiet'):'')+'</section>').join('')||'<p>没有过往日记</p>')
  }
- function act(el){
-  const action=el.dataset.day;
-  const [,key,n]=action.match(/^([a-zA-Z]+)(\d*)$/),i=+n;
-  const card=el.closest('article')?.dataset.key;
-  switch(key){
+ function settings(){
+  modal('settings','我的日常',btn('decorate',icon('brush')+' 背景与贴纸','mo-row')+
+    (dayNative?btn('reminders',icon('dayBell')+' 提醒与桌面','mo-row'):'')+btn('pair',icon('people')+' 我的伙伴','mo-row')+
+    (d.rows().length?btn('archive',icon('calendar')+' 过往日记','mo-row'):'')+
+    '<p class="dy-help">动态和评论保存在云端。未绑定时发布的动态仅自己可见。背景与贴纸保存在这台设备上。</p>')
+ }
+ function wall(){
+  let html=decorHTML(decor);
+  $('.mo-wall').innerHTML=html;
+  root.classList.toggle('mo-dressed',!!html)
+ }
+ function decorate(){
+  modal('decorate','背景与贴纸','<div id="mo-art"></div>','mo-art');
+  mountDecor(find('mo-art'),{value:decor,cancel:()=>close(),
+   choose:async()=>{const r=await capture('photo');return r?local(r):''},
+   save:async v=>{
+    try{decor=await decoration(self.key,v);wall();if(mode==='decorate')close();notice('装饰已保存')}
+    catch(e){fail(e)}
+   }})
+ }
+ async function calendar(){
+  const ticket=++calTicket,current=month;
+  if(mode!=='calendar')modal('calendar','心情日历','<div id="mo-month"></div>','mo-calendar');
+  const target=find('mo-month');
+  const draw=days=>mountCalendar(target,{month:current,days,me:self.name,peer:pair?who(false).name:'',
+   change:m=>{month=m;calendar()},select:date=>{close();show(date)}});
+  draw([]);
+  if(!ready)return;
+  try{
+   const info=await ask('calendar',{month:current,offset:-new Date(current+'-15T12:00:00').getTimezoneOffset()});
+   if(ticket===calTicket&&target.isConnected)draw(info.days)
+  }catch(e){fail(e)}
+ }
+ function show(date=''){
+  loadTicket++;selected=date;posts=[];more=false;commenting='';scroll.scrollTop=0;feed.innerHTML='';head();
+  if(ready)load();else d.retry()
+ }
+ async function act(el){
+  const k=el.dataset.day,i=+el.dataset.i;
+  const pid=el.closest('[data-post]')?.dataset.post;
+  const post=posts.find(p=>p.id===pid);
+  if(posting)return;
+  switch(k){
+   case 'close':return close();
+   case 'all':return show();
+   case 'more':return load(true);
+   case 'retry':if(d.status==='online')load();else d.refresh();return;
+   case 'settings':return settings();
+   case 'archive':return archive();
+   case 'tick':case 'unshare':{
+    const date=el.closest('[data-date]').dataset.date,row=d.rows().find(r=>r.mine&&r.entry.date===date);
+    if(!row)return;
+    const e=structuredClone(row.entry);if(k==='tick')e.items[i].done=!e.items[i].done;
+    if(d.save(e,k==='tick'&&row.shared))archive();return
+   }
+   case 'decorate':return decorate();
+   case 'calendar':month=(selected||localDate(Date.now())).slice(0,7);return calendar();
+   case 'compose':return compose();
+   case 'record':case 'photo':case 'dictate':return add(k);
+   case 'mood':
+    draft.mood=draft.mood===i?null:i;
+    for(const b of layer.querySelectorAll('[data-day=mood]'))b.setAttribute('aria-pressed',String(+b.dataset.i===draft.mood));
+    buzz(8);return;
+   case 'publish':return publish(el);
+   case 'discard':draft=null;return close();
+   case 'dropPhoto':draft.images.splice(i,1);return picks();
+   case 'dropVoice':silence();draft.audio=null;return picks();
+   case 'hear':return listen(el,local(draft.audio));
+   case 'listen':return listen(el);
+   case 'zoom':return zoom(post,i);
+   case 'prevImg':case 'nextImg':{
+    const v=find('mo-view'),p=posts.find(a=>a.id===v.dataset.post);
+    if(!p)return close();
+    const n=p.media.filter(a=>a.mime==='image/jpeg').length;
+    return zoom(p,(+v.dataset.index+n+(k==='prevImg'?-1:1))%n)
+   }
+   case 'comment':{
+    if(commentLock)return;
+    const prev=find('mo-reply');if(prev)prev.value='';
+    commenting=commenting===pid?'':pid;paint();
+    if(commenting){const input=find('mo-reply');input.focus();input.scrollIntoView({block:'center'})}
+    else if(checking){checking=false;load(false,true)}
+    return
+   }
+   case 'send':{
+    const text=find('mo-reply').value.trim();if(!text||commentLock)return;
+    commentLock=true;
+    try{
+     await ask('comment',{id:pid,text});commenting='';checking=false;buzz(9);await load()
+    }finally{commentLock=false}
+    return
+   }
+   case 'erase':case 'uncomment':{
+    const comment=k==='uncomment';
+    modal('remove',comment?'删除这条评论？':'删除这条动态？','<p class="dy-help">删除后无法恢复。</p>'+
+     btn('remove','确认删除','dy-primary dy-red','data-op="'+(comment?'uncomment':'delete')+'" data-id="'+(comment?el.dataset.id:pid)+'"'));return
+   }
+   case 'remove':{
+    el.disabled=true;
+    try{await ask(el.dataset.op,{id:el.dataset.id});close();await load()}
+    finally{el.disabled=false}
+    return
+   }
    case 'reminders':return reminders();
-   case 'pin':case 'exact':case 'notifications':if(!dayNative(key))notice('请在安卓系统中操作');return;
-   case 'clearmorning':case 'clearevening':find('day-'+key.slice(5)).value='';return;
+   case 'pin':case 'exact':case 'notifications':if(!dayNative(k))notice('请在安卓系统中操作');return;
+   case 'clearmorning':case 'clearevening':find('day-'+k.slice(5)).value='';return;
    case 'saveReminders':{
     const cfg={morning:find('day-morning').value,evening:find('day-evening').value,lead:+find('day-lead').value};
     if(!dayNative('configure',cfg))return notice('请重新点按保存');
     close();notice('已保存提醒');return
    }
-   case 'compose':return showEditor();
-   case 'begin':return showEditor(today,i);
-   case 'edit':return showEditor(card);
-   case 'evening':showEditor(today);find('day-end').open=true;find('day-end').scrollIntoView({block:'center'});break;
-   case 'sky':editing.sky=i;paintChoice(el.parentElement,i);break;
-   case 'end':editing.end=editing.end===i?null:i;paintChoice(el.parentElement,editing.end);find('day-end').querySelector('summary span').textContent=weather[editing.end]||'选填';break;
-   case 'line':if(editItem!==i&&find('day-item').value.trim()&&!capture())return;startItem(i);break;
-   case 'add':if(capture())find('day-item').focus();break;
-   case 'del':editing.items.splice(i,1);if(editItem===i)startItem();else if(editItem>i)editItem--;plans();break;
-   case 'save':return saveEditor();
-   case 'erase':return modal('erase','删除这一天？','<p class="dy-help">将删除 '+label(editing.date)+' 的记录和回顾，已分享的内容也会撤回。无法恢复。</p>'+btn('eraseYes','确认删除','dy-primary dy-red'));
-   case 'eraseYes':if(d.erase(editing.date)){selected='';close();paint()}break;
-   case 'done':{
-    const row=own(card);if(!row||card<shift(today,-1))return;
-    const e=structuredClone(row.entry);if(!e.items[i])return;
-    e.items[i].done=!e.items[i].done;
-    if(d.save(e,row.shared))buzz(9);break
-   }
-   case 'yesterday':return leftovers();
-   case 'move':case 'finish':case 'drop':return resolve(key,i);
-   case 'confirm':return resolve('move',i);
-   case 'calendar':month=(selected||today).slice(0,7);return calendar();
-   case 'prev':case 'next':{
-    const date=when(month+'-01');date.setMonth(date.getMonth()+(key==='prev'?-1:1));
-    if(date.getFullYear()>=2000&&stamp(date)<=today)month=stamp(date).slice(0,7);
-    return calendar()
-   }
-   case 'all':case 'pick':selected=el.dataset.date||'';limit=24;close();paint();root.scrollTop=0;break;
-   case 'more':limit+=24;paint();break;
-   case 'close':return close();
-   case 'retry':d.retry();break;
    case 'pair':return pairPanel();
-   case 'invite':d.send('invite');break;
-   case 'cancelInvite':d.send('cancel');break;
+   case 'invite':d.send('invite');return;
+   case 'cancelInvite':d.send('cancel');return;
    case 'join':{
     const code=find('day-join').value.replace(/\s/g,'');
-    if(!/^[0-9]{8}$/.test(code))return notice('请输入对方的 8 位邀请码');
-    d.send('join',{code});break
+    if(!/^\d{8}$/.test(code))return notice('请输入对方的 8 位邀请码');
+    d.send('join',{code});return
    }
-   case 'copy':{
+   case 'copy':
     if(!d.code||Date.now()>=d.expires)return notice('邀请码已过期');
-    const code=d.code;
-    if(native?.copy){native.copy(code);notice('邀请码已复制')}
-    else if(navigator.clipboard)navigator.clipboard.writeText(code).then(()=>notice('邀请码已复制')).catch(()=>notice('请长按复制邀请码'));
-    else notice('请长按复制邀请码');
-    break
-   }
-   case 'unlink':return modal('unlink','解除日常绑定？','<p class="dy-help">双方分享的日记将从服务器移除，各自在本机写下的日记会保留。此操作不影响好友房间和游戏存档。</p>'+btn('unlinkYes','确认解除','dy-primary dy-red'));
-   case 'unlinkYes':d.send('unlink');break
+    if(window.Duo?.copy)window.Duo.copy(d.code);
+    else if(navigator.clipboard)await navigator.clipboard.writeText(d.code);
+    else return notice('请长按复制邀请码');
+    notice('邀请码已复制');return;
+   case 'unlink':return modal('unlink','解除绑定？','<p class="dy-help">彼此将无法再看到对方的动态。各自保留自己发布的动态，双方在已分享动态下的旧评论会清除。此操作不影响游戏存档。</p>'+btn('unlinkYes','确认解除','dy-primary dy-red'));
+   case 'unlinkYes':d.send('unlink');return
   }
  }
  function click(e){
   const el=e.target.closest('[data-day]');
-  if(el&&!el.disabled&&(!mode||layer.contains(el)))act(el);
-  else if(e.target===layer&&mode!=='edit')close()
+  if(el&&!el.disabled&&(!mode||layer.contains(el)))act(el).catch(fail);
+  else if(e.target===layer&&!['compose','decorate'].includes(mode))close()
  }
  function enter(e){
   if(e.key!=='Enter'||e.isComposing||e.keyCode===229)return;
-  if(e.target.id==='day-item'||e.target.id==='day-join'){
-   e.preventDefault();root.querySelector('[data-day='+(e.target.id==='day-item'?'add':'join')+']')?.click()
-  }
+  const k=e.target.id==='mo-reply'?'send':e.target.id==='day-join'?'join':'';
+  if(k){e.preventDefault();$('[data-day='+k+']')?.click()}
  }
- function fit(){root.style.setProperty('--dy-height',root.clientHeight+'px')}
+ function visibility(){if(document.hidden)silence();else d.collect()}
+ const fit=()=>root.style.setProperty('--dy-height',root.clientHeight+'px');
  const resize=window.ResizeObserver?new ResizeObserver(fit):null;
  resize?.observe(root);fit();
- function rollover(){
-  const now=stamp(new Date());
-  if(now!==today){today=now;paint()}
-  if(dayNative&&!document.hidden){
-   const updated=d.collect();
-   if(updated.length){
-    if(mode==='edit')for(const p of updated)if(editing.date===p.date){
-     const i=editing.items[p.index];
-     if(i&&p.text===i.text&&p.time===i.time&&p.keep===i.keep)i.done=p.done
-    }
-    paint()
-   }
-  }
- }
- function pull(e){touchAt=!mode&&root.scrollTop<=0&&e.touches.length===1?e.touches[0].clientY:-1}
- function release(e){
-  if(!mode&&touchAt>=0&&!root.scrollTop&&e.changedTouches[0]?.clientY-touchAt>92){month=today.slice(0,7);calendar()}
-  touchAt=-1
- }
- const events={click,keydown:enter,touchstart:pull,touchend:release};
- for(const [name,fn] of Object.entries(events))root.addEventListener(name,fn,{passive:name.startsWith('touch')});
- if(dayNative)window.addEventListener('duoDay',dailyEvent);
- document.addEventListener('visibilitychange',rollover);
- const timer=setInterval(rollover,30000);
- prevPair=d.pair;paint();d.start();
+ root.addEventListener('click',click);root.addEventListener('keydown',enter);
+ window.addEventListener('duoDay',dayEvent);document.addEventListener('visibilitychange',visibility);
+ decoration(self.key).then(v=>{if(alive&&v&&!decor){decor=v;wall()}}).catch(()=>{});
+ dayNative?.('opened');head();d.start();
  function stop(){
-  voice?.();window.removeEventListener('duoDay',dailyEvent);
-  disposed=true;resize?.disconnect();clearInterval(timer);document.removeEventListener('visibilitychange',rollover);
-  for(const [name,fn] of Object.entries(events))root.removeEventListener(name,fn);
-  d.stop()
+  alive=false;cancelCapture();off();resize?.disconnect();watcher.disconnect();
+  window.removeEventListener('duoDay',dayEvent);document.removeEventListener('visibilitychange',visibility);
+  root.removeEventListener('click',click);root.removeEventListener('keydown',enter);d.stop()
  }
  stop.open=target=>{
-  rollover();
-  if(mode==='edit'){notice('已保留正在编辑的草稿');return}
-  if(mode)close();
-  if(/^sky[0-6]$/.test(target))return showEditor(today,+target.slice(-1));
-  if(target==='compose')return showEditor();
-  if(target==='evening')return act({dataset:{day:'evening'},closest:()=>null});
-  selected=/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(target)?target:'';
-  limit=24;paint();root.scrollTop=0
+  if(posting||mode==='compose')return;
+  close();
+  if(/^sky[0-6]$/.test(target)||target==='compose'||target==='evening'){
+   compose();if(target.startsWith('sky')&&draft.mood!==+target.slice(-1))$('[data-day=mood][data-i="'+target.slice(-1)+'"]').click()
+  }else if(/^20\d\d-\d\d-\d\d$/.test(target))show(target);
+  else show()
  };
- stop.back=()=>{if(mode)close();else if(selected){selected='';paint()}else return false;return true};
+ stop.back=()=>{if(mode)close();else if(selected)show();else return false;return true};
  return stop
 }

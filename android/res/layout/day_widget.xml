@@ -104,13 +104,13 @@
             android:layout_width="match_parent"
             android:layout_height="34dp"
             android:orientation="horizontal">
-            <ImageView style="@style/day_widget_weather" android:id="@+id/day_widget_sky0" android:src="@drawable/day_widget_sky0" />
-            <ImageView style="@style/day_widget_weather" android:id="@+id/day_widget_sky1" android:src="@drawable/day_widget_sky1" />
-            <ImageView style="@style/day_widget_weather" android:id="@+id/day_widget_sky2" android:src="@drawable/day_widget_sky2" />
-            <ImageView style="@style/day_widget_weather" android:id="@+id/day_widget_sky3" android:src="@drawable/day_widget_sky3" />
-            <ImageView style="@style/day_widget_weather" android:id="@+id/day_widget_sky4" android:src="@drawable/day_widget_sky4" />
-            <ImageView style="@style/day_widget_weather" android:id="@+id/day_widget_sky5" android:src="@drawable/day_widget_sky5" />
-            <ImageView style="@style/day_widget_weather" android:id="@+id/day_widget_sky6" android:src="@drawable/day_widget_sky6" />
+            <ImageView style="@style/day_widget_pick" android:id="@+id/day_widget_sky0" android:src="@drawable/day_widget_sky0" />
+            <ImageView style="@style/day_widget_pick" android:id="@+id/day_widget_sky1" android:src="@drawable/day_widget_sky1" />
+            <ImageView style="@style/day_widget_pick" android:id="@+id/day_widget_sky2" android:src="@drawable/day_widget_sky2" />
+            <ImageView style="@style/day_widget_pick" android:id="@+id/day_widget_sky3" android:src="@drawable/day_widget_sky3" />
+            <ImageView style="@style/day_widget_pick" android:id="@+id/day_widget_sky4" android:src="@drawable/day_widget_sky4" />
+            <ImageView style="@style/day_widget_pick" android:id="@+id/day_widget_sky5" android:src="@drawable/day_widget_sky5" />
+            <ImageView style="@style/day_widget_pick" android:id="@+id/day_widget_sky6" android:src="@drawable/day_widget_sky6" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

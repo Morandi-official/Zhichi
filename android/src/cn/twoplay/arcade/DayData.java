@@ -92,6 +92,16 @@ final class DayData {
             main.postDelayed(render,80);
         }
     }
+    static synchronized boolean posts(Context c,JSONObject incoming)throws Exception{
+        JSONObject s=data(c);
+        if(!s.getString("owner").equals(digest(incoming.getString("owner")))||
+           !s.getString("pair").equals(incoming.getString("pair")))return false;
+        JSONArray posts=incoming.getJSONArray("posts");
+        if(posts.length()>15)return false;
+        if(!commit(c,s.put("posts",posts).put("synced",System.currentTimeMillis())))return false;
+        repaint(c);
+        return true;
+    }
     static synchronized boolean mirror(Context c,JSONObject incoming)throws Exception{
         JSONObject s=data(c);
         if(!s.getString("owner").equals(digest(incoming.getString("owner"))))return false;
@@ -99,6 +109,7 @@ final class DayData {
         boolean fresh=incoming.getBoolean("fresh"),same=pair.equals(s.optString("pair"));
         JSONArray rows=incoming.getJSONArray("rows");
         if(rows.length()>28)return false;
+        if(!same)s.remove("posts");
         if(fresh||!same||pair.isEmpty()){
             s.put("pair",pair).put("peer",fresh?incoming.opt("peer"):JSONObject.NULL)
                 .put("synced",fresh?System.currentTimeMillis():0);
@@ -230,6 +241,7 @@ final class DayData {
            !before.getString("pair").equals(s.getString("pair"))||
            before.optLong("synced")!=s.optLong("synced"))return;
         boolean linked=s.getString("pair").equals(res.getString("pair"));
+        s.put("posts",linked?res.optJSONArray("posts"):null);
         JSONArray rows=linked?res.getJSONArray("rows"):new JSONArray();
         JSONArray old=s.getJSONArray("rows"),edits=s.getJSONArray("edits");
         for(int i=0;i<old.length();i++){

@@ -15,7 +15,7 @@ class Base {
     protected void onResume(){resumes++;}
 }
 class MainActivity extends Base {
-    MainActivity sand=this,calls=this,cinema=this,dayVoice=this;
+    MainActivity sand=this,calls=this,cinema=this,dayVoice=this,dayMedia=this;
     void dayEvent(String json){}
     static class DayReminders { static void rearm(MainActivity a){} }
     void pause(){}

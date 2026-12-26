@@ -48,6 +48,7 @@ public final class LocalGame {
     private static native int scrollAlbum(int chapter);
     private static native int pressRank(int close);
     private static native int selectLevel(int level,int expectedCleared,int voucherIndex);
+    private static final int MAX_VOUCHERS=10000;
     private boolean selecting;
     // Read and spend on the same Unity thread as the actual chapter and
     // wallet. Never change progress during a background or stale operation.
@@ -55,7 +56,7 @@ public final class LocalGame {
         boolean read=level==0&&cleared==0&&serial==0;
         if(!sceneReady||!live()||selecting||buying||
            !read&&(lastTab!=2||cleared!=lastCleared||level<=cleared+1||level>2500||
-                    serial<1||serial>2)){callback.accept(null);return;}
+                    serial<1||serial>MAX_VOUCHERS)){callback.accept(null);return;}
         selecting=true;
         int epoch=walletEpoch;
         player.queueGLThreadEvent(()->{
@@ -67,7 +68,7 @@ public final class LocalGame {
             main.post(()->{
                 if(epoch!=walletEpoch||!live()){callback.accept(null);return;}
                 selecting=false;
-                callback.accept(used>=0&&used<=2&&(read||used==serial)?new int[]{used}:null);
+                callback.accept(used>=0&&used<=MAX_VOUCHERS&&(read||used==serial)?new int[]{used}:null);
                 if(!read)homeMayChange();
             });
         });

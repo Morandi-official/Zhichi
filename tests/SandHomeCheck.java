@@ -14,7 +14,7 @@ final class UnityPlayer {
     static int pass(int target,int completed,int serial){
         assert draining:"pass used outside UnityMain";
         if(target==0)return used;
-        assert target==811&&completed==500&&serial==1;
+        assert target==811&&completed==500&&serial==used+1;
         return ++used;
     }
     static int rank(int close){
@@ -127,11 +127,25 @@ public class SandHomeCheck {
         fresh.voucher(501,500,1,r->{assert r==null;});
         fresh.voucher(811,499,1,r->{assert r==null;});
         fresh.voucher(2501,500,1,r->{assert r==null;});
-        fresh.voucher(811,500,3,r->{assert r==null;});
+        fresh.voucher(811,500,10001,r->{assert r==null;});
+        fresh.voucher(811,500,0,r->{assert r==null;});
         fresh.voucher(811,500,1,r->{assert r[0]==1;});
         fresh.voucher(811,500,1,r->{assert r==null;});
         player.drain();tick(0);
         assert UnityPlayer.used==1;
+        UnityPlayer.used=2;
+        for(int i=3;i<=7;i++){
+            final int expected=i;
+            fresh.voucher(811,500,i,r->{assert r[0]==expected;});
+            player.drain();tick(0);
+            assert UnityPlayer.used==i;
+        }
+        fresh.voucher(0,0,0,r->{assert r[0]==7;});
+        player.drain();tick(0);
+        UnityPlayer.used=10001;
+        fresh.voucher(0,0,0,r->{assert r==null;});
+        player.drain();tick(0);
+        UnityPlayer.used=7;
         fresh.album(-1);fresh.album(2);fresh.album(5);idle(0);
         fresh.album(1);player.drain();tick(0);
         assert UnityPlayer.selected==1;

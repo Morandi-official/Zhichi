@@ -93,6 +93,7 @@ public final class MainActivity extends Activity {
     private final SandHost sand=new SandHost(this);
     private final SandReport sandReport=new SandReport(this);
     private final CallMedia calls = new CallMedia(this);
+    private final DayMedia dayMedia=new DayMedia(this);
     private final DayVoice dayVoice=new DayVoice(this);
     private final java.util.concurrent.atomic.AtomicReference<String> dayTarget=new java.util.concurrent.atomic.AtomicReference<>("");
     private volatile long dayTouch=-5000;
@@ -406,7 +407,7 @@ public final class MainActivity extends Activity {
     }
     boolean choosingPhotos(){return photos.prompting();}
     @Override protected void onActivityResult(int code,int result,Intent data) {
-        if(!dayVoice.result(code,result,data)&&!photos.result(code,result,data))super.onActivityResult(code,result,data);
+        if(!dayMedia.result(code,result,data)&&!dayVoice.result(code,result,data)&&!photos.result(code,result,data))super.onActivityResult(code,result,data);
     }
     boolean atHome() {return foreground;}
     boolean captureFocus(){return hasWindowFocus()||cinema.visible()||sand.keyFocus();}
@@ -491,6 +492,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] results) {
         super.onRequestPermissionsResult(code,names,results);
+        dayMedia.permission(code,results);
         dayVoice.permission(code,results);
         if(code==DAY_NOTIFY){DayReminders.rearm(this);dayEvent("{\"type\":\"daySettings\"}");return;}
         calls.result(code,names,results);
@@ -558,7 +560,7 @@ public final class MainActivity extends Activity {
         sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
     }
     @Override protected void onPause() {
-        dayVoice.pause();
+        dayMedia.pause();dayVoice.pause();
         storageOwner=null;
         // The non-interactive :sand window does not cover this view. Keep
         // the surface, touch bridge and live call until actual backgrounding.
@@ -568,7 +570,7 @@ public final class MainActivity extends Activity {
         // existing room and tracks until the user responds or truly leaves.
         // BtSession tracks the visible activity stack across Android
         // dialogs and navigation between the lobby and player.
-        if(!cinema.active()&&!calls.prompting()&&!dayVoice.prompting())pauseGame();
+        if(!cinema.active()&&!calls.prompting()&&!dayVoice.prompting()&&!dayMedia.prompting())pauseGame();
         super.onPause();
     }
     @Override protected void onStop() {
@@ -577,7 +579,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
-        dayVoice.destroy();
+        dayMedia.destroy();dayVoice.destroy();
         photos.cancel();
         sand.destroy();vitals.close();clearBrowse();clearSandFrames();
         cinema.dispose();
@@ -636,10 +638,24 @@ public final class MainActivity extends Activity {
                     case "opened":DayReminders.opened(a);return "true";
                     case "settings":return DayReminders.settings(a).put("pin",
                         AppWidgetManager.getInstance(a).isRequestPinAppWidgetSupported()).toString();
+                    case "posts":return Boolean.toString(DayData.posts(a,args));
+                    case "media":
+                        String input=args.optString("op");
+                        if(("record".equals(input)||"photo".equals(input))&&SystemClock.uptimeMillis()-dayTouch>2000)return "false";
+                        runOnUiThread(()->{
+                            if(!trusted(owner))return;
+                            if("record".equals(input)||"photo".equals(input))dayVoice.action("cancel","");
+                            dayMedia.action(input,args.optString("id"));
+                        });
+                        return "true";
                     case "voice":
                         String action=args.optString("op");
                         if(("start".equals(action)||"hold".equals(action))&&SystemClock.uptimeMillis()-dayTouch>2000)return "false";
-                        runOnUiThread(()->{if(trusted(owner))dayVoice.action(action,args.optString("id"));});
+                        runOnUiThread(()->{
+                            if(!trusted(owner))return;
+                            if("start".equals(action)||"hold".equals(action))dayMedia.action("cancel","");
+                            dayVoice.action(action,args.optString("id"));
+                        });
                         return "true";
                     case "pin":case "configure":case "notifications":case "exact":
                         if(SystemClock.uptimeMillis()-dayTouch>2200)return "false";
@@ -766,14 +782,14 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(trusted(owner))calls.arrivalConsent(owner,on);});
         }
         @JavascriptInterface public void prepareArrival(){
-            runOnUiThread(()->{if(trusted(owner)){dayVoice.action("cancel","");calls.prepareArrival(owner);}});
+            runOnUiThread(()->{if(trusted(owner)){dayMedia.action("cancel","");dayVoice.action("cancel","");calls.prepareArrival(owner);}});
         }
         @JavascriptInterface public void prepareCapture(final boolean mic,final boolean camera){
             runOnUiThread(new Runnable(){
-                @Override public void run(){dayVoice.action("cancel","");calls.arm(owner,mic,camera);}
+                @Override public void run(){dayMedia.action("cancel","");dayVoice.action("cancel","");calls.arm(owner,mic,camera);}
             });
         }
-        @JavascriptInterface public boolean capturePrompt(){return calls.prompting()||dayVoice.prompting();}
+        @JavascriptInterface public boolean capturePrompt(){return calls.prompting()||dayVoice.prompting()||dayMedia.prompting();}
         @JavascriptInterface public void mediaLevel(final int percent){
             if(percent<0||percent>100)return;
             runOnUiThread(()->{
@@ -794,7 +810,7 @@ public final class MainActivity extends Activity {
                     // WebView from one BT activity to another. Remember the
                     // request, but wait for a visible surface to route audio.
                     if(!visibleApp(owner)&&!cinema.active())return;
-                    dayVoice.action("cancel","");inCall=true;sand.call(true);
+                    dayMedia.action("cancel","");dayVoice.action("cancel","");inCall=true;sand.call(true);
                     cinema.updateAudioMode();
                     resumeCallAudio();
                 }

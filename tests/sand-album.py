@@ -379,11 +379,27 @@ public class Check{
     service.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
    }catch(Exception e){throw new AssertionError(e);}
   }
+  void checkBatch(int total,int used){
+   float w=Math.min(view.w/s-32,938),row=Math.min((h-493)/5,w/5+64),top=h/2-2*row-5;
+   menu.passes(total,used);
+   for(int i=0;i<total-used;i++){
+    menu.scene(1,i,0);menu.scene(2,i,0);
+    assert frame(0).texts.contains("选关券 ×"+(total-used-i));
+    tapPass(261,182);loaded();
+    int next=i+1;
+    tapPass(((next%5)-2)*w/5,top+(next/5)*row);
+    tapPass(145,h/2+249);tapPass(145,h/2+249);
+    assert spending==i+1&&serial==used+i+1&&target==i+2&&base==i;
+    menu.passResult(true);menu.passes(total,used+i+1);
+   }
+   assert !frame(0).texts.contains("选关券 ×1");
+   menu.close();
+  }
   void checkPasses(){
    float w=Math.min(view.w/s-32,938),row=Math.min((h-493)/5,w/5+64),top=h/2-2*row-5;
    menu.scene(2,0,0);
    assert !frame(0).texts.contains("选关券 ×2");
-   menu.passes(2);
+   menu.passes(2,0);
    assert frame(0).texts.contains("选关券 ×2");
    tapPass(261,182);loaded();
    assert frame(0).texts.containsAll(Arrays.asList("选关图鉴","1 / 100","1","25","剩余 2 张"));
@@ -415,7 +431,7 @@ public class Check{
    tapPass(w*2/5,top+4*row);
    tapPass(145,h/2+249);
    assert spending==2&&serial==1;
-   menu.passResult(true);menu.passes(1);
+   menu.passResult(true);menu.passes(2,1);
    assert signPress==1&&Math.abs(deliveredY-h/2+82)<1&&deliveredX==0;
    assert !frame(0).texts.contains("选关图鉴");
    menu.scene(1,2002,0);menu.scene(2,2002,0);
@@ -427,7 +443,7 @@ public class Check{
    assert frame(0).texts.contains("+100 金币");
    tapPass(145,h/2+249);
    assert spending==3&&serial==2&&target==2004&&base==2002;
-   menu.passResult(true);menu.passes(0);
+   menu.passResult(true);menu.passes(2,2);
    assert signPress==2&&!frame(0).texts.contains("选关券 ×1");
    menu.close();
   }
@@ -792,6 +808,8 @@ public class Check{
   int w=view.w=wh[0];view.h=wh[1];s=Math.min(w/750f,view.h/1334f);g=(w/s-750)/2;h=view.h/s;
   new MenuCase().check();
   new MenuCase().checkPasses();
+  new MenuCase().checkBatch(5,0);
+  new MenuCase().checkBatch(7,2);
   new MenuCase().checkPause();
   android.content.res.AssetManager.missingEnd=true;
   new MenuCase().checkPause();

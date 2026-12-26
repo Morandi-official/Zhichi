@@ -16,7 +16,10 @@ import android.text.style.StrikethroughSpan;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONArray;
@@ -27,11 +30,15 @@ import org.json.JSONObject;
 public final class DayWidget extends AppWidgetProvider {
     private static final String ACTION = "cn.twoplay.arcade.DAY_WIDGET";
     private static final String PAGES = "day_widget_pages";
-    private static final String[] SKY = {"晴天", "多云", "阴天", "雾天", "雪天", "雨天", "雷雨"};
+    // Same order as web/day-mood.js. The seven older launcher routes
+    // still work, and all ten moods can be shown in the feed.
+    private static final String[] MOODS = {"特别开心", "平静", "有点懵", "生气", "低落",
+        "焦虑", "难过", "疑惑", "甜蜜", "困困"};
     private static final int[] TILES = {
         R.drawable.day_widget_sky0, R.drawable.day_widget_sky1, R.drawable.day_widget_sky2,
         R.drawable.day_widget_sky3, R.drawable.day_widget_sky4, R.drawable.day_widget_sky5,
-        R.drawable.day_widget_sky6
+        R.drawable.day_widget_sky6, R.drawable.day_widget_sky7, R.drawable.day_widget_sky8,
+        R.drawable.day_widget_sky9
     };
     private static final int[] PICKS = {
         R.id.day_widget_sky0, R.id.day_widget_sky1, R.id.day_widget_sky2,
@@ -58,7 +65,7 @@ public final class DayWidget extends AppWidgetProvider {
 
     @Override public void onDeleted(Context c, int[] ids) {
         SharedPreferences.Editor edit = c.getSharedPreferences(PAGES, 0).edit();
-        for (int id : ids) edit.remove(Integer.toString(id));
+        for (int id : ids) edit.remove(Integer.toString(id)).remove("head"+id);
         edit.apply();
     }
 
@@ -75,7 +82,8 @@ public final class DayWidget extends AppWidgetProvider {
                     intent.getIntExtra("index", -1), intent.getStringExtra("version"))) render(c);
         } else if ("page".equals(op)) {
             c.getSharedPreferences(PAGES, 0).edit()
-                .putInt(Integer.toString(id), intent.getIntExtra("index", 0)).apply();
+                .putInt(Integer.toString(id), intent.getIntExtra("index", 0))
+                .putString("head"+id, intent.getStringExtra("version")).apply();
             render(c);
         } else if ("refresh".equals(op)) {
             render(c);
@@ -96,80 +104,112 @@ public final class DayWidget extends AppWidgetProvider {
     }
 
     private static final class Line {
-        final JSONObject row, entry, task;
-        final int index;
-        final String message;
+        final JSONObject row, task;
+        final int index, mood;
+        final String date, clock, message;
+        final boolean moment;
+
+        Line(JSONObject post,String summary,int mood) {
+            row=post;task=null;index=-1;moment=true;
+            LocalDateTime when=LocalDateTime.ofInstant(Instant.ofEpochMilli(post.optLong("at")),ZoneId.systemDefault());
+            date=when.toLocalDate().toString();
+            clock=when.toLocalTime().toString().substring(0,5);
+            this.mood=mood;message=summary;
+        }
         Line(JSONObject row, JSONObject entry, JSONObject task, int index, String message) {
-            this.row = row;
-            this.entry = entry;
-            this.task = task;
-            this.index = index;
-            this.message = message;
+            this.row=row;this.task=task;this.index=index;this.message=message;
+            date=entry.optString("date");clock="";mood=-1;moment=false;
         }
     }
 
-    private static int sky(JSONObject entry) {
-        int n = entry.optInt("end", entry.optInt("sky", 0));
-        return n < 0 || n >= SKY.length ? 0 : n;
+    private static String summary(JSONObject post,int mood) {
+        int photos=0,seconds=0;
+        JSONArray media=post.optJSONArray("media");
+        if(media!=null)for(int i=0;i<media.length();i++){
+            JSONObject asset=media.optJSONObject(i);
+            if(asset==null)continue;
+            if("image/jpeg".equals(asset.optString("mime")))photos++;
+            if("audio/mp4".equals(asset.optString("mime")))seconds=asset.optInt("duration");
+        }
+        String tags=photos==0?"":photos+" 张照片";
+        if(seconds>0)tags+=(tags.isEmpty()?"":" · ")+seconds+" 秒语音";
+        String body=post.optString("text").trim().replace('\n',' ').replace('\r',' ');
+        if(!body.isEmpty())return tags.isEmpty()?body:tags+"  "+body;
+        if(!tags.isEmpty())return tags;
+        return mood<0?"":MOODS[mood];
     }
 
-    /** Pin one line from each person's newest day on a small widget. Keep all
-     * further tasks, notes and reviews reachable without opening the app. */
+    /** Put each partner's latest moment on the compact first page. Further
+     * posts stay newest-first. Older journal tasks remain accessible afterward. */
     private static final class Feed {
         final LocalDate now = LocalDate.now();
         final String today = now.toString(), yesterday = now.minusDays(1).toString();
         final List<Line> lines = new ArrayList<>();
         final String me, peer;
-        int completed;
-        boolean pending;
+        final boolean paired;
 
         Feed(JSONObject data) {
             JSONObject mine = data.optJSONObject("me"), partner = data.optJSONObject("peer");
             me = mine == null ? "我" : mine.optString("name", "我");
             peer = partner == null ? "伙伴" : partner.optString("name", "伙伴");
+            paired = partner != null && !data.optString("pair","").isEmpty();
+            List<Line> moments = new ArrayList<>();
+            JSONArray posts=data.optJSONArray("posts");
+            if(posts!=null)for(int i=0;i<posts.length();i++){
+                JSONObject post=posts.optJSONObject(i);
+                if(post==null||post.optLong("at")<=0||(!paired&&!post.optBoolean("mine")))continue;
+                int mood=post.optInt("mood",-1);
+                if(mood<0||mood>=MOODS.length)mood=-1;
+                String message=summary(post,mood);
+                if(!message.isEmpty())moments.add(new Line(post,message,mood));
+            }
+            moments.sort((a,b)->Long.compare(b.row.optLong("at"),a.row.optLong("at")));
+            append(moments);
+
+            // Legacy weather codes are unrelated to the new mood indices.
             JSONArray rows = data.optJSONArray("rows");
             if (rows == null) return;
-            boolean paired = partner != null && !data.optString("pair", "").isEmpty();
-            boolean firstMine = true, firstPeer = true;
-            List<Line> rest = new ArrayList<>();
+            List<Line> legacy = new ArrayList<>();
             for (int n = 0; n < rows.length(); n++) {
                 JSONObject row = rows.optJSONObject(n);
                 if (row == null) continue;
-                boolean own = row.optBoolean("mine");
-                if (!own && (!paired || !row.optBoolean("shared"))) continue;
+                if (!row.optBoolean("mine") && (!paired || !row.optBoolean("shared"))) continue;
                 JSONObject e = row.optJSONObject("entry");
                 if (e == null) continue;
-                boolean current = today.equals(e.optString("date"));
-                pending |= own && row.optBoolean("pending");
-                int start = rest.size();
                 JSONArray tasks = e.optJSONArray("items");
                 if (tasks != null) {
                     for (int j = 0; j < tasks.length(); j++) {
                         JSONObject task = tasks.optJSONObject(j);
                         if (task == null) continue;
-                        if (current && own && task.optBoolean("done")) completed++;
                         String time = task.optString("time");
-                        rest.add(new Line(row, e, task, j, (time.isEmpty() ? "" : time + "  ")
+                        legacy.add(new Line(row, e, task, j, (time.isEmpty() ? "" : time + "  ")
                             + task.optString("text")));
                     }
                 }
                 String note = e.optString("note").trim();
-                if (!note.isEmpty()) rest.add(new Line(row, e, null, -1, note));
+                if (!note.isEmpty()) legacy.add(new Line(row, e, null, -1, note));
                 JSONArray after = e.optJSONArray("after");
                 if (after != null) {
                     for (int j = after.length() - 1; j >= 0; j--) {
                         JSONObject review = after.optJSONObject(j);
-                        if (review != null) rest.add(new Line(row, e, null, -1, "回顾  " + review.optString("text")));
+                        if (review != null) legacy.add(new Line(row, e, null, -1, "回顾  " + review.optString("text")));
                     }
                 }
-                if (rest.size() == start) rest.add(new Line(row, e, null, -1, SKY[sky(e)]));
-                if (own ? firstMine : firstPeer) {
-                    lines.add(rest.remove(start));
-                    if (own) firstMine = false;
-                    else firstPeer = false;
+            }
+            append(legacy);
+        }
+
+        void append(List<Line> incoming){
+            if(incoming.isEmpty())return;
+            Line first=incoming.remove(0);
+            lines.add(first);
+            for(int i=0;i<incoming.size();i++){
+                if(incoming.get(i).row.optBoolean("mine")!=first.row.optBoolean("mine")){
+                    lines.add(incoming.remove(i));
+                    break;
                 }
             }
-            lines.addAll(rest);
+            lines.addAll(incoming);
         }
 
         String dateLabel(String date) {
@@ -184,21 +224,25 @@ public final class DayWidget extends AppWidgetProvider {
         RemoteViews item = new RemoteViews(c.getPackageName(), R.layout.day_widget_line);
         boolean own = line.row.optBoolean("mine");
         boolean done = line.task != null && line.task.optBoolean("done");
-        String date = line.entry.optString("date");
+        String date = line.date;
         boolean interactive = own && line.task != null &&
             (feed.today.equals(date) || feed.yesterday.equals(date));
         String name = own ? feed.me : feed.peer;
         String label = feed.dateLabel(date);
-        int mood = sky(line.entry);
-        item.setImageViewResource(R.id.day_widget_mood, TILES[mood]);
+        if(label.isEmpty())label=line.clock;
+        int mood=line.mood;
+        item.setViewVisibility(R.id.day_widget_mood, mood>=0?View.VISIBLE:View.GONE);
+        if(mood>=0)item.setImageViewResource(R.id.day_widget_mood, TILES[mood]);
         item.setTextViewText(R.id.day_widget_name, name);
         item.setTextViewText(R.id.day_widget_date, label);
         item.setTextColor(R.id.day_widget_name, muted);
         item.setTextColor(R.id.day_widget_date, muted);
         item.setViewVisibility(R.id.day_widget_date, label.isEmpty() ? View.GONE : View.VISIBLE);
-        item.setContentDescription(R.id.day_widget_name, name + "，" + date + "，" + SKY[mood] +
-            (own && !line.row.optBoolean("shared") ? "，仅自己" : ""));
-        PendingIntent open = DayData.open(c, date, 70000000 + date.hashCode());
+        item.setContentDescription(R.id.day_widget_name, name + "，" + date +
+            (mood>=0?"，"+MOODS[mood]:"") +
+            (!line.moment && own && !line.row.optBoolean("shared") ? "，仅自己" : ""));
+        PendingIntent open = line.moment ? DayData.open(c,"day",70100)
+            : DayData.open(c, date, 70000000 + date.hashCode());
         item.setOnClickPendingIntent(R.id.day_widget_name, open);
         item.setOnClickPendingIntent(R.id.day_widget_date, open);
         item.setOnClickPendingIntent(R.id.day_widget_mood, open);
@@ -227,22 +271,24 @@ public final class DayWidget extends AppWidgetProvider {
         int ink = night ? 0xfffff7ec : 0xff27241f;
         int muted = night ? 0xffdfd3cc : 0xff64594f;
         int total = feed.lines.size();
-        // 28dp header + 34dp weather + 6dp padding. Most 4x2 hosts have
+        // 28dp header + 34dp mood picker + 6dp padding. Most 4x2 hosts have
         // 110dp of usable height, large tablet and 4x4 hosts get more rows.
         boolean palette = height >= 88;
         int content = Math.max(16, height - (palette ? 68 : 34));
         int limit = content / Math.max(18, Math.round(18 * cfg.fontScale));
         int rows = Math.max(1, Math.min(8, Math.min(limit, Math.max(2, content / 26))));
         int pages = Math.max(1, (total + rows - 1) / rows);
-        int first = c.getSharedPreferences(PAGES, 0).getInt(Integer.toString(id), 0);
+        // Keep manual paging until a new post arrives. An old journal cursor
+        // must not hide the latest moment after an update or account change.
+        String head = total>0 && feed.lines.get(0).moment
+            ? Integer.toHexString(feed.lines.get(0).row.optString("id").hashCode()) : "";
+        SharedPreferences prefs = c.getSharedPreferences(PAGES, 0);
+        int first = head.equals(prefs.getString("head"+id, "")) ? prefs.getInt(Integer.toString(id), 0) : 0;
         int page = first < 0 || first >= total ? 0 : first / rows;
         int start = page * rows, end = Math.min(start + rows, total);
-        String title = feed.now.getMonthValue() + "月" + feed.now.getDayOfMonth() + "日  周"
-            + "一二三四五六日".charAt(feed.now.getDayOfWeek().getValue() - 1);
-        if (width >= (pages > 1 ? 286 : 218) * cfg.fontScale) {
-            if (feed.pending) title += "  ·  待同步";
-            else if (feed.completed > 0) title += "  ·  做完" + feed.completed + "件";
-        }
+        String title = feed.paired ? "我们的日常" : "我的日常";
+        if(width >= (pages > 1 ? 272 : 220) * cfg.fontScale)
+            title += "  ·  " + feed.now.getMonthValue() + "月" + feed.now.getDayOfMonth() + "日";
         PendingIntent home = DayData.open(c, "day", 70100);
         v.setOnClickPendingIntent(R.id.day_widget_root, home);
         v.setOnClickPendingIntent(R.id.day_widget_title, home);
@@ -270,11 +316,11 @@ public final class DayWidget extends AppWidgetProvider {
             v.setTextViewText(R.id.day_widget_page, (page + 1) + "/" + pages);
             v.setInt(R.id.day_widget_next, "setColorFilter", muted);
             v.setInt(R.id.day_widget_prev, "setColorFilter", muted);
-            v.setOnClickPendingIntent(R.id.day_widget_next, action(c, id, "page", (page + 1) % pages * rows, "", ""));
-            v.setOnClickPendingIntent(R.id.day_widget_prev, action(c, id, "page", (page + pages - 1) % pages * rows, "", ""));
+            v.setOnClickPendingIntent(R.id.day_widget_next, action(c, id, "page", (page + 1) % pages * rows, "", head));
+            v.setOnClickPendingIntent(R.id.day_widget_prev, action(c, id, "page", (page + pages - 1) % pages * rows, "", head));
         }
-        for (int i = 0; i < SKY.length; i++) {
-            v.setContentDescription(PICKS[i], SKY[i] + "，写日常");
+        for (int i = 0; i < PICKS.length; i++) {
+            v.setContentDescription(PICKS[i], MOODS[i] + "，发动态");
             v.setOnClickPendingIntent(PICKS[i], DayData.open(c, "sky" + i, 70102 + i));
         }
         return v;

@@ -1,4 +1,5 @@
 import {nativeSandReady,mountNativeSand,sandHidden} from './sand-native.js';
+import {watchPasses} from './sand-grant.js';
 import {SandLedger,walletPort} from './sand-wallet.js';
 import {giftWindow} from '../sand/gifts.js';
 
@@ -31,6 +32,7 @@ export function playSand(board,fx,opt,compat){
   }
  }catch{return compat(board,fx,opt)}
  let closed=false,held=false,mode='boot',pending=null,dialog,active,port,wrap,classic,watch;
+ let passes;
  let gain=opt.sound?.gameVolume?.()??.65;
  const ledger=new SandLedger(localStorage);
  const player={mem:{}};
@@ -63,7 +65,7 @@ export function playSand(board,fx,opt,compat){
  }
  function close(){
   if(closed)return;
-  closed=true;clearInterval(watch);finish({status:'offline'});port?.close();
+  closed=true;passes?.close();clearInterval(watch);finish({status:'offline'});port?.close();
   if(window.sandRedeem===redeem)delete window.sandRedeem;
   if(mode==='classic')try{flush()}catch{}
   dialog?.remove();classic?.ctrl?.close();wrap?.remove();player.sand?.close();
@@ -121,7 +123,10 @@ export function playSand(board,fx,opt,compat){
    else if(!closed){
     const initialized=await port.send('init');
     if(!initialized)notify('余额暂未核对，下次进入将重试');
-    else if(opt.sandPasses)port.passes()
+    // A slow init callback must not suppress vouchers. The outstanding
+    // classic transfer has already settled and Unity owns its own serial.
+    if(!closed&&typeof opt.sandPasses==='function'&&!passes)
+     passes=watchPasses(opt.sandPasses,n=>port.passes(n),awake)
    }
   }catch{notify('本机存储不可用，暂时无法切换玩法')}
   if(closed)return;
@@ -214,7 +219,7 @@ export function playSand(board,fx,opt,compat){
  main=Object.create(player.sand);main.initializing=true;
  setMode('boot');use(main);
  fx.mem.freeze=on=>{
-  held=on;player.mem.freeze?.(on);
+  held=on;player.mem.freeze?.(on);passes?.visibility();
   if(mode==='classic')classic?.ctrl?.hold(on)
  }
 }
