@@ -315,7 +315,7 @@ final class SandMenu extends View {
         // Only tint our sprites in those cases. SandEnd draws its own scrim.
         if(boardVisible){
             boolean sheet=gameSettings();
-            board.draw(c,sheet||boardPaused&&!ending.visible(),sheet&&!card||propSheet&&!sheet);
+            board.draw(c,sheet||boardPaused&&!ending.visible(),sheet&&!card,propSheet&&!sheet);
         }
         if(card){
             if(mask>=16)settings.draw(c);else prize.draw(c);

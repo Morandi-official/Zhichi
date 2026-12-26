@@ -278,7 +278,7 @@ final class SandBoard {
         c.restoreToCount(save);
     }
 
-    void draw(Canvas c,boolean dim,boolean nativeSheet){
+    void draw(Canvas c,boolean dim,boolean nativeSettings,boolean nativeOffer){
         if(!visible)return;
         if(dim!=tinted){
             tinted=dim;
@@ -299,10 +299,16 @@ final class SandBoard {
         c.clipOutPath(button);
         // A pause event can precede the actual sheet. Never punch a hole
         // through the wooden plate for a dialog which is not visible yet.
-        // A skinned sheet draws on top in this same canvas pass. If only
-        // the Unity sheet is available, leave its whole slot label to Unity.
-        if(nativeSheet)c.clipRect(-w/(2*k),0,w/(2*k),h*.5f/k-466);
-        else badge(c,h*.5f/k);
+        // Slot and item dialogs share a centred 626-unit native panel.
+        // Keep the dimmed wood visible behind its left edge. Never draw
+        // on the dialog, or expose the squeezed stock text under our art.
+        if(nativeOffer){
+            int edge=c.save();
+            c.clipRect(-w/(2*k),0,-314,h/k);
+            badge(c,h*.5f/k);
+            c.restoreToCount(edge);
+        }else if(!nativeSettings)badge(c,h*.5f/k);
+        if(nativeSettings||nativeOffer)c.clipRect(-w/(2*k),0,w/(2*k),h*.5f/k-466);
         c.translate(0,innerTop/k);
         c.scale(unit/k,unit/k);
         crown(c,innerTop/unit);

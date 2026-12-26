@@ -117,14 +117,15 @@ public String score="";
  public boolean isHardwareAccelerated(){return gpu;}
  public Canvas(){}
  public Canvas(Bitmap b){target=b;}
- public int level;
+ public int level,railLevel;
+ public boolean railCount;
  public int save(){return ++level;}
 public void restore(){--level;assert level>=0;}
- public void restoreToCount(int n){assert level>=n;level=n-1;}
+ public void restoreToCount(int n){assert level>=n;level=n-1;if(railLevel>level)railLevel=0;}
 public String head;
  public boolean dim;
  public float lastScale,pulse;
- public void drawText(String s,float x,float y,Paint p){assert s!=null;texts.add(s);if(target!=null)target.text.add(s);}
+ public void drawText(String s,float x,float y,Paint p){assert s!=null;if("1/6".equals(s))railCount=railLevel>0&&p.shade;texts.add(s);if(target!=null)target.text.add(s);}
 public void drawBitmap(Bitmap b,Object src,RectF dst,Paint p){
  assert b!=null;cached=b;if(b.id!=null)sprites.add(b.id);
  if("text_combo1".equals(b.id))pulse=lastScale;
@@ -139,7 +140,9 @@ public void drawBitmap(Bitmap b,Object src,RectF dst,Paint p){
 }
 public void drawPath(Path p,Paint a){}
  public void drawColor(int c){if(target!=null)target.covered=true;}
- public void clipRect(float a,float b,float c,float d){}
+ public void clipRect(float a,float b,float c,float d){
+  if(a<=-373&&b==0&&c==-314&&d>0)railLevel=level;
+ }
  public void drawCircle(float a,float b,float c,Paint p){}
  public int shield;
  public void drawRoundRect(float x,float y,float w,float h,float r,float t,Paint p){
@@ -503,9 +506,12 @@ public class Check{
    // Props sits in the Unity surface. Leave its centre clear, and
    // re-enable the label as soon as the same live game resumes.
    assert menu.hud(67,16,770,0,12,1630|(0x161<<16),0,-1,-1,false);
-   assert !frame(100).sprites.contains("sp")&&!layer.text.contains("1/6");
+   Canvas covered=frame(100);
+   assert covered.sprites.contains("sp")&&covered.railCount&&layer.text.contains("1/6");
+   assert covered.railLevel==0;
    assert menu.hud(67,16,770,0,0,1630|(0x161<<16),0,-1,-1,false);
-   assert frame(100).sprites.contains("sp")&&layer.text.contains("1/6");
+   Canvas restored=frame(100);
+   assert restored.sprites.contains("sp")&&!restored.railCount&&layer.text.contains("1/6");
    // Stage and ACK artwork without showing a second level/score on
    // top of a delayed Unity frame. Keep it out of the cast layer too.
    assert menu.hud(501,23,998,3,8,2399,0,-1,-1,false);
