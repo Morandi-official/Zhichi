@@ -17,9 +17,10 @@ function read(i,ssrc=1){
  ]);
  perf.rtc(stats,base+1200*i,s,undefined,29.84)
 }
+s.motion={track:s.camera,lens:2,webMax:59.94};
 read(1);read(2);read(3);
 const sample=perf.sample(s,base+3900,false);
-const expected={cAJbuf:40,cSrcFps:29.8,cQMs:1,cLimit:2,cRepair:0,cNackN:4,cPliN:2,cFreezeN:0,cJgoal:50,cJmin:20};
+const expected={cLens60:2,cWebMax:59.9,cAJbuf:40,cSrcFps:29.8,cQMs:1,cLimit:2,cRepair:0,cNackN:4,cPliN:2,cFreezeN:0,cJgoal:50,cJmin:20};
 assert.deepEqual(Object.fromEntries(rtcFields.map(k=>[k,sample[k]])),expected);
 assert.equal(sample.cJbuf,40);
 assert(!JSON.stringify(sample).includes('confidential'));

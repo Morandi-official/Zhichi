@@ -199,6 +199,8 @@ export class CallStats{
    set(out,'cTier',s.tier);
    if(s.motion?.track===s.camera){
     set(out,'cCap60',s.motion.limit);
+    set(out,'cLens60',s.motion.lens);
+    set(out,'cWebMax',s.motion.webMax,10);
     set(out,'cWantFps',s.relay?s.relay.plan?.fps??s.sendFps:s.requestedFps??s.sendFps)
    }
    const dims=s.camera.getSettings?.();

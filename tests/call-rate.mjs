@@ -15,6 +15,18 @@ const {Phone}=await import('../web/calls/phone.js');
 const wait=()=>new Promise(resolve=>setImmediate(resolve));
 const canvas=()=>({getContext:()=>({drawImage(){}})});
 globalThis.document={createElement:canvas};
+{
+ const settings={width:720,height:1280,facingMode:'environment',frameRate:59.94};
+ const s={camera:{getSettings:()=>settings,getCapabilities:()=>({frameRate:{max:30}})},front:true,captureHeight:1080};
+ startCamera(s,Duo);
+ assert.equal(s.motion.limit,720);
+ assert.equal(s.motion.lens,2);
+ assert.equal(s.motion.webMax,30);
+ settings.frameRate=30;settings.facingMode='user';
+ startCamera(s,Duo);
+ assert.equal(s.motion.limit,0);
+ assert.equal(s.motion.lens,3);
+}
 const camera=(max=60)=>({
  width:1280,height:720,fps:30,
  getCapabilities:()=>({frameRate:{max}}),

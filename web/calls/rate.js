@@ -8,16 +8,27 @@ export function startCamera(s,native){
  const track=s.camera;
  s.motion=null;s.sendFps=0;
  if(!track)return;
- let hw=0,max,live;
- try{hw=native?.cameraHighRate?.(!!s.front)||0}catch{}
+ let hw=0,max,settings;
+ try{settings=track.getSettings?.()}catch{}
+ // facingMode is an ideal constraint. A browser may silently select a
+ // different camera. Use its actual direction and dimensions if available.
+ const mode=settings?.facingMode,live=settings?.frameRate;
+ const front=mode==='user'||mode==='environment'?mode==='user':!!s.front;
+ try{hw=native?.cameraHighRate?.(front)||0}catch{}
  try{max=track.getCapabilities?.().frameRate?.max}catch{}
- try{live=track.getSettings?.().frameRate}catch{}
+ const short=Math.min(settings?.width,settings?.height);
+ const height=short>0?short:s.captureHeight;
+ const active=height>=1080?1080:height>=720?720:0;
  // Some browsers expose a generic max of 30 even on a high-speed sensor.
  // Their limits must also be respected. An already active 60 Hz track can
  // override incomplete vendor tables for its current size.
- const limit=live>=58&&s.captureHeight>=720?s.captureHeight:
+ const limit=live>=58&&active?active:
    hw<0||max>0&&max<58?0:hw===1080||hw===720?hw:max>=58?720:0;
- s.motion={track,limit,hdUntil:0,pauseUntil:0,bad:0,trial:0,steady:0,misses:{720:0,1080:0}};
+ // Keep initial ceilings distinct from temporary thermal/encoder backoff.
+ // 0 unknown, 1 unavailable in a normal session, 2 up to 720p, 3 up to 1080p.
+ const lens=hw===1080?3:hw===720?2:hw<0?1:0;
+ const webMax=Number.isFinite(max)&&max>0&&max<=480?max:undefined;
+ s.motion={track,limit,lens,webMax,hdUntil:0,pauseUntil:0,bad:0,trial:0,steady:0,misses:{720:0,1080:0}};
 }
 // getSettings().frameRate can keep reporting 30 when a camera actually
 // supplies 15. Only the sender's own video source can distinguish this from
