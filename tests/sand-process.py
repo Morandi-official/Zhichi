@@ -599,7 +599,8 @@ public final class SandHudCheck implements LocalGame.Host {
     public void note(String s){throw new AssertionError();}
     public void haptic(){throw new AssertionError();}
     public void request(int id,int price,String title,String s){throw new AssertionError();}
-    public void menu(int page,int cleared,int mask){}
+    int sheet;
+    public void menu(int page,int cleared,int mask){sheet=mask;}
     public void hud(int l,int p,int s,int c,int flags,int fine,int id,int reward,int until,int clear){
         assert !UnityPlayer.draining;
         data=new int[]{l,p,s,c,flags,fine,id,reward,until,clear};
@@ -696,7 +697,26 @@ public final class SandHudCheck implements LocalGame.Host {
         tick(120);assert player.jobs.isEmpty();
         game.active(false);
     }
+    void lateSettings(){
+        android.os.Looper.reset();game.active(true);
+        UnityPlayer.root=2;UnityPlayer.state=0;
+        game.sync(-1,-1,-1,-1,-1,row->{assert row[5]==2;});
+        player.drain();tick(0);game.hudReady(0);
+        board=(1L<<32)|(6L<<52)|160;detail=0;popup=-1L<<32;
+        sample(1);game.hudReady(1);assert sheet==0;
+        // Don't interpret the payout of a real modal as a settings mask.
+        popup=(27L<<32)|12;sample(2);assert sheet==0;
+        popup=-1L<<32;sample(3);assert sheet==0;
+        // No new gesture is required for a late card to be recognised.
+        popup=27L<<32;sample(4);assert sheet==27;
+        check(1,0,160,0,6,0,0,-1,-1,0);
+        tick(200);assert player.jobs.isEmpty();
+        board=(1L<<32)|170;popup=0;
+        game.homeMayChange();tick(16);player.drain();tick(0);sample(8);
+        assert sheet==0;game.active(false);
+    }
     public static void main(String[] args){
+        new SandHudCheck().lateSettings();
         new SandHudCheck().exercise();
         new SandHudCheck().restoreUnderSettings();
         System.out.println("HUD: score, combo, progress, matched ACK, rendered frames, pause and reset passed.");

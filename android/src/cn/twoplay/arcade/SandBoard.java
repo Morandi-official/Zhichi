@@ -260,6 +260,11 @@ final class SandBoard {
         c.translate(w*.5f,0);
         c.scale(k,k);
         c.clipOutPath(button);
+        // Unity owns the dimmed modal itself. Until a matching replacement
+        // is ready, never paint an Android label on top of the native panel.
+        // Keep the animal, level and progress above its top edge. The live
+        // nine-slice, belt and underlying slot label are still in Unity.
+        if(dim)c.clipOutRect(-317,h*.5f/k-448,317,h*.5f/k+407);
         badge(c,h*.5f/k);
         c.translate(0,innerTop/k);
         c.scale(unit/k,unit/k);

@@ -213,6 +213,17 @@ public final class LocalGame {
                         publishBoard(sample,extra,state);
                     return;
                 }
+                // The menu query is gesture-driven and can finish before
+                // Unity opens Settings. Catch a late opening on the first
+                // validated board snapshot, without polling the paused UI.
+                int sheet=(int)(state>>32);
+                boolean settings=((sample>>>52)&4)!=0 && (state&127)==0
+                        && sheet>=24 && sheet<=31;
+                if(settings){
+                    lastTab=lastCleared=0;
+                    lastMask=sheet;
+                    home.menu(0,0,sheet);
+                }
                 publishBoard(sample,extra,state);
                 // Throttle idle/covered scenes. Never enqueue a second
                 // sample if the previous Unity job has not returned.

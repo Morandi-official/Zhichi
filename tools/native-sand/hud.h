@@ -351,6 +351,8 @@ static int victory_controls(void *assembly,void *panel,void *boolean,void *core)
 
 // This path runs on the game queue, after scene readiness and outside
 // purchasing/boot probes. The Java side allows at most one pending sample.
+static int card_settings(void *,void *,void *,void *);
+
 static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
                        void *instance,void *get,int acknowledged,void *group,void *core,void *ui) {
     int id=2;
@@ -363,7 +365,7 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     if (!header) return 0;
     void *widgets[]={at_path(header,"LevelBadge"),at_path(header,"ScoreBadge"),
                      at_path(header,"ProgressTrack"),at_path(header,"ProgressPercent")};
-    void *popup=0,*guide=0,*single=il2cpp_class_from_name(system,"System","Single");
+    void *popup=0,*guide=0,*settings=0,*single=il2cpp_class_from_name(system,"System","Single");
     if (!tmp || !widgets[0] || !widgets[1] || !widgets[2] || !widgets[3]) goto original;
     void *string=il2cpp_class_from_name(system,"System","String");
     void *integer=il2cpp_class_from_name(system,"System","Int32");
@@ -401,7 +403,10 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
             // A pending ExitLevel can retain Settings behind it.
             // Report only a real, initialized, unambiguous card. The
             // original Unity buttons remain the only source of actions.
-            if (id!=4) {
+            if (id==4) {
+                if (il2cpp_object_get_class(panel)==il2cpp_class_from_name(assembly,UI,"PortPopupUI") &&
+                    active(panel,"get_isActiveAndEnabled",boolean)) settings=panel;
+            } else {
                 if (!modal && (id==6 || id==7 || id==12) &&
                     il2cpp_object_get_class(panel)==il2cpp_class_from_name(assembly,UI,"PortPopupUI") &&
                     active(panel,"get_isActiveAndEnabled",boolean) &&
@@ -448,6 +453,14 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     board_hud.clear=hud_fade(popup,group,single,boolean,0,
                              modal>0 && acknowledged==(level|(modal<<12)));
     board_hud.reward=board_hud.until=-1;
+    // A touch may precede the asynchronous creation of BeachSettingsCard
+    // by several frames. Observe the real card on the same sample that
+    // dimmed the animal. Reuse the otherwise empty no-popup word only
+    // after verifying every control and excluding competing native panels.
+    if (modal==0 && settings && core) {
+        int mask=card_settings(assembly,core,boolean,settings);
+        if (mask>=24 && mask<=31) board_hud.reward=mask;
+    }
     if (modal>0) {
         board_hud.reward=modal==7?hud_resources(assembly,integer,boolean):hud_reward(assembly,config,integer);
         board_hud.until=hud_until(assembly,config,integer,level);
