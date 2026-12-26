@@ -53,7 +53,7 @@ jobs:
           sparse-checkout: ci
       - name: Verify the pinned source and recipient
         run: |
-          test "$SOURCE_SHA" = e287d680812a7b80189b1cf6a55f713c26a39887
+          test "$SOURCE_SHA" = 8c6249e8f247203fd0ae20685084cfeb1d6ac067
           python3 -IB ci/verify.py
       - name: Check hosted toolchain
         run: |

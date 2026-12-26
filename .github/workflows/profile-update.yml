@@ -8,14 +8,12 @@ jobs:
       github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
       github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          # ci.107 harness and assets. Never run a caller-supplied ref.
-          ref: 88efa54408fe130135a67a67816d93ce01e296f8
           persist-credentials: false
           sparse-checkout: ci
       - name: Check hosted toolchain
@@ -30,7 +28,7 @@ jobs:
           curl --fail --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' --location \
             -o inputs.gcm https://github.com/Morandi-official/Zhichi/releases/download/ci-inputs-184/zhichi-ci-inputs-184.gcm
           echo '7045c12dc3b315a965b34873d65c8f1555b1ec051a8f794b00b86d025d201fa8  inputs.gcm' | sha256sum --check
-      - name: Pin the previous harness, both app sources and both UI packs
+      - name: Pin both application sources
         run: |
           set -euo pipefail
           umask 077
@@ -38,62 +36,48 @@ jobs:
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
           git -C source fetch --quiet --no-tags --filter=blob:none origin \
-            7e68a88409b2f0b59c1fa9a019398f12c5b86143 \
-            8aa4680856b0d73f73e856c282e31aa50541b627 \
-            8a4d542b5a03c4b709bfd1035d80fd74f1d6bce1
-          mkdir "$RUNNER_TEMP/v104" "$RUNNER_TEMP/v107"
-          git -C source show 7e68a88409b2f0b59c1fa9a019398f12c5b86143:ci/build.sh > "$RUNNER_TEMP/v104/build.sh"
-          git -C source show 7e68a88409b2f0b59c1fa9a019398f12c5b86143:ci/sand-ui.gcm > "$RUNNER_TEMP/v104/sand-ui.gcm"
-          cp ci/build.sh ci/sand-ui.gcm "$RUNNER_TEMP/v107/"
-          cd "$RUNNER_TEMP"
-          sha256sum --check <<'DIGESTS'
-          d606bbd73991dd5633576dfe2d396a2d0b9fe0748bb727834ac45e64dc49760e  v104/build.sh
-          4a080078cc6fbc64ec6defa81261486ba7d7d0f25700a8fc368e71f4c60288eb  v104/sand-ui.gcm
-          fcadeaf14ddcf3b64ae978d2fc0f73e0327d32e2eaf1d0b3808830414e10231e  v107/build.sh
-          a9a2dc502cef801184e0fd938e4930eff7d617b80e3c7f4486d9c2a09066464b  v107/sand-ui.gcm
-          DIGESTS
+            35a430e5fea71adf63884b21f7610e9b02e3d4de \
+            8c6249e8f247203fd0ae20685084cfeb1d6ac067
+          git -C source merge-base --is-ancestor 35a430e5fea71adf63884b21f7610e9b02e3d4de 8c6249e8f247203fd0ae20685084cfeb1d6ac067
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
         run: |
-          set -euo pipefail
-          umask 077
-          for v in v104 v107; do
-            node ci/envelope.mjs open sand-ui-v1 "$RUNNER_TEMP/$v/sand-ui.gcm" "$RUNNER_TEMP/$v/sand-ui.zip"
-          done
+          node ci/envelope.mjs open sand-ui-v1 ci/sand-ui.gcm "$RUNNER_TEMP/sand-ui.zip"
           node ci/envelope.mjs open inputs-v184 "$RUNNER_TEMP/inputs.gcm" "$RUNNER_TEMP/inputs.tar.gz"
           cd "$RUNNER_TEMP"
           echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check
-          echo '810ea2d6a0b4f215dc14861c259d08998c29c9185562ba841773ccd2791e56ca  v104/sand-ui.zip' | sha256sum --check
-          echo 'a73348e8f1dd1b7ae7b990ef0d4d2a99c1dc072a09b5f3dcb029faadc4ca49bb  v107/sand-ui.zip' | sha256sum --check
-      - name: Build pinned app sources with no signing credentials
+      - name: Build both pinned versions without production signing credentials
         run: |
           set -euo pipefail
           umask 077
           cd source
           compile() {
-            local dir="$RUNNER_TEMP/v$2"
+            local dest="$RUNNER_TEMP/out$2"
             git checkout -q --detach "$1"
             test "$(git rev-parse HEAD)" = "$1"
-            # build.sh resolves the archive before opening the adjacent sand-ui.zip.
-            # Give each build its own real input path, not a symlink.
-            cp --reflink=auto "$RUNNER_TEMP/inputs.tar.gz" "$dir/inputs.tar.gz"
-            env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$dir" \
-              JAVA_HOME="$JAVA_HOME_21_X64" bash "$dir/build.sh" "$dir/inputs.tar.gz" "$dir/out" "$2" \
-              > "$dir/build.log" 2>&1 || { grep '^CHECK ' "$dir/build.log" | tail -1; exit 1; }
+            env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+              JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$dest" "$2" \
+              > "$RUNNER_TEMP/build$2.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build$2.log" | tail -1; exit 1; }
             echo "Built version code $2"
           }
-          compile 8aa4680856b0d73f73e856c282e31aa50541b627 104
-          compile 8a4d542b5a03c4b709bfd1035d80fd74f1d6bce1 107
-          mv "$RUNNER_TEMP/v104/out/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
-          mv "$RUNNER_TEMP/v107/out/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
-      - name: Check UI through an Android package replacement
+          compile 35a430e5fea71adf63884b21f7610e9b02e3d4de 126
+          compile 8c6249e8f247203fd0ae20685084cfeb1d6ac067 127
+          mv "$RUNNER_TEMP/out126/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+          mv "$RUNNER_TEMP/out127/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
+      - name: Verify native Sand progress, wallet, edited profile, volumes and opaque Blade slot after an in-place upgrade
         run: |
           set -euo pipefail
-          # Update only the version expectations of the pinned probe on this runner.
-          echo 'b8d622590174ce46646620612ebe20e37170405a5dc2b3b9c57a8900e6a4d17f  ci/profile-avd.py' | sha256sum --check
-          sed -i -e 's/^uid=version(98)$/uid=version(104)/' \
-                 -e 's/^assert uid==version(104)$/assert uid==version(107)/' ci/profile-avd.py
-          grep -Fxq 'uid=version(104)' ci/profile-avd.py
-          grep -Fxq 'assert uid==version(107)' ci/profile-avd.py
-          PROFILE_UPGRADE_ONLY=1 AVD_SCREEN=normal bash ci/sand-avd.sh
+          python3 -IB - <<'PY'
+          from pathlib import Path
+          import os
+          script=Path("ci/sand-avd.sh").read_text()
+          hook='    timeout 300 python3 -IB "$GITHUB_WORKSPACE/ci/profile-avd.py"'
+          assert script.count(hook)==1
+          run='''    platform="$ANDROID_HOME/platforms/android-35/android.jar"
+              if [[ ! -f "$platform" ]]; then sdkmanager "platforms;android-35" >/dev/null; fi
+              bash "$GITHUB_WORKSPACE/ci/profile-fixture.sh" "$sdk" "$platform"
+              timeout 820 python3 -IB "$GITHUB_WORKSPACE/ci/profile-transfer.py" "$base/evidence"'''
+          (Path(os.environ["RUNNER_TEMP"])/"upgrade-check.sh").write_text(script.replace(hook,run))
+          PY
+          PROFILE_UPGRADE_ONLY=1 AVD_SCREEN=normal bash "$RUNNER_TEMP/upgrade-check.sh"

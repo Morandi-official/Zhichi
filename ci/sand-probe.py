@@ -2657,10 +2657,12 @@ class _Lesson:
         # inside it. Only recognise a hollow 0 or the central stem of 1,
         # both followed by a bright slash and 4; never infer from score.
         wood=lambda r,g,b:116<r<208 and 46<g<128 and 24<b<110 and r-g>49 and r-b>74
-        if self.area(self.belt,-230,35,-159,63,wood)<270:
+        # Above the gate, centred on (-333,-129) in 750-unit space.
+        # Verify both brown shoulders independently, then read the digits.
+        if self.area(self.cy,-257,-104,-211,-78,wood,1)<420:
             return
-        l,t=self.p(-222,33,self.belt)
-        r,b=self.p(-168,65,self.belt)
+        l,t=self.p(-256,-103)
+        r,b=self.p(-212,-79)
         dots={(x,y) for x in range(l,r) for y in range(t,b)
               if min(self.rgb(x,y))>193}
         if not dots:return
@@ -2669,7 +2671,7 @@ class _Lesson:
         dx,dy=right-left,bottom-top
         if not (27*self.scale<=dx<=43*self.scale and 12*self.scale<=dy<=23*self.scale):
             return
-        if abs((left+right)*.5-self.cx+277*self.k)>3*self.scale:return
+        if abs((left+right)*.5-self.cx+333*self.k)>3*self.scale:return
         def columns(frac):
             y=round(top+dy*frac)
             return sorted(x for x,j in dots if j==y)
@@ -3452,9 +3454,9 @@ def exit_story_test():
         # rectangular slice of the bright stock slot label. A fully opened
         # sheet has a blue rail in this position and passes separately.
         hits=0
-        for y in range(74,111,3):
-            r,g,b=m.px(-327,y)
-            right=m.px(-309,y)
+        for y in range(-146,-110,3):
+            r,g,b=m.rgb(round(cx-369*k),round(cy+y*k))
+            right=m.rgb(round(cx-354*k),round(cy+y*k))
             if max(r,g,b)<132 and max(r,g,b)-min(r,g,b)<38 and min(right)>205:
                 hits+=1
         return hits<8
