@@ -322,8 +322,9 @@ export function dialog(s,kind,arg,calling=false){
  }
  case 'leave':{
    if(g.id==='sand'&&r.solo){
-     title='退出本关？';
-     body='<p class="muted">已保存的关卡进度会留在这台设备上，本关的沙粒布局不会保留。</p>'+submit('leave','退出游戏')+button('close','继续玩','button full');break
+     title='退出游戏';
+     body='<p class="muted">通关记录会保留，未完成的关卡要从头开始。</p>'+
+      '<div class="menuactions">'+button('leave','退出游戏','button')+button('close','继续玩','button')+'</div>';break
    }
    if(!r.solo&&s.page==='play'&&s.net==='online'&&s.returnLobby){
      title='结束本局？';
@@ -340,7 +341,7 @@ export function dialog(s,kind,arg,calling=false){
  case 'exit':title='离开智齿组合？';body=submit('appExit','退出应用')+button('close','取消','button full');break;
  case 'menu':
    title=g.name;
-   body='<div class="menurow"><span>'+(r.solo?(g.id==='sand'?'游戏已暂停':'练习已暂停'):'房间 '+r.code+' · 联机仍在进行')+'</span>'+(r.solo?'':'<span data-net>'+linkText(s)+'</span>')+'</div>'+
+   body='<div class="menurow"><span>'+(r.solo?(g.id==='sand'?'':'练习已暂停'):'房间 '+r.code+' · 联机仍在进行')+'</span>'+(r.solo?'':'<span data-net>'+linkText(s)+'</span>')+'</div>'+
     (r.solo?button('emotes',I('cast',19)+'好友观战与通话','button full live-practice'):phoneKey(s))+bladeTools(g,r.solo||r.host===r.seat)+'<div class="menuactions">'+button('how',I('help',19)+'玩法','button')+(g.id==='sand'?'':button('settings',I('settings',19)+'设置','button'))+button('quit',I('leave',19)+'退出','button')+'</div>'+submit('close','继续游戏');break;
  case 'emotes':title='快捷语';body='<div class="chatgrid">'+emotions.map((a,i)=>button('say/'+i,a,'button')).join('')+'</div>';break;
  case 'resume':title='回到上次的房间';body='<p class="muted">房间码 '+E(s.code)+'</p>'+submit('resume','重新连接')+button('escape','放弃重连','button full');break;
@@ -360,6 +361,11 @@ export function dialog(s,kind,arg,calling=false){
     (r.solo?'':calling?(s.nextRoom?'':button('returnLobby','回到房间','link full')):button('leave','退出房间','link full'));
    cls='result';break
  }
+ }
+ if(s.page==='play'&&g.id==='sand'&&['menu','how','leave','error'].includes(kind)){
+   cls='sand-panel sand-'+kind;
+   if(kind==='how')title='玩法说明';
+   if(kind==='menu')title=r.solo?'游戏暂停':'游戏菜单';
  }
  return '<div id="scrim" class="'+(wide?'widepanel':'')+'"><section role="dialog" class="sheet '+cls+'"><div class="rowtitle"><h2>'+title+'</h2>'+(kind==='end'||kind==='error'?'':actionIcon('close','x','关闭',20))+'</div>'+body+'</section></div>'
 }

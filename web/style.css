@@ -1064,3 +1064,54 @@ html:not(.sand-unity) #stage.sand-stage:has(.sand-wrap[data-classic]) .playhead{
 .library>.apps>h2{align-self:flex-start}
 .library>.apps .cinema-pick{transform:translateZ(0);contain:paint}
 .library>.apps .cinema-pick:active{transform:translateZ(0) scale(.963)}
+
+/* The shell pause, help and leave flows sit above Unity and Classic.
+   Slice the same original panel and button textures as SandEnd. Only
+   the shell's controls are interactive here; Unity owns forfeiting. */
+#scrim:has(.sand-panel){background:#201216a3;overflow:auto;align-items:flex-start;overscroll-behavior:contain}
+.sheet.sand-panel{
+ --muted:#89421c;--mint:#2288c1;position:relative;width:min(100%,430px);margin:auto;
+ max-height:none;overflow:visible;padding:0 clamp(20px,6vw,29px) 30px;border:0;
+ color:#7c391a;text-align:center;font-weight:750;background:none;box-shadow:none;
+ border-image:url(sand_story/sand_end_bg.png) 145 0 80 0 fill / 78px 0 43px 0 stretch;
+ animation:sand-card-in .25s cubic-bezier(.22,.8,.33,1.22)
+}
+.sand-panel .rowtitle{position:relative;height:63px;margin:0 auto 13px;justify-content:center}
+.sand-panel .rowtitle h2{
+ font-size:clamp(20px,5.8vw,26px);font-weight:950;line-height:1.25;color:white;
+ text-shadow:0 2px 0 #ae4e00;paint-order:stroke fill;-webkit-text-stroke:2.5px #bb6304
+}
+.sand-panel .rowtitle .round{
+ position:absolute;top:14px;right:-14px;width:46px;height:46px;
+ background:url(sand_story/sand_end_cross.png) center/43px no-repeat
+}
+.sand-panel .round svg{display:none}
+.sand-panel .menurow{justify-content:space-evenly;flex-wrap:wrap;gap:4px}
+.sand-panel .menurow:has(>span:only-child:empty){display:none}
+.sand-panel .menuactions{gap:5px;margin:7px auto}
+.sand-panel .button,.sand-panel .cw-entry{
+ --ink:#8d5003;border:0;min-height:57px;background:transparent;box-shadow:none;
+ color:white;gap:5px;font-size:clamp(16px,4.6vw,20px);padding:7px 8px 10px;font-weight:900;
+ border-image:url(sand_story/sand_end_orange.png) 0 80 0 80 fill / 0 30px stretch;
+ paint-order:stroke fill;-webkit-text-stroke:2px var(--ink);text-shadow:0 2px var(--ink);
+ transition:transform .18s cubic-bezier(.19,.94,.4,1.8)
+}
+.sand-panel .button:active,.sand-panel .cw-entry:active{transform:scale(.94)}
+.sand-panel .button[data-action=close],.sand-panel .button[data-action=returnLobby]{
+ --ink:#328608;border-image-source:url(sand_story/sand_end_green.png)
+}
+.sand-panel .button.full,.sand-panel .cw-entry{width:100%;margin:2px auto}
+.sand-panel .button:disabled{filter:grayscale(.85)}
+.sand-panel .link{color:#8c4626}
+.sand-panel p{margin:14px auto;padding:14px;border-radius:17px;background:#fffaf0;font-size:17px}
+.sand-panel .how{text-align:left}
+.sand-panel .how li{color:#7d3d21;font-size:15px}
+.sand-panel .how li:before{background:#2196ed;color:white}
+.sand-panel .facts{justify-content:center;gap:4px}
+.sand-panel .facts span{background:#ffe1ab;color:#723614}
+@media(max-height:430px){
+ .sheet.sand-panel{padding-bottom:23px}
+ .sand-panel .button,.sand-panel .cw-entry{min-height:46px;padding:4px 6px 7px;font-size:16px}
+ .sand-panel .menuactions{margin:3px auto}
+}
+@media(prefers-reduced-motion:reduce){.sheet.sand-panel{animation:none}}

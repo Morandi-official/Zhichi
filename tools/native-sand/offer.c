@@ -205,7 +205,7 @@ static int inspect_ui(enum scan purpose, int chapter) {
         if (readiness) status = 14;
         if (*blocked) return (readiness || purpose==BOARD_HUD) ? 0 : 2;
         if (purpose==BOARD_HUD)
-            return inspect_hud(assembly,system,tmp,boolean,instance,get,chapter,group,core);
+            return inspect_hud(assembly,system,tmp,boolean,instance,get,chapter,group,core,ui);
         if (purpose==REVISIT && chapter<0 && core && ui) {
             int card=inspect_cards(assembly,core,ui,boolean,instance,get,system,group);
             if (card) return card;

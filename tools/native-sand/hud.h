@@ -91,6 +91,109 @@ static int hud_until(void *assembly,void *config,void *integer,int level) {
 
 extern void il2cpp_field_set_value(void *,void *,void *);
 
+// PortGameUI.Init passes *strings* from the live SandLevelConfig to
+// PortGameTheme.Apply, including during a ticket jump or a replay. Respect
+// the same override and accept only the ten verified local sprite groups.
+static int hud_theme_id(void *value,void *string) {
+    if (!value || !string || il2cpp_object_get_class(value)!=string) return 0;
+    int n=il2cpp_string_length(value);
+    if (n!=1 && n!=2) return 0;
+    const unsigned short *p=il2cpp_string_chars(value);
+    if (!p || p[0]<'1' || p[0]>'9') return 0;
+    return n==1 ? p[0]-'0' : p[0]=='1' && p[1]=='0' ? 10 : 0;
+}
+static int hud_theme(void *assembly,void *config,void *string,const char *key) {
+    if (!assembly || !config || (!equal(key,"ui") && !equal(key,"bg"))) return 0;
+    void *klass=il2cpp_class_from_name(assembly,"Game.Port.Gameplay","SandLevelConfig");
+    if (!klass || il2cpp_object_get_class(config)!=klass) return 0;
+    void *value=field(klass,config,key);
+    if (!hud_theme_id(value,string)) return 0;
+    void *choose=method(il2cpp_class_from_name(assembly,UI,"PortGMState"),"GetOverride",2,1);
+    void *name=il2cpp_string_new(key),*error=0;
+    if (!name || !choose) return 0;
+    value=il2cpp_runtime_invoke(choose,0,(void *[]){name,value},&error);
+    return error ? 0 : hud_theme_id(value,string);
+}
+
+#include "background.h"
+
+// These four images are not buttons. In particular, do not enable the
+// retired top/shezhi Button or replace the interactive Remove/Refresh/Magnet
+// parents: their hit targets, inventory, animations and hints stay in Unity.
+static int hud_decoration(void *node,void *image,void *boolean) {
+    void *art=component_of(node,image);
+    return art && il2cpp_object_get_class(art)==image &&
+        hud_bool(read_property(art,"get_raycastTarget"),boolean)==0 &&
+        hud_bool(read_property(art,"get_enabled"),boolean)==1;
+}
+
+// dik is a flat 750 x 227 colour strip already bound by PortGameTheme.
+// At its prefab position only the top 43.5 units peek above the lower edge.
+// Refuse a layout that could cover the bucket row. On wider tablets extend
+// the strip horizontally only; never move the safe-area control container.
+static void hud_footer(void *root,void *image,void *core,void *boolean) {
+    void *bottom=at_path(root,"bottom"),*strip=at_path(bottom,"dik");
+    if (!core || !hud_decoration(strip,image,boolean) ||
+        !active(read_property(bottom,"get_gameObject"),"get_activeInHierarchy",boolean) ||
+        hud_bool(read_property(read_property(strip,"get_gameObject"),"get_activeSelf"),boolean)!=0)
+        return;
+    void *rect=il2cpp_class_from_name(core,"UnityEngine","Rect");
+    void *vector=il2cpp_class_from_name(core,"UnityEngine","Vector3");
+    Point3 parent,pos;
+    if (!rect || !vector || !local_point(bottom,vector,&parent) || !local_point(strip,vector,&pos) ||
+        pos.x!=0 || pos.y!=-120) return;
+    void *bounds=read_property(root,"get_rect"),*box=read_property(strip,"get_rect");
+    if (!bounds || !box || il2cpp_object_get_class(bounds)!=rect || il2cpp_object_get_class(box)!=rect) return;
+    const float *canvas=il2cpp_object_unbox(bounds),*r=il2cpp_object_unbox(box);
+    if (!canvas || !r || r[2]!=750 || r[3]!=227 || r[0]!=-375 || r[1]!=-113.5f) return;
+    float width=canvas[2],dx=parent.x-canvas[0]-width*.5f,top=parent.y+pos.y+113.5f-canvas[1];
+    if (!(width>=749 && width<=3600 && dx>-1 && dx<1 && top>12 && top<=48)) return;
+    int stretch=width>750.5f;
+    float size[]={width,227};
+    if (stretch && !home_call(strip,"set_sizeDelta",1,(void *[]){size})) return;
+    if (!reveal_node(strip) && stretch) {
+        size[0]=750;
+        home_call(strip,"set_sizeDelta",1,(void *[]){size});
+    }
+}
+
+// BeachGameHUD.Build first reparents propsRoot, then hardcodes "1.png".
+// Feed its live leaf transforms back to the original addressable loader.
+// Its SetSprite discards superseded requests and owns the load handles.
+static void hud_controls(void *game,void *header,void *assembly,void *core,void *boolean,int theme) {
+    if (theme<1 || theme>10 || !game || !header) return;
+    void *root=read_property(game,"get_transform");
+    void *image=il2cpp_class_from_name(assembly,"SandArtMatch.Port","SandArtImage");
+    if (!root || !image) return;
+    hud_footer(root,image,core,boolean);
+    if (theme==1) return;
+    void *binding=il2cpp_class_from_name(assembly,UI,"PortSpriteBinding");
+    void *set=method(binding,"Set",2,1);
+    if (!set) return;
+    void *tray=at_path(root,"BeachPropControls/propsRoot");
+    if (!tray) tray=at_path(root,"bottom/propsRoot");
+    static const char *paths[]={"remove/zt","refresh/sx","magnet/ct","BeachPauseButton/Gear"};
+    static const char *keys[]={"zt","sx","ct","shezhi"};
+    static const char base[]="Assets/Addressables/SandArt/Raw/uiSprites/game/";
+    for (int i=0;i<4;i++) {
+        void *leaf=at_path(i==3?header:tray,paths[i]);
+        if (!leaf || (i<3 && !hud_decoration(leaf,image,boolean))) continue;
+        // A component already installed by Build confirms that this node
+        // is an icon, including the generated Gear (a regular UI Image).
+        void *loader=component_of(leaf,binding);
+        if (!loader || il2cpp_object_get_class(loader)!=binding) continue;
+        char path[sizeof(base)+6+2+4];
+        int n=0;
+        for (const char *s=base;*s;) path[n++]=*s++;
+        for (const char *s=keys[i];*s;) path[n++]=*s++;
+        if (theme==10) path[n++]='1';
+        path[n++]=(char)('0'+theme%10);
+        path[n++]='.';path[n++]='p';path[n++]='n';path[n++]='g';path[n]=0;
+        void *address=il2cpp_string_new(path),*error=0;
+        if (address) il2cpp_runtime_invoke(set,0,(void *[]){leaf,address},&error);
+    }
+}
+
 // GameUI has its own non-interactive, sliced frame (di). PortGameTheme
 // binds its chapter sprite asynchronously, but BeachGameHUD.Build hides
 // the object when it creates BeachSandFrame. Show di in its existing slot,
@@ -249,7 +352,7 @@ static int victory_controls(void *assembly,void *panel,void *boolean,void *core)
 // This path runs on the game queue, after scene readiness and outside
 // purchasing/boot probes. The Java side allows at most one pending sample.
 static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
-                       void *instance,void *get,int acknowledged,void *group,void *core) {
+                       void *instance,void *get,int acknowledged,void *group,void *core,void *ui) {
     int id=2;
     void *error=0;
     void *game=il2cpp_runtime_invoke(get,instance,(void *[]){&id},&error);
@@ -334,6 +437,11 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     // Start the original sliced rim even before the Android layer acks.
     // Otherwise the first on-screen frame can still have a blue outline.
     if (replaced || (acknowledged&4095)!=level) hud_frame(game,assembly,core,boolean);
+    // Once on the acknowledged LevelBadge edge, never on score updates.
+    if (replaced) {
+        hud_background(game,assembly,core,ui,integer,string,boolean,hud_theme(assembly,config,string,"bg"));
+        hud_controls(game,header,assembly,core,boolean,hud_theme(assembly,config,string,"ui"));
+    }
     int covered=hud_fade(guide,group,single,boolean,1,cover);
     hud_lesson_ink(guide,core,covered);
     board_hud.panel=modal>0?modal:0;

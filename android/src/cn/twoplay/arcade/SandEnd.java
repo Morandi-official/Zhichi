@@ -3,6 +3,7 @@ package cn.twoplay.arcade;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -33,6 +34,12 @@ final class SandEnd {
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint pixels=new Paint(0);
     private final Path glint=new Path();
+    // Match the dark settlement label to the chestnut chip on our light
+    // panel. The glyphs stay white. The black backing belongs to a separate
+    // rewards layout and must not peek out from behind the white tray.
+    private final ColorMatrixColorFilter chestnut=new ColorMatrixColorFilter(new float[]{
+        .58f,0,0,0,108, 0,.82f,0,0,48, 0,0,.94f,0,17, 0,0,0,1,0
+    });
     private Bitmap won,work;
     private int level;
     private volatile int request;
@@ -294,8 +301,14 @@ final class SandEnd {
         sparkle(c,-248,-154,10-4*pulse);sparkle(c,238,31,24+5*pulse);
         sparkle(c,214,76,10-4*pulse);sparkle(c,-219,54,15-5*pulse);
         if(ribbon!=null&&amount!=null){
-            image(c,ribbon,0,233,494,115);
-            panel(c,box,0,259,494,89,30,27,27);
+            panel(c,box,0,257,494,95,30,27,27);
+            ink.setColor(0xff854335);
+            c.drawRoundRect(-106,172,106,224,26,26,ink);
+            src.set(173,0,321,42);
+            dst.set(-74,177,74,219);
+            art.setColorFilter(chestnut);
+            c.drawBitmap(ribbon,src,dst,art);
+            art.setColorFilter(null);
         }else panel(c,box,0,247,490,115,30,27,27);
         if(amount!=null){
             int center=ribbon==null?246:254;

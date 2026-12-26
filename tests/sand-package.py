@@ -166,6 +166,15 @@ def check_game_contract(data, bridge):
     # These are the exact instance overloads used by home.h. In particular
     # Transform.Find and the public SetParent(transform, bool) are retained.
     tr = 'UnityEngine.Transform'
+    check('UnityEngine.UI.Image','get_sprite','UnityEngine.Sprite')
+    check('UnityEngine.Sprite','get_texture','UnityEngine.Texture2D')
+    check('UnityEngine.Object','get_name','System.String')
+    for prop in ('get_width','get_height'):
+        check('UnityEngine.Texture',prop,'System.Int32')
+    check('UnityEngine.UI.RawImage','get_texture','UnityEngine.Texture')
+    check('UnityEngine.UI.RawImage','set_texture','System.Void','UnityEngine.Texture')
+    check('SandArtMatch.Port.UI.PortSpriteBinding','Set','System.Void',tr,'System.String',static=True)
+    check('SandArtMatch.Port.UI.PortGMState','GetOverride','System.String','System.String','System.String',static=True)
     check(tr,'Find',tr,'System.String')
     check(tr,'get_localPosition','UnityEngine.Vector3')
     check(tr,'set_localPosition','System.Void','UnityEngine.Vector3')
@@ -208,6 +217,12 @@ def check_game_contract(data, bridge):
     check('SandArtMatch.Port.UI.PortUIBinding','Find','UnityEngine.Transform',
           'UnityEngine.Transform','System.String',static=True)
     check('SandArtMatch.Port.UI.PortGameUI','get_Session','Game.Port.Gameplay.SandGameSession')
+    check('Game.Port.Gameplay.SandGameSession','get_Level','Game.Port.Gameplay.SandLevelConfig')
+    for prop in ('get_UsedSlots','get_UnlockedSlots'):
+        check('Game.Port.Gameplay.SandGameSession',prop,'System.Int32')
+    check('Game.Datas.UserData','get_Sand','Game.Datas.SandUserRunData')
+    check('Game.Datas.UserData','get_Gold','System.Int32')
+    check('Game.Datas.UserData','get_IsUnlimitedStamina','System.Boolean')
     check('SandArtMatch.Port.UI.PortElsshUI','get_Simulation','SandArtMatch.Port.SubGame.ElsshSimulation')
 
 
@@ -272,6 +287,27 @@ def check_home_nodes(env):
         assert script.m_Enabled
         return script.object_reader.read_typetree()
 
+    # Match the prefab's IDs to the ordered theme arrays, not to file
+    # naming alone. The three buttons and their child graphics are distinct.
+    cfg,=json.loads(behaviour('gameUI','SandArtNodeBinding')['customComponentsJson'])
+    groups={'bgSprites':['ui3d/bg','ui3d/targetController/di','ui3d/targetController/ding'],
+            'uiSprites':['top/shezhi','bottom/propsRoot/remove/zt','bottom/propsRoot/refresh/sx',
+                         'bottom/propsRoot/magnet/ct','bottom/dik']}
+    for group, nodes in groups.items():
+        assert len(cfg[group])==len(nodes)
+        for entry,node in zip(cfg[group],nodes):
+            path='gameUI/'+node
+            assert entry['__id__'] in behaviour(path,'SandArtNodeBinding')['sourceComponentIds'],path
+            image=behaviour(path,'SandArtImage')
+            assert bool(image['m_RaycastTarget'])==(node=='top/shezhi'),path
+            if '/propsRoot/' in node:
+                owner=path.rsplit('/',1)[0]
+                assert behaviour(owner,'Button')['m_Interactable']
+                assert behaviour(owner,'Image')['m_RaycastTarget']
+    strip,=(c for c in components(follow('gameUI/bottom/dik')) if hasattr(c,'m_Children'))
+    assert (strip.m_AnchoredPosition.x,strip.m_AnchoredPosition.y)==(0,-120)
+    assert (strip.m_SizeDelta.x,strip.m_SizeDelta.y)==(750,227)
+
     target='gameUI/ui3d/targetController'
     tr, = (c for c in components(follow(target)) if hasattr(c,'m_Children'))
     assert [r.read().m_GameObject.read().m_Name for r in tr.m_Children]==['di','bg','sandBoard','ding']
@@ -328,6 +364,25 @@ def check_rim_art(env, apk):
     assert not extra,extra
     files={path:ptr for path,ptr in env.container.items() if '/uiSprites/game/' in path}
     for i in range(1,11):
+        name=f'bg{i}.jpg'
+        texture=next(ptr for path,ptr in env.container.items()
+                     if path=='Assets/Addressables/SandArt/Raw/uiSprites/game/'+name
+                     and ptr.deref().type.name=='Texture2D')
+        sprite=files['Assets/Addressables/SandArt/Generated/Sprites/uiSprites/game/'+name+'.asset'].read()
+        source=texture.read()
+        assert source.m_Name==f'bg{i}' and (source.m_Width,source.m_Height)==(750,1680),name
+        assert sprite.m_RD.texture.path_id==texture.path_id,name
+        rect=sprite.m_Rect
+        assert (rect.x,rect.y,rect.width,rect.height)==(0,0,750,1680),name
+        for key,sz in [('zt',(120,120)),('sx',(120,120)),('ct',(120,120)),('shezhi',(80,80)),('dik',(750,227))]:
+            name=f'{key}{i}.png'
+            texture=next(ptr for path,ptr in env.container.items()
+                         if path=='Assets/Addressables/SandArt/Raw/uiSprites/game/'+name
+                         and ptr.deref().type.name=='Texture2D')
+            sprite=files['Assets/Addressables/SandArt/Generated/Sprites/uiSprites/game/'+name+'.asset'].read()
+            image=texture.read()
+            assert (image.m_Width,image.m_Height)==sz,name
+            assert sprite.m_RD.texture.path_id==texture.path_id,name
         for key,sz in [('di',(118,118)),('ding',(718,368))]:
             name=f'{key}{i}.png'
             address='Assets/Addressables/SandArt/Raw/uiSprites/game/'+name
@@ -347,7 +402,7 @@ def check_rim_art(env, apk):
     assert len(levels)==2500
     for i,row in enumerate(sorted(levels.values(),key=lambda v:int(v['id']))):
         assert int(row['id'])==i+101 and int(row['bg'])==int(row['ui'])==1+i//5%10
-    print('Unity scene order, ten sliced frames/headers and 2500 theme assignments OK')
+    print('Unity scene order, ten sets of frames, headers, backgrounds, tools, footers and 2500 theme assignments OK')
 
 original = Path(os.environ['DUO_SAND_APK'])
 apk = Path(sys.argv[1])

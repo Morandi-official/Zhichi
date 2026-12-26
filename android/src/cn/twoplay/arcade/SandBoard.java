@@ -124,7 +124,12 @@ final class SandBoard {
             int used=slots&15,open=(slots>>>4)&15;
             quantity=slots<512&&used<=open&&open>0?used+"/"+open:null;
         }
-        if(!fresh&&pausedAt<0&&combo>this.combo)lastHit=SystemClock.uptimeMillis();
+        if(!fresh&&pausedAt<0&&combo>this.combo){
+            // Several grains can land in one frame. Finish the existing
+            // bounce before beginning another; the count is always current.
+            long now=SystemClock.uptimeMillis();
+            if(lastHit==0||now-lastHit>=155)lastHit=now;
+        }
         this.combo=combo;
         this.fine=fine>=percent*100&&fine<=Math.min(10000,percent*100+100)?fine:percent*100;
         visible=true;
@@ -211,7 +216,11 @@ final class SandBoard {
         // Unity's original combo banner. No extrapolation of scores or hits.
         int save=c.save();
         long age=(pausedAt>=0?pausedAt:SystemClock.uptimeMillis())-lastHit;
-        float pulse=age>=0&&age<155?.10f*(float)Math.sin(age*Math.PI/155):0f;
+        boolean moving=lastHit>0&&age>=0&&age<155;
+        float pulse=moving?.10f*(float)Math.sin(age*Math.PI/155):0f;
+        // Let the last impact settle even after the native score stops
+        // sending updates. Do not run an idle loop for a paused card.
+        if(moving&&pausedAt<0)owner.postInvalidateOnAnimation();
         int divisor=1,count=1;
         while(divisor<=combo/10){ divisor*=10;count++; }
         float span=92+count*43;

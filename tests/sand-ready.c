@@ -33,9 +33,20 @@ void *il2cpp_assembly_get_image(void *assembly) { return assembly; }
 const char *il2cpp_image_get_name(void *image) { return image; }
 // The class and method tokens below are unique by identity.
 static char di, rim, rim_type, target;
+static char game_cfg, gm_class, bind_class, bind_obj, skin_string, tray, leaves[4], bottom, foot;
+static char rect_class,vector3;
+static int testing,code,invalid,overridden,legacy,writes,blocked,shown,scaled;
+static float canvas_bounds[]={-375,-667,750,1334},foot_bounds[]={-375,-113.5f,750,227};
+static Point3 bottom_at={0,-617,0},foot_at={0,-120,0};
+static const char *names[]={"zt","sx","ct","shezhi"};
 static int activated, intercept, disabled, other_kind, failed, absent;
 static char mgr, loading, binding, main_ui, game_ui, other_ui, boolean, uid, component;
 void *il2cpp_class_from_name(void *image, const char *ns, const char *name) {
+    if (equal(name,"PortGMState")) return &gm_class;
+    if (equal(name,"PortSpriteBinding")) return &bind_class;
+    if (equal(name,"SandLevelConfig")) return &game_cfg;
+    if (equal(name,"Vector3")) return &vector3;
+    if (equal(name,"Rect")) return &rect_class;
     if (equal(image,"mscorlib.dll")) return equal(ns,"System") && equal(name,"Boolean") ? &boolean : NULL;
     if (equal(ns,"UnityEngine") && equal(name,"Vector2")) return &vector;
     if (equal(ns,"UnityEngine.UI") && equal(name,"Button")) return &cls_button;
@@ -52,6 +63,10 @@ void *il2cpp_class_from_name(void *image, const char *ns, const char *name) {
     return NULL;
 }
 void *il2cpp_object_get_class(void *obj) {
+    if (obj==&bind_obj) return &bind_class;
+    if (obj==&game_cfg || obj==&skin_string) return obj;
+    if (obj==canvas_bounds || obj==foot_bounds) return &rect_class;
+    if (obj==&bottom_at || obj==&foot_at) return &vector3;
     if (obj==&rim && !other_kind) return &rim_type;
     if (obj == ui.xy) return &vector;
     if (obj == &popup) return &social;
@@ -60,11 +75,13 @@ void *il2cpp_object_get_class(void *obj) {
     return obj == &yes || obj == &no ? &boolean : &component;
 }
 void *il2cpp_class_get_field_from_name(void *cls, const char *name) {
+    if(cls==&game_cfg){assert(equal(name,"ui") || equal(name,"bg"));return cls;}
     assert(cls == &mgr && equal(name,"Instance"));
     return &manager;
 }
-unsigned il2cpp_field_get_flags(void *f) { assert(f == &manager); return 22; }
+unsigned il2cpp_field_get_flags(void *f) { if(f==&game_cfg)return 6;assert(f == &manager); return 22; }
 void *il2cpp_field_get_value_object(void *f, void *obj) {
+    if(f==&game_cfg){assert(obj==&game_cfg);return &skin_string;}
     assert(f == &manager && !obj); return ui.no_manager ? NULL : &manager;
 }
 void il2cpp_field_set_value(void *obj,void *f,void *value) {
@@ -72,7 +89,10 @@ void il2cpp_field_set_value(void *obj,void *f,void *value) {
     assert(0 && "readiness inspection must not recolour the game frame");
 }
 void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
-    if (equal(name,"get_IsTransitioning")) assert(cls == &loading && !argc);
+    if (equal(name,"GetOverride")) assert(cls==&gm_class && argc==2);
+    else if (equal(name,"Set")) assert(cls==&bind_class && argc==2);
+    else if (equal(name,"set_sizeDelta")) assert(argc==1);
+    else if (equal(name,"get_IsTransitioning")) assert(cls == &loading && !argc);
     else if (equal(name,"GetViewById")) assert(cls == &mgr && argc == 1);
     else if (equal(name,"GetComponent")) assert(cls == &component && argc==1);
     else if (equal(name,"Find") && cls==&component && argc==1) return "Path";
@@ -83,10 +103,51 @@ void *il2cpp_class_get_method_from_name(void *cls, const char *name, int argc) {
 }
 unsigned il2cpp_method_get_flags(void *m, unsigned *impl) {
     *impl = 0;
-    return equal(m,"Find") || equal(m,"get_IsTransitioning") ? 22 : 6;
+    return equal(m,"Set") || equal(m,"GetOverride") || equal(m,"Find") || equal(m,"get_IsTransitioning") ? 22 : 6;
 }
 void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
     assert(error && !*error);
+    if(testing){
+        if(equal(m,"GetOverride")){
+            assert(!obj && (equal(args[0],"ui")||equal(args[0],"bg")) && args[1]==&skin_string);
+            if(overridden)*error=&gm_class;
+            return args[1];
+        }
+        if(equal(m,"Path")){
+            if(obj==&root && equal(args[0],"bottom"))return &bottom;
+            if(obj==&bottom && equal(args[0],"dik"))return &foot;
+            if(obj==&root && equal(args[0],"BeachPropControls/propsRoot"))return legacy?NULL:&tray;
+            if(obj==&root && equal(args[0],"bottom/propsRoot"))return legacy?&tray:NULL;
+            if(obj==&tray && equal(args[0],"remove/zt"))return leaves;
+            if(obj==&tray && equal(args[0],"refresh/sx"))return leaves+1;
+            if(obj==&tray && equal(args[0],"magnet/ct"))return leaves+2;
+            assert(obj==&header && equal(args[0],"BeachPauseButton/Gear"));return leaves+3;
+        }
+        if(equal(m,"GetComponent")){
+            if(args[0]==&bind_class)return &bind_obj;
+            assert(args[0]==&rim_type && obj!=leaves+3);
+            return blocked && obj==leaves+1?NULL:&rim;
+        }
+        if(equal(m,"Set")){
+            int i=(char *)args[0]-leaves;
+            assert(!obj && i>=0 && i<4 && !(writes&(1<<i)));
+            char want[100];
+            snprintf(want,sizeof(want),"Assets/Addressables/SandArt/Raw/uiSprites/game/%s%d.png",names[i],code);
+            assert(equal(args[1],want));writes|=1<<i;
+            return NULL;
+        }
+        if(equal(m,"get_localPosition"))return obj==&bottom?&bottom_at:&foot_at;
+        if(equal(m,"get_rect"))return obj==&root?canvas_bounds:foot_bounds;
+        if(equal(m,"set_sizeDelta")){
+            float *size=args[0];assert(obj==&foot && size[0]==canvas_bounds[2] && size[1]==227);
+            scaled++;return NULL;
+        }
+        if(equal(m,"get_activeSelf") && obj==&foot)return truth(shown);
+        if(equal(m,"SetActive")){
+            assert(obj==&foot && *(unsigned char *)args[0]==1 && !shown);
+            shown++;return NULL;
+        }
+    }
     if (equal(m,"get_IsTransitioning")) {
         if (ui.failed) *error = &ui;
         return truth(ui.busy);
@@ -165,12 +226,41 @@ void *il2cpp_runtime_invoke(void *m, void *obj, void **args, void **error) {
 }
 void *il2cpp_object_unbox(void *box) { return box; }
 void *il2cpp_string_new(const char *s) { return (void *)s; }
-void *il2cpp_class_get_type(void *p) { assert(p==&cls_button||p==&rim_type); return p; }
-void *il2cpp_type_get_object(void *p) { assert(p==&cls_button||p==&rim_type); return p; }
-int il2cpp_string_length(void *p) { (void)p; assert(0); return 0; }
-const unsigned short *il2cpp_string_chars(void *p) { (void)p; assert(0); return NULL; }
+void *il2cpp_class_get_type(void *p) { assert(p==&cls_button||p==&rim_type||p==&bind_class); return p; }
+void *il2cpp_type_get_object(void *p) { assert(p==&cls_button||p==&rim_type||p==&bind_class); return p; }
+int il2cpp_string_length(void *p) { assert(testing && p==&skin_string);return code>=10?2:1; }
+const unsigned short *il2cpp_string_chars(void *p) {
+    static unsigned short chars[2];
+    assert(testing && p==&skin_string);
+    chars[0]=invalid?'?':'0'+(code>=10?code/10:code);
+    chars[1]='0'+code%10;
+    return chars;
+}
+static void check_themes(void) {
+    testing=1;
+    for(code=0;code<=11;code++){
+        int result=hud_theme(&ui,&game_cfg,&skin_string,"ui");
+        assert(result==(code<=10?code:0));
+        for(legacy=0;legacy<=1;legacy++){
+            writes=shown=0;
+            hud_controls(&view,&header,&ui,&ui,&boolean,result);
+            assert(shown==(result>0) && writes==(result>1?15:0));
+        }
+    }
+    invalid=1;code=2;assert(!hud_theme(&ui,&game_cfg,&skin_string,"ui"));
+    invalid=0;overridden=1;assert(!hud_theme(&ui,&game_cfg,&skin_string,"ui"));
+    overridden=0;assert(hud_theme(&ui,&game_cfg,&skin_string,"bg")==2);
+    blocked=1;bottom_at.y+=130;writes=shown=0;
+    hud_controls(&view,&header,&ui,&ui,&boolean,code);
+    assert(writes==13 && !shown && !scaled); // missing shuffle art, displaced dock
+    bottom_at.y-=130;writes=0;canvas_bounds[0]=-530;canvas_bounds[2]=1060;
+    hud_controls(&view,&header,&ui,&ui,&boolean,code);
+    assert(writes==13 && shown && scaled==1);
+    testing=0;
+}
 
 int main(void) {
+    check_themes();
     // Only the GameUI's non-interactive decorative image may be restored.
     for(int i=0; i<32; i++){
         disabled=i&1; absent=i&2; intercept=i&4; other_kind=i&8; failed=i&16;
@@ -235,5 +325,5 @@ int main(void) {
     assert(victory_controls(&ui,&victory,&boolean,&ui) && ui.moved==2 && !ui.xy[0]);
     assert(victory_controls(&ui,&victory,&boolean,&ui) && ui.moved==2);
     assert(ui.hiddenWheel==1 && ui.hiddenVideo==1 && ui.clicks==3);
-    puts("sand readiness: home, tabs, boards, transitions and incomplete views passed");
+    puts("sand readiness: home, tabs, boards, ten control themes, transitions and incomplete views passed");
 }
