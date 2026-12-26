@@ -57,6 +57,26 @@ static int hud_reward(void *assembly,void *config,void *integer) {
     return coins>0 ? coins : -1;
 }
 
+// A defeat pays no reward. Reuse that panel's otherwise unused payout
+// word to convey a single consistent, read-only snapshot. Never guess a
+// balance or call an economy mutation to refresh the lives display.
+static int hud_resources(void *assembly,void *integer,void *boolean) {
+    void *flow=il2cpp_class_from_name(assembly,UI,"PortUIFlow");
+    void *get=method(flow,"get_User",0,1),*error=0;
+    if (!get) return -1;
+    void *user=il2cpp_runtime_invoke(get,0,0,&error);
+    if (error || !user || il2cpp_object_get_class(user)!=
+        il2cpp_class_from_name(assembly,"Game.Datas","UserData")) return -1;
+    void *data=read_property(user,"get_Sand");
+    if (!data || il2cpp_object_get_class(data)!=
+        il2cpp_class_from_name(assembly,"Game.Datas","SandUserRunData")) return -1;
+    int gold=number(read_property(user,"get_Gold"),integer);
+    int unlimited=hud_bool(read_property(user,"get_IsUnlimitedStamina"),boolean);
+    int hearts=number(field(il2cpp_object_get_class(data),data,"stamina"),integer);
+    if (gold<0 || gold>9999999 || unlimited<0 || (!unlimited && (hearts<0 || hearts>=63))) return -1;
+    return 0x40000000 | ((unlimited?63:hearts)<<24) | gold;
+}
+
 // Paired guideSHCfg entries from the supplied 1.0.2 package: type 1
 // references a content id, type 2 its user-visible onboarding level.
 // Do not promise an unlock on a replay or assume anything beyond the table.
@@ -260,6 +280,10 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
     if (!raw || !(*raw>=0 && *raw<=1)) goto original;
     float progress=*raw;
     int flags=paused?2:0,modal=0,cover=0;
+    void *config=read_property(session,"get_Level");
+    int used=number(read_property(session,"get_UsedSlots"),integer);
+    int slots=number(read_property(session,"get_UnlockedSlots"),integer);
+    int limit=config?number(field(il2cpp_object_get_class(config),config,"max"),integer):-1;
     if (!hud_playing(read_property(session,"get_State"),string)) flags|=4;
     // PanelGuide is a child of the first lesson, not a modal. All other
     // open panels outrank the HUD, even before IsPaused changes.
@@ -290,15 +314,13 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
         if (il2cpp_object_get_class(panel)==il2cpp_class_from_name(assembly,UI,"PortGuideUI") &&
             active(panel,"get_isActiveAndEnabled",boolean)) {
             guide=panel;
-            if (level==1 && !score && !progress &&
-                number(read_property(session,"get_UsedSlots"),integer)==0) flags|=1;
+            if (level==1 && !score && !progress && used==0) flags|=1;
         }
     }
     if (flags&6) flags&=~1;
     if (modal==6) {
         // Completion has already advanced the profile to the next board.
         // The collection artwork belongs to the just-finished session.
-        void *config=read_property(session,"get_Level");
         int id=config?number(field(il2cpp_object_get_class(config),config,"id"),integer):-1;
         if (id>=101 && id<=2600) level=id-100;
     }
@@ -319,13 +341,16 @@ static int inspect_hud(void *assembly,void *system,void *tmp,void *boolean,
                              modal>0 && acknowledged==(level|(modal<<12)));
     board_hud.reward=board_hud.until=-1;
     if (modal>0) {
-        void *config=read_property(session,"get_Level");
-        board_hud.reward=hud_reward(assembly,config,integer);
+        board_hud.reward=modal==7?hud_resources(assembly,integer,boolean):hud_reward(assembly,config,integer);
         board_hud.until=hud_until(assembly,config,integer,level);
     }
     board_hud.score=(unsigned)score;
     board_hud.combo=(unsigned)combo;
     board_hud.fine=(unsigned)(progress*10000.f);
+    // Use the same packet as the progress sample. If the slot binding
+    // isn't valid leave the Unity label intact, including its touch area.
+    if (used>=0 && used<=slots && slots>0 && slots<=limit && limit<=15)
+        board_hud.fine|=(unsigned)(used | (slots<<4) | (slots<limit?256:0))<<16;
     return level | ((int)(progress*100.f)<<12) | (flags<<20);
 original:
     hud_lesson_ink(guide,core,0);

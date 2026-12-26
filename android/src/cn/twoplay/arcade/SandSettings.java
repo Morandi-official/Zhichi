@@ -30,7 +30,7 @@ final class SandSettings {
     private final Paint art=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private int mask,down=-1,pointer=-1,bounce=-1;
-    private long released;
+    private long released,opened;
     private boolean missing;
     private String version;
 
@@ -82,7 +82,10 @@ final class SandSettings {
     void show(int bits){
         if(bits<16||bits>31||!warm()){hide();return;}
         if(mask==bits)return;
-        if(((mask^bits)&24)!=0)down=pointer=bounce=-1;
+        if(((mask^bits)&24)!=0){
+            down=pointer=bounce=-1;
+            opened=SystemClock.uptimeMillis();
+        }
         mask=bits;
         host.invalidate();
     }
@@ -131,6 +134,12 @@ final class SandSettings {
         int layer=c.save();
         c.translate(x,y);
         float factor=id==down?.91f:id==bounce?1-.09f*(float)Math.cos(t*8)*(1-t)*(1-t):1;
+        // The game animates the button faces in, while its underlying opaque
+        // popup is already present. Keep the skin still to avoid exposed edges.
+        if(id<CLOSE&&down<0&&bounce<0){
+            float phase=Math.max(0,(SystemClock.uptimeMillis()-opened-id*35)/280f);
+            if(phase<1)factor=1-.16f*(float)Math.cos(phase*8)*(1-phase)*(1-phase);
+        }
         c.scale(factor,factor);
         if(id<CLOSE){
             image(c,2+id*2+((mask>>id)&1),0,0,138,140);
@@ -178,6 +187,7 @@ final class SandSettings {
         }
         if(version!=null)text(c,version,375,bottom-79,21,0xff936342,0);
         c.restoreToCount(layer);
+        if(SystemClock.uptimeMillis()-opened<350)host.postInvalidateOnAnimation();
         if(bounce>=0){
             if(t<1)host.postInvalidateOnAnimation();
             else bounce=-1;

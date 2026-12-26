@@ -33,6 +33,7 @@ final class SandStory {
     private final Paint brush=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.ANTI_ALIAS_FLAG);
     private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path arrow=new Path();
+    private final Path wipe=new Path();
     private Bitmap sky,dialog,advance;
     private Clip enter,idle,leave,guide;
     private boolean unavailable;
@@ -123,8 +124,12 @@ final class SandStory {
                 xy[i]=(a+(b-a)*t)*.0625f;
             }
             p.setShader(texture);
+            // The last twelve quads in both eleven-interval jump clips
+            // are the idle sparkle slots in their unanimated setup pose.
+            // They belong to the looping pose only, not the moving actor.
+            int count=frames==12?triangles.length-12*6:triangles.length;
             c.drawVertices(Canvas.VertexMode.TRIANGLES,xy.length,xy,0,uv,0,null,0,
-                    triangles,0,triangles.length,p);
+                    triangles,0,count,p);
             p.setShader(null);
         }
     }
@@ -164,6 +169,29 @@ final class SandStory {
         float k=Math.min(w/750f,h/1334f);
         float alpha=1f-Math.max(0,exit-.40f)/.60f;
         int state=c.save();
+        // Two diagonal wipes cross the recorded loading scene. Size them
+        // to the viewport, independently of the 750-unit mascot rig.
+        int curtain=c.save();
+        if(exit==0&&ms<333){
+            float t=ms/333f,drop=w*(.48f+.52f*t);
+            float top=h-(h+drop)*t;
+            // Tint the area ahead of the travelling edge.
+            dest.set(0,0,w,h);
+            brush.setAlpha(Math.round(255*t));
+            c.drawBitmap(sky,SKY,dest,brush);
+            wipe.rewind();wipe.moveTo(0,top);wipe.lineTo(w,top+drop);
+            wipe.lineTo(w,h+drop);wipe.lineTo(0,h+drop);wipe.close();
+            c.clipPath(wipe);
+        }else if(exit>0){
+            float rise=Math.min(h*.6f,w*1.75f);
+            float top=-rise+(h+rise)*exit;
+            dest.set(0,0,w,h);
+            brush.setAlpha(Math.round(255*alpha*(1f-exit)));
+            c.drawBitmap(sky,SKY,dest,brush);
+            wipe.rewind();wipe.moveTo(0,top+rise);wipe.lineTo(w,top);
+            wipe.lineTo(w,h+rise);wipe.lineTo(0,h+rise);wipe.close();
+            c.clipPath(wipe);
+        }
         dest.set(0,0,w,h);
         brush.setAlpha(Math.round(255*alpha));
         c.drawBitmap(sky,SKY,dest,brush);
@@ -188,6 +216,8 @@ final class SandStory {
             c.drawBitmap(sky,TILE,dest,brush);
         }
         c.restoreToCount(bg);
+        c.restoreToCount(curtain);
+        c.translate(w*.5f,h*.5f);c.scale(k,k);
         if(exit>0)pose(c,leave,exit*11,Math.round(255*alpha));
         else if(ms<367)pose(c,enter,ms*.03f,255);
         else pose(c,idle,(ms-367)%2000L*.03f,255);

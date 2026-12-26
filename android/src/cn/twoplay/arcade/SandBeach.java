@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -24,6 +25,8 @@ final class SandBeach {
     private final Bitmap[] frames=new Bitmap[5];
     private final Paint art=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Paint light=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint gleam=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path star=new Path();
     private final RectF dst=new RectF();
     private final Shader flash=new RadialGradient(0,0,78,Color.WHITE,Color.TRANSPARENT,Shader.TileMode.CLAMP);
     private int mask, pointer=-1, down, release;
@@ -34,6 +37,10 @@ final class SandBeach {
         this.owner=owner;
         this.action=action;
         light.setShader(flash);
+        star.moveTo(0,-1);
+        star.quadTo(.12f,-.16f,.82f,0);star.quadTo(.12f,.16f,0,1);
+        star.quadTo(-.12f,.16f,-.82f,0);star.quadTo(-.12f,-.16f,0,-1);
+        star.close();
         Resources assets=owner.getResources();
         BitmapFactory.Options options=new BitmapFactory.Options();
         options.inScaled=false;
@@ -88,6 +95,20 @@ final class SandBeach {
             if(pressed||bounce){
                 light.setAlpha(pressed?118:Math.round(90*(1f-t)));
                 canvas.drawCircle(0,0,78,light);
+                // Unity owns the animated icons. Let the glints expand away
+                // from the rim on release without freezing or duplicating them.
+                float u=pressed?0:t;
+                for(int j=0;j<3;j++){
+                    canvas.save();
+                    float dx=(j==0?-1:1)*(j==1?38:52)*(1+.22f*u);
+                    canvas.translate(dx,(j==2?25:j==1?-47:-22)*(1+.36f*u));
+                    float r=(j==1?16:11)*(1-u*u);
+                    canvas.scale(r,r);
+                    gleam.setColor(0xffffc53b);canvas.drawPath(star,gleam);
+                    canvas.scale(.62f,.68f);
+                    gleam.setColor(0xfffffbd3);canvas.drawPath(star,gleam);
+                    canvas.restore();
+                }
             }
             canvas.restoreToCount(s);
         }

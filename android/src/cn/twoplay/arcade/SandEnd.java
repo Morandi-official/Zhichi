@@ -38,6 +38,9 @@ final class SandEnd {
     private volatile int request;
     private String heading,caption;
     private Bitmap board,box,close,coin,pile,amber,green,cry,over,home,lock,track,fill;
+    private Bitmap speech,stars,ribbon,hearts,coins;
+    private int gold=-1,stamina=-1;
+    private String balance,lives;
     private int panel,progress=-1,reward=-1,until=-1;
     private String percent,amount,remaining,forfeit;
     private long since,clearedAt;
@@ -59,7 +62,16 @@ final class SandEnd {
     }
 
     private Bitmap load(String name)throws IOException{
-        try(InputStream s=host.getContext().getAssets().open("sand_story/sand_end_"+name+".png")){
+        return bitmap("sand_end_"+name);
+    }
+
+    private Bitmap optional(String name){
+        try{return bitmap(name);}
+        catch(IOException|RuntimeException|OutOfMemoryError absent){return null;}
+    }
+
+    private Bitmap bitmap(String name)throws IOException{
+        try(InputStream s=host.getContext().getAssets().open("sand_story/"+name+".png")){
             Bitmap b=BitmapFactory.decodeStream(s);
             if(b==null)throw new IOException();
             b.setDensity(Bitmap.DENSITY_NONE);
@@ -75,6 +87,8 @@ final class SandEnd {
             coin=load("coins");pile=load("pile");amber=load("orange");cry=load("cry");
             over=load("over");home=load("home");lock=load("padlock");
             won=load("won");track=load("bar");fill=load("fill");green=load("green");
+            speech=optional("tanc");stars=optional("piaofen");ribbon=optional("settlement_bgjl");
+            hearts=optional("tli");coins=optional("jbi-001");
         }catch(IOException|RuntimeException|OutOfMemoryError failed){
             missing=true;
             release();
@@ -85,6 +99,17 @@ final class SandEnd {
         hide();
         // A display list may still contain the last submitted frame.
         won=board=box=close=coin=pile=amber=green=cry=over=home=lock=track=fill=null;
+        speech=stars=ribbon=hearts=coins=null;
+    }
+
+    // A snapshot from the failed run, never a guess from the prize amount.
+    void resources(int gold,int stamina){
+        if(this.gold==gold&&this.stamina==stamina)return;
+        this.gold=gold;
+        this.stamina=stamina;
+        balance=gold<0?null:Integer.toString(gold);
+        lives=stamina<0?null:stamina==63?"∞":Integer.toString(stamina);
+        if(panel==FAILURE)host.invalidate();
     }
 
     /** Use -1 when the engine cannot supply a value. Never simulate payouts. */
@@ -223,6 +248,12 @@ final class SandEnd {
     }
 
     private void sparkle(Canvas c,float x,float y,float size){
+        if(stars!=null){
+            src.set(102,2,201,100);
+            dst.set(x-size*1.45f,y-size*1.45f,x+size*1.45f,y+size*1.45f);
+            c.drawBitmap(stars,src,dst,art);
+            return;
+        }
         int state=c.save();
         c.translate(x,y);c.scale(size,size);
         ink.setColor(0xffffb120);c.drawPath(glint,ink);
@@ -231,13 +262,21 @@ final class SandEnd {
         c.restoreToCount(state);
     }
 
+    // The large card and all Unity targets stand still. Only decorations
+    // spring in, avoiding flashes of the old card and moving tap targets.
+    private float pop(int delay){
+        float t=Math.max(0f,Math.min(1f,(SystemClock.uptimeMillis()-since-delay)/350f));
+        return 1f-.22f*(1-t)*(1-t)*(float)Math.cos(t*8.5f);
+    }
+
     private void victory(Canvas c){
         // Match BeachVictoryCard's real backBtn / nextBtn. No click proxy,
         // ad, multiplier or second payout is attached to this presentation.
         panel(c,board,0,0,656,1070,114,145,80);
         text(c,heading,0,-482,47,0xffffffff,0xffc56304,6);
         image(c,home,-268,-442,60,60);
-        image(c,won,0,-347,374,103);
+        float title=pop(0);
+        image(c,won,0,-347,374*title,103*title);
         ink.setColor(0xffeabe85);
         c.drawRoundRect(-184,-267,184,104,32,32,ink);
         panel(c,box,0,-86,368,368,30,27,27);
@@ -254,12 +293,17 @@ final class SandEnd {
         sparkle(c,-229,-212,21+5*pulse);sparkle(c,221,-175,12-4*pulse);
         sparkle(c,-248,-154,10-4*pulse);sparkle(c,238,31,24+5*pulse);
         sparkle(c,214,76,10-4*pulse);sparkle(c,-219,54,15-5*pulse);
-        panel(c,box,0,247,490,115,30,27,27);
+        if(ribbon!=null&&amount!=null){
+            image(c,ribbon,0,233,494,115);
+            panel(c,box,0,259,494,89,30,27,27);
+        }else panel(c,box,0,247,490,115,30,27,27);
         if(amount!=null){
-            text(c,"本关奖励",-139,246,32,0xff88431f,0,0);
-            image(c,pile,-1,245,92,74);
+            int center=ribbon==null?246:254;
+            text(c,ribbon==null?"本关奖励":"金币",-139,center,32,0xff88431f,0,0);
+            float bounce=pop(135);
+            image(c,pile,-1,center,92*bounce,74*bounce);
             ink.setLetterSpacing(.09f);
-            text(c,amount,129,246,46,0xff175c99,0,0);
+            text(c,amount,129,center,46,0xff175c99,0,0);
             ink.setLetterSpacing(0);
         }else{
             image(c,pile,-172,245,92,74);
@@ -270,66 +314,93 @@ final class SandEnd {
 
     private void warning(Canvas c){
         if(percent!=null||amount!=null){
-            ink.setColor(0xff1464ad);
-            c.drawRoundRect(-193,-495,193,-417,40,40,ink);
-            ink.setColor(0xff0e92ee);
-            c.drawRoundRect(-190,-493,190,-422,37,37,ink);
+            ink.setColor(0xff8cd4ff);
+            c.drawRoundRect(-199,-495,189,-421,37,37,ink);
+            ink.setColor(0xff087cfa);
+            c.drawRoundRect(-197,-493,187,-423,35,35,ink);
+            ink.setColor(0xff134fa8);
+            c.drawRoundRect(-191,-487,180,-430,29,29,ink);
+            ink.setColor(0xff0e89ff);
+            c.drawCircle(143,-458,51,ink);
+            if(amount==null){
+                image(c,coin,143,-458,66,68);
+            }
             if(percent!=null){
-                text(c,"关卡进度",amount!=null?-86:-41,-460,31,0xffffffff,0xff0065b5,3);
-                text(c,percent,amount!=null?33:77,-459,31,0xffffee3f,0xff0065b5,3);
-            }else text(c,"通关奖励",-36,-460,32,0xffffffff,0xff0065b5,3);
+                text(c,"关卡进度",-89,-460,31,0xffffffff,0xff162443,4);
+                text(c,percent,28,-459,31,0xffffee3f,0xff162443,4);
+            }else text(c,"通关奖励",-36,-460,32,0xffffffff,0xff162443,4);
             if(amount!=null){
-                image(c,pile,139,-472,89,72);
-                text(c,amount,138,-440,29,0xffffffff,0xff9a4004,5);
+                image(c,pile,143,-468,84,68);
+                text(c,amount,143,-434,29,0xffffffff,0xff442907,5);
             }
         }
         panel(c,board,0,-40,640,706,114,145,80);
         text(c,"退出关卡",0,-334,47,0xffffffff,0xffd27600,6);
         image(c,close,262,-324,72,72);
         panel(c,box,0,-59,548,326,30,27,27);
-        text(c,"退出会中断连胜！",0,-170,39,0xff783b21,0,0);
-        if(amount!=null){
-            text(c,"将放弃本关奖励",0,-100,32,0xff965334,0,0);
-            image(c,coin,-92,1,93,96);
-            text(c,forfeit,57,0,39,0xffffbd16,0xff994013,5);
-        }else{
-            text(c,"你将放弃本关奖励",0,-69,34,0xff965334,0,0);
-            image(c,coin,0,16,94,97);
-        }
-        button(c,"认输",-150,199,244,102,38,false);
-        button(c,"继续游戏",121,199,292,102,38,true);
+        text(c,"退出会",-89,-172,41,0xffffffff,0xff661e16,5);
+        text(c,"中断连胜！",76,-172,41,0xffff3535,0xff60131a,5);
+        ink.setColor(0xff346ba6);
+        c.drawRoundRect(-139,-128,139,-82,23,23,ink);
+        text(c,"将放弃本关奖励",0,-106,29,0xffffffff,0,0);
+        float scale=pop(50);
+        image(c,coin,0,-6,110*scale,114*scale);
+        if(amount!=null)text(c,amount,45,39,37,0xffffffff,0xff843906,6);
+        button(c,"认输",-150,199,247,130,42,false);
+        button(c,"继续游戏",121,199,292,130,42,true);
     }
 
     private void failure(Canvas c){
+        if(balance!=null&&lives!=null&&coins!=null&&hearts!=null){
+            image(c,hearts,-133,-538,194,70);
+            image(c,coins,73,-538,192,72);
+            text(c,lives,-192,-542,stamina==63?37:28,0xffffffff,0xffb0003a,3);
+            if(stamina==5||stamina==63)
+                text(c,stamina==63?"无限":"已满",-97,-541,27,0xffbd5528,0,0);
+            else text(c,"体力",-97,-541,27,0xffbd5528,0,0);
+            ink.setTextSize(28);
+            float size=Math.min(28f,28f*107/Math.max(1,ink.measureText(balance)));
+            text(c,balance,103,-541,size,0xffbd5528,0,0);
+        }
         image(c,home,-270,-429,67,67);
-        image(c,over,4,-437,470,138);
+        float title=pop(0);
+        image(c,over,11,-422,462*title,136*title);
         int saved=c.save();
         float t=(SystemClock.uptimeMillis()-since)%2000L/2000f;
-        c.rotate(-2.35f+2.35f*(float)Math.cos(t*6.283185f),0,101);
-        image(c,cry,13,-91,325,387);
+        float sway=(float)Math.cos(t*6.283185f);
+        c.rotate(-2.2f+2.2f*sway,0,78);
+        c.scale(1-.016f*sway,1+.024f*sway,0,78);
+        image(c,cry,12,-128,342,407);
         c.restoreToCount(saved);
         if(remaining!=null){
-            text(c,"距离开启",-133,122,31,0xff99ff49,0xff19320b,5);
-            image(c,lock,-40,120,41,47);
-            text(c,remaining,94,122,31,0xff99ff49,0xff19320b,5);
+            text(c,"距离开启",-133,105,31,0xff99ff49,0xff19320b,5);
+            image(c,lock,-40,103,41,47);
+            text(c,remaining,94,105,31,0xff99ff49,0xff19320b,5);
         }
         if(percent!=null){
-            image(c,track,0,173,396,42);
+            image(c,track,0,157,396,42);
             if(progress>0){
                 int clipped=c.save();
-                c.clipRect(-192,157,-192+384*progress/100f,189);
-                image(c,fill,0,173,384,32);
+                c.clipRect(-192,141,-192+384*progress/100f,173);
+                image(c,fill,0,157,384,32);
                 c.restoreToCount(clipped);
             }
-            text(c,percent,0,172,26,0xffffffff,0xff47698b,4);
+            text(c,percent,0,156,26,0xffffffff,0xff47698b,4);
         }
-        ink.setColor(0xfff2b34f);
-        c.drawRoundRect(-181,196,181,239,22,22,ink);
-        ink.setColor(0xfffff5dc);
-        c.drawRoundRect(-178,198,178,235,20,20,ink);
-        text(c,"再试一次，这次一定可以",0,216,25,0xff87401e,0,0);
-        button(c,"重新开始",0,290,440,109,42,true);
-        button(c,"返回主页",0,406,440,92,33,false);
+        if(speech!=null){
+            // Mirror the speech tail towards the restart button. Stretch
+            // only the blank centre, leaving rounded edges intact.
+            int state=c.save();
+            c.translate(130,212);c.scale(-.76f,.76f);
+            panel(c,speech,0,0,425,74,49,17,33);
+            c.restoreToCount(state);
+        }else{
+            ink.setColor(0xfffff5dc);
+            c.drawRoundRect(-28,186,288,231,22,22,ink);
+        }
+        text(c,"再试一次，这次一定可以",130,205,25,0xff342321,0,0);
+        button(c,"重新开始",0,290,366,119,45,true);
+        button(c,"返回主页",0,406,348,92,33,false);
     }
 
     // Only the original card footprint needs to be opaque while Unity
@@ -384,7 +455,7 @@ final class SandEnd {
         c.translate(w*.5f,h*.5f);
         c.scale(k,k);
         // Keep the board visible across the native/UI two-frame hand-off.
-        ink.setColor(0x9c100e21);
+        ink.setColor(panel==VICTORY?0x9c100e21:0xb9080611);
         c.drawRect(-w/(2*k),-h/(2*k),w/(2*k),h/(2*k),ink);
         backing(c);
         if(missing)compact(c);
@@ -393,6 +464,9 @@ final class SandEnd {
         else failure(c);
         c.restoreToCount(save);
         // The screen and the spectator share one animation clock.
-        if(running&&!missing&&panel!=EXIT&&!framePending)framePending=host.postDelayed(animate,40L);
+        if(running&&!missing){
+            if(SystemClock.uptimeMillis()-since<510)host.postInvalidateOnAnimation();
+            else if(panel!=EXIT&&!framePending)framePending=host.postDelayed(animate,40L);
+        }
     }
 }

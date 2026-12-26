@@ -18,6 +18,7 @@ final class SandOffer {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final Rect src=new Rect();
     private final RectF rect=new RectF();
+    private Bitmap coins;
     private IntConsumer reply;
     private String title,costLabel,balance,change,hint;
     private int due,down,pointer=-1,width,height;
@@ -42,6 +43,7 @@ final class SandOffer {
         if(cost==20||name.contains("奖励")||price!=(gold>=cost?cost:0)||!skin.warm())return false;
         owner.removeCallbacks(expire);
         hint=null;title=name;due=price;
+        if(coins==null)coins=SandPrize.story(owner,"jbi-001");
         costLabel=cost+" 金币";
         balance="已有 "+gold+" 金币";
         change=price>0?"兑换后剩余 "+(gold-cost)+" 金币":"还差 "+(cost-gold)+" 金币";
@@ -134,8 +136,20 @@ final class SandOffer {
             button(c,CLOSE,skin.cross(),277,-231,87,87,null);
             paint.setColor(0xfffffefd);c.drawRoundRect(-272,-164,272,98,31,31,paint);
             label(c,title,0,-119,41,BROWN,0);
-            paint.setColor(0xffffe5a3);c.drawRoundRect(-165,-80,165,-4,38,38,paint);
-            label(c,costLabel,0,-43,44,0xfff58308,WHITE);
+            if(coins==null){
+                paint.setColor(0xffffe5a3);c.drawRoundRect(-165,-80,165,-4,38,38,paint);
+                label(c,costLabel,0,-43,44,0xfff58308,WHITE);
+            }else{
+                // Use the original coin bar's end caps. Only its solid
+                // centre stretches to fit prices in the thousands.
+                src.set(0,0,72,72);rect.set(-150,-86,-60,4);
+                c.drawBitmap(coins,src,rect,image);
+                src.set(72,0,156,72);rect.set(-60,-86,105,4);
+                c.drawBitmap(coins,src,rect,image);
+                src.set(156,0,192,72);rect.set(105,-86,150,4);
+                c.drawBitmap(coins,src,rect,image);
+                label(c,costLabel,37,-44,38,0xffab4715,0);
+            }
             label(c,balance,0,29,30,0xff9e623c,0);
             label(c,change,0,69,31,due>0?0xff368127:0xffd54c26,0);
             if(due>0)button(c,NO,skin.amber(),-145,188,266,149,"取消");

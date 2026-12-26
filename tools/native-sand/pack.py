@@ -54,7 +54,13 @@ def board_art(bundle):
     """Use original pixels for the win card and all ten level headers."""
     from io import BytesIO
     import UnityPy
-    wanted={'settlement_gxtg':(498,137)}
+    wanted={'settlement_gxtg':(498,137),'tanc':(142,74),'piaofen':(440,100),
+            'settlement_bgjl':(494,115),'tli':(194,70),'jbi-001':(192,72),
+            '1':(60,66),'2':(60,68),'3128':(62,68),'txk2':(66,66),
+            'jt':(44,42),'tian':(290,70),'sp_2':(156,80),'sp':(156,80),
+            'b5d4c282-f80c-461c-8cf6-3a8dd05e97bd':(370,37)}
+    # The shop and prefabs share two names. Bind to the prefab copies.
+    prefab={'tli':226430234023126116,'jbi-001':3974538215461306766}
     for k in range(6,11):
         wanted['di'+str(k)]=(118,118)
         wanted['ding'+str(k)]=(718,368)
@@ -62,7 +68,7 @@ def board_art(bundle):
     for obj in UnityPy.load(bundle).objects:
         if obj.type.name!='Texture2D':continue
         name=obj.peek_name()
-        if name not in wanted:continue
+        if name not in wanted or prefab.get(name,obj.path_id)!=obj.path_id:continue
         texture=obj.read()
         if name in artwork or (texture.m_Width,texture.m_Height)!=wanted[name]:
             raise ValueError('Unexpected Unity board art: '+name)
@@ -113,7 +119,8 @@ def append(source,root):
         # original title texture is unmodified by the offline shop edits.
         import prices
         for key,data in board_art(edits[prices.BUNDLE]).items():
-            name='sand_end_won' if key=='settlement_gxtg' else key
+            name={'settlement_gxtg':'sand_end_won',
+                  'b5d4c282-f80c-461c-8cf6-3a8dd05e97bd':'sand_score'}.get(key,key)
             path='assets/sand_story/'+name+'.png'
             if path in out.NameToInfo:raise ValueError('Duplicate header: '+name)
             out.writestr(path,data,compress_type=ZIP_DEFLATED)

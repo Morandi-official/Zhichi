@@ -313,6 +313,19 @@ def check_beach_art(env):
 def check_rim_art(env, apk):
     from io import BytesIO
     from PIL import Image
+    # Match decoded RGBA, not just filenames or PNG packaging. The lives
+    # and gold bars also have separate copies under the shop prefab.
+    extra=set("tanc piaofen settlement_bgjl tli jbi-001 1 2 3128 txk2 jt tian sp_2 sp sand_score".split())
+    for obj in env.objects:
+        if obj.type.name!='Texture2D':continue
+        key=obj.peek_name()
+        if key=='b5d4c282-f80c-461c-8cf6-3a8dd05e97bd':key='sand_score'
+        if key not in extra:continue
+        original=obj.read().image.convert('RGBA')
+        with Image.open(BytesIO(apk.read('assets/sand_story/'+key+'.png'))) as actual:
+            assert actual.size==original.size and actual.convert('RGBA').tobytes()==original.tobytes(),key
+        extra.remove(key)
+    assert not extra,extra
     files={path:ptr for path,ptr in env.container.items() if '/uiSprites/game/' in path}
     for i in range(1,11):
         for key,sz in [('di',(118,118)),('ding',(718,368))]:

@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -37,6 +38,9 @@ final class SandPassport {
     private static final int PER=25, PAGES=100;
     private final View owner;
     private final SandMenu.Actions actions;
+    private final SandSettings skin;
+    private final Rect src=new Rect();
+    private final Paint art=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint pixels=new Paint(0);
     private final RectF dst=new RectF();
@@ -61,7 +65,8 @@ final class SandPassport {
     private String hint;
     private long hintUntil;
 
-    SandPassport(View host,SandMenu.Actions actions){
+    SandPassport(View host,SandMenu.Actions actions,SandSettings skin){
+        this.skin=skin;
         this.owner=host;
         this.actions=actions;
         ink.setTypeface(Typeface.DEFAULT_BOLD);
@@ -286,6 +291,13 @@ final class SandPassport {
     private void pill(Canvas c,int id,String caption,float x,float y,float w,boolean primary,boolean active){
         int save=c.save();c.translate(x,y);
         if(pressed==id)c.scale(.95f,.95f);
+        if((id==CANCEL||id==SPEND)&&skin.frame()!=null){
+            dst.set(-w/2,-59,w/2,59);
+            c.drawBitmap(primary?skin.green():skin.amber(),null,dst,art);
+            text(c,caption,0,-5,33,WHITE,primary?0xff328508:0xffc56600);
+            c.restoreToCount(save);
+            return;
+        }
         int stroke=!active?0xff79839b:primary?0xff287b08:0xff004eb2;
         box(c,0,5,w,99,36,0x44000000);
         box(c,0,0,w,99,36,active?WHITE:0xff8894ad);
@@ -295,14 +307,23 @@ final class SandPassport {
         text(c,caption,0,-3,33,WHITE,stroke);
         c.restoreToCount(save);
     }
+    private void strip(Canvas c,int a,int b,float top,float bottom){
+        src.set(0,a,627,b);dst.set(-325,top,325,bottom);
+        c.drawBitmap(skin.frame(),src,dst,art);
+    }
     private void confirm(Canvas c){
         int level=page*PER+selected+1,extra=level-base-1;
         int save=c.save();c.translate(0,owner.getHeight()/scale()/2);
         c.drawColor(0xb411132a);
-        box(c,0,15,624,682,58,0xff083b82);box(c,0,7,624,682,58,0xff289fff);
-        box(c,0,7,599,658,49,CREAM);box(c,0,-306,428,99,40,0xffd46a09);
-        box(c,0,-313,428,99,40,GOLD);
-        text(c,"前往第 "+level+" 关",0,-316,42,WHITE,COCOA);
+        if(skin.warm()){
+            strip(c,0,145,-369,-224);strip(c,145,238,-224,278);
+            strip(c,238,318,278,358);
+        }else{
+            box(c,0,15,624,682,58,0xff083b82);box(c,0,7,624,682,58,0xff289fff);
+            box(c,0,7,599,658,49,CREAM);box(c,0,-306,428,99,40,0xffd46a09);
+            box(c,0,-313,428,99,40,GOLD);
+        }
+        text(c,"前往第 "+level+" 关",0,-316,39,WHITE,0xffb66003);
         box(c,0,-120,200,200,25,WHITE);
         image(c,selected,0,-120,182);
         text(c,sheet.names[selected],0,12,34,COCOA,0);

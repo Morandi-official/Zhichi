@@ -53,6 +53,7 @@ final class SandMenu extends View {
     private boolean boardVisible,launchDown;
     private long transition=-1,leaveAt=-1;
     private int launchPage,modal;
+    private boolean goingHome;
     private long exitTime(){
         // The safety limit is presentation only. Never alter the engine's
         // startup deadline, activate a scene, or fabricate a ready event.
@@ -82,7 +83,7 @@ final class SandMenu extends View {
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         album=new SandAlbum(this,actions::chapter);
-        passport=new SandPassport(this,actions);
+        passport=new SandPassport(this,actions,settings);
         beach=new SandBeach(this,i->{
             if(i<=2)actions.social(i);
             else if(i==3)actions.rank(false);
@@ -95,16 +96,18 @@ final class SandMenu extends View {
         setVisibility(INVISIBLE);
     }
     void scene(int next,int cleared,int bits){
-        if(page!=next&&!album.previewing())actions.layer(null);
+        if(page!=next&&(!album.previewing()||next==0&&bits!=0))actions.layer(null);
         if(next!=0||bits!=0){
-            if(next!=1||page!=1)transition=-1;
+            if(next==1&&goingHome&&transition>=0){
+                if(leaveAt<0)leaveAt=Math.max(transition+720,SystemClock.uptimeMillis());
+            }else if(next!=1||page!=1)transition=-1;
             modal=0;
             if(next!=0||(bits&24)!=24)clearBoard();
             ending.hide();
         }
         if(next!=2)passport.hide();
         page=next;mask=bits;
-        card=page==0 && (mask>=16 || mask>=2&&mask<=11) && settings.warm();
+        card=page==0 && (mask>=16 || mask>=1&&mask<=11) && settings.warm();
         if(card && mask>=16)settings.show(mask);else settings.hide();
         prize.show(card&&mask<=11?mask:0);
         if(page==0&&mask!=0){tabDown=false;pendingAlbumUntil=0;}
@@ -157,6 +160,11 @@ final class SandMenu extends View {
         // SandEnd can paint all three cards even without its bitmap atlas.
         boolean over=live&&(popup==6||popup==7||popup==12);
         modal=over?popup:0;
+        if(over&&popup==7){
+            boolean known=reward>=0x40000000;
+            ending.resources(known?reward&0xffffff:-1,known?(reward>>>24)&63:-1);
+            reward=-1;
+        }
         if(over)ending.show(popup,percent,reward,until,cleared,level);else ending.hide();
         // Repaint immediately with the last reported values, including
         // the winning score. 'cleared' only means Unity has finished hiding
@@ -181,6 +189,15 @@ final class SandMenu extends View {
         present();
         return popup==0?boardVisible:over;
     }
+    private boolean homeHit(MotionEvent e){
+        if(page!=0||(modal!=6&&modal!=7))return false;
+        float w=getWidth(),h=getHeight(),k=Math.min(w/750f,h/1334f);
+        if(k<=0)return false;
+        float x=(e.getX()-w*.5f)/k,y=(e.getY()-h*.5f)/k;
+        return modal==7
+            ? Math.abs(x+270)<34&&Math.abs(y+429)<34||Math.abs(x)<190&&Math.abs(y-406)<46
+            : Math.abs(x+268)<30&&Math.abs(y+442)<30;
+    }
     private boolean startHit(MotionEvent e){
         float w=getWidth(),h=getHeight(),k=Math.min(w/750f,h/1334f);
         // mask is the five native shortcut sprites on the beach. The
@@ -189,7 +206,7 @@ final class SandMenu extends View {
         float x=Math.abs((e.getX()-w*.5f)/k),y=(e.getY()-h*.5f)/k;
         return page==1&&x<179&&Math.abs(y-273)<85
             ||page==0&&modal==6&&x<140&&Math.abs(y-405)<49
-            ||page==0&&modal==7&&x<190&&Math.abs(y-290)<49;
+            ||page==0&&modal==7&&x<190&&Math.abs(y-290)<49||homeHit(e);
     }
     private void animatedLaunch(){
         if(!story.warm())return;
@@ -236,7 +253,8 @@ final class SandMenu extends View {
     void observeUp(MotionEvent event){
         if(launchDown){
             launchDown=false;
-            if(event.getActionMasked()==MotionEvent.ACTION_UP&&startHit(event))animatedLaunch();
+            if(event.getActionMasked()==MotionEvent.ACTION_UP&&startHit(event)
+                    &&goingHome==homeHit(event))animatedLaunch();
         }
         if(!tabDown)return;
         tabDown=false;
@@ -259,6 +277,7 @@ final class SandMenu extends View {
             // animation. It remains a regular, undelayed Unity gesture.
             if(transition>=0){transition=-1;present();}
             launchDown=startHit(event);
+            goingHome=launchDown&&homeHit(event);
             tabDown=onAlbum(event);
             if(tabDown){
                 if(page==1||page==3)album.preview(progress);

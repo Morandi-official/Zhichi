@@ -173,7 +173,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
                 int level=m.arg1&4095, percent=(m.arg1>>>12)&255, flags=m.arg1>>>20;
                 Bundle b=m.getData();
                 int popup=b.getInt("panel"),fine=b.getInt("fine");
-                if(level>2500||percent>100||fine<0||fine>10000||flags>15){acknowledge(0,0);break;}
+                if(level>2500||percent>100||(fine>>>25)!=0||(fine&65535)>10000||flags>15){acknowledge(0,0);break;}
                 boolean drawn=host.hud(this,level,percent,m.arg2,b.getInt("combo"),flags,fine,
                         popup,b.getInt("reward"),b.getInt("until"),b.getInt("clear")==1);
                 acknowledge(drawn?level:0,drawn?popup:0);

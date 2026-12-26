@@ -60,6 +60,7 @@ public class Bitmap{
  public String id;
  public String head;
  public boolean dim;
+ public String score="";
  public final java.util.Set<String> text=new java.util.HashSet<>();
  public void setDensity(int n){}
  public boolean covered;
@@ -68,7 +69,7 @@ public class Bitmap{
   assert colors.length==6400&&w==80&&h==80;return createBitmap(w,h,c);}
  public int getWidth(){return w;}
  public int getHeight(){return h;}
- public void eraseColor(int color){covered=false;text.clear();head=null;dim=false;}
+ public void eraseColor(int color){covered=false;text.clear();score="";head=null;dim=false;}
 }
 """,
     "android.graphics.BitmapFactory": """
@@ -78,6 +79,20 @@ import android.content.res.*;
   String id=((AssetManager.Sprite)i).id;
   int w,h;
   switch(id){
+   case "1": w=60;h=66;break;
+   case "2": w=60;h=68;break;
+   case "3128": w=62;h=68;break;
+   case "txk2": w=66;h=66;break;
+   case "jt": w=44;h=42;break;
+   case "tian": w=290;h=70;break;
+   case "tli": w=194;h=70;break;
+   case "jbi-001": w=192;h=72;break;
+   case "sp": w=156;h=80;break;
+   case "sp_2": w=156;h=80;break;
+   case "sand_score": w=370;h=37;break;
+   case "tanc": w=142;h=74;break;
+   case "piaofen": w=440;h=100;break;
+   case "settlement_bgjl": w=494;h=115;break;
    case "titou": w=331;h=64;break;
    case "titou2_prefab": w=322;h=28;break;
    case "xin101": w=258;h=58;break;
@@ -94,7 +109,8 @@ import android.content.res.*;
     "android.graphics.Canvas": """
 import java.util.*;
  public class Canvas{
-public Set<String> texts=new HashSet<>();
+public String score="";
+ public Set<String> texts=new HashSet<>(),sprites=new HashSet<>();
  private Bitmap target;
  public boolean gpu;
  public Bitmap cached;
@@ -110,8 +126,12 @@ public String head;
  public float lastScale,pulse;
  public void drawText(String s,float x,float y,Paint p){assert s!=null;texts.add(s);if(target!=null)target.text.add(s);}
 public void drawBitmap(Bitmap b,Object src,RectF dst,Paint p){
- assert b!=null;cached=b;
+ assert b!=null;cached=b;if(b.id!=null)sprites.add(b.id);
  if("text_combo1".equals(b.id))pulse=lastScale;
+ if("sand_score".equals(b.id)){
+  int col=((Rect)src).col;assert col%37==0&&col>=0&&col<370;
+  score+=col/37;if(target!=null)target.score+=col/37;
+ }
  if(b.id!=null&&b.id.startsWith("ding")){
   head=b.id;dim=p.shade;
   if(target!=null){target.head=head;target.dim=dim;}
@@ -167,7 +187,7 @@ public class Paint{public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=
     "android.graphics.Color": "public class Color{public static final int WHITE=-1;}",
     "android.graphics.ColorMatrixColorFilter":
         "public class ColorMatrixColorFilter{public ColorMatrixColorFilter(float[] m){}}",
-    "android.graphics.Rect": "public class Rect{public void set(int l,int t,int r,int b){}}",
+    "android.graphics.Rect": "public class Rect{int col;public void set(int l,int t,int r,int b){col=l;}}",
     "android.graphics.RectF": """
 public class RectF{public void set(float a,float b,float c,float d){}}
 """,
@@ -278,6 +298,7 @@ public class MotionEvent{public static final int ACTION_MOVE=2,ACTION_DOWN=0,ACT
 import android.content.*;
  public class OverScroller{public OverScroller(Context c){}
  public void forceFinished(boolean b){}
+ public boolean isFinished(){return true;}
  public void fling(int a,int b,int c,int d,int e,int f,int g,int h){}
  public boolean computeScrollOffset(){return false;}
  public int getCurrY(){return 0;}}
@@ -319,7 +340,11 @@ public class Check{
    deliveredX=(x-.5f)*menu.w/s;deliveredY=(y-.5f)*menu.h/s;
   }
   public void social(int n){throw new AssertionError("unexpected social control");}
-  public void rank(boolean close){throw new AssertionError("unexpected ranking control");}
+  int rankCount;boolean testingRank;
+  public void rank(boolean close){
+   if(!testingRank||!close)throw new AssertionError("unexpected ranking control");
+   rankCount++;
+  }
   public void layer(Bitmap b){layer=b;}
   boolean down(float x,float y){return menu.touch(new MotionEvent(x,y,MotionEvent.ACTION_DOWN));}
   void tabDown(){assert !down(tabX,tabY):"native tab should retain the gesture";}
@@ -400,9 +425,9 @@ public class Check{
   Canvas board(String head,int level,int score,boolean dim){
    Canvas c=frame(60);
    assert head.equals(c.head)&&dim==c.dim:c.head;
-   assert c.texts.contains("关卡 "+level)&&c.texts.contains(Integer.toString(score)):c.texts;
+   assert c.texts.contains("关卡 "+level)&&c.score.equals(Integer.toString(score)):c.texts;
    assert layer!=null&&head.equals(layer.head)&&layer.dim==dim;
-   assert layer.text.contains("关卡 "+level)&&layer.text.contains(Integer.toString(score));
+   assert layer.text.contains("关卡 "+level)&&layer.score.equals(Integer.toString(score));
    return c;
   }
   void checkOffers(){
@@ -459,6 +484,16 @@ public class Check{
    assert menu.hud(67,16,770,0,6,1630,0,-1,-1,false);
    assert board("ding4",67,770,true).texts.contains("settings24");
    menu.scene(0,0,0);
+   for(int slots:new int[]{0x40,0x41,0x44,0x160,0x173,0x88,0x45,0}){
+    assert menu.hud(67,16,1023456789,0,0,1630|(slots<<16),0,-1,-1,false);
+    Canvas badge=board("ding4",67,1023456789,false);
+    if(slots==0||slots==0x45)assert !badge.sprites.contains("sp")&&!badge.sprites.contains("sp_2");
+    else{
+     String qty=(slots&15)+"/"+((slots>>4)&15);
+     assert badge.sprites.contains(slots>255?"sp":"sp_2");
+     assert badge.texts.contains(qty)&&layer.text.contains(qty);
+    }
+   }
    // Stage and ACK artwork without showing a second level/score on
    // top of a delayed Unity frame. Keep it out of the cast layer too.
    assert menu.hud(501,23,998,3,8,2399,0,-1,-1,false);
@@ -522,6 +557,26 @@ public class Check{
    assert frame(80).head==null&&layer==null;
    menu.close();
   }
+  void checkRank(){
+   testingRank=true;
+   for(int round=1;round<=3;round++){
+    menu.scene(0,0,1);
+    Canvas ranking=frame(100);
+    assert ranking.texts.containsAll(Arrays.asList("排行榜","排行榜暂未开放"));
+    assert ranking.sprites.containsAll(Arrays.asList("1","2","3128","txk2"));
+    assert layer!=null&&layer.text.containsAll(ranking.texts)&&!layer.covered;
+    assert !sign(0,353,0):"sign-in hit region leaked into ranking";
+    assert sign(271,-463,0)&&sign(271,-463,3)&&rankCount==round-1;
+    assert sign(271,-463,0)&&sign(0,0,1)&&rankCount==round-1;
+    if(round==2)assert menu.back();
+    else assert sign(271,-500,0)&&sign(271,-500,1);
+    assert rankCount==round&&signPress==0;
+    assert menu.back()&&rankCount==round:"duplicate ranking close";
+    menu.scene(0,0,0);
+    assert frame(100).texts.isEmpty()&&layer==null;
+   }
+   testingRank=false;
+  }
   void checkSign(){
    for(int mode:new int[]{3,4}){
     menu.scene(0,0,mode);
@@ -569,6 +624,7 @@ public class Check{
 
   }
   void check(){
+   checkRank();
    checkSign();
    float x=menu.w*.5f,y=menu.h*.5f+273*s;
    for(int modal:new int[]{16,23,24,31,3,5,11,4,2}){
@@ -594,6 +650,17 @@ public class Check{
    assert !down(x,y);finish(MotionEvent.ACTION_UP,x,y);frame(70);
    assert SandStory.starts>before:"retry did not animate";
    menu.scene(1,500,0);
+   menu.scene(0,0,0);
+   assert menu.hud(1,0,0,0,4,0,7,25,5,true);
+   y=menu.h*.5f+406*s;
+   before=SandStory.starts;
+   assert !down(x,y);finish(MotionEvent.ACTION_CANCEL,x,y);frame(20);
+   assert SandStory.starts==before;
+   assert !down(x,y);finish(MotionEvent.ACTION_UP,x,y);
+   menu.scene(1,500,0);frame(100);
+   assert SandStory.starts>before:"return to beach did not animate";
+   before=SandStory.starts;frame(1200);
+   assert SandStory.starts==before:"stale transition over beach";
    // A frame of the native home may already be visible after the gear
    // closes even though the menu callback is still reporting a modal.
    float gearX=menu.w*.5f-313*s,gearY=65*s;
@@ -681,6 +748,8 @@ public class Check{
    assert !index(40)&&layer==null;
    tabDown();tabUp();assert index(40);
    menu.scene(0,0,1);assert !index(0)&&layer==null;
+   assert !index(60)&&layer!=null&&!layer.covered&&layer.text.contains("排行榜");
+   assert !layer.text.contains("总收藏进度:500/2500");
    menu.scene(3,500,0);
    // A closed session cannot retain a speculative overlay.
    tabDown();tabUp();
@@ -764,7 +833,7 @@ public class Check{
  }
  assert fail.isEmpty():fail;
  System.out.println("Sand album: 12 phone/tablet viewports, 5 chapter boundaries, ticket preview / spend / cancel / double taps, paused board / settle / spectator, offers and insufficient gold, late Unity confirmation,"
-  +" sign-in edges, cancellation, stale claims, observer cover, cancel/back, scroll and tab routing passed.");
+  +" ranking reopen/back and live medals, sign-in edges, cancellation, stale claims, observer cover, cancel/back, scroll and tab routing passed.");
 }
 }
 """,

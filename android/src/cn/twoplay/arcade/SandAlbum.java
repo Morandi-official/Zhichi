@@ -36,16 +36,16 @@ final class SandAlbum {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Paint.FontMetrics fm=new Paint.FontMetrics();
     private final RectF bounds=new RectF();
-    private final Path path=new Path();
+    private final Path path=new Path(),glint=new Path();
     private final OverScroller scroll;
     private final float slop;
     private final Bitmap[] covers=new Bitmap[TITLES.length];
-    private Bitmap lock;
+    private Bitmap lock,banner,triangle;
     private boolean requested,shown,handling,dragged;
     private VelocityTracker speed;
     private int selected,cleared=-1,pressed=-1,up=-1,pointer=-1;
     private float offset,downX,downY,startOffset;
-    private long releaseAt,previewUntil,opening;
+    private long releaseAt,previewUntil,opening,shownAt;
     // A cold GPU path for the first clip, shaders and typefaces can take
     // longer than a native menu transition. Reuse the same drawing path
     // through selection, scrolling and return. Never rasterise a game frame.
@@ -75,6 +75,10 @@ final class SandAlbum {
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setStrokeJoin(Paint.Join.ROUND);
+        glint.moveTo(0,-1);
+        glint.quadTo(.12f,-.14f,.74f,0);glint.quadTo(.12f,.14f,0,1);
+        glint.quadTo(-.12f,.14f,-.74f,0);glint.quadTo(-.12f,-.14f,0,-1);
+        glint.close();
         for(int i=1;i<TITLES.length;i++)unlocks[i]="收集"+(i*PER)+"幅作品解锁";
     }
     private static LinearGradient gradient(float y,float end,int first,int last){
@@ -103,9 +107,10 @@ final class SandAlbum {
                 if(images[i]==null)images[i]=asset(app,id);
             }
             Bitmap key=asset(app,"suo");
+            Bitmap ribbon=SandPrize.story(owner,"tian"),next=SandPrize.story(owner,"jt");
             owner.post(()->{
                 System.arraycopy(images,0,covers,0,images.length);
-                lock=key;
+                lock=key;banner=ribbon;triangle=next;
                 index=null;
                 if(shown||previewing())owner.invalidate();
             });
@@ -155,6 +160,7 @@ final class SandAlbum {
         int choice=previewing()?waitingChapter:-1;
         waitingChapter=-1;
         previewUntil=0;
+        shownAt=SystemClock.uptimeMillis();
         shown=true;
         prepare(count);
         if(choice>=0&&unlocked(choice))activate(choice);
@@ -180,6 +186,7 @@ final class SandAlbum {
         selected=0;
         opening=0;
         up=-1;
+        shownAt=SystemClock.uptimeMillis();
         onChapter.accept(0);
         owner.invalidate();
         return true;
@@ -329,6 +336,11 @@ final class SandAlbum {
     }
     private void counter(Canvas c,String str,float w){
         float x=(W-w)/2;
+        if(banner!=null){
+            image(c,banner,x,146,w,70);
+            text(c,str,375,180,29,WHITE,0xff173355);
+            return;
+        }
         rect(c,x,151,w,67,19,0xff131624);
         rect(c,x,149,w,64,18,GOLD);
         rect(c,x+5,154,w-10,54,14,0xff704323);
@@ -350,6 +362,13 @@ final class SandAlbum {
         text(c,"章节0"+(i+1),93,25,25,WHITE,0);
     }
     private void arrow(Canvas c){
+        if(triangle!=null){
+            c.save();
+            c.rotate(90,669,115);
+            image(c,triangle,634,91,70,48);
+            c.restore();
+            return;
+        }
         path.rewind();path.moveTo(650,87);
         path.quadTo(650,75,659,81);
         path.lineTo(688,109);path.quadTo(694,115,688,121);
@@ -459,10 +478,35 @@ final class SandAlbum {
             if(index!=null){
                 bounds.set(0,0,w,h);
                 c.drawBitmap(index,null,bounds,sampler);
+                shimmer(c);
                 return;
             }
         }
         paintCards(c);
+        shimmer(c);
+    }
+    // Animate just the two gold highlights on each unlocked chapter, above
+    // the cached index. No full-size bitmap updates for a few moving pixels.
+    private void shimmer(Canvas c){
+        if(!shown||selected!=0||handling||!scroll.isFinished()||hintUntil>SystemClock.uptimeMillis())return;
+        float t=Math.min(1,(SystemClock.uptimeMillis()-shownAt)/1250f);
+        float s=scale(),h=owner.getHeight()/s;
+        c.save();c.scale(s,s);c.translate(gutter(s),0);
+        for(int i=0;i<TITLES.length&&unlocked(i);i++){
+            float y=TOP+i*ROW-offset;
+            if(y+8<CLIP||y+75>h-177)continue;
+            float u=(float)Math.sin(Math.PI*(t-.08f*i))*(1-t);
+            shine(c,643,y+35,12+11*u);
+            shine(c,679,y+55,17-10*u);
+        }
+        c.restore();
+        if(t<1)owner.postInvalidateDelayed(40);
+    }
+    private void shine(Canvas c,float x,float y,float radius){
+        c.save();c.translate(x,y);c.scale(radius,radius);
+        paint(0xffffdf85);c.drawPath(glint,paint);
+        c.scale(.65f,.74f);paint(WHITE);c.drawPath(glint,paint);
+        c.restore();
     }
     private void paintCards(Canvas c){
         float s=scale(),h=owner.getHeight()/s,g=gutter(s),width=W+2*g;

@@ -34,9 +34,10 @@ final class SandBoard {
     private final Path button=new Path();
     private final Rect src=new Rect();
     private final RectF dst=new RectF();
-    private Bitmap head,frame,levelPlate,progress,star,comboMark,digits;
+    private Bitmap head,frame,levelPlate,progress,star,comboMark,digits,scoreAtlas,slotFull,slotPlus;
     private int chapter,level,fine,score,combo;
-    private String label,value;
+    private String label,value,quantity;
+    private int capacity;
     private boolean visible,unavailable;
     private long lastHit,pausedAt=-1;
     private boolean tinted;
@@ -57,8 +58,7 @@ final class SandBoard {
         title.setColor(0xff141414);
         points.setTextAlign(Paint.Align.CENTER);
         points.setTypeface(Typeface.create("sans-serif-black",Typeface.NORMAL));
-        points.setTextSize(44);
-        points.setTextSkewX(-.18f);
+        points.setTextSize(32);
         points.setColor(0xffffffff);
         // Cut out the existing Unity pause button, including its drop shadow.
         button.addCircle(-304,44,46,Path.Direction.CW);
@@ -84,6 +84,9 @@ final class SandBoard {
                 star=art(a,"xin101",258,58);
                 digits=art(a,"combo1",540,57);
                 comboMark=art(a,"text_combo1",89,35);
+                scoreAtlas=art(a,"sand_score",370,37);
+                slotPlus=art(a,"sp",156,80);
+                slotFull=art(a,"sp_2",156,80);
             }
             head=art(a,"ding"+theme,718,368);
             frame=art(a,"di"+theme,118,118);
@@ -113,8 +116,13 @@ final class SandBoard {
         if(fresh||this.score!=score){
             this.score=score;
             value=Integer.toString(score);
-            points.setTextScaleX(1);
-            points.setTextScaleX(Math.min(1f,177f/points.measureText(value)));
+        }
+        int slots=fine>>>16;
+        fine&=65535;
+        if(fresh||capacity!=slots){
+            capacity=slots;
+            int used=slots&15,open=(slots>>>4)&15;
+            quantity=slots<512&&used<=open&&open>0?used+"/"+open:null;
         }
         if(!fresh&&pausedAt<0&&combo>this.combo)lastHit=SystemClock.uptimeMillis();
         this.combo=combo;
@@ -143,7 +151,7 @@ final class SandBoard {
     void release(){
         clear();
         chapter=0;
-        head=frame=levelPlate=progress=star=comboMark=digits=null;
+        head=frame=levelPlate=progress=star=comboMark=digits=scoreAtlas=slotFull=slotPlus=null;
         unavailable=false;
     }
 
@@ -167,6 +175,37 @@ final class SandBoard {
         image(c,head,-359,headTop(chapter),718,368);
     }
 
+    private void points(Canvas c){
+        int state=c.save();
+        int n=value.length();
+        c.translate(18,4);
+        c.scale(Math.min(1f,172f/(n*23f)),1);
+        float x=-18.5f-11.5f*(n-1);
+        for(int i=0;i<n;i++,x+=23){
+            int u=(value.charAt(i)-'0')*37;
+            src.set(u,0,u+37,37);
+            dst.set(x,-18.5f,x+37,18.5f);
+            c.drawBitmap(scoreAtlas,src,dst,sprite);
+        }
+        c.restoreToCount(state);
+    }
+
+    // Unity owns the whole unlockSlot button and its existing hitbox.
+    // Anchor to its belt, which scales independently of the picture.
+    private void badge(Canvas c,float center){
+        if(quantity==null)return;
+        boolean more=(capacity&256)!=0;
+        image(c,more?slotPlus:slotFull,-356,center+50,164,84);
+        float x=more?-299:-277;
+        points.setColor(0xff733724);
+        points.setStyle(Paint.Style.STROKE);
+        points.setStrokeWidth(3);
+        c.drawText(quantity,x,center+103,points);
+        points.setStyle(Paint.Style.FILL);
+        points.setColor(0xffffffff);
+        c.drawText(quantity,x,center+102,points);
+    }
+
     private void counter(Canvas c){
         // Use exactly the session counter where the opaque animal replaces
         // Unity's original combo banner. No extrapolation of scores or hits.
@@ -176,8 +215,9 @@ final class SandBoard {
         int divisor=1,count=1;
         while(divisor<=combo/10){ divisor*=10;count++; }
         float span=92+count*43;
-        float k=Math.min(.77f,320/span)*(1+pulse);
-        c.translate(0,56);c.scale(k,k);
+        float k=Math.min(.98f,314/span)*(1+pulse);
+        // Keep the legend near the centre as the digits grow rightwards.
+        c.translate(Math.min(98f,.5f*span*k-43),65);c.scale(k,k);
         float x=-span*.5f;
         image(c,comboMark,x,-12,89,35);
         x+=90;
@@ -211,6 +251,7 @@ final class SandBoard {
         c.translate(w*.5f,0);
         c.scale(k,k);
         c.clipOutPath(button);
+        badge(c,h*.5f/k);
         c.translate(0,innerTop/k);
         c.scale(unit/k,unit/k);
         crown(c);
@@ -223,7 +264,7 @@ final class SandBoard {
             c.restoreToCount(fill);
         }
         image(c,star,-129,-24,258,58);
-        c.drawText(value,18,20,points);
+        points(c);
         if(combo>0&&innerTop-160*k<175*unit)counter(c);
         c.restoreToCount(state);
     }
