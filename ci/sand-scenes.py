@@ -130,7 +130,19 @@ def run():
             prop('shuffle',0)
             see('shuffled',4)
             prop('magnet',145)
-            action('magnet-target',-70,cy/k+195,4)
+            # The magnet targets the moving green bucket on the belt.
+            # A fixed screen coordinate can hit an empty belt or the queue.
+            for sample in range(11):
+                m=scene(see('magnet-track-%d'%sample,.46))
+                pixels=[]
+                for i in range(-249,250,3):
+                    r,g,b=m.rgb(round(cx+i*k),round(cy+5*k))
+                    if g>94 and g>r+24 and g>b+38:
+                        pixels.append(i)
+                if len(pixels)>=9:
+                    x=pixels[len(pixels)//2]
+                    action('magnet-target-%d'%sample,x,cy/k+4,2)
+                    break
             see('prop-result',4)
     check(p.owner('review',pid),'end-process')
     check(len(shots)>=2 and after!=still and paused!=resumed,'images')
