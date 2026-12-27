@@ -101,8 +101,10 @@ if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
     --connect-timeout 15 --max-time 160 -o "$car" \
     'https://d3.music.126.net/f4ceaa5f-ca58-4384-be40-9087f2c02c65.apk'
   echo "c8c533e19f4e3f0481bb19feaf1ce71f2f86a08ce715a49213955d3d9f394121  $car" | sha256sum -c - --status
-  if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
-    sdk_signer=/usr/local/lib/android/sdk/build-tools/35.0.0/apksigner
+  if [[ ! -x "$sdk_signer" ]]; then
+    for candidate in /usr/local/lib/android/sdk/build-tools/{35,36,37}.[0-9].[0-9]/apksigner; do
+      if [[ -x "$candidate" ]];then sdk_signer="$candidate";fi
+    done
   fi
   if [[ ! -x "$sdk_signer" ]];then sdk_signer="$(command -v apksigner)";fi
   "$sdk_signer" verify --print-certs "$car" > "$scratch/car.cert"
