@@ -516,6 +516,8 @@ def shelf_wait(predicate, seconds=35):
         if predicate(rows, blob):
             return rows
         time.sleep(.6)
+    if not shelf_foreground():
+        print('CHECK reader foreground lost, in hall:',foreground(),'reader alive:',bool(sh('pidof',APP+':reader',soft=True)),flush=True)
     check(shelf_foreground(), 'reader-not-foreground')
     raise ProbeError('reader-expected-ui-missing')
 
@@ -547,17 +549,15 @@ def at_fixture_paragraph(rows, text):
 def leave_paragraph():
     # Let the native reader commit its page position on navigation away.
     time.sleep(1.6)
-    for _ in range(3):
-        check(shelf_foreground(), 'reader-back-not-foreground')
-        sh('input', 'keyevent', 'KEYCODE_BACK')
-        time.sleep(1.2)
-        rows = shelf_nodes()
-        if at_fixture_shelf(rows, shelf_text(rows)):
-            time.sleep(1.6)
-            return rows
-        if not rows:
-            return shelf_wait(at_fixture_shelf, 20)
-    raise ProbeError('reader-back-no-shelf')
+    check(shelf_foreground(), 'reader-back-not-foreground')
+    sh('input', 'keyevent', 'KEYCODE_BACK')
+    # MainRouteHome may be showing another tab. Do not issue a second
+    # back while the first transition is still restoring the compose tree.
+    rows=shelf_wait(lambda r,b: shelf_find(r, BOOK_CHIP) and SHEET not in b and
+                    ('bookshelf' in b or '书架' in b), 22)
+    print('PASS returned from the native page with a single back action',flush=True)
+    time.sleep(1.6)
+    return rows
 
 
 def search_fixture_books():
@@ -596,6 +596,10 @@ def search_fixture_books():
     rows = shelf_wait(lambda r, b: at_fixture_shelf(r, b) or at_fixture_paragraph(r, b), 55)
     if at_fixture_paragraph(rows, shelf_text(rows)):
         rows = leave_paragraph()
+    if not shelf_find(rows, 'cloudelm', False):
+        tab='bookshelf' if shelf_find(rows,'bookshelf') else '书架'
+        shelf_tap(rows,tab)
+        rows=shelf_wait(at_fixture_shelf)
     shelf_tap(rows, 'cloudelm', False)
     shelf_wait(at_fixture_paragraph, 55)
     print('PASS reopening from the original shelf resumed the matched paragraph', flush=True)
