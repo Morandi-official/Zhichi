@@ -25,6 +25,12 @@ target=setup[setup.index('install_image() {'):setup.index('# Only permit this ep
 target=target.replace('install_image() {','install_target() {').replace('sand-avd','target-avd')
 start=start.replace('emulator -avd sand-avd ','emulator -avd "$name" ').replace('evidence/emulator.log','evidence/$run.log')
 assert '-no-snapshot' in start and '-wipe-data' not in start
+# Match the standard hosted launch probe. Plus airplane-mode provisioning
+# after boot, before installing any APK. No game timer or budget changes.
+idle=src[src.index("python3 -IB - <<'PYCPU'"):].split("\nPYCPU\n",1)[0]+"\nPYCPU\n"
+assert "occupied<.35" in idle and 'range(1,91)' in idle
+(base/'cloud-idle.sh').write_text(idle)
+
 (base/'cloud-setup.sh').write_text(setup+'\n'+target)
 (base/'cloud-boot.sh').write_text(start)
 PY
@@ -76,6 +82,8 @@ launch(){
  adb shell ip route show table all >"evidence/routes-$run"
  if grep -Eq '^default .*dev (wlan|rmnet|eth)' "evidence/routes-$run";then exit 1;fi
  test "$(adb emu avd name | head -n 1 |tr -d '\r')" = "$name"
+ source "$base/cloud-idle.sh"
+ echo "Boot provisioning samples before install $(wc -l <evidence/provisioning.txt)"
  echo "PASS isolated AVD $run"
 }
 retire(){
