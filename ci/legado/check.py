@@ -155,3 +155,39 @@ def exercise_book():
         elif i in (2,5):choose(nodes,shelf_labels)
     raise AssertionError('native shelf title missing after restart')
 exercise_book()
+
+# FileAssociationActivity sends a JSON source array to the original
+# BookSourceViewModel. Its BatchImportDialog title is (selected/total).
+# Preview only. Never press Save, Confirm, a source row or any checkbox.
+def verify_isolated():
+    assert adb('settings','get','global','airplane_mode_on').strip()=='1'
+    routes='\n'.join(adb('ip',v,'route','show','table','all') for v in ('-4','-6'))
+    assert not re.search(r'^default .*dev (wlan|rmnet|eth)',routes,re.M)
+def preview_sources():
+    verify_isolated()
+    adb('am','force-stop',app)
+    adb('am','start','-W','-n',app+'/cn.twoplay.arcade.Launcher','--ez','qa_rules','true')
+    try:
+        for i in range(16):
+            time.sleep(1.6)
+            nodes=[n for n in dump() if n.get('package')==app]
+            labels=[n.get(k,'').strip().casefold() for n in nodes for k in ('text','content-desc') if n.get(k)]
+            known={'deselect all','select all','import book sources','sources management','import failed','invalid format','crash report','restart app','cancel','setting','confirm','全不选','全选','导入书源'}
+            flags=sorted(known.intersection(labels))
+            matches=[m for v in labels for m in re.findall(r'(?<!\d)(\d{1,3})\s*/\s*(\d{1,3})(?!\d)',v)]
+            total=next((int(t) for chosen,t in matches if t=='286' and int(chosen)<=286),0)
+            markers=sum(any(x in v for v in labels) for x in ('梧桐中文','笔趣阁','速读谷','书满屋网'))
+            log=adb('logcat','-d','-s','DuoReaderFixture:I')
+            reads=log.count('read pinned JSON')
+            print('Source preview',i,'nodes',len(nodes),'markers',markers,'count',total,
+                  'controls',flags,'opens',reads,flush=True)
+            assert not {'crash report','restart app','import failed','invalid format'}.intersection(flags)
+            if total==286 and reads>=2 and 'fixture rules permission' in log and (
+                markers or {'deselect all','select all','全不选','全选'}.intersection(flags)):
+                print('PASS original MD3 import preview reports 286 rules, no selection, save or activation by test',flush=True)
+                return
+        raise AssertionError('Native 286-rule import preview not verified')
+    finally:
+        adb('am','force-stop',app)
+        verify_isolated()
+preview_sources()

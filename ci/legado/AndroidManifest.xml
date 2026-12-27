@@ -20,6 +20,7 @@
         </activity>
         <provider android:name="cn.twoplay.arcade.Launcher$Book" android:authorities="cn.twoplay.arcade.unity.qa.fixture" android:exported="false">
             <grant-uri-permission android:path="/RiverLantern.txt" />
+            <grant-uri-permission android:path="/LegadoRules.json" />
         </provider>
         <activity android:name="io.legado.app.ui.main.MainActivity" android:process=":reader" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:configChanges="locale|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|layoutDirection" android:alwaysRetainTaskState="true" android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize" android:supportsPictureInPicture="true">
             <intent-filter>
