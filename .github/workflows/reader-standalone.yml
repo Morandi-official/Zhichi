@@ -38,10 +38,10 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin 3919261c2e5c212aec94f7382aae5a48c1e07839
-          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 3919261c2e5c212aec94f7382aae5a48c1e07839
-          git -C source checkout -q --detach 3919261c2e5c212aec94f7382aae5a48c1e07839
-          test "$(git -C source rev-parse HEAD)" = '3919261c2e5c212aec94f7382aae5a48c1e07839'
+          git -C source fetch --quiet --no-tags --filter=blob:none origin c3c3914d6065c54bb8fe6cd461082b262d03a9da
+          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 c3c3914d6065c54bb8fe6cd461082b262d03a9da
+          git -C source checkout -q --detach c3c3914d6065c54bb8fe6cd461082b262d03a9da
+          test "$(git -C source rev-parse HEAD)" = 'c3c3914d6065c54bb8fe6cd461082b262d03a9da'
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -56,8 +56,8 @@ jobs:
           umask 077
           cd source
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out146" 146 \
-            >"$RUNNER_TEMP/build146.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build146.log" | tail -1; exit 1; }
-          mv "$RUNNER_TEMP/out146/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out147" 147 \
+            >"$RUNNER_TEMP/build147.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build147.log" | tail -1; exit 1; }
+          mv "$RUNNER_TEMP/out147/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Verify standalone reader on the offline AVD
         run: bash ci/reader-avd.sh
