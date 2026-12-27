@@ -1725,3 +1725,78 @@ body{background:var(--paper-base)}
 .mo-preview .mo-button{padding:8px 18px}
 #day.mo-clear :is(#mo-head,#mo-scroll),#day-layer.mo-peeking .mo-glass{opacity:0}
 @media (orientation:landscape){#day-layer.mo-adjust{justify-content:end}#day-layer .mo-glass{width:min(46vw,390px);min-width:284px}}
+
+/* The car player is offered only on devices with a native music module. */
+.cloud-pass,.studio #playlists .cloud-chip{display:flex;align-items:center;position:relative;isolation:isolate}
+.cloud-pass{
+ width:100%;margin-top:12px;gap:13px;text-align:left;padding:14px 17px;
+ border-radius:19px;overflow:hidden;color:#fffdfa;
+ background:radial-gradient(ellipse at 89% 90%,#ffca9473,transparent 45%),
+   linear-gradient(112deg,#782f3a,#b94848 51%,#df7963);
+ box-shadow:inset 0 0 0 1px #953a3521,0 6px 16px #73282718
+}
+.cloud-note,.cloud-pass>svg{border-radius:50%;flex:none}
+.cloud-note{width:41px;height:41px;display:grid;place-items:center;background:#ffd5b733;border:1px solid #ffdfc549}
+.cloud-pass span{flex:1}
+.cloud-pass b{font-size:17px}
+.cloud-pass small{color:#ffe5d7;display:block;font-size:12px;margin-top:1px}
+.cloud-pass>svg{background:#42151b80;width:31px;height:31px;padding:5px}
+.cloud-disc{
+ display:block;position:relative;aspect-ratio:1;border-radius:50%;flex:none;
+ background:conic-gradient(from 25deg,#271a27,#705668 12%,#33212d 24%,#201827 47%,#715b69 65%,#3e2b35 76%,#271a27);
+ box-shadow:inset 0 0 0 1px #ffffff40,0 6px 14px #3e162832
+}
+.cloud-disc:before,.cloud-disc:after{content:"";position:absolute;border-radius:50%}
+.cloud-disc:before{inset:4%;background:repeating-radial-gradient(closest-side,#ffe8ce29 0 1px,transparent 1px 4px)}
+.cloud-disc:after{inset:29%;background:radial-gradient(circle,#fff9e9 0 8%,#a9273a 9% 12%,transparent 13%),linear-gradient(125deg,#ffac8f,#df4349 48%,#be293a);box-shadow:0 0 0 1px #f7c19077,0 0 0 4px #281923}
+.cloud-pass .cloud-disc{position:absolute;right:clamp(39px,9%,93px);top:12%;width:clamp(87px,30%,132px);z-index:-1}
+.studio #playlists .cloud-chip{
+ margin-left:auto;gap:6px;padding:7px 12px 7px 8px;color:#902e39;background:#f9e0da;
+ border:1px solid #a538380d;line-height:20px;min-height:38px
+}
+.cloud-chip .cloud-disc{width:21px;box-shadow:none}
+.cloud-chip .cloud-disc:before{display:none}
+.cloud-chip .cloud-disc:after{inset:22%;box-shadow:none}
+.cloud-pass[aria-busy],.cloud-chip[aria-busy]{opacity:1}
+@media(prefers-reduced-motion:no-preference){
+ :is(.cloud-pass,.cloud-chip)[aria-busy] .cloud-disc{animation:turnDisc 1.45s linear infinite}
+}
+@media(max-width:350px){
+ .studio #playlists .cloud-chip{padding-right:9px;gap:4px}
+ .cloud-pass .cloud-disc{right:26px}
+}
+@media(min-width:700px) and (min-height:700px){
+ .my-profile .cloud-pass{min-height:100px;padding:20px 24px}
+}
+@media(min-width:950px) and (min-height:700px) and (orientation:landscape){
+ .my-profile>.cloud-pass{grid-row:3;grid-column:2;min-height:95px}
+ .my-profile>.cloud-pass~.device-link{grid-row:4;grid-column:1}
+ .my-profile>.cloud-pass~.device-link+.device-link{grid-column:2}
+}
+
+/* Above the passive mirror, below the independently managed call panel. */
+#carTogether{
+ position:fixed;z-index:13;bottom:max(15px,env(safe-area-inset-bottom));left:50%;
+ transform:translateX(-50%);width:max-content;max-width:calc(100% - 20px);
+ display:flex;gap:4px;align-items:center;color:#fffaf4;background:#39212deb;border-radius:28px;
+ padding:3px;box-shadow:0 3px 15px #41152224,inset 0 0 0 1px #ffffff2b
+}
+#pages:has(>nav)~#carTogether:not(.car-detail){bottom:calc(max(12px,env(safe-area-inset-bottom)) + 74px)}
+#carTogether button{min-height:40px;padding:8px 16px;font-weight:650;font-size:14px;border-radius:22px;color:inherit}
+#carTogether button[data-car=begin]:before{content:"♫";margin-right:7px;color:#ffd0b3}
+#carTogether button[data-car=skip]{color:#f4d8cb;background:#ffead018}
+#carTogether.car-detail{
+ display:grid;place-items:center;inset:0;transform:none;max-width:none;width:auto;
+ padding:12px;background:#27162052;border-radius:0;box-shadow:none
+}
+#carTogether .car-sheet{
+ width:min(100%,350px);max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain;
+ color:#392f32;background:#fffdfa;padding:20px;border-radius:25px;box-shadow:0 16px 48px #23101933
+}
+#carTogether h3{font-size:19px;margin-bottom:8px}
+#carTogether p{color:#755e61;font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+#carTogether .car-sheet div{display:flex;gap:9px;margin-top:17px}
+#carTogether.car-detail button{flex:1;background:#f6eae6;color:#794043}
+#carTogether.car-detail button:not([data-car=cancel]){background:#9f4240;color:#fff9f2}
+/* Keep the short room status announcement clear of the consent controls. */
+body:has(#carTogether:not([hidden],.car-detail)) #toast{bottom:calc(max(15px,env(safe-area-inset-bottom)) + 132px)}

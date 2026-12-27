@@ -2,7 +2,7 @@ import {editOrder} from './game-order.js';
 import {playbackGain} from './gain.js';
 import {btLevels,btLimitHint} from './bt-levels.js';
 import {memberAccess} from './member.js';
-import {dayNative,readerNative,installation} from './profile-store.js';
+import {dayNative,readerNative,installation,musicNative,musicSession} from './profile-store.js';
 import {dayStore} from './day-store.js';
 import {mountDay} from './day.js';
 import {renderReader,mountReader,leaveReader} from './reader.js';
@@ -85,7 +85,7 @@ function modal(kind,arg){
  closeKeys?.();
  if(session){session.hold(true);live.paused(true)}
  dialog={kind,arg};
- overlays.innerHTML=ui.dialog(s,kind,arg,!!phone.s);
+ overlays.innerHTML=ui.dialog(kind==='settings'?settingsState():s,kind,arg,!!phone.s);
  if(kind==='gameOrder')stopOrder=editOrder(overlays,dialog,Object.keys(games));
  if(kind==='menu'&&s.room?.game==='sand'){
    const buttons=[...pages.querySelectorAll('.sand-options button')];
@@ -95,6 +95,42 @@ function modal(kind,arg){
  if(kind==='join')id('code')?.focus();
 }
 function setMusic(){desk.set(prefs.music,prefs.sfx);store('prefs',prefs)}
+// A native music handoff is transient. Preserve the person's saved score
+// setting, game audio, effects and calls across WebView pause/resume.
+let menuHeld=false,openingMusic=null;
+function settingsState(){
+ return menuHeld&&s.page!=='play'?{...s,prefs:{...prefs,music:false}}:s
+}
+function resumeMenu(){
+ if(!menuHeld)return;
+ menuHeld=false;
+ if(s.page!=='play'&&s.page!=='reader')desk.scene('menu')
+}
+function finishMusicLaunch(){
+ if(!openingMusic)return;
+ const {button,label,text,timer}=openingMusic;
+ openingMusic=null;clearTimeout(timer);
+ button.disabled=false;button.removeAttribute('aria-busy');
+ label.textContent=text
+}
+function holdMenu(){
+ menuHeld=true;desk.scene('silent');
+ unmountPage?.pauseForMusic?.()
+}
+function launchMusic(button,fromPair=false){
+ if(openingMusic||!button?.isConnected||(fromPair?!party.active:!['my','studio'].includes(s.page))||hidden||membership.locked())return;
+ const caption=button.querySelector('small')||button.querySelector('span');
+ if(!caption)return;
+ openingMusic={button,held:menuHeld,label:caption,text:caption.textContent,timer:setTimeout(finishMusicLaunch,2600)};
+ button.disabled=true;button.setAttribute('aria-busy','true');caption.textContent='正在打开…';
+ if(!musicNative?.('available')||!musicNative('open')){
+   finishMusicLaunch();notice('网易云音乐暂时无法打开');return
+ }
+ if(toast.textContent==='网易云音乐暂时无法打开'){
+   clearTimeout(toastTimer);toast.classList.remove('on');toast.textContent=''
+ }
+ holdMenu()
+}
 let fullGame=false;
 // Use the physical configuration on Android, including while the keyboard
 // is visible. The fallback uses CSS pixels, never the game's backing buffer.
@@ -187,11 +223,11 @@ function goto(page,keep=false){
  native?.gameRefresh?.((page==='play'||party.tree)&&!prefs.fps30);
  pages.innerHTML=page==='storage'?storage(s):page==='reader'?renderReader()+ui.tabsHtml(s):ui[page](s);
  if(inHall()&&(keep||page==='home'))pages.firstChild.scrollTop=scroll;
- if(page!=='play')desk.scene(page==='reader'?'silent':'menu');
+ if(page!=='play')desk.scene(page==='reader'||menuHeld?'silent':'menu');
  if(page==='reader')reader=mountReader();
  if(page==='storage')unmountPage=mountStorage(pages,notice);
  if(page==='day')unmountPage=mountDay(id('day'),self,notice,buzz);
- if(page==='studio')unmountPage=mountStudio(desk,notice);
+ if(page==='studio')unmountPage=mountStudio(desk,notice,resumeMenu);
  bond.paint();
  resize()
 }
@@ -499,6 +535,10 @@ const bond=new Bond({
 window.addEventListener('duoAuthorized',()=>bond.sync());
 const party=new Together({
  bond,
+ music:typeof native?.musicSession==='function'&&musicNative?{
+   available:()=>musicNative('available'),cmd:musicSession,hold:holdMenu,
+   open:button=>launchMusic(button,true)
+ }:null,
  state:s,link,phone,live,cinema,notice,room:sharedRoom,dialog:()=>dialog,session:()=>session,
  clearDialog,practice:k=>startPractice(k,0,false),
  home:()=>{scroll=0;goto('home');pages.firstChild.scrollTop=0},
@@ -507,6 +547,16 @@ const party=new Together({
   if(on)clearDialog();
   native?.appOrientation?.(0);native?.gameRefresh?.(on&&!prefs.fps30);resize()
  }
+});
+if(musicNative)window.addEventListener('duoMusic',event=>{
+ const state=event.detail?.state;
+ if(!['shown','returned','failed','background'].includes(state))return;
+ party.musicWindow(state==='shown'||state==='background');
+ if(state==='failed'){
+  if(openingMusic&&!openingMusic.held)resumeMenu();
+  notice('网易云音乐暂时无法打开')
+ }
+ finishMusicLaunch()
 });
 const diagnostics=new PairedPerformance({
  link,phone,live,cinema,room:sharedRoom,session:()=>session,audio:()=>btLevels(native),
@@ -584,6 +634,7 @@ function handle(a,arg,source){
  case 'storage':goto('storage');break;
  case 'sandReport':if(s.page==='detail'&&s.detail==='sand')native?.sandReport?.();break;
  case 'studio':goto('studio');break;
+ case 'cloudMusic':launchMusic(source);break;
  case 'me':goto('my');break;
  case 'cat':s.cat=arg;goto(s.page,true);break;
  case 'favorite':
@@ -653,10 +704,12 @@ function handle(a,arg,source){
    if(!['low','auto','high'].includes(arg)||prefs.quality===arg)return;
    prefs.quality=arg;store('prefs',prefs);
    const sheet=overlays.querySelector('.sheet'),top=sheet?.scrollTop||0;
-   overlays.innerHTML=ui.dialog(s,'settings');
+   overlays.innerHTML=ui.dialog(settingsState(),'settings');
    overlays.querySelector('.sheet').scrollTop=top;desk.play('tap');buzz(9);break
  }
- case 'toggle':prefs[arg]=!prefs[arg];
+ case 'toggle':
+   if(arg==='music'&&menuHeld&&s.page!=='play'){prefs.music=true;resumeMenu()}
+   else prefs[arg]=!prefs[arg];
    if(arg==='perf'){
       diagnostics.check();
       if(!prefs.perf)id('localVitals')?.remove();
@@ -756,6 +809,7 @@ document.addEventListener('pointerup',e=>{
 },{passive:true});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='GoBack'){e.preventDefault();back()}});
 function visibility(on){
+ if(!on){finishMusicLaunch();party.musicWindow(false)}
  if(hidden===!!on)return;hidden=!!on;
  if(hidden){bond.pause();party.stop(!party.linked);closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
  session?.visibility(hidden);

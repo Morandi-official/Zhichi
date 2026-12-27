@@ -85,7 +85,12 @@ public final class MainActivity extends Activity {
         return new WebResourceResponse("application/octet-stream",null,gone?410:200,gone?"Gone":"OK",
                 h,new java.io.ByteArrayInputStream(data));
     }
-    private boolean foreground, paused, edgeToEdge;
+    private volatile boolean foreground;
+    private boolean paused, edgeToEdge;
+    private CarSession music;
+    private volatile WebView musicPage;
+    private volatile long musicTouch=-5000;
+    private boolean musicAway;
     private boolean inCall, mediaReady;
     private SessionVitals vitals;
     private String lastInsets;
@@ -119,6 +124,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        music=new CarSession(this,getPackageName());
         vitals = new SessionVitals(getApplication());
         if (getRequestedOrientation()!=lobbyOrientation()) setRequestedOrientation(lobbyOrientation());
         // Only known read/compose destinations. No content or edits via launcher intents.
@@ -231,7 +237,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);sand.focus(focused);
-        if (!focused) {storageOwner=null;dayMedia.cancelHold();}
+        if (!focused) {musicTouch=-5000;storageOwner=null;dayMedia.cancelHold();}
         if (focused) { immersive(); calls.resume(); resumeCallAudio(); }
     }
 
@@ -305,6 +311,8 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
                 if (game!=v)return;
+                musicTouch=-5000;music.dispose();
+                musicPage=LocalSite.isStart(url)?v:null;
                 clearBrowse();clearSandFrames();
                 photos.cancel();
                 storageOwner=null;
@@ -342,6 +350,7 @@ public final class MainActivity extends Activity {
     private void failed(final WebView broken) {
         if (game==broken){sand.stop();cinema.close();}
         if (game!=broken)return;
+        musicTouch=-5000;musicPage=null;music.dispose();
         photos.cancel();
         storageOwner=null;
         endCall();
@@ -366,7 +375,7 @@ public final class MainActivity extends Activity {
         return owner!=null&&game==owner&&!isFinishing()&&!isDestroyed()&&LocalSite.isStart(owner.getUrl());
     }
     boolean visibleApp(WebView owner) {
-        return (foreground || cinema.visible()) && trusted(owner);
+        return (foreground || cinema.visible() || (inCall && music.visible())) && trusted(owner);
     }
     boolean mayPickPhotos(WebView owner) {
         return foreground && hasWindowFocus() && trusted(owner) && owner.getParent()==stage
@@ -454,6 +463,10 @@ public final class MainActivity extends Activity {
         if((event.getFlags()&obscured)!=0 || action==MotionEvent.ACTION_CANCEL)storageOwner=null;
         else if(action==MotionEvent.ACTION_UP)storageInteraction();
         boolean userTap=action==MotionEvent.ACTION_UP && (event.getFlags()&obscured)==0;
+        if(action==MotionEvent.ACTION_CANCEL||(event.getFlags()&obscured)!=0)musicTouch=-5000;
+        else if(userTap&&foreground&&hasWindowFocus()&&musicPage==game&&trusted(game)&&
+                game.getParent()==stage&&!cinema.active()&&!sand.active()&&!playingFast)
+            musicTouch=SystemClock.uptimeMillis();
         if(action==MotionEvent.ACTION_DOWN||userTap)dayTouch=(event.getFlags()&obscured)==0?SystemClock.uptimeMillis():-5000;
         if(action==MotionEvent.ACTION_CANCEL||(event.getFlags()&obscured)!=0)dayMedia.cancelHold();
         else if(action==MotionEvent.ACTION_DOWN)dayMedia.press(DayVoice.TOUCH);
@@ -557,6 +570,10 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();resumeVisible();
+        music.home();
+        // Recents can restore the embedded window first. Its original
+        // receipt was already retired when the user left the app.
+        if(musicAway)musicEvent("returned");
         DayReminders.rearm(this);
         dayEvent("{\"type\":\"dayResume\"}");
     }
@@ -567,13 +584,21 @@ public final class MainActivity extends Activity {
         resumeCallAudio();
         immersive();
     }
+    private void musicEvent(String state){
+        musicAway="background".equals(state);
+        if(trusted(game))game.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('duoMusic',{detail:{state:"+JSONObject.quote(state)+"}}))",null);
+        if(("failed".equals(state)||"background".equals(state))&&!foreground&&!cinema.active())pauseGame();
+    }
     private void pauseGame() {
+        music.close();
         if(paused)return;
         paused=true;
         endCall();
         if(game!=null){visibility(true);game.onPause();}
     }
     private void hideVisible(){
+        musicTouch=-5000;
         sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
     }
     @Override protected void onPause() {
@@ -588,15 +613,18 @@ public final class MainActivity extends Activity {
         // existing room and tracks until the user responds or truly leaves.
         // BtSession tracks the visible activity stack across Android
         // dialogs and navigation between the lobby and player.
-        if(!cinema.active()&&!calls.prompting()&&!dayMedia.prompting())pauseGame();
+        // The embedded player has its own process. Only its per-launch
+        // acknowledgement may keep the current room alive across this switch.
+        if(!music.switching()&&!cinema.active()&&!calls.prompting()&&!dayMedia.prompting())pauseGame();
         super.onPause();
     }
     @Override protected void onStop() {
         if(foreground)hideVisible();
-        if(!cinema.active())pauseGame();
+        if(!music.switching()&&!cinema.active())pauseGame();
         super.onStop();
     }
     @Override protected void onDestroy() {
+        musicPage=null;music.dispose();
         readerFetch.destroy();readerVoice.stop();readerFiles.destroy();
         dayMedia.destroy();
         photos.cancel();
@@ -645,6 +673,61 @@ public final class MainActivity extends Activity {
         private long reportedAt;
         private final ProfileStore profile;
         NativeActions(WebView view,ProfileStore store){owner=view;profile=store;}
+        // Only this top document was given the installation capability.
+        // A tap in the car process or a remote room event cannot arm this gate.
+        private boolean musicGesture(){
+            long age=SystemClock.uptimeMillis()-musicTouch;
+            return foreground&&age>=0&&age<=2200;
+        }
+        @JavascriptInterface public boolean musicAction(String token,String op,String value){
+            if(owner!=game||owner!=musicPage||!profile.memberAllows(token)||!"".equals(value))return false;
+            if("available".equals(op))return music.available();
+            if(!"open".equals(op)||!musicGesture()||!music.available())return false;
+            runOnUiThread(()->{
+                if(owner!=musicPage||!trusted(owner))return;
+                if(!musicGesture()||!hasWindowFocus()||!profile.memberAllows(token)||sand.active()||
+                        cinema.active()||calls.prompting()||game.getParent()!=stage||music.switching()){
+                    musicEvent("failed");return;
+                }
+                musicTouch=-5000;
+                readerVoice.stop();
+                music.close();
+                if(!music.launch(MainActivity.this::musicEvent))musicEvent("failed");
+            });
+            return true;
+        }
+        @JavascriptInterface public String musicSession(String token,String op,String json){
+            if(owner!=game||owner!=musicPage||op==null||op.length()>8||json==null||json.length()>160||
+                    !profile.allows(token))return "false";
+            if("close".equals(op)){music.close();return "true";}
+            if(!profile.memberAllows(token)){
+                music.close();return "status".equals(op)?"null":"false";
+            }
+            if(!foreground&&!music.visible())return "status".equals(op)?"null":"false";
+            try{
+                JSONObject args=new JSONObject(json);
+                if("host".equals(op)||"listen".equals(op))
+                    return Boolean.toString(args.length()==0&&musicGesture()&&music.connect("listen".equals(op)));
+                if("status".equals(op)){
+                    String snapshot=args.length()==0?music.status():"";
+                    return snapshot.isEmpty()?"null":snapshot;
+                }
+                Object key=args.opt("id");
+                if(!(key instanceof String))return "false";
+                if("select".equals(op))
+                    return Boolean.toString(args.length()==1&&musicGesture()&&music.select((String)key));
+                if(!"control".equals(op))return "false";
+                Object type=args.opt("type");
+                if("seek".equals(type)){
+                    Object pos=args.opt("pos");
+                    if(args.length()!=3||(!(pos instanceof Integer)&&!(pos instanceof Long)))return "false";
+                    return Boolean.toString(music.control("seek",(String)key,((Number)pos).longValue()));
+                }
+                if(args.length()==2&&("play".equals(type)||"pause".equals(type)))
+                    return Boolean.toString(music.control((String)type,(String)key,0));
+            }catch(org.json.JSONException|RuntimeException ignored){}
+            return "false";
+        }
         @JavascriptInterface public boolean readerAction(String token,String op,String value){
             if(owner!=game||!profile.allows(token)||op==null||value==null||value.length()>("speak".equals(op)?240000:"fetch".equals(op)?8192:512)||op.length()>20)return false;
             if("native".equals(op) && (Build.VERSION.SDK_INT<30 || !value.isEmpty()))return false;

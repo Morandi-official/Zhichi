@@ -92,6 +92,21 @@ classpath="$rtc_jar"
 d8opt=("$rtc_jar")
 if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   sources+=(tools/native-sand/LocalPlayer.java tools/native-sand/optional/*.java)
+
+  car="$scratch/car62.apk"
+  curl --disable --fail --silent --show-error --location --max-redirs 4 \
+    --proto '=https' --proto-redir '=https' --retry 2 --max-filesize 74347825 \
+    --connect-timeout 15 --max-time 160 -o "$car" \
+    'https://d3.music.126.net/f4ceaa5f-ca58-4384-be40-9087f2c02c65.apk'
+  echo "c8c533e19f4e3f0481bb19feaf1ce71f2f86a08ce715a49213955d3d9f394121  $car" | sha256sum -c - --status
+  apksigner verify --print-certs "$car" > "$scratch/car.cert"
+  grep -Fxq 'Signer #1 certificate SHA-256 digest: 54254d2be09daef48dedc2b4a4f497d153e14ed9d70814fc9c360ee9240827f7' "$scratch/car.cert"
+  # Build-time symbols only. Actual classes come from the vendor's read-only APK.
+  echo 'package com.netease.cloudmusic; public class CloudMusicApplication extends android.app.Application {}' >"$scratch/CloudMusicApplication.java"
+  echo 'package com.netease.cloudmusic.activity; public class CloudMusicRNActivity extends android.app.Activity {}' >"$scratch/CloudMusicRNActivity.java"
+  java -Xmx128M -jar tools/ecj.jar -source 8 -target 8 -bootclasspath "$platform" -proc:none -encoding UTF-8 -g:none -d "$scratch/car-api" "$scratch/CloudMusicApplication.java" "$scratch/CloudMusicRNActivity.java"
+  classpath+=":$scratch/car-api"
+  d8opt+=(--classpath "$scratch/car-api")
   classpath+=":$scratch/player/stubs.jar"
   d8opt+=(--classpath "$scratch/player/stubs.jar")
 fi

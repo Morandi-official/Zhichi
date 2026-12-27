@@ -1,5 +1,6 @@
 import {id,icon as I,read,store} from './platform.js'
 import {recorded} from './album.js'
+import {musicNative} from './profile-store.js'
 import {suites} from './score-index.js'
 import {timing} from './timings.js'
 const library=Object.entries(timing).flatMap(([room,[name,title,times]])=>{
@@ -36,8 +37,17 @@ function fadeOut(voice){
 const headButton=(a,g,t,style='',filled=false)=>'<button class="'+style+'" aria-label="'+t+'" data-track="'+a+'">'+I(g,24,filled)+'</button>'
 const colours=['钢琴与长笛','拨弦与木管','单簧管与大提琴','竖琴与双簧管','圆号与长笛','钢琴与竖琴']
 const under=(x)=>x.id==='menu'?'旷野组曲 · '+colours[x.serial]:x.name+' · '+x.title
+function cloudButton(compact=false){
+ if(!musicNative?.('available'))return ''
+ const disc='<i class="cloud-disc" aria-hidden="true"></i>'
+ return '<button type="button" class="'+(compact?'cloud-chip':'cloud-pass')+'" data-action="cloudMusic" aria-label="打开网易云音乐车机版">'+
+   (compact?disc+'<span>网易云音乐</span>':
+   '<i class="cloud-note" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M21 3.6c0-.9-.7-1.4-1.6-1.2L7.9 5A1.9 1.9 0 0 0 6.5 7v9.2c-.7-.2-1.5-.2-2.2 0-2 .4-3.3 1.9-3 3.5.3 1.7 2.2 2.6 4.3 2.1 2-.4 3.2-1.9 3.2-4V10l10-2.3V13c-.6-.1-1.4-.1-2.2.1-2 .5-3.3 2-3 3.6.4 1.6 2.3 2.6 4.3 2.1C20 18.3 21 17 21 15Z"/></svg></i>'+
+   '<span><b>网易云音乐</b><small>车机版</small></span>'+disc+I('right',22))+
+   '</button>'
+}
 export function studioCard(){
- return '<button class="musicpass" data-action="studio"><div>'+I('headphones',24)+'</div><span><b>音乐阁</b><small>旷野组曲 · '+library.length+' 首</small></span>'+I('right',22)+'</button>'
+ return '<button class="musicpass" data-action="studio"><div>'+I('headphones',24)+'</div><span><b>音乐阁</b><small>旷野组曲 · '+library.length+' 首</small></span>'+I('right',22)+'</button>'+cloudButton()
 }
 export function studio(){
  return '<main class="scroll studio"><header><button class="round" data-action="me" aria-label="返回">'+I('back')+'</button><h1>音乐阁</h1><small>'+library.length+' 首　'+Math.round(sum/60)+' 分钟</small></header>'+
@@ -49,7 +59,7 @@ export function studio(){
  '<footer>音色采样来自 Versilian Studios 的<br>VSCO 2 Community Edition（CC0）</footer></main>'
 }
 
-export function mountStudio(desk,notice){
+export function mountStudio(desk,notice,resumeMenu){
  const page=document.querySelector('.studio')
  const present=x=>typeof x==='string'&&Object.hasOwn(dict,x)
  const liked=read('tracks',[])
@@ -97,7 +107,7 @@ export function mountStudio(desk,notice){
  function list(scroll=false){
    const tracks=listOf(sheet)
    const tabs=id('playlists'),prior=tabs.scrollLeft
-   tabs.innerHTML=['all','heart'].map(k=>'<button data-track="@'+k+'" class="'+(k===sheet?'active':'')+'">'+(k==='heart'?I('heart',14,true)+' ':'')+nameOf(k)+'</button>').join('')
+   tabs.innerHTML=['all','heart'].map(k=>'<button data-track="@'+k+'" class="'+(k===sheet?'active':'')+'">'+(k==='heart'?I('heart',14,true)+' ':'')+nameOf(k)+'</button>').join('')+cloudButton(true)
    tabs.scrollLeft=prior
    const el=tabs.querySelector('.active')
    if(el.offsetLeft-tabs.scrollLeft<0 || el.offsetLeft+el.offsetWidth>tabs.scrollLeft+tabs.clientWidth)tabs.scrollLeft=el.offsetLeft-9
@@ -117,6 +127,7 @@ export function mountStudio(desk,notice){
  }
  async function play(){
    if(!bus)return notice('当前设备无法播放音乐')
+   resumeMenu?.()
    stop()
    const t=track,n=generation
    const {ctx,output}=bus
@@ -216,9 +227,16 @@ export function mountStudio(desk,notice){
  page.addEventListener('click',onClick)
  const timer=setInterval(update,260)
  list();header()
- return ()=>{
+ function leave(){
    closed=true;clearInterval(timer);save();stop();buffer=null
    page.removeEventListener('click',onClick)
    desk.studio(false)
  }
+ // Invalidate pending decodes as well as active sources. A foreground
+ // resume must not bring the old song back on top of the car player.
+ leave.pauseForMusic=()=>{
+   if(closed||!node&&!loading)return
+   drag=false;stop();save();header()
+ }
+ return leave
 }

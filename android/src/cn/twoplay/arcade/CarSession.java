@@ -1,0 +1,312 @@
+package cn.twoplay.arcade;
+
+import android.app.Activity;
+import android.app.Application;
+import android.content.pm.ComponentInfo;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.media.MediaMetadata;
+import android.media.browse.MediaBrowser;
+import android.media.session.MediaController;
+import android.media.session.PlaybackState;
+import android.os.*;
+import java.lang.ref.WeakReference;
+import java.util.HashSet;
+import java.util.function.Consumer;
+import org.json.JSONObject;
+
+/**
+ * Public Android media interfaces only. A consented, foreground listen-together
+ * view can sample its local candidate. It must select that exact catalogue ID
+ * before publishing anything or following a peer's matching, confirmed sample.
+ * There is no launch-by-ID, queue navigation, or capture of audio or credentials.
+ */
+public final class CarSession {
+    private static final String HOME="com.netease.cloudmusic.home.MainActivity";
+    private static final String RN="com.netease.cloudmusic.activity.CloudMusicRNActivity";
+    private static final String AUDIO="com.netease.cloudmusic.iot.app.LoadingAudioActivity";
+    private static final String BROWSER="com.netease.cloudmusic.service.AutomotiveService";
+    private static final String MAIN="com.netease.cloudmusic.iot.app.LoadingActivity";
+    private static final long TOLERANCE_MS=1500;
+    private final Activity host;
+    private final String pkg;
+    private MediaBrowser browser;
+    private MediaController player;
+    private boolean shared,controlled;
+    private String selected;
+    private long duration,lastSeek=-1,generation;
+    CarSession(Activity a,String p){host=a;pkg=p;}
+
+    private boolean own(ComponentInfo info){
+        return info!=null&&info.enabled&&!info.exported&&pkg.equals(info.packageName)&&
+                (pkg+".music").equals(info.processName);
+    }
+    boolean available(){
+        if(Build.VERSION.SDK_INT<30||!host.getPackageName().equals(pkg))return false;
+        try{
+            PackageManager pm=host.getPackageManager();
+            return own(pm.getActivityInfo(new ComponentName(pkg,MAIN),0))&&
+                    own(pm.getActivityInfo(new ComponentName(pkg,RN),0));
+        }catch(PackageManager.NameNotFoundException|RuntimeException missing){return false;}
+    }
+    private boolean allowed(){
+        if(!available())return false;
+        try{return own(host.getPackageManager().getServiceInfo(new ComponentName(pkg,BROWSER),0));}
+        catch(PackageManager.NameNotFoundException|RuntimeException missing){return false;}
+    }
+
+    // One-way, per-launch lifecycle acknowledgements. This is not a command
+    // channel. The player never receives the web capability, WebView or a URL.
+    private static final String EXTRA="cn.twoplay.arcade.MUSIC_VISIBILITY";
+    private static final int SHOWN=1,HIDDEN=2;
+    private static boolean installed;
+    public static synchronized void install(Application app){
+        if(installed||Build.VERSION.SDK_INT<30||
+                !(app.getPackageName()+".music").equals(Application.getProcessName()))return;
+        app.registerActivityLifecycleCallbacks(new MusicWindows());
+        installed=true;
+    }
+    private static final class MusicWindows implements Application.ActivityLifecycleCallbacks {
+        private final HashSet<Activity> started=new HashSet<>();
+        private final Handler ui=new Handler(Looper.getMainLooper());
+        private final IBinder process=new Binder();
+        private ResultReceiver out;
+        private boolean visible;
+        private final Runnable hidden=()->{
+            if(out!=null&&started.isEmpty()){
+                out.send(HIDDEN,null);out=null;visible=false;
+            }
+        };
+        private boolean screen(Activity a){
+            // AppComponentFactory may instantiate a compatibility subclass.
+            // Android still reports the original declared component.
+            String name=a.getComponentName().getClassName();
+            return MAIN.equals(name)||AUDIO.equals(name)||HOME.equals(name)||RN.equals(name);
+        }
+        @SuppressWarnings("deprecation")
+        @Override public void onActivityPreCreated(Activity a,Bundle state){
+            if(!MAIN.equals(a.getComponentName().getClassName()))return;
+            Intent i=a.getIntent();
+            if(i==null||!i.hasExtra(EXTRA))return;
+            Object callback=i.getParcelableExtra(EXTRA);
+            i.removeExtra(EXTRA);
+            if(callback instanceof ResultReceiver){
+                ui.removeCallbacks(hidden);
+                out=(ResultReceiver)callback;visible=false;
+            }
+        }
+        @Override public void onActivityStarted(Activity a){
+            if(!screen(a))return;
+            ui.removeCallbacks(hidden);
+            started.add(a);
+            if(!visible&&out!=null){
+                Bundle b=new Bundle();
+                b.putBinder("life",process);
+                out.send(SHOWN,b);visible=true;
+            }
+        }
+        @Override public void onActivityStopped(Activity a){
+            if(started.remove(a)&&started.isEmpty()&&out!=null){
+                // A routed screen or rotation can replace the loading window.
+                ui.removeCallbacks(hidden);ui.postDelayed(hidden,300);
+            }
+        }
+        @Override public void onActivityDestroyed(Activity a){onActivityStopped(a);}
+        @Override public void onActivityCreated(Activity a,Bundle state){}
+        @Override public void onActivityResumed(Activity a){}
+        @Override public void onActivityPaused(Activity a){}
+        @Override public void onActivitySaveInstanceState(Activity a,Bundle state){}
+    }
+    private static final class Receipt extends ResultReceiver implements IBinder.DeathRecipient,Runnable {
+        final Handler ui;
+        final WeakReference<CarSession> session;
+        IBinder process;
+        Receipt(CarSession c,Handler ui){super(ui);this.ui=ui;session=new WeakReference<>(c);}
+        @Override protected void onReceiveResult(int code,Bundle data){
+            CarSession c=session.get();
+            if(c==null||c.pending!=this)return;
+            if(code==HIDDEN){run();return;}
+            if(code!=SHOWN||data==null||process!=null)return;
+            IBinder life=data.getBinder("life");
+            if(life==null)return;
+            try{life.linkToDeath(this,0);}
+            catch(RemoteException dead){run();return;}
+            process=life;ui.removeCallbacks(this);
+            c.present=true;c.events.accept("shown");
+        }
+        @Override public void binderDied(){ui.post(this);}
+        @Override public void run(){
+            CarSession c=session.get();
+            if(c!=null&&c.pending==this)c.finishWindow(c.present?"background":"failed");
+        }
+        void cancel(){
+            ui.removeCallbacks(this);
+            if(process!=null)try{process.unlinkToDeath(this,0);}catch(RuntimeException ignored){}
+            process=null;session.clear();
+        }
+    }
+    private Receipt pending;
+    private Consumer<String> events;
+    private volatile boolean present;
+    boolean visible(){return present;}
+    boolean switching(){return pending!=null;}
+    // A real local launcher gesture opens the standard activity, never an
+    // untrusted URI. Keep the room alive across this specific transition.
+    boolean launch(Consumer<String> observer){
+        if(!available()||pending!=null)return false;
+        Handler ui=new Handler(Looper.getMainLooper());
+        pending=new Receipt(this,ui);events=observer;
+        try{
+            Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClassName(pkg,MAIN).putExtra(EXTRA,pending);
+            ui.postDelayed(pending,12000);
+            host.startActivity(i);
+            return true;
+        }catch(RuntimeException unavailable){finishWindow(null);return false;}
+    }
+    void home(){if(pending!=null)finishWindow(present?"returned":"failed");}
+    void dispose(){finishWindow(null);close();}
+    private void finishWindow(String state){
+        Receipt old=pending;Consumer<String> observer=events;
+        pending=null;events=null;present=false;
+        if(old!=null)old.cancel();
+        if(state!=null&&observer!=null)observer.accept(state);
+    }
+
+    // MediaBrowser belongs on the main thread. A late callback from an old
+    // browser must not attach its controller to a new room or a changed role.
+    synchronized boolean connect(boolean follower){
+        close();
+        try{
+            if(!allowed())return false;
+            controlled=follower;
+            shared=true;
+            final long token=generation;
+            host.runOnUiThread(()->bind(token));
+            return shared;
+        }catch(RuntimeException ex){close();return false;}
+    }
+    private synchronized void bind(final long token){
+        if(token!=generation||!shared)return;
+        try{
+            browser=new MediaBrowser(host,new ComponentName(pkg,BROWSER),new MediaBrowser.ConnectionCallback(){
+                @Override public void onConnected(){attach(token);}
+                @Override public void onConnectionFailed(){detach(token);}
+                @Override public void onConnectionSuspended(){detach(token);}
+            },null);
+            browser.connect();
+        }catch(RuntimeException ex){close();}
+    }
+    private synchronized void attach(long token){
+        if(token!=generation||!shared||browser==null)return;
+        try{
+            if(browser.isConnected()&&"nm_root".equals(browser.getRoot())){
+                MediaController c=new MediaController(host,browser.getSessionToken());
+                if(pkg.equals(c.getPackageName())){player=c;return;}
+            }
+        }catch(RuntimeException ignored){}
+        detach(token);
+    }
+    private synchronized void detach(long token){
+        if(token==generation)close();
+    }
+
+    // Accept only positive canonical decimal catalogue IDs, never paths, URLs,
+    // local references, composite podcast IDs or numbers rounded by JS.
+    private static String id(MediaMetadata data){
+        String s=data==null?null:data.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
+        return s!=null&&s.matches("[1-9][0-9]{0,18}")&&
+            (s.length()<19||s.compareTo("9223372036854775807")<=0)?s:null;
+    }
+    private static final class Snapshot {
+        final String key;
+        final PlaybackState state;
+        final long duration,pos;
+        final boolean playing,paused,ended;
+        Snapshot(String key,PlaybackState state,long duration,long position){
+            this.key=key;this.state=state;this.duration=duration;
+            playing=state.getState()==PlaybackState.STATE_PLAYING;
+            paused=state.getState()==PlaybackState.STATE_PAUSED;
+            ended=state.getState()==PlaybackState.STATE_STOPPED;
+            long updated=state.getLastPositionUpdateTime();
+            float speed=state.getPlaybackSpeed();
+            if(playing&&updated>0&&speed>0)
+                position+=Math.round(Math.max(0,SystemClock.elapsedRealtime()-updated)*speed);
+            pos=Math.min(position,duration);
+        }
+        boolean ready(){return (playing||paused)&&pos<duration;}
+    }
+    private Snapshot sample(){
+        if(!shared||player==null)return null;
+        MediaMetadata m=player.getMetadata();
+        String key=id(m);
+        PlaybackState p=player.getPlaybackState();
+        if(key==null||p==null||p.getPosition()<0)return null;
+        long dur=m.getLong(MediaMetadata.METADATA_KEY_DURATION);
+        if(dur<=0||dur>86400000)return null;
+        return new Snapshot(key,p,dur,p.getPosition());
+    }
+    private boolean matches(Snapshot s){
+        return s!=null&&s.key.equals(selected)&&s.duration==duration;
+    }
+
+    // Called only for the local user's own opt-in. Never pass a remote request
+    // through as selection, even if the local player happens to be on that ID.
+    synchronized boolean select(String key){
+        selected=null;
+        try{
+            Snapshot s=sample();
+            if(s==null||!s.ready()||!s.key.equals(key))return false;
+            selected=s.key;duration=s.duration;lastSeek=-1;
+            return true;
+        }catch(RuntimeException ex){return false;}
+    }
+    // No queue, title, token, account data or URL. Before selection this return
+    // value is a local preview only. CarWire filters it before publishing.
+    synchronized String status(){
+        try{
+            Snapshot s=sample();
+            if(s==null)return "";
+            if(selected!=null&&(!matches(s)||s.ended))selected=null;
+            if(!s.playing&&!s.paused&&!s.ended&&s.state.getState()!=PlaybackState.STATE_BUFFERING&&
+                s.state.getState()!=PlaybackState.STATE_CONNECTING)return "";
+            return new JSONObject().put("id",s.key).put("duration",s.duration).put("playing",s.playing)
+                .put("pos",s.pos).put("buffering",!s.playing&&!s.paused&&!s.ended)
+                .put("ended",s.ended).toString();
+        }catch(Exception e){return "";}
+    }
+    synchronized boolean control(String type,String key,long pos){
+        if(!controlled||selected==null||!selected.equals(key))return false;
+        try{
+            Snapshot s=sample();
+            if(!matches(s)||s.ended){selected=null;return false;}
+            if(!s.ready())return false;
+            // 6.2.81 implements the callbacks but may omit the advertised mask.
+            // When present, respect it. Check actual state again on the next poll.
+            long actions=s.state.getActions();
+            if("play".equals(type)&&s.paused&&(actions==0||(actions&PlaybackState.ACTION_PLAY)!=0)){
+                player.getTransportControls().play();return true;
+            }
+            if("pause".equals(type)&&s.playing&&(actions==0||(actions&PlaybackState.ACTION_PAUSE)!=0)){
+                player.getTransportControls().pause();return true;
+            }
+            if("seek".equals(type)&&pos>=0&&pos<s.duration&&Math.abs(pos-s.pos)>TOLERANCE_MS&&
+                    (actions==0||(actions&PlaybackState.ACTION_SEEK_TO)!=0)){
+                long now=SystemClock.elapsedRealtime();
+                if(lastSeek>=0&&now-lastSeek<TOLERANCE_MS)return false;
+                // Its callback truncates milliseconds to whole seconds.
+                player.getTransportControls().seekTo(pos);lastSeek=now;return true;
+            }
+        }catch(RuntimeException e){return false;}
+        return false;
+    }
+    // Revoke immediately. Leaving a room never pauses the user's own music.
+    synchronized void close(){
+        generation++;
+        selected=null;controlled=false;shared=false;player=null;
+        final MediaBrowser old=browser;browser=null;
+        if(old!=null)host.runOnUiThread(()->{
+            try{old.disconnect();}catch(RuntimeException ignored){}
+        });
+    }
+}

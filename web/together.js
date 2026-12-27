@@ -1,6 +1,7 @@
 import {native,now} from './platform.js';
 import {StarLink} from './star-link.js';
 import {Mirror} from './mirror.js';
+import {CarShare,carControls} from './car-wire.js';
 
 function element(tag,id){
  const el=document.createElement(tag);el.id=id;el.hidden=true;document.body.appendChild(el);return el
@@ -41,6 +42,28 @@ export class Together{
   return (!this.session()||owner&&this.session().solo)&&
    (!this.busy||owner&&this.cinema.local&&!this.cinema.pending)
  }
+ // Car music shares only a local, explicitly confirmed public ID and the
+ // four timing fields over the existing one-way view route. Never capture
+ // the native player's surface, account, library or media.
+ musicAllowed(car){
+  const r=this.room();
+  return !!(car&&car===this.car&&car.sid===this.sid&&this.linked&&this.granted&&
+    r?.code===this.carRoom&&this.pair&&(r.seat===r.host)===car.host&&
+    !this.musicVisible&&!this.session()&&!this.tree&&!this.busy&&!this.cinema.active)
+ }
+ musicWindow(visible){
+  if(!!this.musicVisible===visible)return;
+  this.musicVisible=visible;
+  if(visible){this.car?.stop();this.carPanel?.close()}
+  this.lastView=null
+ }
+ musicTick(){
+  if(!this.car)return;
+  if(!this.musicAllowed(this.car)){this.car.stop();this.carPanel.close();return}
+  this.car.tick(this.cinema.clock.at(now()));
+  this.carPanel.paint(this.car,['my','studio'].includes(this.state.page),
+   this.dialog()||this.bond.info||!!document.querySelector('#day.dy-open'))
+ }
  event(m){
   if(m.op==='error'){this.notice(m.text);return}
   if(m.op==='start'){
@@ -52,6 +75,11 @@ export class Together{
    }
    this.owner=owner;this.sid=m.sid;this.linked=!!linked;
    this.mirror=new Mirror(this.surface,this.state,this.dialog);
+   if(this.music?.available()){
+    this.carRoom=r.code;
+    this.car=new CarShare({sid:m.sid,host:owner,cmd:this.music.cmd,notice:this.notice,hold:this.music.hold});
+    this.carPanel=carControls({allowed:car=>this.musicAllowed(car),clock:()=>this.cinema.clock.at(now()),open:this.music.open})
+   }
    this.lastView=null;this.sent=0;
    if(this.phone.ready)this.phone.action('close');
    if(!owner)this.clearDialog();
@@ -70,7 +98,13 @@ export class Together{
   if(!this.sid||m.sid!==this.sid)return;
   if(m.op==='end'){this.stop();return}
   if(m.op==='view'&&this.following&&!this.busy&&!this.tree&&!this.session()){
-   this.mirror.apply(m.d);this.showMirror(true)
+   if(!m.d||typeof m.d!=='object'||Array.isArray(m.d))return;
+   // Strip the optional packet before Mirror's own 900-byte validation,
+   // shadow DOM reconstruction and snapshot retention.
+   const {car,...view}=m.d;
+   if(this.mirror.apply(view)&&this.musicAllowed(this.car))
+    this.car.receive(m.sid,car,this.cinema.clock.at(now()));
+   this.showMirror(true)
   }
  }
  showMirror(flag){
@@ -80,6 +114,8 @@ export class Together{
   const r=this.room(),session=this.session();
   if(!this.active)return;
   if(!this.granted||!r||r.players.some(p=>!p?.online)||r.seat===r.host!==this.owner){this.stop(!this.linked);return}
+  this.musicTick();
+  if(this.musicVisible)return;
   if(this.following){
    const free=r.phase==='lobby'&&!this.tree&&!this.busy&&!session;
    this.showMirror(free);
@@ -106,6 +142,7 @@ export class Together{
   this.solo=null;
   if(r.phase!=='lobby'||this.tree||this.busy||session||this.link.ws?.bufferedAmount>14000){this.lastView=null;return}
   const d=this.mirror.read();if(!d)return;
+  if(this.car?.published!==undefined)d.car=this.car.published;
   const view=JSON.stringify(d),t=now();
   if(view===this.lastView&&t-this.sent<1100)return;
   if(new TextEncoder().encode(view).length<=1090&&this.link.send('follow',{op:'view',sid:this.sid,d})){
@@ -117,6 +154,8 @@ export class Together{
    if(this.bond.host){this.bond.info=true;this.bond.paint();return}
    this.bond.stop();return
   }
+  this.car?.stop();this.carPanel?.destroy();
+  this.car=this.carPanel=this.carRoom=null;
   this.linked=false;
   const id=this.sid;this.sid=null;this.autoWatch=null;
   clearInterval(this.timer);
@@ -131,6 +170,7 @@ export class Together{
  }
  roomEvent(m){
   if(m.phase!=='lobby'){
+   this.car?.stop();this.carPanel?.close();
    if(this.tree)this.closeTree(true);
    this.showMirror(false);return
   }
@@ -241,6 +281,9 @@ export class Together{
   this.refreshScene(false)
  }
  back(){
+  if(this.car&&['loading','confirm','unavailable','different'].includes(this.car.phase)){
+   this.car.cancel();this.musicTick();return true
+  }
   if(this.tree){
    if(!this.panel.hidden){this.panel.hidden=true;return true}
    if(!this.scene?.dismissLayer())this.closeTree(true);

@@ -120,13 +120,25 @@ public final class ProfileStore {
         return 512;
     }
 
+    // The capability belongs to this bundled top document. Match the same
+    // previously authorized installation and current account as local saves.
+    synchronized boolean memberAllows(String token){
+        if(!allows(token))return false;
+        synchronized(ProfileStore.class){
+            try{return member();}catch(RuntimeException denied){return false;}
+        }
+    }
+    private boolean member(){
+        String authorized=owner(installation.getString("owner",null));
+        return installation.getBoolean("offline",false)&&authorized!=null&&
+                authorized.equals(owner(preferences.getString("self",null)));
+    }
+
     @JavascriptInterface public synchronized String sandArchive(String token,String op,String body){
         if(!allows(token))return SandArchive.error("denied");
         synchronized(ProfileStore.class){
             try{
-                String authorized=owner(installation.getString("owner",null));
-                if(!installation.getBoolean("offline",false)||authorized==null||
-                        !authorized.equals(owner(preferences.getString("self",null))))return SandArchive.error("denied");
+                if(!member())return SandArchive.error("denied");
                 return SandArchive.run(app,op,body);
             }catch(RuntimeException ignored){return SandArchive.error("denied");}
         }

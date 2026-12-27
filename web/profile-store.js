@@ -36,7 +36,7 @@ export function project(k,v){
  case 'level-game':case 'level-video':case 'level-call':return Number.isInteger(v)&&v>=0&&v<=100?v:undefined
  }
 }
-export let dayNative=null,readerNative=null;
+export let dayNative=null,readerNative=null,musicNative=null,musicSession=()=>null;
 function boot(){
  if(typeof window==='undefined')return;
  try{
@@ -81,6 +81,18 @@ function boot(){
    const call=window.Duo;
    readerNative=(op,value='')=>{
     try{return call.readerAction(token,op,String(value))===true}catch{return false}
+   }
+  }
+  if(typeof window.Duo?.musicAction==='function'){
+   const call=window.Duo;
+   musicNative=(op,value='')=>{
+    try{return call.musicAction(token,op,String(value))===true}catch{return false}
+   }
+  }
+  if(typeof window.Duo?.musicSession==='function'){
+   const call=window.Duo;
+   musicSession=(op,data)=>{
+    try{return JSON.parse(call.musicSession(token,op,JSON.stringify(data||{})))}catch{return null}
    }
   }
   if(typeof window.Duo?.dayAction==='function'){

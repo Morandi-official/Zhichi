@@ -164,6 +164,64 @@ READER_ENTRY = 'reader/legado.apk'
 FACTORY = PKG+'.ReaderFactory'
 
 
+CAR_DIGEST='c8c533e19f4e3f0481bb19feaf1ce71f2f86a08ce715a49213955d3d9f394121'
+
+
+def append_car(source, out):
+    # Input is an independently signed package pinned to the original vendor.
+    check(source.stat().st_size == 74347825 and sha256(source.read_bytes()).hexdigest()==CAR_DIGEST,
+          'Incorrect car module')
+    out.write(source,'music/car62.apk',compress_type=ZIP_STORED)
+    out.writestr("music/values.arsc", reader_numeric_table(source), compress_type=ZIP_DEFLATED, compresslevel=6)
+    with ZipFile(source) as player:
+        libs=[n for n in player.namelist() if re.fullmatch(r'lib/arm64-v8a/lib[A-Za-z0-9_.+-]+[.]so',n)]
+        check(len(libs)==len(set(libs))==107, 'Unexpected car library layout')
+        for name in libs:
+            if Path(name).name.startswith(('libpatcher.', 'libkoom-', 'libxcrash', 'libkwai-', 'libxhook_lib.')):
+                continue
+            payload=player.read(name)
+            check(name not in out.NameToInfo and payload[:6]==bytes.fromhex('7f454c460201') and
+                  int.from_bytes(payload[18:20],'little')==183, 'Conflict or non-ARM64 library')
+            out.writestr(name,payload,compress_type=ZIP_DEFLATED,compresslevel=6)
+
+
+def add_music(app):
+    xml='''<application xmlns:android="http://schemas.android.com/apk/res/android">
+        <meta-data android:name="com.netease.cloudmusic.iotsdk.version" android:value="0.4.5.20251120122607" />
+        <service android:name="com.netease.cloudmusic.service.AutomotiveService" android:process="cn.twoplay.arcade.unity.music" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
+        <provider android:name="cn.twoplay.arcade.CarModule$Bootstrap"
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false" android:initOrder="2000"
+            android:authorities="cn.twoplay.arcade.unity.music.bootstrap"/>
+        <provider android:name="com.tencent.mmkv.MMKVContentProvider" android:process="cn.twoplay.arcade.unity.music"
+            android:exported="false" android:authorities="cn.twoplay.arcade.unity.MMKVContentProvider"/>
+        <provider android:name="org.xjy.android.treasure.provider.TreasureProvider"
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false"
+            android:authorities="cn.twoplay.arcade.unity.treasurepreferences"/>
+        <provider android:name="com.netease.cloudmusic.iot.common.CarCommonProvider"
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false"
+            android:authorities="cn.twoplay.arcade.unity.iot.default"/>
+        <service android:name="com.netease.cloudmusic.service.PlayService"
+            android:exported="false" android:process="cn.twoplay.arcade.unity.music" android:foregroundServiceType="mediaPlayback"/>
+        <activity android:name="com.netease.cloudmusic.iot.app.LoadingActivity"
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false" android:screenOrientation="sensorLandscape"/>
+        <activity android:name="com.netease.cloudmusic.iot.app.LoadingAudioActivity"
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false" android:screenOrientation="sensorLandscape"/>
+        <activity android:name="com.netease.cloudmusic.home.MainActivity"
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false"
+            android:screenOrientation="sensorLandscape" />
+        <activity android:name="com.netease.cloudmusic.activity.CloudMusicRNActivity"
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false"
+            android:launchMode="singleTask" android:screenOrientation="sensorLandscape"
+            android:configChanges="keyboardHidden|locale|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
+    </application>'''
+    for node in ET.fromstring(xml):
+        if node.tag!='meta-data':
+            check(node.get('{'+NS+'}exported')=='false' and
+                  node.get('{'+NS+'}process')==APPLICATION_ID+'.music','Unsafe player entry')
+        app.append(node)
+
+
 def add_reader_components(manifest, app):
     """Internal-only routes for the audited 3.26.34 build. Never import its
     exported readers, replacement launcher, analytics or shared storage roots."""
@@ -399,6 +457,7 @@ def append_reader(tmp, source):
         seeds = native_sources(out.read('assets/reader/catalog.json'))
         out.writestr(SEEDS_ENTRY, seeds, compress_type=ZIP_DEFLATED, compresslevel=6)
         out.writestr("reader/values.arsc", reader_numeric_table(source), compress_type=ZIP_DEFLATED, compresslevel=6)
+        append_car(tmp/"car62.apk",out)
         out.writestr(READER_ENTRY, data, compress_type=ZIP_DEFLATED, compresslevel=6)
 
 
@@ -522,6 +581,7 @@ def prepare(tmp, old):
         a+'value': 'androidx.startup'})
     if os.environ.get('DUO_SAND_NATIVE') == '1':
         add_reader_components(manifest, app)
+        add_music(app)
         if hg_enabled(): add_hg(app)
     tree.write(tmp/'AndroidManifest.xml', encoding='utf-8', xml_declaration=True)
     with (tmp/'stable.ids').open('w') as out:

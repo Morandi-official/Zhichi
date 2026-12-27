@@ -49,6 +49,8 @@ public class ReaderFactory extends AppComponentFactory {
         return apk;
     }
     @Override public ClassLoader instantiateClassLoader(ClassLoader parent, ApplicationInfo info) {
+        if(Build.VERSION.SDK_INT>=30 && (info.packageName+".music").equals(Application.getProcessName()))
+            return CarModule.load(parent,info);
         if(Build.VERSION.SDK_INT<30 || !(info.packageName+":reader").equals(Application.getProcessName())) return parent;
         try{
             product=readerFile(info);
@@ -58,16 +60,23 @@ public class ReaderFactory extends AppComponentFactory {
     }
     @Override public Application instantiateApplication(ClassLoader cl,String name)
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        if(CarModule.running())return super.instantiateApplication(cl, "cn.twoplay.arcade.CarEntry");
         return super.instantiateApplication(cl,product==null?name:"io.legado.app.App");
+    }
+    @Override public Activity instantiateActivity(ClassLoader cl,String name,Intent intent)
+            throws InstantiationException,IllegalAccessException,ClassNotFoundException {
+        if(CarModule.running() && "com.netease.cloudmusic.activity.CloudMusicRNActivity".equals(name))
+            return super.instantiateActivity(cl,"cn.twoplay.arcade.CarHome",intent);
+        return super.instantiateActivity(cl,name,intent);
     }
     // A host drawable can have the same ID as a reader dimension. An exact
     // density match beats the reader's default value even with a later loader.
     // Install the pinned reader's numeric values only in this private process.
-    private static ResourcesProvider numericTable(Application app) throws IOException {
-        File table=File.createTempFile("values-", ".arsc", product.getParentFile());
+    static ResourcesProvider numericTable(Context app,File base,String name) throws IOException {
+        File table=File.createTempFile("values-", ".arsc", base.getParentFile());
         try {
             try (ZipFile outer=new ZipFile(app.getApplicationInfo().sourceDir)) {
-                ZipEntry entry=outer.getEntry("reader/values.arsc");
+                ZipEntry entry=outer.getEntry(name);
                 if(entry==null || entry.getSize()<12 || entry.getSize()>16*1024*1024)
                     throw new IOException("Reader value table missing");
                 try (InputStream input=outer.getInputStream(entry);
@@ -89,7 +98,7 @@ public class ReaderFactory extends AppComponentFactory {
             final ResourcesLoader assets=new ResourcesLoader();
             try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(product,ParcelFileDescriptor.MODE_READ_ONLY)){
                 assets.addProvider(ResourcesProvider.loadFromApk(fd));
-                assets.addProvider(numericTable(app));
+                assets.addProvider(numericTable(app,product,"reader/values.arsc"));
             }catch(IOException e){throw new IllegalStateException("Reader assets unavailable",e);}
             app.getResources().addLoaders(assets);
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks(){
