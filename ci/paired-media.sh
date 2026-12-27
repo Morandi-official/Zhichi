@@ -13,7 +13,7 @@ with ZipFile(sys.argv[1]) as z:
  for name in sorted(z.namelist()):
   if name.startswith('assets/') and not name.endswith('/'):
    h.update(name.encode()+b'\0'+hashlib.sha256(z.read(name)).digest())
-assert h.hexdigest()=='2238dc3731cd8d87d9c4615e7292ad7e6d12dc31ae1f16fd065cb346ba0fbeee'
+assert h.hexdigest()=='b92f0eccd57a54adc926856ad104927d8b9b8874ae7fbccdff07bbdc69d1ed87'
 PYTHON
 echo 'PASS matched all packaged assets'
 chrome=$(command -v google-chrome)
@@ -46,3 +46,6 @@ done
 grep -qx ready "$log/relay.log"
 "${run[@]}" CHROMIUM="$chrome" timeout 540 python3 -IB tests/holiday-pair.py "$apk" >"$log/pair.log" 2>&1 || { grep -E '^[0-9:]{8} (stage|FAIL) ' "$log/pair.log" |tail -6; echo 'FAIL two clients'; exit 1; }
 grep 'PASS APK' "$log/pair.log"
+
+"${run[@]}" CHROMIUM="$chrome" timeout 300 python3 -IB tests/winter-post.py "$apk" >"$log/winter.log" 2>&1 || { echo 'FAIL winter post'; exit 1; }
+grep '^PASS winter post:' "$log/winter.log"

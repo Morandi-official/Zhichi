@@ -172,7 +172,7 @@ sand(2) # Confirm v130 persisted the changed state before applying the update.
 fixture('verify')
 print('AVD prepared and restarted ci.130',flush=True)
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(138)
+assert uid==version(139)
 assert open_editor()==b
 fixture('verify')
 fixture('day-live')

@@ -22,7 +22,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Check Android 15 permissions, camera, media loopback and restart
         env:
-          CLIENT_SHA: ac999b72ea14bf2d4b59bfb3584d42326d07e8ad
+          CLIENT_SHA: 6c6ff434570c27e4c02d7839a05c488f6d49dc28
         run: |
           set -euo pipefail
           env -i GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
