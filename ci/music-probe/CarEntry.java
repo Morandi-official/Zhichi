@@ -1,6 +1,7 @@
 package cn.twoplay.arcade;
 
-import android.content.Context;
+import android.content.*;
+import android.os.Handler;
 import android.content.res.loader.ResourcesLoader;
 import android.content.res.loader.ResourcesProvider;
 import android.os.ParcelFileDescriptor;
@@ -18,6 +19,25 @@ public final class CarEntry extends com.netease.cloudmusic.CloudMusicApplication
             art.addProvider(ResourcesProvider.loadFromApk(fd));
         }catch(IOException e){throw new IllegalStateException("missing package resources",e);}
         c.getResources().addLoaders(art);
-        super.attachBaseContext(c);
+        super.attachBaseContext(new PrivateEvents(c));
+    }
+    /** Android 14 requires an explicit receiver scope on dynamically registered events. */
+    static final class PrivateEvents extends ContextWrapper {
+        PrivateEvents(Context c){super(c);}
+        @Override public Intent registerReceiver(BroadcastReceiver r,IntentFilter filter) {
+            return super.registerReceiver(r,filter,Context.RECEIVER_NOT_EXPORTED);
+        }
+        @Override public Intent registerReceiver(BroadcastReceiver r,IntentFilter filter,String perm,Handler handler) {
+            return super.registerReceiver(r,filter,perm,handler,Context.RECEIVER_NOT_EXPORTED);
+        }
+        @Override public Intent registerReceiver(BroadcastReceiver r,IntentFilter filter,int flags) {
+            return super.registerReceiver(r,filter,scope(flags));
+        }
+        @Override public Intent registerReceiver(BroadcastReceiver r,IntentFilter filter,String perm,Handler handler,int flags) {
+            return super.registerReceiver(r,filter,perm,handler,scope(flags));
+        }
+        private static int scope(int flags) {
+            return (flags&~(Context.RECEIVER_EXPORTED|Context.RECEIVER_VISIBLE_TO_INSTANT_APPS))|Context.RECEIVER_NOT_EXPORTED;
+        }
     }
 }
