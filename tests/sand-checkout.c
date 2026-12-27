@@ -20,7 +20,7 @@ static struct {
     int fail_root, fail_write, fail_apply;
     int prop[3], changes, ready, marks, passes, fail_change, fail_mark, unavailable;
     int reads, mixes, rate, cold;
-    int v1, used, current, album, fail_add, after_stamp, count[2], lists[2][2500];
+    int mail, v1, used, current, album, fail_add, after_stamp, count[2], lists[2][2500];
 } ui;
 
 // Use distinct addresses for types, fields, methods and instances.
@@ -180,6 +180,7 @@ void *il2cpp_runtime_invoke(void *method, void *obj, void **args, void **error) 
         assert(obj==ID(PLAYER));
         int *marker=same(args[0],"zhichiWalletV1")?&ui.v1:
             same(args[0],"zhichiWalletV2")?&ui.marks:
+            same(args[0],"zhichiMail_00abcdef98765432ff12345600000001")?&ui.mail:
             same(args[0],"zhichiLevelPassV1")?&ui.used:NULL;
         assert(marker);
         if (method == ID(SETMARK)) {
@@ -380,7 +381,31 @@ static void check_progress(void) {
     assert(ui.count[0]==4 && ui.count[1]==4 && ui.current==109);
     assert(ui.prop[0]==1 && ui.prop[1]==1 && ui.prop[2]==1);
 }
+static jlong send_mail(int n) {
+    return Java_com_unity3d_player_LocalGame_grant(NULL,NULL,n,1,3,2,0xabcdef,
+            (int)0x98765432,(int)0xff123456,1);
+}
+static void check_mail(void) {
+    reset();ui.ready=1;ui.gold=150;ui.passes=30;ui.used=2;
+    assert(send_mail(100)<0 && !ui.mail);
+    assert(seed()>0 && ui.marks==1);
+    assert(send_mail(-1)<0 && send_mail(100000)<0 && !ui.mail);
+    ui.gold=9999999;
+    assert(send_mail(100)<0 && !ui.mail);
+    ui.gold=150;ui.prop[1]=99998;
+    assert(send_mail(100)<0 && !ui.mail);
+    ui.prop[1]=1;ui.fail_mark=1;
+    assert(send_mail(100)<0 && !ui.mail && ui.gold==150);
+    assert(ui.prop[0]==1 && ui.prop[1]==1 && ui.prop[2]==1);
+    ui.fail_mark=0;ui.after_stamp=1;
+    assert(send_mail(100)==(((jlong)250<<32)|3) && ui.mail==1);
+    assert(ui.prop[0]==2 && ui.prop[1]==4 && ui.prop[2]==3);
+    ui.gold=50;ui.prop[1]=0; // spent after a lost callback
+    assert(send_mail(100)==(((jlong)50<<32)|3) && ui.mail==1);
+    assert(ui.prop[1]==0 && ui.marks==1 && ui.passes==30 && ui.used==2);
+}
 int main(void) {
+    check_mail();
     check_startup();
     check_wallet();
     check_progress();

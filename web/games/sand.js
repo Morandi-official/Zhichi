@@ -1,6 +1,7 @@
 import {playbackGain} from '../gain.js';
 // The local game frame owns simulation on the playing device. There is no second copy
 // advancing on the room service or viewer.
+import {recoveryAdmin} from './sand-admin.js';
 import {playSand} from './sand-session.js';
 import {create,input,view,step,bot} from './flash/state.js';
 function mount(board,fx,opt){
@@ -26,7 +27,7 @@ function mountWeb(board,fx,opt){
  // The authenticated socket belongs to the parent. Only the active
  // main game may redeem, and only one request may be in flight.
  const rewards=fx.solo&&typeof opt.sandRedeem==='function';
- let pending=null;
+ let pending=null,admin;
  function finish(status,id,coins){
   if(!pending)return;
   const {request,timer}=pending;
@@ -59,7 +60,7 @@ function mountWeb(board,fx,opt){
   volume(v){if(!closed){level=v;world.ctrl?.volume(playbackGain(v))}},
   close(){
    if(closed)return;
-   closed=true;clearInterval(interval);
+   closed=true;admin?.close();clearInterval(interval);
    if(rewards)window.removeEventListener('message',redeem);
    finish('offline');
    api.ready=false;api.onFrame=audio=api.canvas=null;
@@ -94,6 +95,7 @@ function mountWeb(board,fx,opt){
    if(world.canvas){
     clearInterval(interval);
     api.canvas=world.canvas;api.ready=true;status.hidden=true;
+    admin=recoveryAdmin(g=>!paused&&!closed&&!pending&&ctrl.grant?.(g));
     if(rewards)window.addEventListener('message',redeem);
     if(ctrl.saveError)opt.notice?.('存储空间不可用，本次进度可能无法保存');
     return

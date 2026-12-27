@@ -47,11 +47,12 @@ export class SandLedger{
 }
 
 export function walletPort(host,token){
- let ticket=0,closed=false;
+ let ticket=0,closed=false,mail=false;
  const waiting=new Map();
- const deliver=window.duoSandWallet=(id,n,data)=>{
+ const deliver=window.duoSandWallet=(id,n,data,version)=>{
   if(id!==token||closed)return;
-  waiting.get(n)?.(snapshot(data)?data:null)
+  if(version===1&&waiting.has(n))mail=true;
+  waiting.get(n)?.(data)
  };
  function send(op,...args){
   if(closed)return Promise.resolve(null);
@@ -59,12 +60,17 @@ export function walletPort(host,token){
   return new Promise(resolve=>{
    const finish=data=>{clearTimeout(timer);waiting.delete(n);resolve(data)};
    const timer=setTimeout(()=>finish(null),2400);
-   waiting.set(n,finish);
+   waiting.set(n,data=>{
+    const extended=op==='brief'||op.startsWith('mail:');
+    const valid=extended?Array.isArray(data)&&data.length===7&&snapshot(data.slice(0,6))&&
+     Number.isInteger(data[6])&&data[6]>=0&&data[6]<=10000:snapshot(data);
+    finish(valid?data:null)
+   });
    try{host.sandWallet(token,n,op,...(args.length?args:[0,0,0,0]))}
    catch{finish(null)}
   })
  }
- return {send,passes(count){
+ return {send,get mail(){return mail},passes(count){
   if(!closed&&Number.isInteger(count)&&count>0&&count<=10000)host.sandWallet(token,0,'passes',count,0,0,0)
  },block(on){
   if(!closed)host.sandWallet(token,++ticket,on?'block':'touch',0,0,0,0)

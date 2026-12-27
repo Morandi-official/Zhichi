@@ -346,6 +346,12 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
             if(op==4&&lost!=null)lost.accept(null);
         },2500);
     }
+    void mail(String op,int gold,int erase,int shuffle,int magnet,Consumer<int[]> cb){
+        if("brief".equals(op)){wallet(5,null,cb);return;}
+        int[] args={gold,erase,shuffle,magnet,0,0,0,0};
+        for(int i=0;i<4;i++)args[i+4]=(int)Long.parseLong(op.substring(5+8*i,13+8*i),16);
+        wallet(5,args,cb);
+    }
     void voucher(int level,int cleared,int serial,Consumer<int[]> cb){
         wallet(4,new int[]{level,cleared,serial},cb);
     }

@@ -367,6 +367,30 @@ public final class LocalGame {
     public void commit(int oldCoins,int oldMagnet,int coins,int magnet,Consumer<int[]> cb){
         requestWallet(2,oldCoins,oldMagnet,coins,magnet,cb);
     }
+    private static native long grant(int coins,int erase,int shuffle,int magnet,int k0,int k1,int k2,int k3);
+    public void mail(int[] args,Consumer<int[]> cb){
+        if(!sceneReady||!live()||buying||selecting){cb.accept(null);return;}
+        final int epoch=walletEpoch;
+        player.queueGLThreadEvent(()->{
+            int[] result=null;
+            try{
+                if(epoch==walletEpoch&&current==this&&linked()){
+                    long money=args==null?wallet(0,0,0,0,0):
+                        grant(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7]);
+                    long stock=money<0?-1:inventory();
+                    int used=stock<0?-1:selectLevel(0,0,0);
+                    if(used>=0)result=new int[]{(int)(money>>>32),(int)(stock&131071),
+                        (int)(stock>>>17&131071),(int)money,(int)(stock>>>34&4095),(int)(stock>>>46),used};
+                }
+            }catch(LinkageError unavailable){}
+            final int[] row=result;
+            main.post(()->{
+                if(epoch!=walletEpoch||!live()){cb.accept(null);return;}
+                cb.accept(row);
+                if(args!=null&&row!=null)main.post(checkHome);
+            });
+        });
+    }
     private void requestWallet(int mode,int a,int b,int c,int d,Consumer<int[]> cb){
         if(!live()||mode!=0&&buying){cb.accept(null);return;}
         final int epoch=walletEpoch;

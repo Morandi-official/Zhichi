@@ -96,6 +96,47 @@ failed:
  return -1;
 }
 
+// Save the inventory and the full grant ID together. A dropped Binder
+// response, restart or replay after spending must never reapply a delta.
+JNI jlong Java_com_unity3d_player_LocalGame_grant(void *env,void *clazz,
+        int coins,int erase,int shuffle,int magnet,int k0,int k1,int k2,int k3){
+ (void)env;(void)clazz;
+ int delta[]={erase,shuffle,magnet};
+ if(!profile_open||pending||!valid(coins,99999))return -1;
+ for(int i=0;i<3;i++)if(!valid(delta[i],99))return -1;
+ void *klass=0,*user=local_user(&klass);
+ Wallet before,after;
+ if(!snapshot(klass,user,&before)||count(klass,user,"GetSandRecord",wallet_receipt)<=0)return -1;
+ char key[]="zhichiMail_00000000000000000000000000000000";
+ unsigned words[]={(unsigned)k0,(unsigned)k1,(unsigned)k2,(unsigned)k3};
+ for(int i=0;i<32;i++)key[sizeof(key)-33+i]="0123456789abcdef"[(words[i/8]>>(28-4*(i%8)))&15];
+ int received=count(klass,user,"GetSandRecord",key);
+ if(received<0)return -1;
+ if(received)return pair(&before);
+ if(!valid(before.gold+coins,9999999))return -1;
+ for(int i=0;i<3;i++)if(!valid(before.item[i]+delta[i],99999))return -1;
+ void *data=player_data(klass,user,"get_Sand","SandUserRunData");
+ IntSlot gold;
+ if(!open_slot(&gold,data,"gold")||gold.before!=before.gold)return -1;
+ void *props=collection(data,"props");
+ if(!props)return -1;
+ void *setter=il2cpp_class_get_method_from_name(il2cpp_object_get_class(props),"set_Item",2);
+ if(!setter)return -1;
+ int touched=0;
+ for(int i=0;i<3;i++)if(delta[i]){
+    touched=i+1;
+    if(!stage_stock(props,setter,i,before.item[i]+delta[i]))goto failed;
+ }
+ if(!write_slot(&gold,before.gold+coins)||!snapshot(klass,user,&after)||
+    after.gold!=before.gold+coins||after.passed!=before.passed)goto failed;
+ for(int i=0;i<3;i++)if(after.item[i]!=before.item[i]+delta[i])goto failed;
+ if(stamp(klass,user,key,1))return pair(&after);
+failed:
+ write_slot(&gold,before.gold);
+ for(int i=0;i<touched;i++)if(delta[i])stage_stock(props,setter,i,before.item[i]);
+ return -1;
+}
+
 // Preserve ordering and all prior entries, including non-sequential ones.
 // Append only. RemoveAt can undo the tail on any pre-commit error.
 typedef struct {void *list,*add,*contains,*remove;int length;} LevelList;

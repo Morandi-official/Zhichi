@@ -143,6 +143,9 @@
  const api=window.sandControl={
   ready:false,error:false,startingCoins,
   flushWallet(){return !storageError},
+  grant(g){
+   return api.ready&&!closed&&!held&&!pending&&!storageError&&window.sandGame?.grant(g)&&!storageError
+  },
   get saveError(){return storageError},
   volume(value){level=Math.max(0,Math.min(1,value));for(const b of buses.values())volume(b)},
   hold(on){if(held===on)return;held=on;for(const b of buses.values())volume(b);pause()},

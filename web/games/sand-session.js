@@ -1,4 +1,5 @@
 import {nativeSandReady,mountNativeSand,sandHidden} from './sand-native.js';
+import {nativeAdmin} from './sand-admin.js';
 import {watchPasses} from './sand-grant.js';
 import {SandLedger,walletPort} from './sand-wallet.js';
 import {giftWindow} from '../sand/gifts.js';
@@ -32,7 +33,7 @@ export function playSand(board,fx,opt,compat){
   }
  }catch{return compat(board,fx,opt)}
  let closed=false,held=false,mode='boot',pending=null,dialog,active,port;
- let passes;
+ let passes,admin;
  const ledger=new SandLedger(localStorage);
  const player={mem:{}};
  label.classList.add('sand-options');
@@ -57,7 +58,7 @@ export function playSand(board,fx,opt,compat){
  }
  function close(){
   if(closed)return;
-  closed=true;passes?.close();finish({status:'offline'});port?.close();
+  closed=true;admin?.close();passes?.close();finish({status:'offline'});port?.close();
   if(window.sandRedeem===redeem)delete window.sandRedeem;
   dialog?.remove();player.sand?.close();
   label.classList.remove('sand-options');label.textContent=oldTitle;
@@ -112,10 +113,11 @@ export function playSand(board,fx,opt,compat){
    else if(!closed){
     const initialized=await port.send('init');
     if(!initialized)notify('余额暂未核对，下次进入将重试');
+    else if(!closed&&port.mail)admin=nativeAdmin(port,()=>awake()&&mode==='main');
     // A slow init callback must not suppress vouchers. The outstanding
     // wallet transfer has already settled and Unity owns its own serial.
     if(!closed&&typeof opt.sandPasses==='function'&&!passes)
-     passes=watchPasses(opt.sandPasses,n=>port.passes(n),awake)
+     passes=watchPasses(opt.sandPasses,n=>admin?admin.passes(n):port.passes(n),awake)
    }
   }catch{notify('本机存储不可用，余额暂未核对')}
   if(closed)return;
@@ -137,6 +139,7 @@ export function playSand(board,fx,opt,compat){
  }
  async function open(){
   if(!awake()||mode!=='main')return;
+  if(admin?.busy)return notify('余额正在同步，请稍后重试');
   port.block(true);setMode('transfer');
   try{
    const row=await read();
@@ -161,6 +164,6 @@ export function playSand(board,fx,opt,compat){
  const main=Object.create(player.sand);main.initializing=true;
  setMode('boot');use(main);
  fx.mem.freeze=on=>{
-  held=on;player.mem.freeze?.(on);passes?.visibility();
+  held=on;player.mem.freeze?.(on);passes?.visibility();if(!on)admin?.resume();
  }
 }

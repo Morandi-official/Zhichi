@@ -552,6 +552,9 @@ public class SandProcessCheck {
   proc.sync(true,i->{});tick(0);check("upgrade","read5200");
   app.svc.getPackageManager().pkg.firstInstallTime=1798199472000L;
   proc.sync(true,i->{});tick(0);check("read5200");
+  proc.mail("brief",0,0,0,0,i->{assert Arrays.equals(i,new int[]{720,3,4,5,2,1,1});});tick(0);check("brief");
+  proc.mail("mail:00abcdef98765432ff12345600000001",93,1,2,3,
+    i->{assert Arrays.equals(i,new int[]{813,4,6,8,2,1,1});});tick(0);check("mail");
   proc.voucher(0,0,0,i->{assert i[0]==0;});tick(0);check("pass0/0/0");
   proc.voucher(750,31,2,i->{assert i[0]==2;});tick(0);check("pass750/31/2");
   proc.view().touch(22);proc.view().touch(111);proc.focus(false);proc.focus(true);tick(0);

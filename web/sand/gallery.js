@@ -31,6 +31,7 @@ function read(){
  const first=firstUncleared(won);
  return {shared:1,starter:2,stage:first<=last?first:Math.max(11,clamp(s?.stage)),won,
   daily:readDaily(s?.daily),sound:s?.sound!==false,music:s?.music!==false,vibrate:s?.vibrate!==false,
+  mail:(Array.isArray(s?.mail)?s.mail:[]).filter(id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id)),
   giftDevice:/^[a-f0-9]{32}$/.test(s?.giftDevice)?s.giftDevice:'',
   gifts:(Array.isArray(s?.gifts)?s.gifts:[]).filter(id=>typeof id==='string'&&/^\d{3,4}$/.test(id)).slice(0,4096),
   energy:clamp(s?.energy,5,5),refillAt:clamp(s?.refillAt,Number.MAX_SAFE_INTEGER),
@@ -127,6 +128,20 @@ export async function boot(){
  let held=false,closed=false,afterFrame=null,acc=0,previous=0,frames=0,changed=true;
  let panel='',tool=-1,loading=false,page=0,album=[],currentPage=-1,levels;
  let units=1,lastDeal=-1000,message='',until=0,time=0,particles=[],earned=0,replay=false,winTime=0,hits=[],signature='';
+ function grant({id,coins,items,tickets}){
+  if(held||closed||loading||dialog||tickets!==0||typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))return false;
+  if(state.mail.includes(id))return true;
+  if(!Number.isSafeInteger(coins)||clamp(coins,99999)!==coins||state.coins+coins>9999999||!Array.isArray(items)||items.length!==3||
+   state.items.some((n,i)=>!Number.isSafeInteger(items[i])||clamp(items[i],99)!==items[i]||n+items[i]>99999))return false;
+  const oldItems=state.items;
+  state.coins+=coins;state.items=oldItems.map((n,i)=>n+items[i]);state.mail.push(id);
+  try{
+   persist();
+   if(!window.sandControl?.saveError){changed=true;return true}
+  }catch{}
+  state.coins-=coins;state.items=oldItems;state.mail.pop();
+  return false
+ }
  function persist(){localStorage.setItem('album',JSON.stringify({...state,won:[...state.won]}))}
  function hint(s,duration=1700){message=s;until=time+duration;changed=true}
  function touch(id,x,y,w,h,run){hits.push({id,x,y,w,h,run})}
@@ -762,7 +777,7 @@ export async function boot(){
  let winLevel=null,lastSent=0;
  resize();await start(state.stage,true);
  window.addEventListener('resize',resize);
- window.sandGame={pause(){held=true;drag=pressed=null},resume(){held=false;previous=0;changed=true},isPaused(){return held}};
+ window.sandGame={grant,pause(){held=true;drag=pressed=null},resume(){held=false;previous=0;changed=true},isPaused(){return held}};
  window.sandDirector={on(_,f){afterFrame=f},off(){afterFrame=null;closed=true;dialog?.remove()}};
  window.sandAfterDraw='frame';
  window.dispatchEvent(new Event('sand-ready'));requestAnimationFrame(frame)

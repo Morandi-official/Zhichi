@@ -461,6 +461,8 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
         }
         if(mode==0)player.game.sync(-1,-1,-1,-1,-1,complete);
         else if(mode==1&&settled)player.game.initializeWallet(predatesRaise(),complete);
+        else if(mode==5&&settled&&(args==null||args.length==8))
+            player.game.mail(args,complete);
         else if(mode==4&&settled&&args!=null&&args.length==3)
             player.game.voucher(args[0],args[1],args[2],complete);
         else if(mode==2&&settled&&args!=null&&args.length==4)

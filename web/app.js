@@ -1,7 +1,8 @@
 import {editOrder} from './game-order.js';
 import {playbackGain} from './gain.js';
 import {btLevels,btLimitHint} from './bt-levels.js';
-import {dayNative} from './profile-store.js';
+import {memberAccess} from './member.js';
+import {dayNative,installation} from './profile-store.js';
 import {dayStore} from './day-store.js';
 import {mountDay} from './day.js';
 import {Together} from './together.js';
@@ -29,13 +30,14 @@ import {reservePasses,accountPasses} from './games/sand-grant.js';
 const firstInstall=Symbol('new profile');
 const prior=read('self',firstInstall);
 function createSelf(){
+ if(installation&&(!prior||prior===firstInstall&&!installation.offline))return {key:key(),name:'待授权',avatar:0};
  if(prior!==firstInstall)return prior;
  const n=crypto.getRandomValues(new Uint8Array(1))[0],avatar=n%8;
  const user={avatar,name:nickname(avatar),key:key()};
  return store('self',user)?user:null
 }
 const self=createSelf();
-if(!self){
+if(!self||window.DuoProfile&&!installation&&typeof window.DuoProfile.installation==='function'){
  // Do not start a network session, evaluate awards, or write a new profile
  // when either store failed and there is no verified recovery copy.
  const page=id('pages');
@@ -295,6 +297,7 @@ function refreshSeats(previous,current){
  return true
 }
 function frame(m){
+ if(m.t==='member'||m.t==='denied'||m.t==='recover'){membership.frame(m);return}
  if(m.t==='sandReward'){session?.fx.sand?.reward?.(m);return}
  if(m.t==='perfOk'){
    s.perfCount++;diagnostics.ack();
@@ -400,7 +403,7 @@ function dispatchFrame(m){
    refreshPause()
  }
 }
-const link=new Link(self,{frame,signal,clock:(...args)=>cinema.clock.probe(...args),
+const link=new Link(self,{frame,signal,authorize:()=>membership.auth(),clock:(...args)=>cinema.clock.probe(...args),
  broadcast:()=>live.active,
  gameStream:()=>!!session&&!session.solo,
  media:b=>{
@@ -414,6 +417,7 @@ function phoneRoom(){
  const r=sharedRoom();
  return r&&(live.active||session?.solo)?{...r,phase:'play',game:live.game||session.g.id}:r
 }
+const membership=memberAccess({link,self,notice,unknown:!prior||prior===firstInstall&&!installation?.offline});
 const phone=new Phone(link,phoneRoom,notice,on=>{
  if(on==='ring'){desk.play('bell');buzz(32);return}
  party.call(on);
@@ -647,6 +651,7 @@ function handle(a,arg,source){
  }
 }
 function back(){
+ if(membership.locked())return native?.exit?.();
  if(closeKeys){closeKeys();return}
  if(phone.s&&!phone.s.mini){phone.action('close');return}
  if(party.back())return;
@@ -726,9 +731,10 @@ window.addEventListener('pagehide',()=>visibility(true));
 window.addEventListener('pageshow',()=>{if(!nativeVisibility)visibility(false)});
 window.duoVisibility=on=>{nativeVisibility=!!native;visibility(on)};
 window.duoBack=back;
-goto('home',false);link.connect();
+goto('home',false);membership.start();link.connect();
 if(dayNative){
  const enterDay=()=>{
+  if(membership.locked())return;
   const target=dayNative('take');
   if(!target)return;
   if(session||cinema.active||s.room||party.tree){notice('请先结束当前活动，再打开日常');return}
@@ -738,9 +744,13 @@ if(dayNative){
  window.addEventListener('duoDay',e=>{
   if(['dayOpen','dayResume'].includes(e.detail?.type))enterDay()
  });
+ function openProfile(){
+ if(membership.locked())return;
  enterDay();
  // Seed the widget after an in-place upgrade, even before visiting Day.
  if(s.page!=='day'&&!dayNative('pending')?.length)dayStore(self,()=>{},notice,{native:dayNative}).collect()
+ }
+ window.addEventListener('duoAuthorized',openProfile);openProfile()
 }
 if(typeof __PLAY_HOST__==='undefined')window.arcadeQA={party,live,cinema,get phone(){return phone},get session(){return session},get room(){return s.room},get game(){return session?.g},get page(){return s.page},link,frame,handle,visibility,startPractice,go:goto};
 }

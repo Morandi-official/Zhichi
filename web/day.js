@@ -1,3 +1,4 @@
+import {deviceAuth} from './profile-store.js';
 import {esc as E,icon as I,key} from './platform.js';
 import {portrait} from './friends.js';
 import {outputLevel} from './calls/volume.js';
@@ -61,7 +62,7 @@ export function mountDay(root,self,notice,buzz){
   const era=generation;requests.add(ctrl);
   try{
    const res=await fetch(endpoint,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',
-    headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({key:self.key,pair:scope,op,...args}),signal:ctrl.signal});
+    headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({...deviceAuth(),key:self.key,pair:scope,op,...args}),signal:ctrl.signal});
    const result=await res.json();
    if(!alive||era!==generation)throw Error('已离开这次分享');
    if(result.error)throw Error(result.error);

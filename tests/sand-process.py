@@ -487,6 +487,11 @@ cls(unity+'LocalGame','''
  public void initializeWallet(boolean legacy,Consumer<int[]> cb){
     if(legacy)events.add("upgrade");sync(5200,3,3,3,0,cb);
  }
+ public void mail(int[] args,Consumer<int[]> cb){
+    if(args==null){events.add("brief");cb.accept(new int[]{720,3,4,5,2,root,1});return;}
+    assert java.util.Arrays.equals(args,new int[]{93,1,2,3,0x00abcdef,0x98765432,0xff123456,1});
+    events.add("mail");cb.accept(new int[]{813,4,6,8,2,root,1});
+ }
  public void voucher(int level,int cleared,int serial,Consumer<int[]> cb){
     events.add("pass"+level+"/"+cleared+"/"+serial);cb.accept(new int[]{serial});
  }

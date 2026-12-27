@@ -26,11 +26,12 @@ import java.util.UUID;
 public final class ProfileStore {
     private static final List<String> KEYS=Arrays.asList("self","life","favorites","prefs",
             "level-call","level-video","level-game","cinemaDock","callQuality","tracks","last_track");
-    private final SharedPreferences preferences;
+    private final SharedPreferences preferences,installation;
     private String capability;
     private boolean opened;
 
     ProfileStore(Context app){
+        installation=app.getSharedPreferences("duo_install_v2",Context.MODE_PRIVATE);
         preferences=app.getSharedPreferences("lobby_profile_v1",Context.MODE_PRIVATE);
     }
 
@@ -83,6 +84,31 @@ public final class ProfileStore {
 
     synchronized boolean allows(String token){return opened && capability!=null && capability.equals(token);}
 
+    // Separate, random per-installation credential. Only the bundled top document
+    // can call this API. No account key or identifier comes from device hardware.
+    @JavascriptInterface public synchronized String installation(String token,String op,String record){
+        if(!allows(token))return "";
+        synchronized(ProfileStore.class){
+            try{
+                String secret=installation.getString("credential","");
+                if("open".equals(op)){
+                    if(secret.isEmpty()){
+                        secret=(UUID.randomUUID().toString()+UUID.randomUUID()).replace("-","");
+                        if(!installation.edit().putString("credential",secret).commit())return "";
+                    }
+                    if(!secret.matches("[0-9a-f]{64}"))return "";
+                    String backup=installation.getString("owner",null);
+                    return new JSONObject().put("device",secret).put("offline",installation.getBoolean("offline",false))
+                        .put("owner",owner(backup)==null?"":backup).toString();
+                }
+                if("deny".equals(op))return installation.edit().putBoolean("offline",false).commit()?"ok":"";
+                if(!"allow".equals(op)||secret.length()!=64||owner(record)==null)return "";
+                if(!preferences.edit().putString("self",record).commit())return "";
+                return installation.edit().putString("owner",record).putBoolean("offline",true).commit()?"ok":"";
+            }catch(JSONException|RuntimeException invalid){return "";}
+        }
+    }
+
     private static int limit(String key){
         if("life".equals(key)||"prefs".equals(key))return 32768;
         if("tracks".equals(key)||"favorites".equals(key))return 4096;
@@ -113,7 +139,9 @@ public final class ProfileStore {
                 synchronized(ProfileStore.class){
                     String next=owner(record),current=owner(preferences.getString(key,null));
                     if(next==null||(current!=null&&!current.equals(next)))return false;
-                    return preferences.edit().putString(key,record).commit();
+                    if(!preferences.edit().putString(key,record).commit())return false;
+                    if(next.equals(owner(installation.getString("owner",""))))installation.edit().putString("owner",record).apply();
+                    return true;
                 }
             }
             preferences.edit().putString(key,record).apply();

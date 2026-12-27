@@ -114,6 +114,8 @@ final class SandReport {
                 c.setRequestMethod("POST");c.setDoOutput(true);
                 c.setRequestProperty("Content-Type","application/json");
                 c.setRequestProperty("User-Agent","Zhichi-Sand");
+                String device=home.getSharedPreferences("duo_install_v2",0).getString("credential","");
+                if(device.matches("[a-f0-9]{64}"))c.setRequestProperty("X-Zhichi-Install",device);
                 c.setFixedLengthStreamingMode(payload.length);
                 try(OutputStream out=c.getOutputStream()){out.write(payload);}
                 if(c.getResponseCode()==201){

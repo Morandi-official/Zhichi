@@ -1,3 +1,4 @@
+import {deviceAuth} from '../profile-store.js';
 // An offline campaign, evaluated against the *previous* activity snapshot
 // before the rolling history can change. Never send profile data or a list
 // of recipients to a room. Unity owns the durable count of passes consumed.
@@ -33,7 +34,7 @@ export function accountPasses(self,legacy,read,store,request=globalThis.fetch){
   try{
    const r=await request(host.replace(/^ws/,'http').replace(/play$/,'day/feed'),{
     method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},cache:'no-store',redirect:'error',credentials:'omit',
-    body:JSON.stringify({op:'vouchers',key:owner}),signal:ctl.signal});
+    body:JSON.stringify({...deviceAuth(),op:'vouchers',key:owner}),signal:ctl.signal});
    if(!r.ok)return false;
    const {tickets}=await r.json();
    if(!current()||ctl.signal.aborted||!Number.isSafeInteger(tickets)||tickets<0||tickets>9998)return false;

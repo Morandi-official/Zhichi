@@ -480,8 +480,8 @@ final class SandHost implements SandFrames.Listener {
         if(ticket<1||ticket>1000000)return;
         Consumer<int[]> reply=data->{
             if(!owns(id)||!live())return;
-            String payload=data!=null&&data.length==6?java.util.Arrays.toString(data):"null";
-            ui.evaluateJavascript("window.duoSandWallet&&window.duoSandWallet('"+id+"',"+ticket+","+payload+")",null);
+            String payload=data!=null&&(data.length==6||data.length==7)?java.util.Arrays.toString(data):"null";
+            ui.evaluateJavascript("window.duoSandWallet&&window.duoSandWallet('"+id+"',"+ticket+","+payload+",1)",null);
         };
         if("touch".equals(command)){
             if(rendered){launch.finish(0);blocked=false;sync();checkPasses();}
@@ -489,6 +489,10 @@ final class SandHost implements SandFrames.Listener {
         }
         if("block".equals(command)){blocked=true;sync();return;}
         if(engine==null||!resumed||!rendered){reply.accept(null);return;}
+        if(!blocked&&!passPending&&engine instanceof SandProcess&&command!=null&&
+                ("brief".equals(command)||command.matches("mail:[0-9a-f]{32}"))){
+            ((SandProcess)engine).mail(command,a,b,c,d,reply);return;
+        }
         if("read".equals(command)||"init".equals(command)){
             engine.sync("init".equals(command),reply);
         }else if("return".equals(command)&&blocked&&a>=0&&b>=0&&c>=0&&d>=0&&

@@ -1,3 +1,4 @@
+import {deviceAuth} from './profile-store.js';
 // A journal is personal to a profile. Only explicitly shared dates have a
 // remote copy. The outbox and local edits are committed in the same write.
 const service=typeof __PLAY_HOST__!=='undefined'?__PLAY_HOST__:'ws://127.0.0.1:4316/v1/play';
@@ -244,7 +245,7 @@ export function dayStore(self,onChange,notice,options={}){
    ws.onopen=()=>{
      if(ws!==socket)return;
      clearTimeout(deadline);
-     ask('hello',{key:self.key,name:self.name,avatar:self.avatar})
+     ask('hello',{...deviceAuth(),key:self.key,name:self.name,avatar:self.avatar})
    };
    ws.onmessage=e=>{
      if(ws!==socket)return;

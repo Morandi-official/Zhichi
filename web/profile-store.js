@@ -1,6 +1,8 @@
 // The WebView retains the full profile. Keep a small device-only backup of
 // user choices and earned progress. No room/resume codes, activity refs,
 // diagnostics, saved games, media URLs or call state cross this bridge.
+export let installation=null;
+export function deviceAuth(){return installation?{device:installation.device}:{}}
 const keys=new Set(['self','life','favorites','prefs','level-call','level-video','level-game',
  'cinemaDock','callQuality','tracks','last_track']);
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -49,6 +51,26 @@ function boot(){
   const api=window.DuoProfile;
   const records=JSON.parse(api.open(token));
   if(!object(records))return {unavailable:true};
+  if(typeof api.installation==='function'){
+   const data=JSON.parse(api.installation(token,'open',''));
+   if(!/^[a-f0-9]{64}$/.test(data.device))return {unavailable:true};
+   if(data.owner&&typeof data.owner==='string'&&identity(JSON.parse(data.owner.slice(1)))){
+     const prior=records.self;
+     let good=false;
+     try{good=identity(JSON.parse(prior.slice(1)))}catch{}
+     if(!good)records.self=data.owner;
+   }
+   installation={device:data.device,offline:data.offline===true,hasBackup:!!data.owner,
+    allow(user){
+     if(!identity(user))return false;
+     const row=JSON.stringify(project('self',user));
+     if(api.installation(token,'allow','1'+row)!=='ok')return false;
+     try{localStorage.setItem('duo_self',row);api.save(token,'self','0'+row)}catch{}
+     this.offline=true;this.hasBackup=true;return true
+    },
+    deny(){api.installation(token,'deny','');this.offline=false}
+   }
+  }
   if(typeof window.Duo?.dayAction==='function'){
    const call=window.Duo;
    dayNative=(op,args={})=>{

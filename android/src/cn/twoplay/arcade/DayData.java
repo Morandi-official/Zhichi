@@ -213,7 +213,10 @@ final class DayData {
         if(pair.isEmpty())return;
         String key=identity(c).getString("key");
         if(!digest(key).equals(before.getString("owner")))return;
-        byte[] body=request(before).put("key",key).toString().getBytes(StandardCharsets.UTF_8);
+        JSONObject payload=request(before).put("key",key);
+        String credential=c.getSharedPreferences("duo_install_v2",0).getString("credential","");
+        if(credential.length()==64)payload.put("device",credential);
+        byte[] body=payload.toString().getBytes(StandardCharsets.UTF_8);
         HttpsURLConnection h=(HttpsURLConnection)new URL(new URL(LocalSite.SAND_EXIT),"/v1/day/widget").openConnection();
         JSONObject res;
         try{
