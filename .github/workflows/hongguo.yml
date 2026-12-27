@@ -1,0 +1,45 @@
+name: Build embedded Hongguo TV from pinned upstream
+on: workflow_dispatch
+permissions: {}
+jobs:
+  assemble:
+    if: >-
+      github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
+      github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/hongguo
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: jycao2/hongguoTV
+          ref: 5917ffc5b4e8c60697ac6604be3b987e94f9c3e1
+          path: upstream
+          persist-credentials: false
+          sparse-checkout: kotlin-tv
+      - name: Compile isolated unsigned module
+        working-directory: upstream/kotlin-tv
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 5917ffc5b4e8c60697ac6604be3b987e94f9c3e1
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          python3 -IB "$GITHUB_WORKSPACE/ci/hongguo/prepare.py"
+          test -e "$ANDROID_HOME/platforms/android-36/android.jar" || sdkmanager 'platforms;android-36'
+          bash gradlew --no-daemon --max-workers 2 :app:assembleRelease --console=plain
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test "$(stat -c %s "$apk")" -lt 6100000
+          unzip -tq "$apk"
+          sha256sum "$apk"
+          cp "$apk" "$RUNNER_TEMP/hongguo.module"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hongguo-unsigned-module
+          path: ${{ runner.temp }}/hongguo.module
+          retention-days: 2
+          if-no-files-found: error
