@@ -1,0 +1,103 @@
+name: Isolated station lifetime and relay endurance
+on:
+  push:
+    branches: [zhichi-station-qa]
+    paths: [.github/workflows/isolated-endurance.yml]
+permissions: {}
+concurrency:
+  group: station-qa-long-test
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Morandi-official/Zhichi' && github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 1a65186b88dd7c9f2ce171b52a07ebfed0d9ccf2
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /web/*.js
+            /server/
+            /tests/station.mjs
+            /tests/browse-call-soak.mjs
+            /tests/saves-loopback.cjs
+            /package.json
+      - name: Use verified client transport and loopback-only TLS
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          git fetch -q --no-tags --filter=blob:none https://github.com/Morandi-official/Zhichi.git 63fff56fe81eedbf548dee9c461ba769c87bd5ab
+          for name in relay browse-video video-lane wire;do
+            git show "63fff56fe81eedbf548dee9c461ba769c87bd5ab:web/$name.js" > "web/$name.js"
+          done
+          node --version
+          node -e "require('node:sqlite')"
+          mkdir -p "$RUNNER_TEMP/node" "$RUNNER_TEMP/tls"
+          npm install --prefix "$RUNNER_TEMP/node" --no-fund --no-audit --ignore-scripts ws@8.23.4
+          ln -s "$RUNNER_TEMP/node/node_modules" node_modules
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -keyout "$RUNNER_TEMP/tls/test.key" -out "$RUNNER_TEMP/tls/test.crt" -days 1 -subj /CN=127.0.0.1 -addext 'subjectAltName=IP:127.0.0.1' >/dev/null 2>&1
+          node --disable-proto=throw tests/station.mjs
+      - name: Exercise actual timers concurrently with TLS calls for at least four hours
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const code=fs.readFileSync('tests/station.mjs','utf8');
+          const fixture=code.slice(0,code.indexOf(' await login(null,403)'));
+          const cleanup=code.slice(code.lastIndexOf('}finally{'));
+          if(!fixture.endsWith(" const list={op:'list',store:'mobile'};\n") || !cleanup.includes('await close(fake)'))throw Error('fixture changed');
+          fs.writeFileSync('tests/temp-sessions.mjs', fixture)
+          NODE
+          cat >>tests/temp-sessions.mjs <<'BODY'
+           const start=Date.now();
+           async function at(t){
+            await sleep(Math.max(1,start+t*1000-Date.now()));
+            assert(Date.now()<start+(t+15)*1000);
+            console.log('clock',t)
+           }
+           const a=(await login(A)).session,b=(await login(B)).session;
+           const batchReq={op:'begin',store:'local',name:'test.bin',ttl:600,size:65543};
+           const {batch}=await post(A,a,batchReq);
+           await part(a,batch,0,Buffer.alloc(100));
+           assert.equal((await fs.readdir(tmp)).length,1);
+           for(const ttl of [600,3600])await post(A,a,{op:'text',store:'mobile',ttl,text:'test',rich:false});
+           const count=async n=>assert.equal((await post(A,a,list)).rows.length,n);
+           await count(2);
+           await at(252);await tempEmpty();
+           await at(570);await count(2);
+           await at(620);await count(1);
+           await at(1700);await count(1);
+           await at(1830);await post(B,b,list,401);
+           await at(2650);await count(1);
+           await at(3620);await count(0);
+           for(let i=4800;i<=13200;i+=1200){await at(i);await count(0)}
+           await at(14380);await count(0);
+           await at(14425);await post(A,a,list,401);
+           const ticket=(await login(A)).session;
+           const bytes=randomBytes(batchReq.size);
+           const {batch:next}=await post(A,ticket,batchReq);
+           await part(ticket,next,0,bytes);
+           await post(A,ticket,{op:'finish',batch:next});
+           const {rows:[file]}=await post(A,ticket,{op:'list',store:'local'});
+           assert.deepEqual(await post(A,ticket,{op:'download',store:'local',id:file.id},200,{binary:true}),bytes);
+           await tempEmpty();
+           assert.deepEqual(errors,[]);
+           console.log('PASS 4h session, idle rejection, temporary cleanup, both TTLs, new session and exact binary')
+          BODY
+          sed -n '/^}finally{$/,$p' tests/station.mjs >>tests/temp-sessions.mjs
+          node --check tests/temp-sessions.mjs
+          export DUO_TEST_TLS="$RUNNER_TEMP/tls" BROWSE_CAMERA=60 BROWSE_STEADY=1 BROWSE_SECONDS=16200
+          node --disable-proto=throw tests/temp-sessions.mjs &
+          disk=$!
+          node --disable-proto=throw tests/browse-call-soak.mjs &
+          relay=$!
+          wait -n "$disk" "$relay"
+          wait "$relay"
