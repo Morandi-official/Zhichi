@@ -104,6 +104,21 @@ test('Server: exactly one relay fallback notice after the control writer drains'
  assert.equal(notices(),1);
  assert.equal(b.events.filter(m=>m.t==='videoLane'&&m.id===C).length,1)
 });
+test('Server: ICE congestion cannot strand an accepted call on different transports',()=>{
+ const {a,b,r,call,h}=pair();call();
+ const notices=()=>b.events.filter(m=>m.t==='call'&&m.op==='fallback').length;
+ a.p.signals=-10;a.p.signalAt=Date.now();
+ a.msg('call',{op:'fallback',id:'f'.repeat(16)});
+ a.msg('call',{op:'fallback',id:C,data:{pad:'unexpected'}});
+ assert(!r.call.switchRequested);assert.equal(notices(),0);
+ const before=a.p.signals;
+ a.msg('call',{op:'fallback',id:C,data:{}});
+ assert.equal(a.p.signals,before);assert.equal(notices(),1);
+ assert(r.call.relay&&r.call.switchRequested);
+ a.msg('call',{op:'fallback',id:C});h.tick();
+ assert.equal(notices(),1);
+ a.msg('call',{op:'end',id:C});assert.equal(r.call,null)
+});
 test('Server: release last held key despite depleted control budget',()=>{
  const {b,a,r,start}=pair();start();
  b.msg('i',{round:1,q:1,a:{k:264}});assert.equal(r.data.keys[1],264);
