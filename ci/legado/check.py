@@ -240,11 +240,14 @@ def launch_update(name=None):
     raise AssertionError('old local book missing after in-place update')
 
 stage('baseline')  # 150 native reader, synthetic custom source and one colliding URL
-management(launch_update('update.apk'))
+launch_update('update.apk')
 stage('post')      # inspect the complete catalogue, then edit one source and delete another
 launch_update()
 stage('restart')   # cold process restart with an unchanged catalogue
 launch_update('delta.apk')
 stage('reinstall') # same URLs and payload, different bytes to force a new catalogue batch
+# Enter source management only after all database comparisons. Opening the
+# upstream list can normalize sorting as part of its separate UI behaviour.
+management(launch_update())
 isolate()
 print('PASS actual 150 to 151 offline reader-host upgrade, custom source, URL conflict, edit, deletion, native book and reading progress',flush=True)

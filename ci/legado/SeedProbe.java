@@ -77,8 +77,8 @@ final class SeedProbe {
                     String same=p.getString("key0",null);
                     String edited=p.getString("key1",null);
                     String deleted=p.getString("key2",null);
-                    check(map.containsKey(CUSTOM)&&map.get(CUSTOM).is(PRIVATE),"user-replaced");
-                    check(map.containsKey(same)&&map.get(same).is(OVERLAP),"same-url-replaced");
+                    expectEntry(map,CUSTOM,PRIVATE,"user");
+                    expectEntry(map,same,OVERLAP,"same-url");
                     existing=p.getStringSet("preexisting",Collections.emptySet()).size();
                     int base=p.getInt("initial",-1);
                     if(old){
@@ -100,7 +100,7 @@ final class SeedProbe {
                             if(mutated&&deleted.equals(u)){check(e==null,"recreated-deleted");continue;}
                             check(e!=null,"missing-source");
                             if(u.equals(same)||conflicts.contains(u))continue;
-                            if(mutated&&edited.equals(u)){check(e.is(EDITED),"reset-edit");continue;}
+                            if(mutated&&edited.equals(u)){expectEntry(map,edited,EDITED,"edit");continue;}
                             check(r.getString("n").equals(e.name),"source-title");
                             check(!r.has("e")||r.getBoolean("e")==e.enabled,"source-switch");
                         }
@@ -109,7 +109,8 @@ final class SeedProbe {
                             check(db.update(SOURCES,fields(EDITED),FILTER,new String[]{edited})==1,"edit");
                             check(db.delete(SOURCES,FILTER,new String[]{deleted})==1,"delete");
                             Map<String,Entry> changed=read(db);
-                            check(changed.get(edited).is(EDITED)&&!changed.containsKey(deleted),"mutations");
+                            expectEntry(changed,edited,EDITED,"write-edit");
+                            check(!changed.containsKey(deleted),"write-delete");
                         }
                     }
                     try(Cursor c=db.rawQuery("pragma quick_check",null)){
@@ -139,7 +140,14 @@ final class SeedProbe {
         Entry(Cursor c){
             name=c.getString(1);enabled=c.getInt(2)!=0;comment=c.getString(3);rank=c.getInt(4);
         }
-        boolean is(String n){return n.equals(name)&&!enabled&&("note-"+n).equals(comment)&&rank==177;}
+    }
+    private static void expectEntry(Map<String,Entry> map,String url,String name,String prefix){
+        Entry e=map.get(url);
+        check(e!=null,prefix+"-missing");
+        check(name.equals(e.name),prefix+"-name");
+        check(!e.enabled,prefix+"-enabled");
+        check(("note-"+name).equals(e.comment),prefix+"-note");
+        check(e.rank==177,prefix+"-order");
     }
     private static Map<String,Entry> read(SQLiteDatabase db){
         Map<String,Entry> all=new HashMap<>();
