@@ -497,7 +497,7 @@ def shelf_wait(predicate, seconds=35):
         # Log only fixed fixture controls and aggregate counts.
         flags = (BOOK_CHIP, SHEET, '#input', '搜索', '未找到', *SHELF_TITLES,
                  'amberdock', 'silverpier', QUERY, 'mooncord', 'sunwire',
-                 '正在搜索书架', '没有可搜索', '已缓存的正文', '暂时无法定位', '搜索暂不可用')
+                 '正在搜索书架', '没有可搜索', '已缓存的正文', '暂时无法定位', '搜索暂不可用', 'bookshelf', 'booksource', 'explore', 'latest', 'settings', 'cancel', '书架', 'search', 'rss', 'menu','lost','download','empty','permission','allow','tip','edit','bookgroup','author','delete','shelf')
         counts = re.search(r'已搜(\d+)本·(\d+)章·(\d+)处', blob)
         state = (len(rows), tuple(i for i, s in enumerate(flags) if s in blob),
                  counts.groups() if counts else ())
@@ -567,7 +567,9 @@ def search_fixture_books():
     shelf_query(shelf_open(rows), 'mistysunrise')
     rows = shelf_wait(lambda r, b: '未找到' in b and '已搜2本·6章·0处' in b)
     shelf_tap(rows, '关闭')
-    rows = shelf_wait(at_fixture_shelf)
+    # Compose can rebind the bookshelf after keyboard dismissal. Require the
+    # actual entry to reopen, then verify both books against full results.
+    rows = shelf_wait(lambda r, b: shelf_find(r, BOOK_CHIP) and SHEET not in b and '#input' not in b)
     print('PASS offline no-match search across six chapters, sheet closes and reopens', flush=True)
 
     step('native search two books and two matching paragraphs')
