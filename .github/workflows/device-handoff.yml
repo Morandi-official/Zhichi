@@ -1,0 +1,82 @@
+name: Offline Android handoff from a synthetic device
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_offline_handoff:
+        description: 'Verify the real Android binding UI with a synthetic device and a loopback-only TLS identity'
+        type: boolean
+        required: true
+        default: false
+permissions: {}
+jobs:
+  compile:
+    if: >-
+      inputs.confirm_offline_handoff && github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
+      github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    name: One-use handoff and in-place recovery on a disposable API 35 emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      HANDOFF_TEST: ${{ inputs.confirm_offline_handoff }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - name: Check hosted toolchain
+        run: |
+          /usr/bin/python3 -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          "$JAVA_HOME_21_X64/bin/java" -version
+          node --version
+          bash ci/sdk.sh
+      - name: Fetch pinned build inputs
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' --location \
+            -o inputs.gcm https://github.com/Morandi-official/Zhichi/releases/download/ci-inputs-184/zhichi-ci-inputs-184.gcm
+          echo '7045c12dc3b315a965b34873d65c8f1555b1ec051a8f794b00b86d025d201fa8  inputs.gcm' | sha256sum --check
+      - name: Pin application source
+        run: |
+          set -euo pipefail
+          umask 077
+          git init -q source
+          git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
+          git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
+          pinned='63fff56fe81eedbf548dee9c461ba769c87bd5ab'
+          [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]
+          git -C source fetch --quiet --no-tags --filter=blob:none origin "$pinned"
+          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 "$pinned"
+          git -C source checkout -q --detach "$pinned"
+          test "$(git -C source rev-parse HEAD)" = "$pinned"
+      - name: Pin the matching account server
+        run: |
+          set -euo pipefail
+          umask 077
+          git init -q test-server
+          git -C test-server remote add origin https://github.com/Morandi-official/Zhichi.git
+          git -C test-server sparse-checkout set --no-cone '/server/' '/tests/saves-loopback.cjs'
+          server='df0a9592066256b2ec35f0461ed9651729d3f00c'
+          git -C test-server fetch --quiet --no-tags --filter=blob:none origin "$server"
+          git -C test-server checkout -q --detach "$server"
+          test "$(git -C test-server rev-parse HEAD)" = "$server"
+          node --version
+          node -e "require('node:sqlite')"
+          cd test-server
+          npm install --no-fund --no-audit --ignore-scripts --no-save ws@8.23.4
+      - name: Authenticate inputs
+        env:
+          ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
+        run: |
+          node ci/envelope.mjs open sand-ui-v1 ci/sand-ui.gcm "$RUNNER_TEMP/sand-ui.zip"
+          node ci/envelope.mjs open inputs-v184 "$RUNNER_TEMP/inputs.gcm" "$RUNNER_TEMP/inputs.tar.gz"
+          cd "$RUNNER_TEMP"
+          echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check
+      - name: Compile with a one-run loopback TLS certificate
+        run: bash ci/handoff-avd.sh build
+      - name: Check binding without restarting or clearing storage
+        run: bash ci/handoff-avd.sh test
