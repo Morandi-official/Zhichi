@@ -93,6 +93,7 @@ public final class MainActivity extends Activity {
     private final SandHost sand=new SandHost(this);
     private final SandReport sandReport=new SandReport(this);
     private final CallMedia calls = new CallMedia(this);
+    private final RtcRoom rtcRoom = new RtcRoom(this,calls);
     private final DayMedia dayMedia=new DayMedia(this);
     private final DayVoice dayVoice=new DayVoice(this);
     private final java.util.concurrent.atomic.AtomicReference<String> dayTarget=new java.util.concurrent.atomic.AtomicReference<>("");
@@ -457,6 +458,7 @@ public final class MainActivity extends Activity {
     // Only the local WebView owns the two faders. Never use the system
     // mixer to implement them, as speaker routes may combine both streams.
     private void endCall(){
+        rtcRoom.end();
         inCall=false;sand.call(false);
         BtEncoder.setCallActive(false);
         cinema.updateAudioMode();
@@ -802,6 +804,21 @@ public final class MainActivity extends Activity {
                     mediaReady=true;
                     cinema.updateAudioMode();
                 }
+            });
+        }
+        @JavascriptInterface public boolean hasRtc(){
+            return owner==game&&RtcRoom.supported();
+        }
+        @JavascriptInterface public void rtc(final String id,final String op,final String payload){
+            if(owner!=game||op==null||op.length()>12||payload==null||payload.length()>65536||
+                id==null||!id.matches("[a-f0-9]{16}"))return;
+            runOnUiThread(()->{
+                if(!trusted(owner))return;
+                if("permit".equals(op)){
+                    if(inCall||!visibleApp(owner))return;
+                    dayMedia.action("cancel","");dayVoice.action("cancel","");
+                }else if(!inCall&&!"end".equals(op))return;
+                rtcRoom.command(owner,id,op,payload);
             });
         }
         @JavascriptInterface public void callActive(final boolean on){

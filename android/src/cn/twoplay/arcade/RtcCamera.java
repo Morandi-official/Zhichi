@@ -1,0 +1,263 @@
+package cn.twoplay.arcade;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
+import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraDevice;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.params.StreamConfigurationMap;
+import android.os.Handler;
+import android.os.Process;
+import android.util.Range;
+import android.util.Size;
+import android.view.Surface;
+import java.util.Collections;
+import java.util.concurrent.atomic.AtomicLong;
+import org.webrtc.CapturerObserver;
+import org.webrtc.EglBase;
+import org.webrtc.SurfaceTextureHelper;
+import org.webrtc.VideoFrame;
+
+/**
+ * A regular Camera2 session feeding the WebRTC EGL texture. Never opens a
+ * high-speed-only session or creates intermediate bitmaps/YUV arrays.
+ * Camera/session callbacks run on the engine thread. The only camera frame
+ * callback runs on the texture thread, fenced by stopListening on release.
+ */
+final class RtcCamera {
+    interface Events {
+        void started(boolean front,int height,int fps,int fastHeight);
+        void failed();
+    }
+    private final Activity activity;
+    private final Handler owner;
+    // Open may complete after the call thread has exited. Keep a live
+    // recipient for the device so it can always be closed in that race.
+    private final Handler callbacks=new Handler(android.os.Looper.getMainLooper());
+    private final Events events;
+    private final CapturerObserver observer;
+    private final EglBase.Context egl;
+    private final CameraManager service;
+    private final AtomicLong frames=new AtomicLong();
+    private CameraDevice camera;
+    private CameraCaptureSession session;
+    private SurfaceTextureHelper texture;
+    private Surface surface;
+    private int generation;
+    private boolean listening,announced;
+    private volatile long latestFrame;
+    private Mode mode;
+    private long opening;
+    private int ceiling;
+    private int errors;
+
+    RtcCamera(Activity activity, Handler owner, EglBase.Context egl,
+              CapturerObserver observer, Events events) {
+        this.activity=activity;
+        this.owner=owner;
+        this.egl=egl;
+        this.observer=observer;
+        this.events=events;
+        service=activity.getSystemService(CameraManager.class);
+    }
+
+    private static final class Mode {
+        final String id;
+        final Size size;
+        final int sensor;
+        final boolean front,autofocus;
+        final Range<Integer> ae;
+        final int fps;
+        final long cost;
+        Mode(String id, Size size, int sensor, boolean front, boolean autofocus,
+             Range<Integer> ae, int fps, long cost) {
+            this.id=id;
+            this.size=size;
+            this.sensor=sensor;
+            this.front=front;
+            this.autofocus=autofocus;
+            this.ae=ae;
+            this.fps=fps;
+            this.cost=cost;
+        }
+    }
+
+    // Some HALs list both [15,30] and [30,30]. A wide AE interval can drop
+    // a 30 fps call to 15 for its entire duration in ordinary indoor light.
+    private static Range<Integer> rate(Range<Integer>[] ranges,int target) {
+        Range<Integer> best=null;
+        for (Range<Integer> r:ranges) {
+            if (r.getLower()>target || r.getUpper()>target || r.getLower()<=0) continue;
+            if (best==null || r.getUpper()>best.getUpper()
+                    || (r.getUpper().equals(best.getUpper()) && r.getLower()>best.getLower())) best=r;
+        }
+        return best;
+    }
+
+    private Mode choose(boolean front,int height,int target) throws Exception {
+        Mode best=null;
+        ceiling=0;
+        for (String id:service.getCameraIdList()) {
+            CameraCharacteristics c;
+            try { c=service.getCameraCharacteristics(id); }
+            catch (Exception inaccessible) { continue; }
+            Integer facing=c.get(CameraCharacteristics.LENS_FACING);
+            if (facing==null || facing!=(front?CameraCharacteristics.LENS_FACING_FRONT:
+                    CameraCharacteristics.LENS_FACING_BACK)) continue;
+            StreamConfigurationMap map=c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            Range<Integer>[] ranges=c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+            Integer angle=c.get(CameraCharacteristics.SENSOR_ORIENTATION);
+            if (map==null || ranges==null || angle==null) continue;
+            Size[] sizes=map.getOutputSizes(SurfaceTexture.class);
+            if (sizes==null) continue;
+            boolean focus=false;
+            int[] modes=c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+            if (modes!=null) for (int m:modes) if (m==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO) focus=true;
+            Range<Integer> normal=rate(ranges,30), high=rate(ranges,60);
+            for (Size size:sizes) {
+                int h=size.getHeight(),w=size.getWidth();
+                if (w<h || h>1080 || w>1920 || h<144 || (w&1)!=0 || (h&1)!=0) continue;
+                long ns;
+                try { ns=map.getOutputMinFrameDuration(SurfaceTexture.class,size); }
+                catch (RuntimeException ignored) { ns=0; }
+                boolean fast=h>=720 && high!=null && high.getUpper()==60 && ns<=17000000L;
+                if (fast) ceiling=Math.max(ceiling,h>=1080?1080:720);
+                Range<Integer> ae=fast && target==60?high:normal;
+                if (ae==null) continue;
+                int fps=ae.getUpper();
+                // A format with a long minimum exposure must not win on
+                // pixel count alone. Prefer sustained motion at 720p60.
+                double achievable=ns>0?Math.min(fps,1e9/ns):fps;
+                long cost=30L*Math.abs(h-height)+6L*Math.abs(w-(height*16/9))
+                        +Math.abs(9L*w-16L*h)+Math.round(Math.max(0,target-achievable-1)*1100);
+                if (best==null || cost<best.cost) best=new Mode(id,size,angle,front,focus,ae,fps,cost);
+            }
+        }
+        return best;
+    }
+
+    long frames(){return frames.get();}
+    int fps(){return mode==null?0:mode.fps;}
+    int height(){return mode==null?0:mode.size.getHeight();}
+    int width(){return mode==null?0:mode.size.getWidth();}
+    int fastHeight(){return ceiling;}
+
+    @SuppressLint("MissingPermission")
+    void start(boolean front,int height,int fps) {
+        errors=0;
+        open(front,height,fps);
+    }
+
+    @SuppressLint("MissingPermission")
+    private void open(boolean front,int height,int fps) {
+        stop();
+        final int token=generation;
+        try {
+            final Mode selected=choose(front,height,fps);
+            if (selected==null) {events.failed();return;}
+            mode=selected;
+            texture=SurfaceTextureHelper.create("ZhichiCamera",egl);
+            if (texture==null) throw new IllegalStateException("camera surface");
+            texture.getHandler().post(()->Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY));
+            texture.setTextureSize(width(),height());
+            surface=new Surface(texture.getSurfaceTexture());
+            opening=android.os.SystemClock.elapsedRealtime();
+            service.openCamera(mode.id,new CameraDevice.StateCallback(){
+                @Override public void onOpened(CameraDevice device) {
+                    if (!owner.post(()->configure(device,token,selected))) device.close();
+                }
+                @Override public void onDisconnected(CameraDevice device){device.close();owner.post(()->retry(token));}
+                @Override public void onError(CameraDevice device,int error){device.close();owner.post(()->retry(token));}
+            },callbacks);
+            owner.postDelayed(()->watch(token),4000);
+        } catch(Exception e){retry(token);}
+    }
+
+    private void configure(CameraDevice device,int token,Mode selected){
+        if (token!=generation) {device.close();return;}
+        camera=device;
+        try {
+            device.createCaptureSession(Collections.singletonList(surface),new CameraCaptureSession.StateCallback(){
+                @Override public void onConfigured(CameraCaptureSession current) {
+                    if (token!=generation) {current.close();return;}
+                    session=current;
+                    try {begin(selected,token);}
+                    catch(Exception e) {retry(token);}
+                }
+                @Override public void onConfigureFailed(CameraCaptureSession current){retry(token);}
+            },owner);
+        } catch(Exception e) {retry(token);}
+    }
+
+    private void begin(final Mode selected, int token) throws Exception {
+        CaptureRequest.Builder request=camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+        request.addTarget(surface);
+        request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,selected.ae);
+        request.set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON);
+        if (selected.autofocus)
+            request.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+        // Undo the sensor transform already applied by SurfaceTexture. Use
+        // standard frame rotation metadata so portrait callers stay upright.
+        Matrix transform=new Matrix();
+        transform.preTranslate(.5f,.5f);
+        if (selected.front) transform.preScale(-1,1);
+        transform.preRotate(-selected.sensor);
+        transform.preTranslate(-.5f,-.5f);
+        session.setRepeatingRequest(request.build(),null,owner);
+        observer.onCapturerStarted(true);
+        announced=true;
+        final android.view.Display display=activity.getWindowManager().getDefaultDisplay();
+        texture.startListening(frame->{
+            int degrees=90*display.getRotation();
+            int rotation=(selected.sensor+(selected.front?degrees:360-degrees))%360;
+            VideoFrame.TextureBuffer raw=(VideoFrame.TextureBuffer)frame.getBuffer();
+            VideoFrame.TextureBuffer corrected=raw.applyTransformMatrix(transform,raw.getWidth(),raw.getHeight());
+            VideoFrame out=new VideoFrame(corrected,rotation,frame.getTimestampNs());
+            try {
+                if (latestFrame==0) owner.post(()->{
+                    if (token==generation) events.started(selected.front,height(),fps(),ceiling);
+                });
+                latestFrame=android.os.SystemClock.elapsedRealtime();
+                frames.incrementAndGet();
+                observer.onFrameCaptured(out);
+            } finally { out.release(); }
+        });
+        listening=true;
+    }
+
+    private void watch(int token){
+        if (token!=generation || mode==null) return;
+        long now=android.os.SystemClock.elapsedRealtime(), last=latestFrame;
+        if (now-Math.max(last,opening)>3300) retry(token);
+        else owner.postDelayed(()->watch(token),1800);
+    }
+
+    private void retry(int token) {
+        if (generation!=token) return;
+        boolean front=mode!=null && mode.front;
+        boolean known=mode!=null;
+        stop();
+        if (known && errors++==0) {
+            int expected=generation;
+            owner.postDelayed(()->{if (generation==expected) open(front,720,30);},350);
+        } else events.failed();
+    }
+
+    void stop(){
+        generation++;
+        if (session!=null) {try {session.close();} catch(RuntimeException ignored){} session=null;}
+        if (camera!=null) {try {camera.close();} catch(RuntimeException ignored){} camera=null;}
+        if (texture!=null && listening) texture.stopListening();
+        listening=false;
+        if (announced) observer.onCapturerStopped();
+        announced=false;
+        if (surface!=null) {surface.release();surface=null;}
+        if (texture!=null) {texture.dispose();texture=null;}
+        mode=null;latestFrame=0;
+    }
+}

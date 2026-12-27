@@ -30,6 +30,25 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$scratch"/{gen,classes,dex}
+# io.github.webrtc-sdk:android (unshaded org.webrtc). Stay on the same
+# 64-bit ABI as the bundled game. A second ABI would disable translation
+# of Unity on some devices. Never accept an unverified local or remote AAR.
+rtc_version=150.7871.10
+rtc_file="android-$rtc_version.aar"
+rtc_aar="${DUO_RTC_AAR:-$scratch/$rtc_file}"
+if [[ -z "${DUO_RTC_AAR:-}" ]]; then
+    curl --disable --fail --silent --show-error --proto '=https' --retry 3 \
+        --connect-timeout 15 --max-time 120 --max-filesize 50000000 \
+        -o "$rtc_aar" "https://repo.maven.apache.org/maven2/io/github/webrtc-sdk/android/$rtc_version/$rtc_file"
+fi
+rtc_jar="$scratch/webrtc.jar"
+rtc_so='lib/arm64-v8a/libjingle_peerconnection_so.so'
+mkdir -p "$scratch/lib/arm64-v8a"
+[[ "$(sha256sum <"$rtc_aar")" == 'a7fce0bd117e52e7dcf5f89a8a706ff4b7c03fb54f496fb404a03f87b215e343  -' ]]
+unzip -p "$rtc_aar" classes.jar >"$rtc_jar"
+unzip -p "$rtc_aar" "jni/${rtc_so#lib/}" >"$scratch/$rtc_so"
+[[ "$(sha256sum <"$rtc_jar")" == '07448a43dc6631a29698f26f8a337af94c4fe24edc5986465624daa42b048686  -' ]]
+[[ "$(sha256sum <"$scratch/$rtc_so")" == '46f77ec9d0e624d38f88e9a7ff49e68aed9b5ebceb700876cc28944620e6efc5  -' ]]
 aapt2 compile --dir android/res -o "$scratch/res.zip"
 aapt2 link -I "$platform" --manifest android/AndroidManifest.xml --emit-ids "$scratch/original.ids" \
     -o "$scratch/original.apk" "$scratch/res.zip"
@@ -45,24 +64,26 @@ fi
 aapt2 link -I "$platform" -I "$tv" --rename-manifest-package "$appid" "${namespace[@]}" --manifest "$scratch/AndroidManifest.xml" --stable-ids "$scratch/stable.ids" \
     -0 ogg -0 webp -0 wasm -0 swf -0 webm -A "$assets" --java "$scratch/gen" -o "$scratch/app.apk" "$scratch/res.zip"
 mapfile -d '' sources < <(find android/src/cn/twoplay/arcade "$scratch/gen" -type f -name '*.java' -print0)
-opt=()
-d8opt=()
+classpath="$rtc_jar"
+d8opt=("$rtc_jar")
 if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   sources+=(tools/native-sand/LocalPlayer.java tools/native-sand/optional/*.java)
-  opt+=(-classpath "$scratch/player/stubs.jar")
+  classpath+=":$scratch/player/stubs.jar"
   d8opt+=(--classpath "$scratch/player/stubs.jar")
 fi
 java -Xmx384M -Djava.io.tmpdir="$scratch" -jar tools/ecj.jar -source 8 -target 8 -bootclasspath "$platform:$ANDROID_SDK_ROOT/android-15/core-lambda-stubs.jar" \
-    "${opt[@]}" -proc:none -encoding UTF-8 -g:none -d "$scratch/classes" tools/xt/XtRuntime.java tools/bt/CinemaApplication.java tools/bt/CoverImages.java tools/bt/AuthorPages.java tools/bt/WebLogin.java "${sources[@]}"
+    -classpath "$classpath" -proc:none -encoding UTF-8 -g:none -d "$scratch/classes" tools/xt/XtRuntime.java tools/bt/CinemaApplication.java tools/bt/CoverImages.java tools/bt/AuthorPages.java tools/bt/WebLogin.java "${sources[@]}"
 mapfile -d '' classes < <(find "$scratch/classes" -type f -name '*.class' -print0)
-d8 -JXmx384M "${d8opt[@]}" --release --min-api 26 --lib "$platform" --output "$scratch/dex" "${classes[@]}"
+d8 -JXmx512M --release --min-api 26 --lib "$platform" --output "$scratch/dex" "${d8opt[@]}" "${classes[@]}"
 python3 -I tools/xt/package.py assemble "$scratch" "$tv" "$xt" "$jadx"
 if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   python3 -I tools/native-sand/pack.py append "$scratch"
   python3 -I tests/sand-activity.py "$scratch/combined.apk"
 fi
+(cd "$scratch" && zip -q -X -0 combined.apk "$rtc_so")
 zipalign -f -P 16 4 "$scratch/combined.apk" "$scratch/aligned.apk"
 zipalign -c -P 16 4 "$scratch/aligned.apk"
+python3 -IB tests/rtc-package.py "$scratch/aligned.apk"
 python3 -I tools/xt/package.py verify "$scratch" "$tv" "$xt" "$jadx"
 mv -f -- "$scratch/aligned.apk" "$DUO/lab/bt-shell.apk"
 printf '%s\n' "$DUO/lab/bt-shell.apk"

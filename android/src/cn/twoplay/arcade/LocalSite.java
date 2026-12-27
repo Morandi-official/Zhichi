@@ -15,6 +15,7 @@ import java.util.Map;
 /** No proxying. The embedded site gets an HTTPS origin without a listening server. */
 final class LocalSite {
     private static final String HOST = "appassets.androidplatform.net";
+    private static final String DAY_FEED = "https://games.example.invalid/v1/day/feed";
     static final String SAND_EXIT = "https://games.example.invalid/v1/sand-exit";
     static final String START = "https://" + HOST + "/ui/index.html";
     private static final String FLASH = "https://" + HOST + "/ui/flash/";
@@ -29,7 +30,7 @@ final class LocalSite {
             + "script-src 'self'; style-src 'self' 'unsafe-inline'; "
             + "font-src 'self' data:; img-src 'self' data: blob:; "
             + "media-src 'self' data: blob:; "
-            + "connect-src https://" + HOST + "/ui/ wss://games.example.invalid/v1/play wss://games.example.invalid/v1/browse wss://games.example.invalid/v1/day https://games.example.invalid/v1/day/feed";
+            + "connect-src https://" + HOST + "/ui/ wss://games.example.invalid/v1/play wss://games.example.invalid/v1/browse wss://games.example.invalid/v1/day " + DAY_FEED;
     // The local emulator needs WebAssembly. All its fetches
     // stay inside the packed flash directory, including external level XML.
     private static final String FLASH_CSP = "default-src 'none'; base-uri 'none'; "
@@ -149,10 +150,16 @@ final class LocalSite {
         return true;
     }
 
-    // Called on WebView's IO thread. Every non-asset request gets a real
-    // denial response. Returning null here would fall back to the network.
+    // Called on WebView's IO thread. Only the Day feed (also used for the
+    // account's Sand passes) may leave the packaged asset site. Returning
+    // null preserves the POST body and WebView's TLS/CORS checks. Both
+    // callers use redirect:'error' since WebView may skip redirect callbacks.
     static WebResourceResponse open(AssetManager assets, WebResourceRequest request) {
         Uri uri = request.getUrl();
+        if (uri != null && DAY_FEED.equals(uri.toString()) &&
+                !request.isForMainFrame() && !request.isRedirect() &&
+                ("POST".equals(request.getMethod()) || "OPTIONS".equals(request.getMethod())))
+            return null;
         if (!"GET".equals(request.getMethod()) || !isAppOrigin(uri))
             return deny();
         String path=uri.getPath();

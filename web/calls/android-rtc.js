@@ -1,0 +1,160 @@
+// The room remains the sole signalling and consent authority. The native
+// engine owns real-time tracks, audio and EGL, never room UI or storage.
+import {native} from '../platform.js';
+import {volume} from './volume.js';
+import {metric} from '../performance-fields.js';
+
+export function nativeSupported(){
+ try{return !!(native?.rtc && native.hasRtc?.())}catch{return false}
+}
+const signals=new Set(['ice','offer','answer']);
+function mode(s,phone){
+ return {video:!!s.camera,front:s.front,mute:!!s.muted,volume:s.quiet?0:volume('call'),
+  height:({2:360,4:720,5:1080})[s.tier]||0,hot:!!s.hot,
+  busy:!!(phone.urgent||performance.now()<s.slowUntil||s.playing&&phone.link?.lanes?.G?.busy),
+  stats:!!(phone.perfActive&&s.connected&&phone.ready)}
+}
+function number(value){return Math.round(value*100000)/100000}
+export class AndroidRtc{
+ constructor(phone,s){
+  this.phone=phone;this.s=s;
+  this.events=(id,op,data)=>{
+   if(id===s.id&&phone.s===s&&s.android===this)this.event(op,data||{})
+  };
+  window.__duoRtc=this.events;
+  this.resize=()=>this.place();
+ }
+ write(op,data={}){
+  if(this.ended)return;
+  native.rtc(this.s.id,op,JSON.stringify(data))
+ }
+ permit(){
+  return new Promise((resolve,reject)=>{
+   this.permitResult=ok=>{this.permitResult=null;ok?resolve():reject(Error('permission'))};
+   this.write('permit',{arrival:!!this.s.arrival})
+  })
+ }
+ connect(){
+  const {s,phone}=this;
+  const options=mode(s,phone);
+  this.settings=JSON.stringify(options);
+  this.started=true;
+  this.write('start',{ice:phone.link.iceServers||[],caller:s.caller,options});
+  this.deadline=setTimeout(()=>this.transfer(true),15000);
+  window.addEventListener('resize',this.resize);
+  window.addEventListener('duoInsets',this.resize);
+  phone.view.shell.addEventListener('scroll',this.resize,{passive:true});
+  phone.view.move.addEventListener('pointermove',this.resize,{passive:true});
+  if(globalThis.ResizeObserver){
+   this.observer=new ResizeObserver(this.resize);
+   this.observer.observe(phone.view.stage);
+   this.observer.observe(phone.view.shell)
+  }
+  this.place()
+ }
+ configure(){
+  if(!this.started||this.switching||this.ended)return;
+  const options=mode(this.s,this.phone),next=JSON.stringify(options);
+  if(!options.stats)this.stats=null;
+  if(next===this.settings)return;
+  this.settings=next;
+  this.write('configure',options)
+ }
+ sample(){
+  const {s,phone}=this;
+  if(!phone.perfActive||!s.connected||this.switching)return {};
+  const m=this.stats&&performance.now()-this.at<4000?this.stats:{};
+  return {...m,cPath:1,cHot:+!!s.hot,cLoad:+phone.congested,cTier:s.tier}
+ }
+ place(){
+  if(!this.started||this.frame||this.switching||this.ended)return;
+  this.frame=requestAnimationFrame(()=>{
+   this.frame=0;
+   if(!this.started||this.ended||this.switching)return;
+   const {s,phone}=this,{stage,shell,me,corner}=phone.view;
+   const w=window.innerWidth,h=window.innerHeight;
+   if(!w||!h)return;
+   const r=stage.getBoundingClientRect(),clip=shell.getBoundingClientRect(),lo=me.getBoundingClientRect();
+   const label=[s.mini?corner.textContent:'',s.muted?'静音':'',s.peer.mute?'对方静音':'',s.quiet?'静音对方':''].filter(Boolean).join(' · ');
+   const box={x:r.left/w,y:r.top/h,w:r.width/w,h:r.height/h,
+    mx:(lo.left-r.left)/w,my:(lo.top-r.top)/h,mw:lo.width/w,mh:lo.height/h,
+    left:Math.max(0,clip.left)/w,top:Math.max(0,clip.top)/h,
+    right:Math.min(w,clip.right)/w,bottom:Math.min(h,clip.bottom)/h,
+    radius:(parseFloat(getComputedStyle(s.mini?shell:stage).borderTopLeftRadius)||0)/w,
+    local:!!s.camera,remote:!!(s.picture&&s.peer.video),mirror:s.front,label};
+   for(const k in box)if(typeof box[k]==='number')box[k]=number(box[k]);
+   const next=JSON.stringify(box);
+   if(next!==this.box){this.box=next;this.write('position',box)}
+  })
+ }
+ describe(){
+  const a=this.stats;
+  if(!a)return 'Android 原生通话';
+  const path=side=>[side==='cTx'?'发送':'接收',a[side+'W']&&a[side+'H']?Math.min(a[side+'W'],a[side+'H'])+'p':'',
+   a[side+'Hw']===2?'硬件':a[side+'Hw']===3?'软件':'',
+   a[side+'Fps']!=null?Math.round(a[side+'Fps'])+' 帧/秒':''].filter(Boolean).join(' ');
+  return [path('cTx'),path('cRx'),a.cRtt!=null?'往返 '+Math.round(a.cRtt)+' ms':''].filter(Boolean).join(' · ')
+ }
+ event(op,data){
+  const {phone,s}=this;
+  if(op==='permitted'||op==='denied'){
+   if(this.permitResult)this.permitResult(op==='permitted');
+   else if(op==='denied')phone.finish('无法恢复通话，请重新连接',true);
+   return
+  }
+  if(op==='transferred'&&this.switching){
+   this.close();s.android=null;
+   phone.webRelay(s);return
+  }
+  if(!this.started||this.switching)return;
+  if(signals.has(op)){phone.send(s,op,data);return}
+  switch(op){
+   case 'failure':this.transfer(true);return;
+   case 'connected':
+    clearTimeout(this.deadline);s.connected=true;phone.tune(s,true);return;
+   case 'picture':this.seen=true;s.picture=!!s.peer.video;phone.draw();return;
+   case 'blocked':
+    s.camera=false;native.cameraActive?.(false);this.configure();phone.announce(s);phone.draw();return;
+   case 'camera':
+    if(typeof data.fps==='number'){
+     s.sendFps=data.fps;
+     native.cameraBudget?.(s.sendFps>=50?60:30)
+    }
+    if(data.height)s.quality=data.height>=1080?4:data.height>=720?3:data.height>=540?2:1;
+    return;
+   case 'stats':{
+    if(!phone.perfActive||!s.connected)return;
+    this.stats={};this.at=performance.now();
+    for(const [k,v] of Object.entries(data))if(k.startsWith('c')&&metric(k,v))this.stats[k]=v;
+    s.rtcSample={turn:data.cIce===2};
+    if(data.cLimit===1||data.cLimit===2)s.rtcBusyUntil=this.at+2100;
+    return
+   }
+   case 'pressure':s.rtcSpeechUntil=performance.now()+2100;return;
+  }
+ }
+ transfer(notify){
+  if(this.switching||this.ended||this.s!==this.phone.s)return;
+  this.switching=true;
+  clearTimeout(this.deadline);
+  this.s.connected=false;this.stats=null;
+  if(notify)this.phone.send(this.s,'fallback');
+  this.deadline=setTimeout(()=>{
+   if(this.phone.s===this.s)this.phone.finish('设备未能切换通话模式，请重试',true)
+  },7500);
+  this.write('transfer')
+ }
+ close(){
+  if(this.ended)return;
+  this.permitResult?.(false);
+  clearTimeout(this.deadline);
+  if(this.frame)cancelAnimationFrame(this.frame);
+  window.removeEventListener('resize',this.resize);
+  window.removeEventListener('duoInsets',this.resize);
+  this.observer?.disconnect();
+  this.phone.view.shell.removeEventListener('scroll',this.resize);
+  this.phone.view.move.removeEventListener('pointermove',this.resize);
+  if(window.__duoRtc===this.events)delete window.__duoRtc;
+  this.write('end');this.ended=true
+ }
+}

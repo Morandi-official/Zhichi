@@ -41,10 +41,12 @@ final class CallMedia {
         final PermissionRequest request;
         final int bits;
         boolean attempted,approved;
+        java.util.function.Consumer<Boolean> local;
         Grant(WebView view,PermissionRequest req,int mask) {
             owner=view;request=req;bits=mask;
         }
         void finish(boolean allow) {
+            if(local!=null){local.accept(allow);return;}
             try {
                 if(!allow){request.deny();return;}
                 // Never grant an unknown resource added in a future WebView.
@@ -96,6 +98,35 @@ final class CallMedia {
         interactedUntil=0;
         micUntil=mic?now+ARM_MS:0;
         cameraUntil=camera?now+ARM_MS:0;
+    }
+
+    // Consume the same gesture, arrival consent and Android permission
+    // queue as a WebView request, without briefly opening a second camera.
+    void nativeGrant(WebView owner,java.util.function.Consumer<Boolean> result) {
+        long now=SystemClock.uptimeMillis();
+        if(now>=micUntil||now>=cameraUntil||!activity.visibleApp(owner)||!queue.isEmpty()||captured){
+            result.accept(false);return;
+        }
+        cameraUntil=micUntil=0;
+        Grant g=new Grant(owner,null,MIC|CAMERA);
+        g.local=result;
+        queue.addLast(g);
+        resume();
+    }
+
+    // One transfer inside an already accepted, visible call. Never use it
+    // to restore a camera that the user explicitly switched off.
+    boolean transfer(WebView owner,boolean video) {
+        if(!captured||!activity.visibleApp(owner)||!queue.isEmpty()||!allowed(AUDIO)||video&&!allowed(VIDEO))return false;
+        micUntil=SystemClock.uptimeMillis()+ARM_MS;
+        cameraUntil=video?micUntil:0;
+        return true;
+    }
+
+    boolean allowResumeCamera(WebView owner){
+        if(!captured||!activity.visibleApp(owner)||!allowed(VIDEO)||SystemClock.uptimeMillis()>=interactedUntil)return false;
+        interactedUntil=0;
+        return true;
     }
 
     void request(WebView owner,PermissionRequest request) {

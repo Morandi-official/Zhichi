@@ -1,3 +1,4 @@
+import {AndroidRtc,nativeSupported} from './android-rtc.js';
 import {alignPlayout,negotiatedRepair} from './repair.js';
 import {startCamera,sourceSample,backoff,observeRtc,assessCamera,preferHD,highGame,wanted,sending,fastModes} from './rate.js';
 import {paceCamera,reduced} from './rtc-pace.js';
@@ -147,6 +148,7 @@ export class Phone{
   if(this.s)this.syncPerf(this.s)
  }
  syncPerf(s){
+  if(s.android){s.android.configure();return}
   const room=this.perfActive&&this.ready&&s.connected&&this.room();
   const on=room&&!room.solo&&room.code===s.code&&room.players[1-room.seat]?.online&&(s.camera||s.peer.video);
   if(!on)s.perf=null;
@@ -158,6 +160,7 @@ export class Phone{
   const s=this.s;
   if(!s||!this.perfActive)return {};
   this.syncPerf(s);
+  if(s.android)return s.android.sample();
   return s.perf?.sample(s,performance.now(),this.congested)||{}
  }
  get rtcSummary(){
@@ -208,13 +211,14 @@ export class Phone{
   s.insetID=null
  }
  videoPath(s){
+  if(s.android)return s.details&&!s.mini?s.android.describe():'';
   return s.details&&!s.mini?
    [s.relay?.summary?.()||this.rtcSummary,s.insetSnapshot].filter(Boolean).join('\n'):''
  }
  draw(){
   const s=this.s;
   if(s){this.insetState(s);s.videoPath=this.videoPath(s)}
-  this.view.draw(s)
+  this.view.draw(s);s?.android?.place()
  }
  open(incoming,arrival=false){
   const peer=this.peer(),r=this.room();
@@ -230,17 +234,26 @@ export class Phone{
  expire(s){if(this.s===s&&!this.ready)this.finish('通话邀请已超时',true)}
  async request(s){
   const answering=!s.caller;
-  if(!navigator.mediaDevices?.getUserMedia){this.finish('请更新 Android 系统 WebView 后重试',true);return}
+  const engine=nativeSupported();
+  if(!engine&&!navigator.mediaDevices?.getUserMedia){this.finish('请更新 Android 系统 WebView 后重试',true);return}
   s.phase='prepare';this.draw();
   try{
-   s.ctx=new AudioContext({latencyHint:'interactive'});
-   s.ctx.resume().catch(()=>{});
-   const input=await getTracks(true,face(true,s.captureHeight=captureHeight(s)),s.arrival);
-   if(this.s!==s){input.getTracks().forEach(hangup);return}
-   s.mic=input.getAudioTracks()[0];s.camera=input.getVideoTracks()[0];
-   if(!s.mic||!s.camera||!this.visible||this.room()?.code!==s.code||!this.peer()?.online)throw Error('capture');
-   s.mic.onended=()=>{if(this.s===s)this.finish('麦克风已断开',true)};
-   this.preview(s);
+   if(engine){
+    s.android=new AndroidRtc(this,s);
+    await s.android.permit();
+    if(this.s!==s)return;
+    if(!this.visible||this.room()?.code!==s.code||!this.peer()?.online)throw Error('closed');
+    s.camera=true
+   }else{
+    s.ctx=new AudioContext({latencyHint:'interactive'});
+    s.ctx.resume().catch(()=>{});
+    const input=await getTracks(true,face(true,s.captureHeight=captureHeight(s)),s.arrival);
+    if(this.s!==s){input.getTracks().forEach(hangup);return}
+    s.mic=input.getAudioTracks()[0];s.camera=input.getVideoTracks()[0];
+    if(!s.mic||!s.camera||!this.visible||this.room()?.code!==s.code||!this.peer()?.online)throw Error('capture');
+    s.mic.onended=()=>{if(this.s===s)this.finish('麦克风已断开',true)};
+    this.preview(s);
+   }
    // Only exchange this capability on invite/accept. An old client
    // granted access to video only, not automatic following.
    const data={...info(s),pairView:1};
@@ -278,7 +291,13 @@ export class Phone{
   s.repeatMode=performance.now()+1300;s.modeRetries=2
  }
  async video(s,on,flip=false){
-  if(s.changing)return;
+  if(s.android){
+   if(s.android.switching)return;
+   if(flip)s.front=!s.front;
+   s.camera=on;notifyCamera(s);
+   s.android.configure();this.announce(s);this.draw();return
+  }
+  if(s.changing||s.webStarting)return;
   s.changing=true;
   const released=stopCamera(s);s.camera=null;
   s.relay?.resetVideo();
@@ -306,6 +325,7 @@ export class Phone{
  }
  playback(){
   const s=this.s;
+  if(s?.android){s.android.configure();return}
   if(!s?.ctx||!s.output||s.ctx.state==='closed')return;
   s.output.gain.setTargetAtTime(s.quiet?0:volume('call'),s.ctx.currentTime,.009)
  }
@@ -321,7 +341,9 @@ export class Phone{
    case 'more':if(!this.ready||s.mini)return;s.details=!s.details;break;
    case 'mic':
     if(!this.ready)return;
-    s.muted=!s.muted;s.mic.enabled=!s.muted;this.announce(s);break;
+    s.muted=!s.muted;
+    if(s.android)s.android.configure();else if(s.mic)s.mic.enabled=!s.muted;
+    this.announce(s);break;
    case 'listen':s.quiet=!s.quiet;this.playback();break;
    case 'camera':case 'flip':if(this.ready)this.video(s,cmd==='flip'||!s.camera,cmd==='flip');return;
    default:
@@ -369,10 +391,15 @@ export class Phone{
    s.peer.video=data.video;s.peer.mute=!!data.mute;
    if(change){s.perf=null;this.syncPerf(s)}
    if(!s.peer.video){s.picture=false;s.relay?.resetPicture()}
-   else if(s.pc&&this.view.remote.readyState>=2)s.picture=true;
+   else if(s.android?.seen||s.pc&&this.view.remote.readyState>=2)s.picture=true;
    this.draw();return
   }
   if(op==='fallback'){this.fallback(s,false);return}
+  if(s.android){
+   if(!s.android.switching&&(op==='ice'||op==='offer'&&!s.caller||op==='answer'&&s.caller))
+    s.android.write(op,data);
+   return
+  }
   const pc=s.pc;if(!pc)return;
   try{
    if(op==='ice'){
@@ -400,10 +427,12 @@ export class Phone{
  }
  connect(s){
   clearTimeout(s.timer);
-  s.output=speechOutput(s.ctx);s.output.gain.value=volume('call');
+  if(!s.android){s.output=speechOutput(s.ctx);s.output.gain.value=volume('call')}
   s.phase='talk';s.since=performance.now();s.mini=true;
   this.mix(true);native?.callActive?.(true);notifyCamera(s);this.draw();
+  if(s.android)s.android.connect();
   this.tune(s,true);s.tick=setInterval(()=>this.tune(s),1000);
+  if(s.android)return;
   this.rtc(s).catch(()=>this.fallback(s))
  }
  async rtc(s){
@@ -453,8 +482,31 @@ export class Phone{
    if(s.pc===pc)this.send(s,'offer',pc.localDescription.toJSON())
   }
  }
+ // The peer has already made the irreversible switch to the room's
+ // encrypted relay. Do not start another offer, and do not call
+ // getUserMedia until Android has released the original camera and mic.
+ async webRelay(s){
+  if(this.s!==s||!this.ready||s.webStarting)return;
+  const video=!!s.camera;
+  s.webStarting=true;s.picture=false;s.camera=null;s.connected=false;
+  try{
+   s.ctx=new AudioContext({latencyHint:'interactive'});
+   s.ctx.resume().catch(()=>{});
+   s.output=speechOutput(s.ctx);s.output.gain.value=s.quiet?0:volume('call');
+   const input=await navigator.mediaDevices.getUserMedia({audio,video:video?face(s.front,720):false});
+   if(this.s!==s){input.getTracks().forEach(hangup);return}
+   s.mic=input.getAudioTracks()[0];s.camera=input.getVideoTracks()[0];
+   if(!s.mic||!this.visible)throw Error('capture');
+   s.mic.enabled=!s.muted;
+   s.mic.onended=()=>{if(this.s===s)this.finish('麦克风已断开',true)};
+   this.preview(s);
+   s.webStarting=false;
+   this.fallback(s,false)
+  }catch{if(this.s===s)this.finish('设备未能恢复通话，请重新连接',true)}
+ }
  fallback(s,notify=true){
-  if(s!==this.s||s.relay||!this.ready)return;
+  if(s!==this.s||s.relay||!this.ready||s.webStarting)return;
+  if(s.android){s.android.transfer(notify);return}
   clearTimeout(s.deadline);
   this.stopInset(s);
   const pc=s.pc;s.pc=null;s.sender=null;pc?.close();
@@ -591,6 +643,12 @@ export class Phone{
   if(!s.thermalAt||now>=s.thermalAt){
    s.hot=!!native?.powerLimited?.();s.thermalAt=now+3000
   }
+  if(s.android){
+   s.android.configure();
+   s.videoPath=this.videoPath(s);this.view.update(s);s.android.place();
+   return
+  }
+  if(s.webStarting)return;
   const high=transport&&queue>32768;
   const backedUp=s.backedUp=high&&s.queueHigh;
   s.queueHigh=high;
@@ -739,7 +797,9 @@ export class Phone{
  finish(text,notify=false){
   const s=this.s;if(!s)return;
   if(notify)this.send(s,s.phase==='incoming'?'decline':'end');
-  this.s=null;this.syncPerf(s);
+  this.s=null;
+  if(s.android){s.android.close();s.android=null;s.camera=null}
+  this.syncPerf(s);
   this.stopInset(s);s.insetMeter=null;s.insetSnapshot='';
   clearTimeout(s.deadline);clearTimeout(s.timer);clearInterval(s.tick);
   const pc=s.pc;s.pc=null;pc?.close();
