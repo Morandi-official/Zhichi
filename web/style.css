@@ -1690,3 +1690,27 @@ body{background:var(--paper-base)}
  .library .apps .cinema-pick small{font-size:11px}
  .library .apps .cinema-entry .cinema-scene{width:96%;right:-8%}
 }
+
+/* Day surfaces can fade completely without fading the writing or sticker planes. */
+#day #mo-head{background-color:rgba(255,249,243,var(--mo-top-a,.74));backdrop-filter:blur(calc(24px * var(--mo-top-a,.74)))}
+#day .mo-quick,#day.mo-dressed .mo-hero{background-color:rgba(255,253,250,var(--mo-start-a,.93));border-color:rgba(255,255,255,var(--mo-start-a,.93))}
+#day .mo-card,#day.mo-dressed .mo-card,#day .mo-empty,#day .mo-blank,
+#day.mo-dressed .dy-sync,#day.mo-dressed .dy-more{background-color:rgba(255,253,248,var(--mo-feed-a,.91))}
+#day #mo-side-month .dm-cal,#day #mo-month .dm-cal{background-color:rgba(255,253,246,var(--mo-month-a,1))}
+#day .mo-calendar{background:rgba(255,249,243,var(--mo-month-a,1))}
+#day .mo-calendar .dy-title{background:transparent}
+#day-layer.mo-adjust{align-items:flex-end;background:transparent;padding:8px}
+#day-layer .mo-glass{padding:0 16px max(12px,env(safe-area-inset-bottom));width:min(100%,420px);border-radius:24px;box-shadow:0 5px 23px #4b242438,0 0 0 1px #8d51531a}
+.mo-glass .dy-title{padding:7px 0 5px}
+.mo-glass .dy-title h2{font-size:17px}
+.mo-parts,.mo-preview,.mo-level{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.mo-parts{background:#eddcd773;padding:3px;border-radius:18px}
+.mo-parts button{flex:1;border-radius:16px;min-height:34px;font-size:13px;color:#704b4b}
+.mo-parts [aria-pressed=true]{background:#fffdfa;box-shadow:0 1px 4px #6b474427;font-weight:650}
+#day .mo-level input[type=range]{flex:1;min-width:0;min-height:43px;margin:0;accent-color:#9e5145;padding:0;background:transparent}
+.mo-level output{min-width:4.8em;text-align:right;color:#944a42;font-variant-numeric:tabular-nums;font-size:13px}
+.mo-preview button{min-height:38px;font-size:13px;white-space:nowrap}
+.mo-preview [data-peek]{touch-action:none;user-select:none;max-width:none}
+.mo-preview .mo-button{padding:8px 18px}
+#day.mo-clear #mo-scroll,#day-layer.mo-peeking .mo-glass{opacity:0}
+@media (orientation:landscape){#day-layer.mo-adjust{justify-content:end}#day-layer .mo-glass{width:min(46vw,390px);min-width:284px}}

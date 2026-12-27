@@ -18,6 +18,7 @@ const when=t=>{
 };
 const paths={
  photo:'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm3 4a1.5 1.5 0 1 0 .01 0M3 17l5-5 3 3 5-6 5 6',
+ panes:'M3 4h18M3 12h18M3 20h18M7 2v4m9 4v4M9 18v4',
  brush:'M9 14l9-11q2-2 3 1l-8 12M9 14q-4 0-4 4l-2 3q10 1 10-5Z',
  play:'M7 4v16l13-8Z',pause:'M8 5v14m8-14v14',
  stop:'M5 5h14v14H5Z',wave:'M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4',
@@ -109,6 +110,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
    (d.status!=='online'?btn('retry',d.status==='connecting'?'正在连接…':'已离线 · 轻点重试','dy-sync'):'')
  }
  function modal(name,title,body,cls=''){
+  if(mode==='glass')endPreview();
   layer.classList.toggle('editing-art',name==='decorate');
   mode=name;root.classList.add('dy-open');layer.hidden=false;
   layer.innerHTML='<section role="dialog" aria-modal="true" aria-label="'+E(title)+'" class="dy-panel '+cls+'"><div class="dy-title"><h2>'+E(title)+'</h2>'+round('close','x','关闭')+'</div>'+body+'</section>';
@@ -121,6 +123,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
    if(draft&&!draft.text.trim()&&!draft.images.length&&!draft.audio&&draft.mood==null)draft=null;
    silence();head()
   }
+  if(mode==='glass')endPreview();
   layer.classList.remove('editing-art');
   mode='';layer.hidden=true;layer.innerHTML='';root.classList.remove('dy-open')
  }
@@ -532,9 +535,82 @@ export function mountDay(root,self,notice,buzz,reading=false){
  }
  function settings(){
   modal('settings','我的日常',btn('decorate',icon('brush')+' 背景与贴纸','mo-row')+
+    btn('glass',icon('panes')+' 模块透明度','mo-row')+
     (dayNative?btn('reminders',icon('dayBell')+' 提醒与桌面','mo-row'):'')+btn('pair',icon('people')+' 我的伙伴','mo-row')+
     (d.rows().length?btn('archive',icon('calendar')+' 过往日记','mo-row'):'')+
     '<p class="dy-help">动态和评论保存在云端。未绑定时发布的动态仅自己可见。背景与贴纸保存在这台设备上。</p>')
+ }
+ // Values describe transparency (100 = clear). Keep decorations, the
+ // sticker planes, post media and the reader's own preferences independent.
+ const surfaces={top:'顶栏',start:'发布',feed:'动态',month:'日历'};
+ const defaults={top:26,start:7,feed:9,month:0};
+ const glassKey='glass/v1/'+self.key;
+ const normalizeGlass=v=>Object.fromEntries(Object.keys(defaults).map(k=>[k,
+  Number.isInteger(v?.[k])?Math.max(0,Math.min(100,v[k])):defaults[k]]));
+ let glass=normalizeGlass(null),glassBusy=false;
+ function paintGlass(values){
+  for(const name of Object.keys(surfaces))root.style.setProperty('--mo-'+name+'-a',String((100-values[name])/100))
+ }
+ const glassReady=decoration(glassKey).then(data=>{
+  if(alive){glass=normalizeGlass(data);paintGlass(glass)}
+ }).catch(()=>{if(alive)paintGlass(glass)});
+ function endPreview(){
+  layer.classList.remove('mo-adjust','mo-peeking');
+  root.classList.remove('mo-clear');
+  paintGlass(glass)
+ }
+ async function glassEditor(){
+  const previous=layer.firstChild;
+  await glassReady;
+  if(!alive||mode!=='settings'||previous!==layer.firstChild||glassBusy)return;
+  let part='all';
+  const pending={...glass},names={all:'全部',...surfaces};
+  modal('glass','模块透明度','<div class="mo-parts">'+Object.entries(names).map(([k,t])=>
+    '<button type="button" data-surface="'+k+'">'+t+'</button>').join('')+'</div>'+
+    '<label class="mo-level"><input type="range" min="0" max="100" step="1"><output></output></label>'+
+    '<div class="mo-preview"><button type="button" class="dy-quiet" data-reset>恢复默认</button>'+
+    '<button type="button" class="dy-pill" data-peek>按住看背景</button>'+
+    '<button type="button" class="mo-button" data-save>保存</button></div>','mo-glass');
+  layer.classList.add('mo-adjust');
+  const panel=layer.firstChild,bar=panel.querySelector('input'),out=panel.querySelector('output');
+  function update(){
+   for(const b of panel.querySelectorAll('[data-surface]'))b.setAttribute('aria-pressed',String(b.dataset.surface===part));
+   const values=Object.values(pending),mixed=part==='all'&&values.some(v=>v!==values[0]);
+   bar.value=part==='all'?Math.round(values.reduce((a,b)=>a+b)/values.length):pending[part];
+   bar.setAttribute('aria-label',names[part]+'透明度');
+   out.value=mixed?'分别设置':bar.value+'%';
+   bar.setAttribute('aria-valuetext',out.value);
+   paintGlass(pending)
+  }
+  for(const b of panel.querySelectorAll('[data-surface]'))b.onclick=()=>{part=b.dataset.surface;update()};
+  bar.oninput=()=>{
+   for(const k in surfaces)if(part==='all'||part===k)pending[k]=+bar.value;
+   update()
+  };
+  panel.querySelector('[data-reset]').onclick=()=>{Object.assign(pending,defaults);update()};
+  const peek=panel.querySelector('[data-peek]');
+  function preview(on){
+   if(mode!=='glass'||layer.firstChild!==panel)return;
+   layer.classList.toggle('mo-peeking',on);
+   root.classList.toggle('mo-clear',on)
+  }
+  peek.onpointerdown=e=>{if(e.isPrimary){peek.setPointerCapture(e.pointerId);preview(true)}};
+  peek.onlostpointercapture=peek.onpointerup=peek.onpointercancel=peek.onblur=()=>preview(false);
+  peek.onkeydown=e=>{if(e.key===' '||e.key==='Enter')preview(true)};
+  peek.onkeyup=()=>preview(false);
+  panel.querySelector('[data-save]').onclick=async()=>{
+   if(glassBusy)return;
+   const next={...pending};
+   glassBusy=true;
+   try{
+    await decoration(glassKey,next);
+    if(!alive)return;
+    glass=next;paintGlass(next);
+    if(layer.firstChild===panel)close();
+    notice('透明度已保存')
+   }catch(e){if(alive)fail(e)}finally{glassBusy=false}
+  };
+  update()
  }
  function wall(){
   let html=decorHTML(decor);
@@ -606,6 +682,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
     if(d.save(e,k==='tick'&&row.shared))archive();return
    }
    case 'decorate':return decorate();
+   case 'glass':return glassEditor();
    case 'calendar':month=(selected||localDate(Date.now())).slice(0,7);return calendar();
    case 'compose':return compose();
    case 'photo':return add(k);

@@ -78,8 +78,8 @@ public class ReaderFactory extends AppComponentFactory {
                 }
                 public void onActivityCreated(Activity a,Bundle b){}
                 public void onActivityStarted(Activity a){}
-                public void onActivityResumed(Activity a){}
-                public void onActivityPaused(Activity a){}
+                public void onActivityResumed(Activity a){ReaderShelf.install(a);}
+                public void onActivityPaused(Activity a){ReaderShelf.pause(a);}
                 public void onActivityStopped(Activity a){}
                 public void onActivitySaveInstanceState(Activity a,Bundle b){}
                 public void onActivityDestroyed(Activity a){}
