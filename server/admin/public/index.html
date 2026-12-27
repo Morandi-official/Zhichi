@@ -44,7 +44,7 @@
   <a href="#overview" class="brand"><svg aria-hidden="true" class="moon"><use href="#logo"/></svg>智齿组合</a>
   <nav aria-label="管理台">
    <a href="#overview"><svg><use href="#dashboard"/></svg>服务概览</a>
-   <a href="#members"><svg><use href="#person"/></svg>用户管理</a>
+   <a href="#members"><svg><use href="#person"/></svg>用户管理 · 换机码</a>
    <a href="#rooms"><svg><use href="#duo"/></svg>好友房间</a>
    <a href="#quality"><svg><use href="#line"/></svg>通话与同步</a>
    <a href="#gifts"><svg><use href="#ticket"/></svg>福利兑换</a>
@@ -63,9 +63,10 @@
   <div id="health"></div>
   <section id="members" aria-labelledby="memberTitle">
    <div class="member-title">
-    <h2 id="memberTitle">用户管理</h2>
+    <h2 id="memberTitle">用户管理 · 换机码</h2>
     <span id="access"></span>
    </div>
+   <p>换手机或卸载重装后无法登录？在原昵称下生成换机码，打开智齿选择「使用换机码」并确认绑定。</p>
    <div id="profiles"></div>
    <p id="accountNote" role="status"></p>
    <details id="grantHistory" class="paper">
@@ -118,7 +119,7 @@
  <div id="recipient" hidden></div>
  <p id="description"></p>
  <div id="content" hidden></div>
- <textarea id="rewards" readonly hidden aria-label="新兑换码" spellcheck="false"></textarea>
+ <textarea id="rewards" readonly hidden aria-label="新兑换码" autocomplete="off" spellcheck="false"></textarea>
  <p id="problem" role="alert"></p>
  <div class="dialog-actions">
   <button id="cancel" autofocus>取消</button>

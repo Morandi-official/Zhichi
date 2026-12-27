@@ -206,13 +206,17 @@ dialog p{font-size:15px;margin-top:13px;overflow-wrap:anywhere}
 #content .amount dd{color:var(--mint)}
 #content small{display:block}
 #members .member-actions button{padding-inline:9px}
-.device{min-height:43px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:10px;border-top:1px solid var(--line);margin-top:12px}
-.device small{font-size:12px}
-.device button{margin-left:auto;border:0;background:none;padding:4px 1px;min-height:32px;color:var(--peach);font-size:13px}
+.device{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 4px;padding:10px 12px;border-radius:15px;background:#98dfc60c;border:1px solid #98dfc62c}
+.device small{flex:1 0 7em;font-size:13px}
+.device.pending small{flex-basis:100%;color:var(--mint)}
+.device button{min-height:44px;padding:6px 12px;background:#98dfc617;color:var(--mint);border-color:#98dfc648}
+.device.pending button:first-of-type{flex-grow:1}
+.device .revoke{color:var(--sub);border-color:var(--line);background:none}
+.transfer-clock{color:var(--mint);font-size:14px;text-align:center;margin-top:12px}
 #ledger td small{display:block}
 #ledger td:nth-child(3){min-width:80px}
 #ledger tr td:last-child{text-align:right}
-#rewards.pair-code{text-align:center;font-size:19px;letter-spacing:.12em}
+#rewards.pair-code{text-align:center;font-weight:700;font-size:clamp(18px,5.6vw,24px);letter-spacing:.12em;resize:none;overflow:hidden}
 @media(max-width:380px){
  .member-head small{font-size:11px}
  .member-head{gap:8px}

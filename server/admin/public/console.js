@@ -18,7 +18,7 @@
  const uptime = n => !Number.isFinite(n) ? '—' : (n>=86400 ? Math.floor(n/86400)+' 天 ' : '') +
    Math.floor(n%86400/3600)+' 小时 '+Math.floor(n%3600/60)+' 分钟';
  const pill = (t,on) => mk('span', t, on?'pill':'pill idle');
- let readyTimer,expiryTimer;
+ let readyTimer,expiryTimer,watchInvite;
  let signed = false, loading = false, mutating = false, generation = 0, timer;
  const dialog = $('confirm');
  function toast(text) {
@@ -52,11 +52,12 @@
    } finally { clearTimeout(timeout); }
  }
  function clearModal(){
-   clearTimeout(readyTimer);clearTimeout(expiryTimer);
+   clearTimeout(readyTimer);clearTimeout(expiryTimer);watchInvite=null;
    $('title').textContent='';
    for(const id of ['content','recipient']){$(id).hidden=true;$(id).replaceChildren()}
    $('approve').disabled=false;
    $('rewards').className='';
+   $('rewards').setAttribute('aria-label','新兑换码');
    $('rewards').value='';
    $('rewards').hidden=true;
    $('approve').onclick=null;
@@ -135,10 +136,14 @@
    const progress=mk('span'),wallet=mk('dl',null,'wallet'),at=mk('small');
    const saves=mk('button','游戏存档'),grant=mk('button','发放奖励','main'),actions=mk('div',null,'member-actions');
    const device=mk('div',null,'device');
-   device.append(mk('small',[u.device?'设备已绑定':'等待新版绑定设备',u.build?'ci.'+u.build:null].filter(Boolean).join(' · ')));
-   if(u.device){
-     const invite=mk('button','更换设备');
-     invite.onclick=()=>inviteDevice(u);device.append(invite);
+   const state=[u.device?'设备已绑定':'未绑定设备',u.build?'ci.'+u.build:null].filter(Boolean).join(' · ');
+   const invite=mk('button',u.inviteExpires?'重新生成换机码':'生成换机码');
+   invite.onclick=()=>inviteDevice(u);
+   device.append(mk('small',u.inviteExpires?'换机码待使用 · '+when(u.inviteExpires)+' 到期':state),invite);
+   if(u.inviteExpires){
+     device.classList.add('pending');
+     const revoke=mk('button','作废','revoke');
+     revoke.onclick=()=>inviteDevice(u,true);device.append(revoke);
    }
    function select(target){
      selected.set(u.id,target);
@@ -163,7 +168,7 @@
    select(selected.get(u.id)||'native');
    saves.onclick=()=>gameSaves(u);
    actions.append(saves,grant);
-   el.append(identity(u),times,balance,actions,device);
+   el.append(identity(u),device,times,balance,actions);
    return el;
  }
  function usersView(users){
@@ -211,11 +216,56 @@
    $('description').textContent=list.children.length?'这里显示已同步的存档摘要。':'暂未收到存档摘要。';
    $('content').hidden=false;$('content').append(list);
  }
- function inviteDevice(u){
+ function inviteDevice(u,revoke=false){
    if(!signed||dialog.open||mutating)return;
-   memberDialog('更换设备',u,'换机');
-   $('description').textContent='配对码 10 分钟内仅可使用一次。生成新码将作废旧码。配对成功后，旧设备再次联网将被拒绝。配对不会迁移本地游戏存档。';
-   confirmMember('invite',{user:u.id},'生成配对码');
+   const label=revoke?'作废换机码':u.inviteExpires?'重新生成换机码':'生成换机码';
+   memberDialog(label,u,u.device?'更换设备':'首次绑定');
+   $('description').textContent=revoke
+     ? '将作废 '+when(u.inviteExpires)+' 到期的换机码。已绑定的设备和存档不受影响。'
+     : (u.inviteExpires?'重新生成会立即作废上一个换机码。':'')+
+       (u.device?'如有旧设备，请先在「存储空间」核对备份时间。':'此账号尚未绑定设备。已卸载也可以恢复，无需登录旧设备。')+
+       '请核对昵称。换机码仅限本人使用一次，10 分钟有效。绑定成功后旧登录失效，保留双人关系和已备份的数据，无法找回未上传的存档。';
+   confirmMember('invite',{user:u.id,first:!u.device,expectedExpires:u.inviteExpires||0,revoke},revoke?'确认作废':label);
+ }
+ function displayInvite(user,{code,expires,now}){
+   const r=$('rewards'),yes=$('approve'),clock=mk('p',null,'transfer-clock');
+   $('title').textContent='换机码已生成';
+   $('description').textContent='请仅交给上方用户。在智齿选择「使用换机码」，输入下方 12 位码后点「确认绑定」。关闭后无法再次查看完整码。';
+   $('content').hidden=false;$('content').replaceChildren(clock);
+   r.setAttribute('aria-label','一次性换机码');r.className='pair-code';
+   r.rows=1;r.value=code;r.hidden=false;
+   yes.className='main';yes.textContent='复制换机码';
+   $('cancel').textContent='关闭';
+   const until=Date.now()+Math.max(0,expires-now);
+   function end(title){
+     if(watchInvite!==check)return;
+     watchInvite=null;clearTimeout(expiryTimer);
+     r.value='';r.hidden=true;yes.hidden=true;yes.onclick=null;
+     $('title').textContent=title;
+     $('description').textContent='关闭后可查看最新设备状态。';
+     $('problem').textContent='';clock.remove();
+   }
+   let checking=false,next=0;
+   async function check(force=false){
+     if(watchInvite!==check||!dialog.open)return;
+     const left=Math.ceil((until-Date.now())/1000);
+     if(left<=0)return end('换机码已过期');
+     clock.textContent='剩余 '+Math.floor(left/60)+' 分 '+String(left%60).padStart(2,'0')+' 秒 · 仅可使用一次';
+     clearTimeout(expiryTimer);expiryTimer=setTimeout(check,1000);
+     if(checking||document.hidden||(!force&&Date.now()<next))return;
+     checking=true;next=Date.now()+6000;
+     try{
+       const result=await api('users');
+       if(result.users.find(u=>u.id===user)?.inviteExpires!==expires)end('换机码已使用或失效');
+     }catch{end('暂时无法核对换机码状态')}
+     finally{checking=false}
+   }
+   yes.onclick=async()=>{
+     if(Date.now()>=until)return end('换机码已过期');
+     try{await navigator.clipboard.writeText(r.value);if(watchInvite===check)yes.textContent='已复制'}
+     catch{if(watchInvite===check){r.focus();r.select();$('problem').textContent='请手动复制选中的换机码。'}}
+   };
+   watchInvite=check;check();
  }
  function sendGift(u,target){
    if(!signed||dialog.open||mutating)return;
@@ -257,7 +307,7 @@
  }
  function confirmMember(action,values,label){
    const yes=$('approve'),no=$('cancel');
-   yes.hidden=false;yes.className=action==='grant'?'main':'danger';
+   yes.hidden=false;yes.className=values.revoke?'danger':'main';
    no.textContent='取消';yes.textContent=label;
    // Do not allow the tap that advanced from the form to confirm the transfer.
    yes.disabled=true;
@@ -272,19 +322,9 @@
        if(action==='grant'){
          dialog.close();
          toast('已提交发放，单号 '+result.id+'。可在发放记录中查看到账状态。');
-       }else{
-         showCodes([result.code]);
-         $('title').textContent='一次性配对码';
-         $('description').textContent='仅交给上方用户。在新设备输入，旧设备将无法再联网。有效期至 '+when(result.expires)+'。';
-         $('rewards').className='pair-code';$('rewards').rows=1;
-         $('approve').className='main';$('approve').textContent='复制配对码';
-         $('cancel').textContent='关闭';
-         expiryTimer=setTimeout(()=>{
-           $('rewards').value='';$('rewards').hidden=true;
-           yes.onclick=null;yes.hidden=true;$('title').textContent='配对码已过期';
-           $('description').textContent='如尚未配对，请重新生成。';
-         },600000);
-       }
+       }else if(result.revoked){
+         dialog.close();toast('换机码已作废。');
+       }else displayInvite(values.user,result);
      }catch(e){
        if(signed){
          $('problem').textContent=e.message;
@@ -343,7 +383,9 @@
      try{
        const result=await api('users');
        if(turn!==generation||dialog.open||!signed)return;
+       const firstView=!$('profiles').childElementCount;
        usersView(result.users);
+       if(firstView&&location.hash==='#members')$('members').scrollIntoView();
        current();
      }catch(e){
        if(turn!==generation||!signed||dialog.open)return;
@@ -464,7 +506,8 @@
  window.addEventListener('hashchange',current);
  window.addEventListener('scroll',current,{passive:true});
  $('refresh').onclick=refresh;
- document.addEventListener('visibilitychange',()=>{if(!document.hidden&&signed)refresh();});
+ window.addEventListener('pagehide',()=>{if(watchInvite){clearModal();dialog.close()}});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&signed){watchInvite?.(true);refresh()}});
  setInterval(()=>{if(signed&&!document.hidden)refresh();},30000);
  // Disable password submission until the session check has settled.
  if(location.protocol!=='https:') $('warning').textContent='请通过 HTTPS 访问管理台。';

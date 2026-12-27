@@ -152,11 +152,12 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
      if(c.id||typeof m.key!=='string'||!/^[a-f0-9]{32}$/.test(m.key)||
         typeof m.name!=='string'||m.name.length>80||
         !Number.isInteger(m.avatar)||m.avatar<0||m.avatar>19)return ack('身份信息无效');
+     const id=members?members.authorizedOwner(m.key,m.device):auth(m.key);
      if(members){
-       if(!members.check(m.key,m.device)){c.ws.close(4403);return}
+       if(!id){c.ws.close(4403);return}
        c.authorized=()=>!!members.check(m.key,m.device)
      }
-     const id=auth(m.key),name=nameOf(m.name),avatar=m.avatar;
+     const name=nameOf(m.name),avatar=m.avatar;
      if(slow(limit(rates,'login:'+id,now,12,1800)))return;
      data??=database(dir);
      const peer=data.partner.get(id);
@@ -234,8 +235,9 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
    ack()
  }
  const feed=feedEndpoint((m,ip,reject)=>{
-   if(members&&!members.check(m.key,m.device))reject('设备未获授权',403);
-   const now=clock(),owner=auth(m.key);
+   const owner=members?members.authorizedOwner(m.key,m.device):auth(m.key);
+   if(!owner)reject('设备未获授权',403);
+   const now=clock();
    if(limit(rates,'feed-ip:'+ip,now,180,80)||limit(rates,'feed:'+owner,now,120,100)||
       (m.op==='upload'||m.op==='publish'||m.op==='comment')&&limit(rates,'write:'+owner,now,32,900))
      reject('操作太快，请稍后再试',429);
@@ -271,8 +273,9 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
       !Array.isArray(m.patches)||m.patches.length>32||m.patches.some(p=>
        !object(p)||!dateOK(p.date)||!Number.isInteger(p.index)||p.index<0||p.index>15||
        !Number.isSafeInteger(p.at)||typeof p.done!=='boolean'))return reject(400);
-   if(members&&!members.check(m.key,m.device))return reject(403);
-   const now=clock(),id=auth(m.key);
+   const id=members?members.authorizedOwner(m.key,m.device):auth(m.key);
+   if(!id)return reject(403);
+   const now=clock();
    if(limit(rates,'desk:'+id,now,18,1100))return reject(429);
    data??=database(dir);
    const link=data.partner.get(id);

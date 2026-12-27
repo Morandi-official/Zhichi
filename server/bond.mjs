@@ -27,7 +27,7 @@ export class Bonds{
  }
  hello(p,m){
    if(!p.installed||!this.hub.members)return;
-   p.bondOwner=digest('zhichi-day-v1',p.key);
+   p.bondOwner=this.hub.members.authorizedOwner(p.key,m.device);
    p.bondDevice=digest('bond-device-v1',m.device);
    p.bondCap=m.bond===1&&p.follow&&Number.isSafeInteger(m.build)&&m.build>=153;
    if(!p.bondCap){

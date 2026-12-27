@@ -69,6 +69,11 @@ export class Members{
       saves TEXT NOT NULL DEFAULT '[]', native TEXT, recovery TEXT,
       CHECK ((device IS NULL)=(sealed IS NULL))
     ) STRICT;
+    -- A pre-enrollment uninstall can lose the only copy of a login key.
+    -- Keep the allowlisted owner stable for Day, bonds, awards and backups.
+    CREATE TABLE IF NOT EXISTS restored_logins(
+      user TEXT PRIMARY KEY REFERENCES accounts(id), credential TEXT UNIQUE NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS bindings(
       device TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES accounts(id)
     ) STRICT;
@@ -88,7 +93,8 @@ export class Members{
       .run(randomBytes(6).toString('hex'),u.owner,u.name.trim(),u.avatar)
     }else{
      if(current.length!==2||current.some(r=>!users.some(u=>u.owner===r.owner)))throw Error('Member allowlist mismatch');
-     for(const r of current)if(r.sealed)this.#recover(r)
+     for(const r of current)if(r.sealed)this.#recover(r);
+     if(this.#sql('SELECT 1 FROM restored_logins l LEFT JOIN accounts a ON a.id=l.user WHERE a.sealed IS NULL OR l.credential IN (SELECT owner FROM accounts)').get())throw Error('Member recovery mismatch')
     }
    })
   }catch(err){this.close();throw err}
@@ -115,22 +121,29 @@ export class Members{
   c.setAAD(Buffer.from(r.id+'/'+r.owner));
   c.setAuthTag(b.subarray(12,28));
   const key=Buffer.concat([c.update(b.subarray(28)),c.final()]).toString('hex');
-  if(!isKey(key)||hash(key)!==r.owner)throw Error('Member identity mismatch');
+  const login=this.#sql('SELECT credential FROM restored_logins WHERE user=?').get(r.id);
+  if(!isKey(key)||hash(key)!==(login?.credential??r.owner))throw Error('Member identity mismatch');
   return {key,name:r.name,avatar:r.avatar}
+ }
+ #login(key){
+  return this.#sql(`SELECT a.id,a.owner,a.device,a.name,a.avatar FROM accounts a LEFT JOIN restored_logins l ON a.id=l.user
+   WHERE COALESCE(l.credential,a.owner)=?`).get(hash(key))
  }
  device(device){
   if(!isDevice(device))return null;
   return this.#sql('SELECT id FROM accounts WHERE device=?').get(this.#digest('device',device))?.id??null
  }
- check(key,device){
+ #authorized(key,device){
   if(!isKey(key))return null;
-  const r=this.#sql('SELECT id,device FROM accounts WHERE owner=?').get(hash(key));
+  const r=this.#login(key);
   if(!r)return null;
-  if(r.device)return this.device(device)===r.id?r.id:null;
+  if(r.device)return isDevice(device)&&this.#digest('device',device)===r.device?r:null;
   // An old installation may use its original key up to the first binding.
   // A device cannot register itself by opening a journal or uploading metrics.
-  return device==null||device===''?r.id:null
+  return device==null||device===''?r:null
  }
+ check(key,device){return this.#authorized(key,device)?.id??null}
+ authorizedOwner(key,device){return this.#authorized(key,device)?.owner??null}
  auth(m){
   if(!m||typeof m!=='object'||Array.isArray(m))return null;
   const known=isKey(m.key),modern=isDevice(m.device);
@@ -142,7 +155,9 @@ export class Members{
   if(invite&&(!modern||!(/^[A-Z0-9]{12}$/).test(code)))return null;
   return this.#write(()=>{
    const now=Date.now(),build=m.build??null,repair=m.repair===true||m.repair===1;
-   const account=known?this.#sql('SELECT * FROM accounts WHERE owner=?').get(hash(m.key)):null;
+   const account=known?this.#login(m.key):null;
+   // An obsolete key must not be treated as an anonymous new installation.
+   if(known&&!account&&this.#sql('SELECT 1 FROM accounts WHERE owner=?').get(hash(m.key)))return null;
    const d=modern?this.#digest('device',m.device):null;
    const existing=d&&this.#sql('SELECT user FROM bindings WHERE device=?').get(d)?.user;
    if(code){
@@ -150,11 +165,20 @@ export class Members{
      .get(this.#digest('code',code),now);
     // A code must never take over another enrolled installation. Remember
     // superseded bindings as well, to prevent cross-account device reuse.
-    if(!next?.sealed||next.device===d||existing&&existing!==next.id||account&&account.id!==next.id)return null;
-    const recover=this.#recover(next);
+    if(!next||next.device===d||existing&&existing!==next.id||account&&account.id!==next.id)return null;
+    let recover;
+    if(next.sealed)recover=this.#recover(next);
+    else{
+     // Only the explicit admin first-device flow can set code on an
+     // unbound row. Rotate at redemption, never on issue or cancellation.
+     const key=randomBytes(16).toString('hex');
+     this.#sql('INSERT INTO restored_logins(user,credential) VALUES(?,?)').run(next.id,hash(key));
+     next.sealed=this.#seal(next,key);
+     recover={key,name:next.name,avatar:next.avatar}
+    }
     this.#sql('INSERT OR IGNORE INTO bindings VALUES(?,?)').run(d,next.id);
-    this.#sql('UPDATE accounts SET device=?,code=NULL,expires=NULL,last=?,build=? WHERE id=?')
-      .run(d,now,build,next.id);
+    this.#sql('UPDATE accounts SET device=?,sealed=?,code=NULL,expires=NULL,last=?,build=? WHERE id=?')
+      .run(d,next.sealed,now,build,next.id);
     return {id:next.id,recover}
    }
    if(existing){
@@ -170,7 +194,7 @@ export class Members{
    if(!account||account.device&&account.device!==d||(!repair||!d)&&!profile(m))return null;
    if(!account.device&&d){
     this.#sql('INSERT INTO bindings VALUES(?,?)').run(d,account.id);
-    this.#sql('UPDATE accounts SET device=?,sealed=? WHERE id=?').run(d,this.#seal(account,m.key),account.id);
+    this.#sql('UPDATE accounts SET device=?,sealed=?,code=NULL,expires=NULL WHERE id=?').run(d,this.#seal(account,m.key),account.id);
     if(repair){
      this.#sql('UPDATE accounts SET last=?,build=COALESCE(?,build) WHERE id=?').run(now,build,account.id);
      return {id:account.id,recover:{key:m.key,name:account.name,avatar:account.avatar}}
@@ -210,7 +234,9 @@ export class Members{
    ORDER BY row_number() OVER(PARTITION BY target ORDER BY rowid),rowid LIMIT 8`).all(id).map(order)
  }
  users(){
+  const now=Date.now();
   return this.#db.prepare('SELECT * FROM accounts ORDER BY rowid').all().map(r=>({
+   inviteExpires:r.code&&r.expires>now?r.expires:0,
    id:r.id,name:r.name,avatar:r.avatar,device:!!r.device,build:r.build,last:r.last,synced:r.synced,
    saves:JSON.parse(r.saves),native:JSON.parse(r.native),recovery:JSON.parse(r.recovery),
    grants:this.#sql('SELECT * FROM awards WHERE user=? ORDER BY rowid DESC').all(r.id)
@@ -241,10 +267,24 @@ export class Members{
  }
  invite(b){
   if(b?.confirm!==true||!isID(b.user))return fail('请确认换机用户');
-  const code=pairingCode(),expires=Date.now()+600000;
-  const changed=this.#sql('UPDATE accounts SET code=?,expires=? WHERE id=? AND device IS NOT NULL')
-   .run(this.#digest('code',code),expires,b.user).changes;
-  return changed?{ok:true,code,expires}:fail('请先在原设备登录新版客户端')
+  return this.#write(()=>{
+   const now=Date.now(),r=this.#sql('SELECT device,code,expires FROM accounts WHERE id=?').get(b.user);
+   if(!r)return fail('找不到该用户');
+   const pending=r.code&&r.expires>now?r.expires:0;
+   const unbound=r.device===null;
+   if((b.first===true)!==unbound||(unbound&&b.expectedExpires==null)||
+      (b.expectedExpires!==undefined&&b.expectedExpires!==pending))
+     return fail('设备或换机码状态已变化，请刷新后重新核对');
+   if(b.revoke===true){
+    if(!pending||pending!==b.expectedExpires)return fail('该换机码已失效');
+    this.#sql('UPDATE accounts SET code=NULL,expires=NULL WHERE id=?').run(b.user);
+    return {ok:true,revoked:true}
+   }
+   const code=pairingCode(),expires=now+600000;
+   if(b.expectedExpires!==undefined&&expires<=pending)return fail('请稍候再试');
+   this.#sql('UPDATE accounts SET code=?,expires=? WHERE id=?').run(this.#digest('code',code),expires,b.user);
+   return {ok:true,code,expires,now}
+  })
  }
  close(){this.#db?.close();this.#db=null;this.#secret?.fill(0)}
 }

@@ -154,7 +154,7 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
      const users=hub.members.users();
      for(const user of users)user.online=Array.from(hub.clients).some(p=>p.member===user.id&&p.hello&&
        !p.revoked&&!p.hidden&&p.ws?.readyState===1);
-     return reply(res,200,{users})
+     return reply(res,200,{users,now:Date.now()})
    }
    if(op==='status')return reply(res,200,await snapshot());
    if(op==='report'){
@@ -177,7 +177,7 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
      const result=op==='grant'?hub.members.grant(b):hub.members.invite(b);
      if(!result.ok)return fail(res,400,result.error);
      if(op==='grant')hub.notifyUser(b.user);
-     if(!result.duplicate)await audit.add(op==='grant'?'定向发放':'生成换机码',
+     if(!result.duplicate)await audit.add(op==='grant'?'定向发放':result.revoked?'作废换机码':b.first?'生成首次绑定换机码':'生成换机码',
        '成员 '+b.user+(op==='grant'?' · 订单 '+result.id.slice(0,8):'')).catch(()=>{});
      return reply(res,200,result)
    }

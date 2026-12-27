@@ -100,6 +100,17 @@ try{
  await stop();
  await start(true);
  assert.equal((await rawPost(alice.key,aDevice)).status,403);
+ if(process.argv.includes('--legacy-recovery')){
+   // Exercise the same full backup and restore lifecycle after reinstalling
+   // before the first ever device enrollment. Never seed the lost key on it.
+   const {id}=members.users()[0],original=alice.key;
+   const ticket=members.invite({user:id,confirm:true,first:true,expectedExpires:0});
+   const bound=members.auth({device:aDevice,invite:ticket.code,repair:true});
+   assert(bound?.id===id&&bound.recover?.key&&bound.recover.key!==original);
+   alice.key=bound.recover.key;
+   assert(members.authorizedOwner(alice.key,aDevice)===fixture[0].owner);
+   assert.equal((await rawPost(original,aDevice)).status,403);
+ }
  await hello(alice,aDevice);
  await hello(bob,bDevice);
  const state=device(alice,aDevice);
