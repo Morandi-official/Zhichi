@@ -70,17 +70,15 @@ for(const f of media){
  fs.copyFileSync(file,dest+'/'+f)
 }
 const flash=packageFlash(dest);
-// Only the pinned, offline game is extracted. Never package the desktop
-// launcher, source HTML or the ZIP itself. Reject any stale asset types.
+// The recovery board uses the same source APK as the Unity player.
 const sandRoot=path.join(dest,'sand');
-const sandZip=process.env.DUO_SAND_ZIP||path.join(process.env.DUO_SWF_ROOT||'.','沙桶消消乐.zip');
-execFileSync('python3',['-I','tools/sand.py',sandZip,sandRoot],{stdio:'inherit'});
+execFileSync('python3',['-I','tools/sand.py',sandRoot],{stdio:'inherit'});
 const sandAPK=process.env.DUO_SAND_APK||'shahuaxiaoxiaoxiao.apk';
 for(const tool of ['sand-world','sand-art'])execFileSync('python3',['-I','tools/'+tool+'.py',sandAPK,sandRoot],{stdio:'inherit'});
 execFileSync('python3',['-I','tools/sand-icon.py',sandRoot],{stdio:'inherit'});
 const sand=fs.readdirSync(sandRoot,{recursive:true,withFileTypes:true}).filter(f=>!f.isDirectory()).map(f=>{
  const name=path.relative(dest,path.join(f.parentPath,f.name)).split(path.sep).join('/');
- assert(f.isFile()&&(name==='sand/runtime.html'||/^sand\/.+\.(?:js|json|css|dbbin|txt|png|jpg|mp3|ogg|wav)$/.test(name)),name);
+ assert(f.isFile()&&(name==='sand/runtime.html'||/^sand\/.+\.(?:js|json|css|png|jpg|ogg|wav)$/.test(name)),name);
  return name
 });
 assert(sand.includes('sand/runtime.html')&&sand.includes('sand/host.js')&&sand.includes('sand/launcher.png'));

@@ -1,3 +1,4 @@
+import {gameOrder} from './game-order.js';
 import {icon as I,esc as E,logo,native} from './platform.js';
 import {keyboardHelp} from './games/flash/keyboard.js';
 import {studioCard} from './studio.js';
@@ -30,7 +31,7 @@ const kind=g=>g.single?I('cast',14)+'单人观战':I(g.coop?'people':'swords',14
 const one=(value,label)=>'<div><strong>'+value+'</strong><span>'+label+'</span></div>';
 const info=g=>'<div class="facts"><span>'+kind(g)+'</span><span>'+I('time',15)+E(g.duration)+'</span><span>'+I('pad',16)+(g.id!=='drift'&&globalThis.document?.documentElement?.classList?.contains?.('tablet')?'横竖屏':g.landscape?'横屏':'竖屏')+'</span></div>';
 export function filter(s){
- return order.filter(k=>games[k]&&(s.cat==='all'||s.cat==='fav'&&s.fav.includes(k)||s.cat==='coop'&&games[k].coop||s.cat==='versus'&&!games[k].coop&&!games[k].single||s.cat==='classic'&&(games[k].flash||k==='sand'||Object.hasOwn(highlights,k))))
+ return gameOrder(s.prefs?.gameOrder,order).filter(k=>games[k]&&(s.cat==='all'||s.cat==='fav'&&s.fav.includes(k)||s.cat==='coop'&&games[k].coop||s.cat==='versus'&&!games[k].coop&&!games[k].single||s.cat==='classic'&&(games[k].flash||k==='sand'||Object.hasOwn(highlights,k))))
 }
 export const linkText=s=>s.net==='online'?'<i class="dot ok"></i>'+(s.ping==null?'已连接':s.ping+' ms'):s.net==='connecting'?'<i class="dot pending"></i>连接中':'<i class="dot"></i>离线';
 function top(s,title,back,action){
@@ -142,7 +143,7 @@ export function home(s){
  const actions=s.room?(s.room.players[1-s.room.seat]?.online?phoneKey(s,true):''):button('join',I('join',18)+'加入房间','button mini');
  const title=top(s,'智齿组合',null,actions);
  const tabs='<div class="tabs">'+categories.map(([a,b])=>button('cat/'+a,b,s.cat===a?'on':'','aria-pressed="'+(s.cat===a)+'"')).join('')+'</div>';
- return '<main class="scroll library">'+title+'<section class="apps"><h2>应用</h2>'+cinemaEntry(s,'home')+'</section>'+spotlight(s)+'<div class="collection"><h2>游戏</h2><div class="signal" data-net>'+linkText(s)+'</div></div>'+tabs+
+ return '<main class="scroll library">'+title+'<section class="apps"><h2>应用</h2>'+cinemaEntry(s,'home')+'</section>'+spotlight(s)+'<div class="collection"><h2>游戏</h2><button class="order-edit" data-action="gameOrder" aria-label="游戏排序"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13V3M1 6l3-3 3 3M12 3v10m-3-3 3 3 3-3"/></svg>排序</button><div class="signal" data-net>'+linkText(s)+'</div></div>'+tabs+
  (filtered.length?'<div class="grid">'+filtered.map(k=>{
    const g=games[k],summary=g.duration.replace(/^原版 · |^约 /,'');
    return '<article>'+button('detail/'+k,img(k)+'<span class="cardmode '+(g.coop?'co':'vs')+'">'+kind(g)+'</span><div class="meta"><h3>'+g.name+'</h3><small>'+g.genre+'<em></em>'+summary+'</small></div>','tile')+fav(s,k)+'</article>'
@@ -308,6 +309,16 @@ export function dialog(s,kind,arg,calling=false){
    '<div class="photonav">'+actionIcon('photo/-1','back','上一张',19)+'<span>'+(n+1)+' / 3</span>'+actionIcon('photo/1','arrow','下一张',19)+'</div></div>'
  }
  case 'join':title='加入好友房间';body=joinField();break;
+ case 'gameOrder':{
+   title='游戏排序';cls='game-order';
+   const rows=gameOrder(arg??s.prefs?.gameOrder,order);
+   const step=(n,name,disabled)=>'<button data-step="'+n+'" aria-label="'+name+'" '+(disabled?'disabled':'')+'><svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="'+(n<0?'M5 12l5-5 5 5':'M5 8l5 5 5-5')+'"/></svg></button>';
+   body='<p class="order-note">拖动右侧手柄或点箭头调整，各分类沿用同一顺序。</p><div class="order-list">'+rows.map((id,i)=>{
+     const name=E(games[id].name);
+     return '<div class="order-row" data-game="'+id+'"><span class="rank">'+(i+1)+'</span>'+img(id)+'<b>'+name+'</b>'+step(-1,'上移'+name,i===0)+step(1,'下移'+name,i===rows.length-1)+'<span class="order-grip" aria-hidden="true"><svg width="21" height="21" stroke="currentColor" stroke-linecap="round" stroke-width="2"><path d="M3 6H18M3 11H18M3 16H18"/></svg></span></div>'
+   }).join('')+'</div><div class="order-controls"><button class="button" data-reset-order>恢复默认</button>'+button('saveOrder','完成','button primary')+'</div>';
+   break
+ }
  case 'settings':title='偏好设置';body=settings(s);break;
  case 'profile':title='编辑资料';
  body=avatarGrid(s)+'<div class="nick-row"><label for="name">我的昵称</label>'+button('nickname',I('redo',16)+'换个昵称','link')+'</div><form id="profile-form"><input type="text" id="name" class="field" autocapitalize="off" maxlength="15" placeholder="最多 10 个字" value="'+E(s.self.name)+'"><button type="submit" class="button primary full">保存</button></form>';break;

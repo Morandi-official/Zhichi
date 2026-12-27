@@ -455,6 +455,14 @@ original = Path(os.environ['DUO_SAND_APK'])
 apk = Path(sys.argv[1])
 data = 'assets/bin/Data/data.unity3d'
 with content.original(original) as (source,_), ZipFile(apk) as z:
+    recovery = {n.removeprefix('assets/sand/') for n in z.namelist() if n.startswith('assets/sand/')}
+    assert not any(n.startswith(('assets/', 'cocos-js/', 'src/')) for n in recovery)
+    assert not {'classic.js', 'application.js', 'lw_version.json'} & recovery
+    assert {'runtime.html', 'gallery.js', 'host.js', 'launcher.png'} <= recovery
+    assert {f'levels/{i}.json' for i in range(100)} <= recovery
+    for n in ('app.js', 'sand/runtime.html', 'sand/home.js', 'sand/gallery.js', 'sand/offline.js'):
+        source_text = z.read('assets/' + n).decode('utf-8')
+        assert not re.search(r'经典\s*100|沙桶消消乐|\b(sandClassic|showClassic|sandSwitched)\b|sand/runtime.html#unity|classic[.]js', source_text), n
     assert not z.testzip()
     engine = z.read('classes6.dex')
     player.verify(engine)

@@ -96,3 +96,9 @@ body:not(.bt-glass) #duocall.cw-mini.cw-browse-side .cw-shell{
  right:max(9px,calc(var(--duo-safe-right,0px) + 6px));
  top:max(9px,calc(var(--duo-safe-top,0px) + 6px))
 }
+
+/* Room invitation sheet only. Native player and broadcast keep their own surfaces. */
+.bt-sheet .bt-box{background:var(--night-panel);border-color:var(--night-line);color:var(--night-ink)}
+.bt-sheet .bt-box p{color:var(--night-sub)}
+.bt-sheet .bt-actions button{background:var(--night-raised);color:var(--night-ink)}
+.bt-sheet .bt-actions .bt-main{background:var(--night-peach);color:var(--night-action)}

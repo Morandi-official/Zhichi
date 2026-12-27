@@ -1,5 +1,6 @@
 // Shared browsing is a view model. Only the local UI templates create content.
 // No HTML, URLs, scripts, arbitrary selectors or synthetic input cross the wire.
+import {gameOrder} from './game-order.js'
 import * as ui from './views.js'
 import {catalog} from './catalog.js'
 import {icon as I,esc as E} from './platform.js'
@@ -15,7 +16,7 @@ import {isTablet} from './games/flash/tablet.js'
 const ids=Object.keys(catalog),routes={home:ui.home,detail:ui.detail,friends:ui.friends,lobby:ui.lobby,my:ui.my,studio:ui.studio,storage}
 const filters=['all','coop','versus','classic','fav'],quality=['auto','low','high']
 const flags=['music','sfx','haptic','reduce','fps30','perf']
-const sheets=['join','profile','settings','how','badge','practice','myths','picture','arrange','leave','exit','overwrite','resume','menu','emotes','error']
+const sheets=['gameOrder','join','profile','settings','how','badge','practice','myths','picture','arrange','leave','exit','overwrite','resume','menu','emotes','error']
 const targets='button,input,summary,canvas,select',encoder=new TextEncoder()
 const rotatedPad=el=>el.tagName==='CANVAS'&&el.closest('.ba-turned,.fa-box.turned,.mi-turned')
 const bounded=(x,max=99999999)=>Number.isSafeInteger(x)?Math.min(max,Math.max(0,x)):0
@@ -32,7 +33,7 @@ const put=(root,s,text)=>{const el=q(root,s);if(el)el.textContent=text}
 const val=(root,s)=>Number(q(root,s)?.value)||0
 const fraction=(el,axis='Top')=>{const dim=axis==='Top'?'Height':'Width';return el?norm(el['scroll'+axis]/Math.max(1,el['scroll'+dim]-el['client'+dim])):0}
 const size=x=>encoder.encode(JSON.stringify(x)).length
-const sections=['.scroll','.sheet,.ba-tools,.fa-tools','.snaprow,.tabs,#playlists']
+const sections=['.scroll','.order-list,.sheet:not(.game-order),.ba-tools,.fa-tools','.snaprow,.tabs,#playlists']
 const songs=suites['menu-0'],lengths=timing['menu-0'][2]
 const modes=['顺序播放','随机播放','单曲循环']
 const parts=['钢琴与长笛','拨弦与木管','单簧管与大提琴','竖琴与双簧管','圆号与长笛','钢琴与竖琴']
@@ -144,6 +145,7 @@ function panelState(s,dialog,overlay){
  const k=dialog?.kind
  if(!sheets.includes(k))return null
  const p={k}
+ if(k==='gameOrder')p.o=gameOrder(dialog.order,ids)
  if(k==='arrange'||k==='practice')p.g=game(dialog.arg)
  if(k==='badge'||k==='picture'||k==='myths')p.i=bounded(Number(dialog.arg),20)
  if(k==='settings'){
@@ -234,6 +236,7 @@ function renderPanel(root,s,p){
   s.prefs.quality=quality[bounded(p.q,2)];s.perfCount=bounded(p.c)
  }
  if(!s.room&&['leave','menu','how','error'].includes(k)){root.replaceChildren();return}
+ if(k==='gameOrder')arg=gameOrder(list(p.o,ids.length),ids)
  root.innerHTML=ui.dialog(s,k,arg,!!p.h)
  if(k==='arrange')padView(root,g,p)
  if(k==='badge')q(root,'.medals span')?.classList.toggle('lit',!!p.a)
@@ -277,7 +280,7 @@ function pageState(d,s){
  const self={name:str(d.u,15),avatar:bounded(d.a,19)}
  const focus=d.f==='tree'?'tree':game(d.f)||ids[0]
  return {page:d.p,cat:filters[bounded(d.c,4)],detail:game(d.g)||game(focus)||ids[0],focus,
-   self,room,inCall:true,fav:ids.filter((_,i)=>marked(d.b,i)),prefs:{},
+   self,room,inCall:true,fav:ids.filter((_,i)=>marked(d.b,i)),prefs:{gameOrder:gameOrder(list(d.o,ids.length),ids)},
    net:'online',ping:d.n===null?null:bounded(d.n,9999),code:room?.code||''}
 }
 let sharedSheets
@@ -346,7 +349,7 @@ export class Mirror{
   const page=document.getElementById('pages'),overlay=document.getElementById('overlays')
   if(!page||!overlay)return null
   const modal=panelState(s,this.dialog?.(),overlay)
-  const d={v:1,p:s.page,f:s.focus,g:s.detail,c:filters.indexOf(s.cat),b:mask(ids,x=>s.fav.includes(x)),
+  const d={v:1,p:s.page,f:s.focus,g:s.detail,c:filters.indexOf(s.cat),b:mask(ids,x=>s.fav.includes(x)),o:gameOrder(s.prefs?.gameOrder,ids),
     r:s.room?.game||null,n:s.ping==null?null:bounded(Math.round(s.ping),9999),
     a:s.self.avatar,u:str(s.self.name,15)}
   if(modal)d.m=modal
@@ -404,7 +407,7 @@ export class Mirror{
   const {pages,panels,view}=this
   const z=d.p==='studio'?list(d.z,6):d.z
   const room=d.p==='lobby'?s.room:null
-  const pageKey=JSON.stringify([d.p,d.f,d.g,d.c,d.b,d.a,d.u,z,!!s.room,room?.game,room?.players,room?.save,room?.restore])
+  const pageKey=JSON.stringify([d.p,d.f,d.g,d.c,d.b,d.o,d.a,d.u,z,!!s.room,room?.game,room?.players,room?.save,room?.restore])
   const fresh=this.pageKey!==pageKey
   if(fresh){
     pages.innerHTML=routes[d.p](s)

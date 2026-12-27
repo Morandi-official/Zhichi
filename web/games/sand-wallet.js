@@ -1,5 +1,5 @@
-// Unity is the authority for its own progress. During a classic game or a
-// redemption only the local mirror is writable. A single durable baseline
+// Unity is the authority for its own progress. During redemption
+// only the local mirror is writable. A single durable baseline
 // lets a restart distinguish an uncommitted change from a lost callback.
 export const key='duo_sand_unity';
 export function snapshot(data){

@@ -48,7 +48,7 @@ function header({view,H,touch,tab,state,settings,shop,energyShop,refreshEnergy,n
  touch('energy',e,y,198,92,energyShop)
 }
 
-function beach({view,H,touch,state,start,album,classic,gift,guide,time=0}){
+function beach({view,H,touch,state,start,album,gift,guide,time=0}){
  const {icon,txt,rect,linear,c}=view;
  const cy=H*.5+12,by=Math.min(H-350,cy+348);
  // Anchor the scene to the middle of the original 750 × 1680 beach.
@@ -94,7 +94,6 @@ function beach({view,H,touch,state,start,album,classic,gift,guide,time=0}){
   touch(id,x,y-6,156,149,fn)
  }
  shortcut('album','tabBook','图鉴',91,by-179,album);
- shortcut('classic','friends','经典 100',91,by+6,classic);
  shortcut('gift','gift','福利兑换',659,by-179,gift);
  shortcut('guide','help','玩法',659,by+6,guide);
  view.press('continue',375,by,()=>{

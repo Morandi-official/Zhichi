@@ -371,7 +371,7 @@ export class GameViewer extends Downlink{
     }
     if(kind===3&&(this.net.game==='sand'||this.net.deferVP)&&!this.decoder&&v.byteLength>=18&&
        this.validSize(v.getUint16(14,true)&16383,v.getUint16(16,true)&16383)){
-     // Switching back to the classic board preserves the spectator room.
+     // A codec change can occur without leaving the spectator room.
      this.enableVP();
      if(!this.decoder)this.net.sync(0)
     }

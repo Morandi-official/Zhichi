@@ -5,7 +5,7 @@ const keys=new Set(['self','life','favorites','prefs','level-call','level-video'
  'cinemaDock','callQuality','tracks','last_track']);
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const pick=(v,names)=>Object.fromEntries(names.filter(k=>Object.hasOwn(v,k)).map(k=>[k,v[k]]));
-const prefKeys=['music','sfx','haptic','reduce','fps30','quality','perf',
+const prefKeys=['gameOrder','music','sfx','haptic','reduce','fps30','quality','perf',
  'bladeKeys','iceKeys','slimeKeys','boxKeys','papaKeys'];
 const identity=v=>object(v)&&typeof v.key==='string'&&/^[0-9a-f]{32}$/.test(v.key)&&
  typeof v.name==='string'&&v.name.length<=80&&v.name.trim().length>0&&

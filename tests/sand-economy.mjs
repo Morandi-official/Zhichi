@@ -6,7 +6,6 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {runInNewContext} from 'node:vm';
 import {clearCoins} from '../web/sand/prices.js';
-import {rewards} from '../web/sand/classic.js';
 const dir=process.argv[2]||'lab/assets/sand';
 const pack=i=>JSON.parse(readFileSync(join(dir,'levels',i+'.json'),'utf8'));
 // Keep one snapshot even if a concurrent build replaces lab/assets.
@@ -16,37 +15,35 @@ assert.equal(all.length,2500);
 assert.equal(all.filter(l=>l.hard).length,500);
 assert.equal(clearCoins,100);
 assert.equal(clearCoins*all.length,250000);
-const items=[[1,15],[301,2]];
-assert.deepEqual(rewards(items),[[1,100],[301,2]]);
-assert.deepEqual(items,[[1,15],[301,2]],'classic preview must not mutate level data');
-
-// Classic can be opened first or from an already seeded Unity wallet. Never
-// grant a second balance on frame reload, including a legitimate zero save.
+// Historical fragments must never enter another engine or write Unity's
+// transfer journal. A zero balance is a real save, even for an eligible user.
 const host=readFileSync(new URL('../web/sand/host.js',import.meta.url),'utf8');
-function classicFrame(hash,records){
+function recovery(hash,records,eligible=false){
  const localStorage={getItem:k=>records.get(k),setItem:(k,v)=>records.set(k,v)};
- const w={localStorage,location:{hash},addEventListener(){}};
+ const w={localStorage,location:{hash},Duo:{oldSandWallet:()=>eligible},addEventListener(){}};
  w.window=w;runInNewContext(host,w);
  return w
 }
-for(const [hash,amount] of [['',5200],['#unity',5200],['#unity',520],['#unity',0]]){
- const records=new Map(),key=hash?'duo_sand_unity':'duo_sand_world';
- const base=[amount,3];
- if(hash)records.set(key,JSON.stringify({album:JSON.stringify({shared:1,coins:amount,items:[3,3,3],base})}));
- for(let round=0;round<3;round++){
-  const frame=classicFrame(hash,records);
-  assert(!frame.sandControl.saveError);
-  const ext=JSON.parse(frame.localStorage.getItem('ext137'));
-  assert.equal(ext.coin,amount+(round?100:0));
-  if(!round)frame.localStorage.setItem('ext137',JSON.stringify({...ext,coin:amount+100}));
-  const wallet=JSON.parse(JSON.parse(records.get(key)).album);
-  assert.equal(wallet.coins,amount+100);
-  if(hash)assert.deepEqual(wallet.base,base)
+for(const [amount,eligible] of [[5200,false],[520,true],[0,false],[0,true]]){
+ const unity=JSON.stringify({album:JSON.stringify({shared:1,coins:83,items:[3,3,3],base:[52,3]})});
+ const old=JSON.stringify({ext137:JSON.stringify({coin:amount,PropBucket:4,levelNum:19})});
+ const records=new Map([['duo_sand_unity',unity],['duo_sand_save',old]]);
+ for(const hash of ['','#unity','#world']){
+  const f=recovery(hash,records,eligible);
+  assert(!f.sandControl.saveError);
+  assert.equal(f.sandControl.classic,undefined);
+  const wallet=JSON.parse(f.localStorage.getItem('album'));
+  assert.equal(wallet.coins,amount+(eligible?4680:0));
+  assert.equal(wallet.items[2],7);
+  assert.equal(records.get('duo_sand_unity'),unity);
+  assert.equal(records.get('duo_sand_save'),old)
  }
 }
-const orphan=new Map();
-assert(classicFrame('#unity',orphan).sandControl.saveError);
-assert.equal(orphan.size,0);
+const broken=new Map([['duo_sand_world','broken']]);
+const blocked=recovery('#world',broken);
+assert(blocked.sandControl.saveError);
+blocked.localStorage.setItem('album','{}');
+assert.equal(broken.get('duo_sand_world'),'broken');
 
 globalThis.window=globalThis;
 globalThis.location={hash:'#world'};
@@ -628,4 +625,4 @@ assert(hits().belt9&&!hits().queued9&&hits().pot0&&hits().queued5);
 assert.deepEqual(save().items,[3,3,3]);
 assert.equal(storage.get('duo_self'),'profile');
 assert.equal(storage.get('duo_sand_save'),'classic');
-console.log('Sand economy: 5200 starter, flat 100 per clear, 2500 stages, classic/Unity wallet, home, chapters, settings, concede, shop, inventory, rescues, reward persistence, album, energy and selection OK');
+console.log('Sand economy: 5200 starter, flat 100 per clear, 2500 stages, legacy balance import, home, chapters, settings, concede, shop, inventory, rescues, reward persistence, album, energy and selection OK');

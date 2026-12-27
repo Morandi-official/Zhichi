@@ -129,3 +129,20 @@
 @media (orientation:portrait) {
  .cw-play.cw-mini .cw-shell{width:98px;height:69px;top:max(6px,env(safe-area-inset-top));right:calc(50% - 49px)}
 }
+
+/* Use the journal palette on call controls, leaving video, touch and mini layout unchanged. */
+.cw-entry{background:#243b37;border-color:#93dcc42e}
+.cw-entry small,.cw-state{color:var(--night-mint)}
+#duocall:not(.cw-mini){background:#0d0b10bc}
+.cw-shell{background:linear-gradient(155deg,#3c3036,var(--night-panel) 55%);border-color:var(--night-line)}
+.cw-message,.cw-options,.cw-codec,.duo-faders output{color:var(--night-sub)}
+.cw-options select,.cw-buttons button,.cw-aux button{background:var(--night-raised);color:var(--night-ink)}
+.cw-buttons .cw-good,.cw-buttons .cw-selected{background:var(--night-mint);color:#123730}
+.cw-buttons .cw-bye{background:#c23855}
+.cw-buttons .cw-offkey,.cw-aux .cw-offkey{background:#503738;color:#ffcdab}
+.cw-stage,.cw-stage .cw-me,.duo-faders{background:var(--night-inset)}
+.cw-silhouette{background:radial-gradient(ellipse at center,#3d524d,#272129)}
+.cw-off,.cw-corner,.cw-mini .cw-corner{background:#171218ce}
+.duo-faders label{color:var(--night-ink)}
+.duo-faders input[type=range]{accent-color:var(--night-mint)}
+.duo-faders label+label input{accent-color:var(--night-peach)}

@@ -338,17 +338,13 @@ export async function boot(){
   paid=false;panel='lost';particles=[];persist();sound.play('lose')
  }
  function toHome(){return start(state.stage,true)}
- function classic(){
-  if(dialog||loading||held||window.sandControl?.saveError)return hint('请先检查存储空间');
-  window.sandControl?.classic?.()
- }
  function scene(){
   const {c,rect,icon,txt,board,button,linear,pail}=view;
   if(home){
    const now=Date.now();
    hub({view,H,time,touch,state,tab,scroll,now,select,settings,shop,energyShop,refreshEnergy,
     count:collected(),openChapter,start:()=>start(state.stage),album:()=>gallery(pageOf(Math.max(1,collected()))),
-    classic,gift,guide,market:()=>{
+    gift,guide,market:()=>{
      daily({view,H,state,touch,hint,charge,persist,sound,refreshEnergy,shop,gift,now})
     }});
    return
@@ -367,10 +363,6 @@ export async function boot(){
    txt(state.coins,110,36,28,'#af5929',null,102)
   });
   touch('shop',103,34,196,68,shop);
-  press('classic',658,34,()=>{
-   rect(577,11,161,48,24,'#214d6dbd');txt('经典 100',658,37,27,'white',null)
-  });
-  touch('classic',658,36,179,70,classic);
   press('album',679,y-57,()=>{
    rect(622,y-84,114,55,28,'#214d6dbd');txt('图鉴',679,y-55,27,'white',null)
   });
@@ -636,7 +628,7 @@ export async function boot(){
     txt(['移除一个待出发的桶','重新排列普通桶','吸满一个移动的桶'][i],334,py+25,23,'#386091',null,244);
     button('buy'+i,565,py,167,77,cost(i)+' 金币',()=>buy(i,shown),state.coins>=cost(i)?'gold':'ice',27)
    }
-   txt(units===1?'主线与经典只共用金币和磁铁':'三件装每份比单买三次省下半件的金币',375,mid+259,25,ink,null);
+   txt(units===1?'购买后道具会加入当前背包':'三件装每份比单买三次省下半件的金币',375,mid+259,25,ink,null);
    button('back',158,mid+365,166,80,'返回',()=>{panel=shopFrom;until=0},'ice',29);
    button('energy',345,mid+365,164,80,'体力',energyShop,'blue',29);
    button('gift',564,mid+365,230,80,'福利兑换',gift,'green',29);
@@ -768,9 +760,6 @@ export async function boot(){
   }
  }
  let winLevel=null,lastSent=0;
- if(window.sandControl)window.sandControl.bindWorld?.(wallet=>{
-  state.coins=wallet.coins;state.items=wallet.items;changed=true
- });
  resize();await start(state.stage,true);
  window.addEventListener('resize',resize);
  window.sandGame={pause(){held=true;drag=pressed=null},resume(){held=false;previous=0;changed=true},isPaused(){return held}};

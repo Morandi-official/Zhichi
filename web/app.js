@@ -1,3 +1,4 @@
+import {editOrder} from './game-order.js';
 import {playbackGain} from './gain.js';
 import {btLevels,btLimitHint} from './bt-levels.js';
 import {dayNative} from './profile-store.js';
@@ -64,7 +65,9 @@ function notice(text){
  },2750);
 }
 function saveCode(code){s.code=code;store('room',code)}
+let stopOrder;
 function clearDialog(){
+ stopOrder?.();stopOrder=null;
  if(native&&(dialog?.kind==='picture'||dialog?.kind==='arrange'&&!session))native.landscape(false);
  overlays.innerHTML='';dialog=null;
  if(session){session.hold(false);live.paused(false)}
@@ -75,10 +78,12 @@ function closeDialog(){
  clearDialog();
 }
 function modal(kind,arg){
+ stopOrder?.();stopOrder=null;
  closeKeys?.();
  if(session){session.hold(true);live.paused(true)}
  dialog={kind,arg};
  overlays.innerHTML=ui.dialog(s,kind,arg,!!phone.s);
+ if(kind==='gameOrder')stopOrder=editOrder(overlays,dialog,Object.keys(games));
  if(kind==='menu'&&s.room?.game==='sand'){
    const buttons=[...pages.querySelectorAll('.sand-options button')];
    if(buttons.length)overlays.querySelector('.menuactions')?.insertAdjacentHTML('beforebegin',
@@ -214,7 +219,6 @@ function activate(room){
    calling:()=>phone.ready,
    serviceControl:()=>link.serviceControl()||phone.s?.mic?.enabled&&phone.s?.relay?.voiceBusyUntil>now(),
    pressured:()=>link.pressured,binary:b=>link.media(b),pending:()=>link.mediaPending('G'),
-   sandSwitched:()=>live.sandSwitched(),
    sandPasses,sandPaused:on=>live.paused(on||!!session?.overlay),
    endSandShare:()=>live.end(true),
    sandRedeem:(code,request)=>room.solo&&room.game==='sand'&&session?.room===room&&
@@ -508,6 +512,13 @@ function handle(a,arg,source){
  const r=s.room;
  if(!['close','avatar','toggle'].includes(a))desk.play('tap');
  switch(a){
+ case 'gameOrder':if(s.page==='home')modal('gameOrder');break;
+ case 'saveOrder':{
+   if(dialog?.kind!=='gameOrder'||!dialog.order)return;
+   const gameOrder=dialog.order;
+   if(!store('prefs',{...prefs,gameOrder}))return notice('设备空间不足，未能保存');
+   prefs.gameOrder=gameOrder;goto('home',true);break
+ }
  case 'tree':party.openTree();break;
  case 'cinema':clearDialog();party.watch(arg==='xt');break;
  case 'call':clearDialog();arrival.reset();phone.open();break;

@@ -1,13 +1,19 @@
 // Original illustrations. Everything scales in paper coordinates, including
 // the postmark on the folded version. No webfonts or network requests.
 const stationery=(()=>{
+ // Cite complete lines of the public-domain texts, paired with our own
+ // Chinese renderings. One sentence or poetic clause per printed line.
  const poems=[
   ['My starlight','Elizabeth Barrett Browning','Sonnet XLIII','1850',
-   'How do I love thee? Let me count the ways.','I love thee to the depth and breadth and height','My soul can reach, when feeling out of sight','For the ends of being and ideal grace.'],
+   ['How do I love thee?','我如何爱你？'],
+   ['Let me count the ways.','且听我细数。']],
   ['My summer day','William Shakespeare','Sonnet XVIII','1609',
-   'Shall I compare thee to a summer’s day?','Thou art more lovely and more temperate.'],
+   ['Shall I compare thee to a summer’s day?','可否把你比作夏日？'],
+   ['Thou art more lovely and more temperate.','你更明媚，也更温柔。']],
   ['My home','W. B. Yeats','He Wishes for the Cloths of Heaven','1899',
-   'But I, being poor, have only my dreams;','I have spread my dreams under your feet;','Tread softly because you tread on my dreams.']
+   ['But I, being poor, have only my dreams;','我一贫如洗，唯有梦。'],
+   ['I have spread my dreams under your feet;','我将梦铺在你脚下。'],
+   ['Tread softly because you tread on my dreams.','请轻些，脚下是我的梦。']]
  ];
  const repeat=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('');
  const sparkle=(x,y,s,col)=>'<path fill="'+col+'" transform="translate('+x+' '+y+') scale('+s+')" d="M0 -7 Q.8 -.8 5 0 Q.8 .8 0 7 Q-.8 .8 -5 0 Q-.8 -.8 0 -7"/>';
@@ -58,7 +64,7 @@ const stationery=(()=>{
    '<path fill="#fff8eb" d="M-3 54Q3 30 26 36Q31 17 56 23Q71 -10 102 21Q118 12 127 33Q148 25 158 41Q180 42 193 49L107 47L145 41L112 42Q98 32 90 40Q56 35 45 53Z M197 67Q210 55 236 55Q240 37 256 46Q277 16 303 36Q346 -11 374 25V53Q310 49 295 59L265 59L277 64Z"/>'+
    '<path fill="#6aa6a5" d="M0 91L48 59L69 76L128 50L171 88L218 71L231 85L310 59L360 78V131H0Z"/>'+
    '<path fill="#d2da71" d="M0 110Q55 70 146 87T292 90L360 74V140H0Z"/>'+
-   mills(153,57,1)+mills(110,70,.56)+
+   '<g id="postMill">'+mills(153,57,1)+'</g>'+mills(110,70,.56)+
    '<path fill="#4d916c" d="M0 91Q109 135 216 94Q292 77 360 103V140H0Z"/>'+
    '<path fill="#ffe1a4" d="M155 85Q221 91 142 105Q77 116 233 145H282Q95 118 162 105Q217 90 115 85"/>'+
    repeat(215,i=>{let x=rand()*360,y=105+36*rand(),h=rand()*15;if(x>117&&x<218)return '';return '<path d="M'+x+' '+y+'l-4 -'+h+'" stroke="#286350"/>'+disc(x-4,y-h,.8+rand()*2,['#ffd76b','#ff886a','#faf8e0','#fff6be'][i%4])})+
@@ -78,8 +84,8 @@ const stationery=(()=>{
  function spread(i){
   const [heading,author,work,year,...verse]=poems[i];
   return '<section id="paper"><svg viewBox="0 0 360 140" preserveAspectRatio="xMidYMid slice" aria-hidden="true">'+papers[i]()+
-   '</svg><div id="verso"><h2 id="salute">'+heading+'</h2><div class="post-rule">✦</div><blockquote lang="en">'+verse.map(line=>'<span>'+line+'</span>').join('')+
-   '</blockquote><cite>'+author+'</cite><small>'+work+' · '+year+'</small></div></section>'
+   '</svg><div id="verso"><h2 id="salute">'+heading+'</h2><div class="post-rule">✦</div><blockquote>'+verse.map(([en,zh])=>'<div><span lang="en">'+en+'</span><span lang="zh-CN">'+zh+'</span></div>').join('')+
+   '</blockquote><cite lang="en">'+author+'</cite><small lang="en">'+work+' · '+year+'</small></div></section>'
  }
  return {folded,spread}
 })();

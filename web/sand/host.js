@@ -1,32 +1,23 @@
-// Installed before the offline Cocos scripts. Give the game a local save
-// namespace. Its own clear() should never affect room identity or other saves.
+// Sandbox the recovery board. Never expose player identity or unrelated saves.
 (()=>{
  'use strict';
  let eligible=false;
  try{eligible=window.Duo?.oldSandWallet?.()===true}catch{}
  try{Object.defineProperty(window,'Duo',{value:undefined})}catch{}
  let saved,storageError=false;
- const native=location.hash==='#unity';
  const startingCoins=5200;
- const world=native?'duo_sand_unity':'duo_sand_world',classic=native?'duo_sand_unity_classic':'duo_sand_save';
- const key=location.hash==='#world'?world:classic,save=Object.create(null);
- // Only the magnet has the same effect in both games.
+ const key='duo_sand_world',save=Object.create(null);
  const count=(v,max,def=0)=>Number.isSafeInteger(v)&&v>=0?Math.min(v,max):def;
  const read=k=>JSON.parse(saved.getItem(k)||'{}');
- let classicStore,applyWorld;
- // The main album is the single source of truth. Import an older pair of
- // wallets only once, atomically with the merged balances. Classic progress
- // stays in ext137. Never re-import its mirror on a later launch.
+ // The recovery album owns its balance. Import coins and magnets from
+ // a pre-merge save exactly once and leave that save and Unity untouched.
  function balance(){
-  const data=read(world),a=JSON.parse(data.album||'{}');
+  const data=read(key),a=JSON.parse(data.album||'{}');
   const existing=Number.isSafeInteger(a.coins);
   let commit=false,legacy=existing;
   if(a.shared!==1){
-   // Unity always begins a transfer before opening its classic frame.
-   // A missing native ledger is not permission for a second starter grant.
-   if(native)throw Error('missing Unity wallet');
    let old;
-   try{old=JSON.parse(read(classic)?.ext137||'{}')}catch{}
+   try{old=JSON.parse(read('duo_sand_save')?.ext137||'{}')}catch{}
    legacy=legacy||Number.isSafeInteger(old?.coin);
    a.coins=Math.min(9999999,count(a.coins,9999999,Number.isSafeInteger(old?.coin)?0:startingCoins)+count(old?.coin,9999999));
    a.items=[0,1,2].map(i=>count(a.items?.[i],99999,3));
@@ -35,7 +26,7 @@
   }
   // This is the separate recovery save. Never add coins to the Unity
   // transfer mirror. Store the receipt and the balance in a single write.
-  if(!native&&a.starter!==2){
+  if(a.starter!==2){
    if(eligible&&legacy){
     if(!Number.isSafeInteger(a.coins)||a.coins<0||a.coins>9995319)throw Error('invalid balance');
     a.coins+=4680
@@ -44,50 +35,19 @@
   }
   if(commit){
    data.album=JSON.stringify(a);
-   saved.setItem(world,JSON.stringify(data))
+   saved.setItem(key,JSON.stringify(data))
   }
-  if(key===world)save.album=data.album;
-  return {coins:count(a.coins,9999999),items:[0,1,2].map(i=>count(a.items?.[i],99999))}
- }
- function reloadWallet(){
-  try{
-   const b=balance();
-   if(key===world){applyWorld?.(b);return}
-   const c=JSON.parse(save.ext137||'{}');
-   c.coin=b.coins;
-   c.PropBucket=b.items[2];
-   // Classic originally grants one of each prop on first launch. Its two
-   // unique props keep this grant. The magnet was already granted in story.
-   if(!c.HasGetNewUserGift){
-    c.PropWaitingBucket=count(count(c.PropWaitingBucket,99999)+1,99999);
-    c.PropAddSlot=count(count(c.PropAddSlot,99999)+1,99999);
-    c.HasGetNewUserGift=true
-   }
-   save.ext137=JSON.stringify(c);
-   if(classicStore){
-    classicStore.Coin=c.coin;
-    classicStore.PropBucket=c.PropBucket
-   }
-   saved.setItem(classic,JSON.stringify(save))
-  }catch{storageError=true}
- }
- function writeClassicBalance(){
-  const c=JSON.parse(save.ext137),data=read(world),a=JSON.parse(data.album);
-  if(a.shared!==1||!Number.isSafeInteger(c.coin)||!Number.isSafeInteger(c.PropBucket))return;
-  const magnet=count(c.PropBucket,99999),coins=count(c.coin,9999999);
-  if(coins===a.coins&&magnet===a.items[2])return;
-  a.items[2]=magnet;a.coins=coins;
-  data.album=JSON.stringify(a);saved.setItem(world,JSON.stringify(data))
+  save.album=data.album;
  }
  try{
   saved=window.localStorage;
   const data=read(key);
   for(const k of Object.keys(data))if(typeof data[k]==='string')save[k]=data[k];
-  reloadWallet()
+  balance()
  }catch{storageError=true}
  function commit(){
   try{
-   if(key===classic&&save.ext137&&!closed&&!held)writeClassicBalance();
+   if(storageError)return; // Never overwrite an unreadable save.
    if(Object.keys(save).length)saved.setItem(key,JSON.stringify(save));
    else saved.removeItem(key)
   }catch{storageError=true}
@@ -105,7 +65,7 @@
  // listener volume AFTER the optional mono game-only spectator tap.
  let level=0,held=false,closed=false,source=null,after=null;
  // Plain messages only. No parent references, credentials, or network
- // permissions are handed to the game. The classic save has no such API.
+ // permissions are handed to the game.
  let pending=null;
  function finish(reply={status:'offline'}){
   if(!pending)return;
@@ -121,7 +81,7 @@
   if(status==='ok')finish({status,request,id,coins});
   else finish({status})
  }
- if(key==='duo_sand_world')window.sandRedeem=async(code,request)=>{
+ window.sandRedeem=async(code,request)=>{
   if(typeof code!=='string'||!/^[A-Z0-9]{16}$/.test(code)||
     typeof request!=='string'||!/^[a-f0-9]{32}$/.test(request))return {status:'invalid'};
   if(closed||!window.parent||window.parent===window)return {status:'offline'};
@@ -182,13 +142,7 @@
  }
  const api=window.sandControl={
   ready:false,error:false,startingCoins,
-  bindWorld(fn){applyWorld=fn},
-  bindClassic(sto){classicStore=sto},
-  reloadWallet,
-  flushWallet(){
-   if(!closed&&classicStore&&!held)classicStore.syncData();
-   return !storageError
-  },
+  flushWallet(){return !storageError},
   get saveError(){return storageError},
   volume(value){level=Math.max(0,Math.min(1,value));for(const b of buses.values())volume(b)},
   hold(on){if(held===on)return;held=on;for(const b of buses.values())volume(b);pause()},

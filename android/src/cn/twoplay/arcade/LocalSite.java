@@ -39,14 +39,11 @@ final class LocalSite {
             + "script-src " + FLASH + " 'wasm-unsafe-eval'; style-src 'unsafe-inline'; "
             + "font-src " + FLASH + " data: blob:; img-src " + FLASH + " data: blob:; "
             + "media-src " + FLASH + " data: blob:; connect-src " + FLASH;
-    // The offline Cocos frame has no need for the lobby's sockets, the
-    // microphone, camera, or any scripts from outside its own asset tree.
-    // This pinned Cocos build generates prefab deserializers with Function.
-    // Keep that exception local to this frame and disallow inline scripts.
+    // Only the local recovery scripts are allowed. No runtime code generation.
     private static final String SAND_CSP = "default-src 'none'; base-uri 'none'; "
             + "frame-ancestors 'self'; object-src 'none'; frame-src 'none'; "
             + "worker-src 'none'; form-action 'none'; "
-            + "script-src " + SAND + " 'unsafe-eval'; style-src " + SAND + " 'unsafe-inline'; "
+            + "script-src " + SAND + "; style-src " + SAND + " 'unsafe-inline'; "
             + "font-src " + SAND + " data: blob:; img-src " + SAND + " data: blob:; "
             + "media-src " + SAND + " data: blob:; connect-src " + SAND;
     // The star field only needs packaged assets and object URLs. The lobby
@@ -106,10 +103,6 @@ final class LocalSite {
             case "wasm": return file.startsWith("flash/") ? "application/wasm" : null;
             case "swf": return file.startsWith("flash/") ? "application/x-shockwave-flash" : null;
             case "xml": return file.startsWith("flash/") ? "application/xml" : null;
-            // Sand levels and bucket lists are binary MessagePack despite
-            // the .txt suffix. A UTF-8 conversion destroys the level data.
-            case "dbbin": case "txt":
-                return file.startsWith("sand/") ? "application/octet-stream" : null;
             case "css": return "text/css";
             case "json": return "application/json";
             case "svg": return "image/svg+xml";

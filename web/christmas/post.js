@@ -85,11 +85,30 @@ const post=(()=>{
   }
   seal.focus({preventScroll:true});return true
  }
+ // Android can substitute a wider italic face. Measure natural advances
+ // once on opening and after a resize, never on the animation clock.
+ function fitLines(){
+  if(!card.open)return;
+  const quote=card.querySelector('blockquote');
+  quote.style.removeProperty('font-size');
+  const lines=[...quote.querySelectorAll('span[lang="en"]')];
+  for(const line of lines)line.style.removeProperty('transform');
+  const width=quote.clientWidth;
+  const longest=Math.max(...lines.map(line=>line.scrollWidth));
+  if(!width||longest<=width)return;
+  const ideal=parseFloat(getComputedStyle(quote).fontSize)*width/longest;
+  quote.style.fontSize=Math.max(14,ideal-.1)+'px';
+  for(const line of lines){
+   if(line.scrollWidth<=width)continue;
+   line.style.transform='scaleX('+width/line.scrollWidth+')'
+  }
+ }
+ window.addEventListener('resize',fitLines);
  seal.onclick=()=>{
   if(card.open||seal.hidden||v!==theme||way||viewer.open||edit.open)return;
   clearTimeout(tapTimer);tapTimer=0;showMenu(false);
   departed=true;clearFlight();remember(1);
-  card.firstChild.innerHTML=stationery.spread(theme);card.showModal();
+  card.firstChild.innerHTML=stationery.spread(theme);card.showModal();fitLines();
   seal.hidden=true;card.scrollTop=0
  };
  card.oncancel=e=>{e.preventDefault();store()};

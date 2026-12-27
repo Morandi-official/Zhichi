@@ -7,7 +7,7 @@ const host=readFileSync(new URL('../web/sand/host.js',import.meta.url),'utf8');
 const origin='https://appassets.androidplatform.net';
 const code='ABCD1234EFGH5678',key=n=>n.toString(16).padStart(32,'0');
 const messages=[],timers=new Map();
-let serial=0,check,child,back,frames,fx,switched,storage,notices;
+let serial=0,check,child,frames,fx,storage,notices;
 globalThis.location={origin};
 globalThis.setInterval=fn=>{check=fn;return 1};
 globalThis.clearInterval=()=>{check=null};
@@ -33,7 +33,7 @@ function element(){
 }
 globalThis.document={createElement(k){
  const node=element();
- if(k==='button')back=node;
+ assert.notEqual(k,'button','no return-to-main accessory');
  if(k==='iframe'){
   frames.push(node);
   Object.defineProperty(node,'src',{set(url){load(node,url)}});
@@ -63,30 +63,23 @@ function load(frame,url){
   const run=ctrl[key];
   ctrl[key]=value=>{ctx[key]=key==='close'||value;run(value)}
  }
- ctx.reloads=ctx.flushes=0;
- const {reloadWallet,flushWallet}=ctrl;
- ctrl.reloadWallet=()=>{ctx.reloads++;return reloadWallet()};
+ ctx.flushes=0;
+ const {flushWallet}=ctrl;
  ctrl.flushWallet=()=>{
   if(ctx.cannotSave||ctx.paused)return false;
   ctx.flushes++;return flushWallet()
  };
  frame.canvas={};
- frame.contentDocument={
-  getElementById:()=>frame.canvas,
-  querySelector(q){
-   assert.equal(q,'.sand-checkout button[type="button"]');
-   return ctx.cancel
-  }
- }
+ frame.contentDocument={getElementById:()=>frame.canvas}
 }
 function open(send=(code,request)=>{messages.push({code,request});return true},initial=new Map()){
- frames=[];switched=0;storage=initial;notices=[];
+ frames=[];storage=initial;notices=[];
  fx={mem:{},solo:true};
- sand.mount({after(){}},fx,{sound:{},sandRedeem:send,notice:s=>notices.push(s),sandSwitched(){switched++}});
+ sand.mount({after(){}},fx,{sound:{},sandRedeem:send,notice:s=>notices.push(s)});
  assert.equal(frames.length,1);
  child=frames[0].contentWindow;
  assert.equal(child.location.hash,'#world');
- assert(back.hidden);
+ assert.equal(child.sandControl.classic,undefined);
  check();
  assert.equal(fx.sand.ready,true);
  assert.equal(fx.sand.canvas,frames[0].canvas);
@@ -120,10 +113,10 @@ for(const both of [true,false]){
   assert.equal(a.coins,both?100:0);
   assert.deepEqual(a.items,both?[7,8,11]:[3,3,5]);
   if(both){assert.equal(a.stage,3);assert.deepEqual(a.gifts,['008'])}
-  child.sandControl.classic();check();
-  const c=JSON.parse(frames[1].contentWindow.localStorage.getItem('ext137'));
-  assert.equal(c.coin,a.coins);
-  assert.deepEqual([c.PropWaitingBucket,c.PropAddSlot,c.PropBucket,c.levelNum],[4,6,a.items[2],16]);
+  assert.equal(frames.length,1);
+  const c=JSON.parse(JSON.parse(data.get('duo_sand_save')).ext137);
+  assert.equal(c.coin,both?23:0);
+  assert.deepEqual([c.PropWaitingBucket,c.PropAddSlot,c.PropBucket,c.levelNum],[4,6,2,16]);
   cleanup(game)
  }
 }
@@ -136,117 +129,18 @@ let game=open();
  assert.equal(child.stream,voice);
  assert.deepEqual(active(),[world]);
  child.draw();
- child.sandControl.classic();
- assert.equal(frames.length,2);
- const classic=frames[1],other=classic.contentWindow;
- assert.equal(other.location.hash,'');
- assert.equal(other.sandRedeem,undefined);
- assert.equal(other.sandControl.classic,undefined);
- assert(!window.listening()&&!game.ready);
- assert.deepEqual(active(),[classic]);
- assert(child.paused&&!child.draw&&!child.stream);
- assert.equal(child.flushes,1);
- assert.equal(game.canvas,null);
- assert(!back.hidden&&back.hasAttribute('data-sand-return'));
- check();
- assert(game.ready);
- assert.equal(game.canvas,classic.canvas);
- assert.equal(switched,1);
- assert.equal(other.reloads,0);
- assert.equal(other.volume,.3*.6*1.4);
- assert.equal(other.stream,voice);
- late();other.draw();
- assert.deepEqual(samples,[world.canvas,classic.canvas]);
- fx.mem.freeze(true);
- assert(other.paused);other.draw();back.onclick();
- assert.deepEqual(active(),[classic]);
- fx.mem.freeze(false);
- assert(!other.paused&&child.paused);
- const stale=other.draw;
- game.volume(.8);
- back.onclick();
- assert.equal(switched,2);
- assert(back.hidden&&window.listening());
- assert.deepEqual(active(),[world]);
- assert(other.paused&&!other.draw&&!other.stream);
- assert.equal(other.flushes,2);
- assert.equal(child.reloads,1);
- assert(!child.paused&&game.ready);
- assert.equal(child.stream,voice);
- assert.equal(child.volume,.8);
- stale();child.draw();
- assert.deepEqual(samples,[world.canvas,classic.canvas,world.canvas]);
- child.sandControl.classic();
- assert.equal(frames.length,2,'reuse the paused game');
- assert.equal(game.canvas,classic.canvas);
- assert.equal(other.reloads,1);
- assert.equal(switched,3);
- assert(!check);
- cleanup(game);
- assert(child.close&&other.close);
- assert.equal(other.flushes,3);
- assert.equal(child.flushes,2)
-}
-// Real bridge, separate game progress, one wallet. The classic engine's
-// in-memory changes must be flushed before hold() suppresses its writes.
-{
- game=open();
- const world=frames[0];
- const album=()=>JSON.parse(child.localStorage.getItem('album'));
- let current;
- child.sandControl.bindWorld(w=>{current={coins:w.coins,items:[...w.items]}});
- child.localStorage.setItem('album',JSON.stringify({...album(),stage:17,coins:711,items:[8,4,5]}));
+ assert.deepEqual(samples,[world.canvas]);
+ assert(child.volume>0&&child.volume<1);
+ fx.mem.freeze(true);late();
+ assert(child.paused);assert.equal(samples.length,1);assert.equal(child.flushes,1);
+ fx.mem.freeze(false);late();
+ assert(!child.paused);assert.deepEqual(samples,[world.canvas,world.canvas]);
  child.cannotSave=true;
- child.sandControl.classic();
- assert.equal(frames.length,1);
- assert.equal(notices.length,1);
- assert.deepEqual(active(),[world]);
- child.cannotSave=false;
- child.sandControl.classic();check();
- const classic=frames[1],ctx=classic.contentWindow;
- const read=()=>JSON.parse(ctx.localStorage.getItem('ext137'));
- assert.equal(read().coin,711);assert.equal(read().PropWaitingBucket,1);assert.equal(read().PropAddSlot,1);assert.equal(read().PropBucket,5);
- const sto={Coin:211,PropWaitingBucket:2,PropAddSlot:5,PropBucket:6,
-  syncData(){
-   ctx.localStorage.setItem('ext137',JSON.stringify({...read(),levelNum:7,coin:this.Coin,
-    PropWaitingBucket:this.PropWaitingBucket,PropAddSlot:this.PropAddSlot,PropBucket:this.PropBucket}))
-  }};
- ctx.sandControl.bindClassic(sto);
- let cancelled=0;
- ctx.cancel={click(){
-  assert(!ctx.paused);
-  cancelled++;ctx.cancel=null
- }};
- ctx.cannotSave=true;back.onclick();
- assert.equal(notices.length,2);assert.deepEqual(active(),[classic]);assert(!ctx.paused);
- assert.equal(cancelled,0);
- ctx.cannotSave=false;back.onclick();
- assert.equal(cancelled,1);
- assert.deepEqual(current,{coins:211,items:[8,4,6]});
- assert.equal(album().stage,17);
- child.localStorage.setItem('album',JSON.stringify({...album(),coins:291,items:[7,3,2]}));
- child.sandControl.classic();
- assert.equal(sto.Coin,291);assert.deepEqual([sto.PropWaitingBucket,sto.PropAddSlot,sto.PropBucket],[2,5,2]);
- assert.equal(read().levelNum,7);
- cleanup(game)
+ fx.mem.freeze(true);assert.equal(notices.length,1);
+ cleanup(game);late();assert.equal(samples.length,2);
+ assert(child.close)
 }
-for(const failure of [false,true]){
- game=open();
- child.sandControl.classic();
- const stale=check,broken=frames[1].contentWindow;
- broken.sandControl.ready=false;broken.sandControl.error=failure;
- check();
- assert(!game.ready&&!back.hidden);
- back.onclick();stale();
- assert(broken.close&&frames[1].removed);
- assert(game.ready&&back.hidden);
- assert.deepEqual(active(),[frames[0]]);
- child.sandControl.classic();
- check();
- assert.equal(game.canvas,frames[2].canvas);
- cleanup(game)
-}
-console.log('Sand switching: lazy startup, two retained canvases, wallet, volume, spectator hooks, pause and failed launch recovery OK');
+console.log('Sand: single recovery frame, wallet import, volume, spectator hooks and pause OK');
 
 game=open();
 for(const [c,k] of [[code.toLowerCase(),key(1)],[code+'1',key(1)],[code,'abc'],[code,'F'.repeat(32)],[[code],key(1)]]){
@@ -258,7 +152,6 @@ window.message(child,msg,'https://other.test');
 window.message(child,{...msg,code:code.toLowerCase()});
 assert.equal(messages.length,0);
 let first=child.sandRedeem(code,key(1));
-child.sandControl.classic();
 assert.equal(frames.length,1,'never interrupt a redemption');
 assert.deepEqual(messages,[{code,request:key(1)}]);
 assert.deepEqual(await result(child.sandRedeem(code,key(2))),{status:'limited'});

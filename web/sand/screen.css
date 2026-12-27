@@ -9,13 +9,9 @@ body{display:flex;align-items:center;justify-content:center}
  position:relative;overflow:hidden;
  width:100vw;max-width:56.222vh;height:100vh;max-height:226vw
 }
-#Cocos3dGameContainer,#GameCanvas{display:block;outline:none;width:100%;height:100%}
-#feedback{
- position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);white-space:nowrap;
- padding:10px 16px;background:#112148ed;border-radius:14px;font-size:15px;pointer-events:none
-}
+#GameCanvas{display:block;outline:none;width:100%;height:100%}
 /* Same rounded blue rim, gold header and two-colour controls as the
-   Unity settings panel. Also used in the isolated Classic frame. */
+   Unity settings panel. */
 .sand-gifts{
  position:fixed;inset:0;z-index:10;display:flex;justify-content:center;
  align-items:flex-start;background:rgba(26,15,21,.61);touch-action:manipulation;
@@ -60,7 +56,7 @@ body{display:flex;align-items:center;justify-content:center}
 .sand-gifts button[type=submit]{--sand-edge:#3a8704;--sand-light:#baff2b;--sand-base:#56d30b}
 .sand-gifts button:disabled{filter:grayscale(.72);opacity:.78}
 .sand-gifts button:not(:disabled):active{transform:translateY(2px) scale(.94)}
-.sand-gifts.sand-checkout p,.sand-gifts input[hidden]+p{
+.sand-gifts input[hidden]+p{
  padding:17px 8px;background:#fffdfa;border-radius:18px;font-size:clamp(16px,4.6vw,20px);margin:0 0 22px
 }
 @keyframes sand-card-in{from{transform:scale(.88);opacity:.35}to{transform:scale(1);opacity:1}}

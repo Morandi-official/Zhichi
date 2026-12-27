@@ -78,16 +78,6 @@ export class Spectate{
   cast.source=sand;
   if(this.perfActive)cast.up.net.perf=this.perf
  }
- sandSwitched(){
-  const old=this.cast,s=this.ui.session();
-  if(!old||s?.g.id!=='sand')return;
-  if(old.source===s.fx.sand){old.refresh();return}
-  try{
-   const net=old.net||old.up.net,seq=old.nativeSand?old.seq:old.up.seq;
-   this.disconnect?.();old.close();this.disconnect=null;
-   this.startSand(s,net,seq)
-  }catch{this.end(true,'观战画面切换失败，请重新邀请')}
- }
  perfSample(){
   // A Unity SurfaceView is rendered outside the WebView. Absent local
   // draws are unmeasured, not a 0 FPS stall. Keep the measured JPEG rate
@@ -267,7 +257,7 @@ export class Spectate{
     if(m.game==='ice')this.board.style.imageRendering='pixelated';
     if(m.game==='sand'){
      // No audio track is signalled for native games. Only present a mute
-     // switch after the standard/classic game's first audio arrives.
+     // switch after the game's first audio arrives.
      const audio=this.el.querySelector('[data-live=audio]');
      audio.hidden=true;
      net.hear=()=>audio.hidden=false

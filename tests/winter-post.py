@@ -63,6 +63,19 @@ with sync_playwright() as w:
         page.locator('#letter[open]').wait_for()
         text=page.locator('blockquote').inner_text()
         assert ['How do I love thee','Shall I compare thee','my dreams'][i] in text
+        rows=page.locator('blockquote>div')
+        assert rows.count()==[2,2,3][i]
+        assert page.locator('cite').inner_text() and page.locator('#verso small').inner_text()
+        assert rows.evaluate_all('''lines=>lines.every(line=>{
+             const box=line.getBoundingClientRect()
+             return ['en','zh-CN'].every(lang=>{
+                const t=line.querySelector('span[lang="'+lang+'"]')
+                if(!t||!t.innerText.trim())return false
+                const range=new Range;range.selectNodeContents(t)
+                const r=range.getBoundingClientRect()
+                return r.left>=box.left-1&&r.right<=box.right+1&&r.height<=parseFloat(getComputedStyle(t).lineHeight)+2
+             })
+        })''')
         shot('letter'+str(i))
         assert page.evaluate('letter.scrollWidth<=letter.clientWidth&&keep.getBoundingClientRect().bottom<=innerHeight+1')
         touch('#keep')
