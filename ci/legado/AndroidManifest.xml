@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application android:label="Reader QA" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:appComponentFactory="cn.twoplay.arcade.ReaderFactory">
         <activity android:exported="true" android:name="cn.twoplay.arcade.Launcher" />
         <activity android:name="io.legado.app.ui.main.MainActivity" android:process=":reader" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:configChanges="locale|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|layoutDirection" android:alwaysRetainTaskState="true" android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize" android:supportsPictureInPicture="true" />
