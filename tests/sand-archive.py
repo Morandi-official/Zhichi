@@ -12,6 +12,18 @@ ROOT=Path(__file__).resolve().parents[1]
 jar=Path(sys.argv[1]).resolve()
 assert sha256(jar.read_bytes()).hexdigest()=='dfb7bae2f404cfe0b72b4d23944698cb716b7665171812a0a4d0f5926c0fac79'
 stubs={
+'android.net.Uri':r'''
+ public final class Uri {
+    public static String encode(String value){
+       return java.net.URLEncoder.encode(value,java.nio.charset.StandardCharsets.UTF_8)
+           .replace("+","%20").replace("%21","!").replace("%7E","~").replace("%27","'")
+           .replace("%28","(").replace("%29",")");
+    }
+    public static String decode(String value){
+       return java.net.URLDecoder.decode(value.replace("+","%2B"),java.nio.charset.StandardCharsets.UTF_8);
+    }
+ }
+''',
 'android.content.Context':'''
  import java.io.File;
  import java.util.HashMap;
@@ -106,7 +118,7 @@ stubs={
       String data="{\"sand\":{\"schema\":1,\"gold\":0,\"curLevelId\":348,\"playedLevelIds\":[101,102],"+
       "\"ownCollects\":[101,102,348],\"props\":{\"remove\":1,\"refresh\":0,\"magnet\":3},"+
       "\"guideRecord\":{\"zhichiWalletV2\":1,\"zhichiLevelPassV1\":4,\""+receipt+"\":1}},"+
-      "\"sandSavedAtUnixMilliseconds\":1798888123456,\"version\":\"海滩 <&> 1.0.2\"}";
+      "\"sandSavedAtUnixMilliseconds\":1798888123456,\"version\":\"海滩 <&> +%😀 1.0.2\"}";
       JSONObject payload=body(data);
       assert read().getBoolean("empty");
       assert restore(new JSONObject(payload.toString()).put("sha256","0".repeat(64))).getString("error").equals("invalid");
@@ -124,7 +136,7 @@ stubs={
       assert read().getBoolean("empty");
       assert restore(payload).getBoolean("restored");
       assert Files.readString(file).contains("PRIVATE");
-      assert Files.readString(file).contains("海滩 &lt;&amp;&gt;");
+      assert Files.readString(file).contains("%E6%B5%B7%E6%BB%A9%20%3C%26%3E%20%2B%25%F0%9F%98%80");
       JSONObject snap=read();
       assert snap.getString("data").equals(payload.getString("data"));
       assert snap.getString("sha256").equals(payload.getString("sha256"));
@@ -150,7 +162,11 @@ stubs={
       ArchiveCheck target=new ArchiveCheck(root.resolve("other"));
       assert target.restore(snap).getBoolean("restored");
       assert target.read().getString("data").equals(snap.getString("data"));
-      for(String bad:new String[]{original.substring(0,120),"<map><string name=\"UserData\">broken</string></map>",
+      String actual=Files.readString(target.file);
+      assert actual.contains("<string name=\"UserData\">%7B%22sand%22%3A");
+      assert actual.contains("__UNITY_PLAYERPREFS_VERSION__");
+      assert original.indexOf("__UNITY_PLAYERPREFS_VERSION__")==original.lastIndexOf("__UNITY_PLAYERPREFS_VERSION__");
+      for(String bad:new String[]{original.replace("%7B","%7X"),original.substring(0,120),"<map><string name=\"UserData\">broken</string></map>",
        "<!DOCTYPE foo SYSTEM 'file:///dev/null'><map/>",original.replace("</map>","<string name=\"UserData\">other</string></map>")}){
         Files.writeString(file,bad);
         assert !read().getBoolean("ok");

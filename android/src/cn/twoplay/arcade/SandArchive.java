@@ -1,6 +1,7 @@
 package cn.twoplay.arcade;
 
 import android.content.Context;
+import android.net.Uri;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileLock;
@@ -53,17 +54,21 @@ final class SandArchive {
         String xml,value;
         long at;
         int depth;
-        boolean map,entries;
+        boolean map,entries,version;
         StringBuilder string;
         @Override public void startElement(String ns,String local,String tag,Attributes attrs) throws SAXException {
             depth++;
+            if(tag==null||tag.isEmpty())tag=local;
             if(depth>8||string!=null)throw new SAXException();
             if(depth==1){
                 if(!"map".equals(tag)||map)throw new SAXException();
                 map=true;
             }else if(depth==2){
                 entries=true;
-                if("UserData".equals(attrs.getValue("name"))){
+                String name=attrs.getValue("name");
+                if(name==null)name=attrs.getValue("","name");
+                if("__UNITY_PLAYERPREFS_VERSION__".equals(name))version=true;
+                if("UserData".equals(name)){
                     if(!"string".equals(tag)||value!=null)throw new SAXException();
                     string=new StringBuilder();
                 }
@@ -118,6 +123,15 @@ final class SandArchive {
         factory.setNamespaceAware(false);
         factory.newSAXParser().parse(new InputSource(new StringReader(result.xml)),result);
         if(!result.map||result.depth!=0)throw new Invalid();
+        // The Android PlayerPrefs v2 backend URI-encodes string values before
+        // SharedPreferences writes XML. Keep the original JSON bytes on the
+        // wire, and decode once only. Never treat a literal '+' as whitespace.
+        String stored=result.value;
+        if(stored!=null&&stored.startsWith("%")){
+            String raw=Uri.decode(stored);
+            if(!Uri.encode(raw).equals(stored))throw new Invalid();
+            result.value=raw;
+        }
         return result;
     }
     private static JSONObject object(String input) throws Exception {
@@ -208,8 +222,9 @@ final class SandArchive {
             String xml=current.entries?current.xml:"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<map>\n</map>\n";
             int end=xml.lastIndexOf("</map>");
             if(end<0)throw new Invalid();
-            String quoted=value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\r","&#13;");
-            String merged=xml.substring(0,end)+"    <string name=\"UserData\">"+quoted+"</string>\n"+xml.substring(end);
+            String marker=current.version?"":"    <int name=\"__UNITY_PLAYERPREFS_VERSION__\" value=\"1\" />\n";
+            String merged=xml.substring(0,end)+marker+"    <string name=\"UserData\">"+
+                    Uri.encode(value)+"</string>\n"+xml.substring(end);
             File dir=file.getParentFile();
             if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException();
             File tmp=File.createTempFile("sand-archive-",".tmp",dir);
