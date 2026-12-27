@@ -50,9 +50,10 @@ const plugin={name:'local-games',setup(ctx){
  ctx.onLoad({filter:/\/web\/catalog.js$/},()=>({contents:'export const catalog={'+Object.keys(result).map(id=>id+':require("./'+id+'.cjs").default').join(',')+'};'}));
  ctx.onResolve({filter:/^\.\/[a-z]+\.cjs$/},({path})=>({path,external:true}));
 }};
+const define={__ZHICHI_ADMIN_FILES__:JSON.stringify(Object.fromEntries(['console.js','console.css','index.html'].map(f=>[f,fs.readFileSync('server/admin/public/'+f,'utf8')])))};
 for(const file of ['main','verify']){
  if(!fs.existsSync('server/'+file+'.mjs'))continue;
- await build({...base,entryPoints:['server/'+file+'.mjs'],outfile:filename(file),plugins:[plugin]});result[file]=fs.statSync(filename(file)).size
+ await build({...base,entryPoints:['server/'+file+'.mjs'],outfile:filename(file),plugins:[plugin],define});result[file]=fs.statSync(filename(file)).size
 }
 // Remove only generated modules recorded by the previous build, never user
 // files outside this output folder or any game saves.

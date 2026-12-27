@@ -1,3 +1,4 @@
+import {createAdmin} from './admin/console.mjs';
 import {createServer as http} from 'node:http';
 import {createServer as https} from 'node:https';
 import {WebSocketServer} from 'ws';
@@ -14,6 +15,7 @@ export function listen(games,opts={}) {
  function request(req,res){
    res.setHeader('Cache-Control','no-store');
    res.setHeader('X-Content-Type-Options','nosniff');
+   if(admin&&(req.url==='/admin'||req.url.startsWith('/admin/')))return admin(req,res);
    if(req.url==='/v1/day/feed'&&req.method==='POST'){
      day.feed(req,res).catch(()=>res.destroy());return
    }
@@ -32,6 +34,7 @@ export function listen(games,opts={}) {
  srv.headersTimeout=7500;srv.requestTimeout=9000;srv.keepAliveTimeout=4000;srv.maxConnections=110;
  const previews=new WebSocketServer({noServer:true,maxPayload:browseLimit,perMessageDeflate:false});
  const day=dayService(opts.dir,opts.day);
+ const admin=!local&&opts.dir&&opts.adminOrigin?createAdmin({dir:opts.dir,hub,day,previews,origin:opts.adminOrigin}):null;
  const rates=new Map();
  // Only cinema JPEGs may exceed the older game and call packet size. The
  // hub enforces separate limits for controls, SDP/ICE and each media type.

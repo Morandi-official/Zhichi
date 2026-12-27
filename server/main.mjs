@@ -9,6 +9,7 @@ if(process.argv.includes('--probe')){
 const cred=process.env.CREDENTIALS_DIRECTORY;
 const release=!!cred;
 const server=listen(catalog,{
+ adminOrigin:release?'https://games.example.invalid':null,
  ice:optionalIce(cred),
  port:release?443:4316,
  dir:process.env.STATE_DIRECTORY||null,
