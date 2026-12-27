@@ -38,10 +38,10 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin 8423fdec55e2810fdc5234533db7ad3aaf88a0a9
-          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 8423fdec55e2810fdc5234533db7ad3aaf88a0a9
-          git -C source checkout -q --detach 8423fdec55e2810fdc5234533db7ad3aaf88a0a9
-          test "$(git -C source rev-parse HEAD)" = '8423fdec55e2810fdc5234533db7ad3aaf88a0a9'
+          git -C source fetch --quiet --no-tags --filter=blob:none origin 952846484aa2631628343b4830634bdfe7543767
+          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 952846484aa2631628343b4830634bdfe7543767
+          git -C source checkout -q --detach 952846484aa2631628343b4830634bdfe7543767
+          test "$(git -C source rev-parse HEAD)" = '952846484aa2631628343b4830634bdfe7543767'
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
