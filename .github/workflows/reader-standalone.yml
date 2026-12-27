@@ -1,5 +1,12 @@
 name: Offline car integration and reader regression
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_offline_car:
+        description: 'Also test NetEase 6.2.81 and accept its privacy dialog only on this disposable offline emulator'
+        type: boolean
+        required: false
+        default: false
 permissions: {}
 jobs:
   compile:
@@ -74,4 +81,6 @@ jobs:
             }
           mv "$RUNNER_TEMP/out157/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Verify both native modules on the offline AVD
+        env:
+          CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
         run: bash ci/reader-avd.sh

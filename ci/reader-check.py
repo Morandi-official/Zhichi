@@ -641,6 +641,7 @@ def search_fixture_books():
 
 
 def test_car(landing,reopen=False):
+    check(os.getenv('CONFIRM_OFFLINE_CAR')=='true','no-car-opt-in')
     step('original car UI from signed-in fixture profile, offline')
     import runpy
     probe=runpy.run_path(str(Path(__file__).resolve().parent/'music-probe/probe.py'))
@@ -744,7 +745,10 @@ def main():
     check('fixture=ok' in seed and 'INSTRUMENTATION_CODE: -1' in seed, 'profile-seed')
     sh('am', 'force-stop', APP)
     step('four tabs and inline room actions')
-    landing=test_car(start())
+    allow_car=os.getenv('CONFIRM_OFFLINE_CAR')=='true'
+    landing=start()
+    if allow_car:
+        landing=test_car(landing)
     sh('logcat','-c')
     landing=hongguo(landing,False)
     landing=hongguo(landing,True)
@@ -774,9 +778,10 @@ def main():
     isolated()
     print('PASS second launch, without reinstall or network',flush=True)
     search_fixture_books()
-    step('private automotive service on offline emulator')
-    shelf_fixture('media')
-    print('PASS private media service, browser root and session token without account or playback',flush=True)
+    if allow_car:
+        step('private automotive service on offline emulator')
+        shelf_fixture('media')
+        print('PASS private media service, browser root and session token without account or playback',flush=True)
     print('PASS offline single APK Hongguo TV and Legado regression',flush=True)
 
 if __name__=='__main__':
