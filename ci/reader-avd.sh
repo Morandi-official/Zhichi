@@ -54,6 +54,8 @@ if grep -Eq '^default .*dev (wlan|rmnet|eth)' evidence/routes;then exit 1;fi
 test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
 echo 'PASS isolated API 35 AVD before install'
 adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
+# Only the disposable emulator receives this randomly generated offline identity.
+sed -i '/String who=/a\            if(!access.edit().putString("owner",who).commit())return;' "$ci/ProfileFixture.java"
 bash "$ci/profile-fixture.sh" "$sdk" "$platform"
 # Production builds are not debuggable. Use only a test instrumentation signed
 # with this AVD's disposable key. No reader code, test hooks or fixtures are
