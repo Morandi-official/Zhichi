@@ -313,7 +313,7 @@ final class ReaderShelf implements Runnable {
                     String.class,int.class,int.class,boolean.class,boolean.class,boolean.class,String.class)
                     .newInstance(511,h.url,null,null,h.index,h.pos,false,true,true,null);
             Object event=loader.loadClass("w00.f0").getConstructor(loader.loadClass("mb.g"),boolean.class)
-                    .newInstance(route,true);
+                    .newInstance(route,false);
             Object bus=a.getClass().getField("f1").get(a);
             if (!Boolean.TRUE.equals(loader.loadClass("c90.m1").getMethod("i",Object.class).invoke(bus,event)))
                 throw new IllegalStateException();
