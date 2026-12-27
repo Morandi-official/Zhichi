@@ -57,7 +57,17 @@ jobs:
           cd source
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
             JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out149" 149 \
-            >"$RUNNER_TEMP/build149.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build149.log" | tail -1; exit 1; }
+            >"$RUNNER_TEMP/build149.log" 2>&1 || {
+              python3 -IB - "$RUNNER_TEMP/build149.log" <<'PYBUILD'
+          import sys,re
+          s=open(sys.argv[1],errors="replace").read()
+          for f,line in re.findall(r'File "[^"]*/(package.py|pack.py|player.py|build.py|app-build.mjs)", line (\d+)',s)[-5:]:
+              print("build location",f,line)
+          for match in ("CHECK package","CHECK alignment","curl:","error:","AssertionError","BadZipFile","java.lang.","Traceback","IOException","Mismatched resource","Unexpected","Permission denied","429","403","404","500","502","503","biometric","No such file","Killed","MemoryError","FAIL"):
+              if match in s:print("seen",match)
+          PYBUILD
+              exit 1
+            }
           mv "$RUNNER_TEMP/out149/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Verify standalone reader on the offline AVD
         run: bash ci/reader-avd.sh
