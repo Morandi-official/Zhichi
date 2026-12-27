@@ -29,6 +29,7 @@ cleanup() {
    fi
 }
 trap cleanup EXIT
+trap 'echo "CHECK Android package step $LINENO" >&2' ERR
 mkdir "$scratch"/{gen,classes,dex}
 # io.github.webrtc-sdk:android (unshaded org.webrtc). Stay on the same
 # 64-bit ABI as the bundled game. A second ABI would disable translation
@@ -106,7 +107,8 @@ if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   echo 'package com.netease.cloudmusic.activity; public class CloudMusicRNActivity extends android.app.Activity {}' >"$scratch/CloudMusicRNActivity.java"
   java -Xmx128M -jar tools/ecj.jar -source 8 -target 8 -bootclasspath "$platform" -proc:none -encoding UTF-8 -g:none -d "$scratch/car-api" "$scratch/CloudMusicApplication.java" "$scratch/CloudMusicRNActivity.java"
   classpath+=":$scratch/car-api"
-  d8opt+=(--classpath "$scratch/car-api")
+  jar cf "$scratch/car-api.jar" -C "$scratch/car-api" .
+  d8opt+=(--classpath "$scratch/car-api.jar")
   classpath+=":$scratch/player/stubs.jar"
   d8opt+=(--classpath "$scratch/player/stubs.jar")
 fi
