@@ -56,7 +56,7 @@ import android.widget.TextView;
 
 @SuppressWarnings("deprecation")
 public final class MainActivity extends Activity {
-    private static final int NIGHT = 0xff101127;
+    private static final int PAPER = 0xfffaf7f3;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private FrameLayout stage;
     private volatile WebView game;
@@ -98,7 +98,6 @@ public final class MainActivity extends Activity {
     private final ReaderVoice readerVoice=new ReaderVoice(this,this::readerEvent);
     private final ReaderFiles readerFiles=new ReaderFiles(this,this::readerEvent);
     private final DayMedia dayMedia=new DayMedia(this);
-    private final DayVoice dayVoice=new DayVoice(this);
     private final java.util.concurrent.atomic.AtomicReference<String> dayTarget=new java.util.concurrent.atomic.AtomicReference<>("");
     private volatile long dayTouch=-5000;
     private static final int DAY_NOTIFY=2903;
@@ -135,7 +134,7 @@ public final class MainActivity extends Activity {
         }
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
         stage=new FrameLayout(this);
-        stage.setBackgroundColor(NIGHT);
+        stage.setBackgroundColor(PAPER);
         stage.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
                 fitScreen(v,insets);
@@ -232,7 +231,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);sand.focus(focused);
-        if (!focused) storageOwner=null;
+        if (!focused) {storageOwner=null;dayMedia.cancelHold();}
         if (focused) { immersive(); calls.resume(); resumeCallAudio(); }
     }
 
@@ -244,7 +243,7 @@ public final class MainActivity extends Activity {
         WebView w=new WebView(this);
         final ProfileStore profile=new ProfileStore(getApplicationContext());
         game=w;
-        w.setBackgroundColor(NIGHT);
+        w.setBackgroundColor(PAPER);
         w.setSaveEnabled(false);
         w.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         w.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -373,7 +372,7 @@ public final class MainActivity extends Activity {
         return foreground && hasWindowFocus() && trusted(owner) && owner.getParent()==stage
                 && !cinema.active() && !sand.active() && !calls.prompting();
     }
-    boolean dayVoiceAvailable(){return !inCall&&!calls.prompting()&&mayPickPhotos(game);}
+    boolean dayMediaAvailable(){return !inCall&&!calls.prompting()&&mayPickPhotos(game);}
     void dayEvent(String json){
         if(trusted(game))game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoDay',{detail:JSON.parse("+
             JSONObject.quote(json)+")}))",null);
@@ -415,7 +414,7 @@ public final class MainActivity extends Activity {
     }
     boolean choosingPhotos(){return photos.prompting();}
     @Override protected void onActivityResult(int code,int result,Intent data) {
-        if(!readerFiles.result(code,result,data)&&!dayMedia.result(code,result,data)&&!dayVoice.result(code,result,data)&&!photos.result(code,result,data))super.onActivityResult(code,result,data);
+        if(!readerFiles.result(code,result,data)&&!dayMedia.result(code,result,data)&&!photos.result(code,result,data))super.onActivityResult(code,result,data);
     }
     boolean atHome() {return foreground;}
     boolean captureFocus(){return hasWindowFocus()||cinema.visible()||sand.keyFocus();}
@@ -429,7 +428,7 @@ public final class MainActivity extends Activity {
     }
     void restoreWeb(WebView owner){
         if(game!=owner || isDestroyed())return;
-        owner.setBackgroundColor(NIGHT);
+        owner.setBackgroundColor(PAPER);
         if(owner.getParent()==null)stage.addView(owner,new FrameLayout.LayoutParams(MATCH,MATCH));
         lastInsets=null;stage.requestApplyInsets();
     }
@@ -456,6 +455,9 @@ public final class MainActivity extends Activity {
         else if(action==MotionEvent.ACTION_UP)storageInteraction();
         boolean userTap=action==MotionEvent.ACTION_UP && (event.getFlags()&obscured)==0;
         if(action==MotionEvent.ACTION_DOWN||userTap)dayTouch=(event.getFlags()&obscured)==0?SystemClock.uptimeMillis():-5000;
+        if(action==MotionEvent.ACTION_CANCEL||(event.getFlags()&obscured)!=0)dayMedia.cancelHold();
+        else if(action==MotionEvent.ACTION_DOWN)dayMedia.press(DayVoice.TOUCH);
+        else if(userTap)dayMedia.releasePress(DayVoice.TOUCH);
         photos.interaction(userTap);
         calls.entryTap(userTap);
         if ((action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP)
@@ -494,6 +496,11 @@ public final class MainActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if(mediaKey(event))return true;
         int code=event.getKeyCode();
+        if(code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_SPACE){
+            if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
+                dayTouch=SystemClock.uptimeMillis();dayMedia.press(DayVoice.KEY);
+            }else if(event.getAction()==KeyEvent.ACTION_UP)dayMedia.releasePress(DayVoice.KEY);
+        }
         if (event.getAction()==KeyEvent.ACTION_UP &&
                 (code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_CENTER
                 ||code==KeyEvent.KEYCODE_SPACE)){
@@ -504,7 +511,6 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] results) {
         super.onRequestPermissionsResult(code,names,results);
         dayMedia.permission(code,results);
-        dayVoice.permission(code,results);
         if(code==DAY_NOTIFY){DayReminders.rearm(this);dayEvent("{\"type\":\"daySettings\"}");return;}
         calls.result(code,names,results);
     }
@@ -572,7 +578,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         readerVoice.stop();
-        dayMedia.pause();dayVoice.pause();
+        dayMedia.pause();
         storageOwner=null;
         // The non-interactive :sand window does not cover this view. Keep
         // the surface, touch bridge and live call until actual backgrounding.
@@ -582,7 +588,7 @@ public final class MainActivity extends Activity {
         // existing room and tracks until the user responds or truly leaves.
         // BtSession tracks the visible activity stack across Android
         // dialogs and navigation between the lobby and player.
-        if(!cinema.active()&&!calls.prompting()&&!dayVoice.prompting()&&!dayMedia.prompting())pauseGame();
+        if(!cinema.active()&&!calls.prompting()&&!dayMedia.prompting())pauseGame();
         super.onPause();
     }
     @Override protected void onStop() {
@@ -592,7 +598,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         readerFetch.destroy();readerVoice.stop();readerFiles.destroy();
-        dayMedia.destroy();dayVoice.destroy();
+        dayMedia.destroy();
         photos.cancel();
         sand.destroy();vitals.close();clearBrowse();clearSandFrames();
         cinema.dispose();
@@ -641,10 +647,18 @@ public final class MainActivity extends Activity {
         NativeActions(WebView view,ProfileStore store){owner=view;profile=store;}
         @JavascriptInterface public boolean readerAction(String token,String op,String value){
             if(owner!=game||!profile.allows(token)||op==null||value==null||value.length()>("speak".equals(op)?240000:"fetch".equals(op)?8192:512)||op.length()>20)return false;
+            if("native".equals(op) && (Build.VERSION.SDK_INT<30 || !value.isEmpty()))return false;
             if(!"quiet".equals(op)&&!"fetch".equals(op)&&!"cancel".equals(op)&&SystemClock.uptimeMillis()-dayTouch>2200)return false;
             runOnUiThread(()->{
                 if(!trusted(owner)||!foreground||sand.active())return;
-                if("pick".equals(op))readerFiles.pick();
+                if("native".equals(op)){
+                    readerVoice.stop();
+                    try {
+                        startActivity(new Intent().setClassName(getPackageName(),"io.legado.app.ui.main.MainActivity"));
+                    } catch(android.content.ActivityNotFoundException unavailable) {
+                        android.widget.Toast.makeText(MainActivity.this,"阅读暂不可用，可从「我的」打开原书架",android.widget.Toast.LENGTH_LONG).show();
+                    }
+                } else if("pick".equals(op))readerFiles.pick();
                 else if("fetch".equals(op)){
                     try{readerFetch.request(new JSONObject(value));}catch(Exception ignored){}
                 }else if("cancel".equals(op))readerFetch.cancel();
@@ -671,17 +685,7 @@ public final class MainActivity extends Activity {
                         if(("record".equals(input)||"photo".equals(input))&&SystemClock.uptimeMillis()-dayTouch>2000)return "false";
                         runOnUiThread(()->{
                             if(!trusted(owner))return;
-                            if("record".equals(input)||"photo".equals(input))dayVoice.action("cancel","");
                             dayMedia.action(input,args.optString("id"));
-                        });
-                        return "true";
-                    case "voice":
-                        String action=args.optString("op");
-                        if(("start".equals(action)||"hold".equals(action))&&SystemClock.uptimeMillis()-dayTouch>2000)return "false";
-                        runOnUiThread(()->{
-                            if(!trusted(owner))return;
-                            if("start".equals(action)||"hold".equals(action))dayMedia.action("cancel","");
-                            dayVoice.action(action,args.optString("id"));
                         });
                         return "true";
                     case "pin":case "configure":case "notifications":case "exact":
@@ -810,14 +814,14 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(trusted(owner))calls.arrivalConsent(owner,on);});
         }
         @JavascriptInterface public void prepareArrival(){
-            runOnUiThread(()->{if(trusted(owner)){dayMedia.action("cancel","");dayVoice.action("cancel","");calls.prepareArrival(owner);}});
+            runOnUiThread(()->{if(trusted(owner)){dayMedia.action("cancel","");calls.prepareArrival(owner);}});
         }
         @JavascriptInterface public void prepareCapture(final boolean mic,final boolean camera){
             runOnUiThread(new Runnable(){
-                @Override public void run(){dayMedia.action("cancel","");dayVoice.action("cancel","");calls.arm(owner,mic,camera);}
+                @Override public void run(){dayMedia.action("cancel","");calls.arm(owner,mic,camera);}
             });
         }
-        @JavascriptInterface public boolean capturePrompt(){return calls.prompting()||dayVoice.prompting()||dayMedia.prompting();}
+        @JavascriptInterface public boolean capturePrompt(){return calls.prompting()||dayMedia.prompting();}
         @JavascriptInterface public void mediaLevel(final int percent){
             if(percent<0||percent>100)return;
             runOnUiThread(()->{
@@ -839,7 +843,7 @@ public final class MainActivity extends Activity {
                 if(!trusted(owner))return;
                 if("permit".equals(op)){
                     if(inCall||!visibleApp(owner))return;
-                    dayMedia.action("cancel","");dayVoice.action("cancel","");
+                    dayMedia.action("cancel","");
                 }else if(!inCall&&!"end".equals(op))return;
                 rtcRoom.command(owner,id,op,payload);
             });
@@ -853,7 +857,7 @@ public final class MainActivity extends Activity {
                     // WebView from one BT activity to another. Remember the
                     // request, but wait for a visible surface to route audio.
                     if(!visibleApp(owner)&&!cinema.active())return;
-                    dayMedia.action("cancel","");dayVoice.action("cancel","");inCall=true;sand.call(true);
+                    dayMedia.action("cancel","");inCall=true;sand.call(true);
                     cinema.updateAudioMode();
                     resumeCallAudio();
                 }

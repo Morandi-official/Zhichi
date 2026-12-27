@@ -2,7 +2,7 @@ import {editOrder} from './game-order.js';
 import {playbackGain} from './gain.js';
 import {btLevels,btLimitHint} from './bt-levels.js';
 import {memberAccess} from './member.js';
-import {dayNative,installation} from './profile-store.js';
+import {dayNative,readerNative,installation} from './profile-store.js';
 import {dayStore} from './day-store.js';
 import {mountDay} from './day.js';
 import {renderReader,mountReader,leaveReader} from './reader.js';
@@ -558,7 +558,10 @@ function handle(a,arg,source){
    if(!r)modal('friends');
    else goto(s.page==='lobby'?'home':'lobby');
    break;
- case 'reader':if(s.page!=='reader')goto('reader');break;
+ case 'reader':
+   if(!readerNative?.('native')&&s.page!=='reader')goto('reader');
+   break;
+ case 'priorShelf':if(s.page!=='reader')goto('reader');break;
  case 'day':if(s.page!=='day')goto('day');break;
  case 'storage':goto('storage');break;
  case 'sandReport':if(s.page==='detail'&&s.detail==='sand')native?.sandReport?.();break;

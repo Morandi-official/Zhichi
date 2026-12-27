@@ -47,6 +47,7 @@ final class DayMedia {
     // Keep provider I/O separate: a slow cloud photo must never queue a mic release.
     private final ExecutorService pictures=Executors.newSingleThreadExecutor();
     private final ExecutorService audio=Executors.newSingleThreadExecutor();
+    private final DayVoice hold=new DayVoice();
     private volatile Job active;
     private volatile int picker;
     private volatile boolean asking;
@@ -66,6 +67,22 @@ final class DayMedia {
     DayMedia(MainActivity activity){this.activity=activity;}
     boolean prompting(){return asking||picker!=0;}
 
+    void press(int source){hold.down(source);}
+    void releasePress(int source){
+        if(!hold.up(source))return;
+        Job j=active;
+        // Give pointerup a chance to choose stop vs. slide-to-cancel. If a
+        // WebView stalls, discard the clip rather than leaving the mic open.
+        if(j!=null&&!j.photo&&!j.stopping&&!asking)main.postDelayed(()->{
+            if(active==j&&!j.stopping)finish(j,"cancel","");
+        },350);
+    }
+    void cancelHold(){
+        hold.clear();
+        Job j=active;
+        if(j!=null&&!j.photo&&!j.stopping&&!asking)finish(j,"cancel","");
+    }
+
     void action(String op,String id){
         if(destroyed)return;
         Job j=active;
@@ -82,9 +99,12 @@ final class DayMedia {
         }
         if(!"record".equals(op)&&!"photo".equals(op))return;
         if(id==null||!id.matches("[a-zA-Z0-9_-]{1,64}"))return;
-        if(j!=null||prompting()||!activity.dayVoiceAvailable()){
+        if(j!=null||prompting()||!activity.dayMediaAvailable()){
             send(id,"error","请在当前操作或通话结束后重试",null,0,null);
             return;
+        }
+        if("record".equals(op)&&!hold.held()){
+            send(id,"cancel",null,null,0,null);return;
         }
         Job start=new Job(id,"photo".equals(op));
         active=start;
@@ -106,13 +126,16 @@ final class DayMedia {
         if(j==null)return;
         if(results==null||results.length!=1||results[0]!=PackageManager.PERMISSION_GRANTED){
             finish(j,"error","未获麦克风权限，可在系统设置中开启");
-        }else whenVisible(j,()->record(j),20);
+        }else{
+            // The first press ended at the system permission sheet.
+            hold.clear();finish(j,"cancel","");
+        }
     }
 
     // Android may deliver either callback before onResume and window focus.
     private void whenVisible(Job j,Runnable work,int retries){
         if(active!=j)return;
-        if(activity.dayVoiceAvailable())work.run();
+        if(activity.dayMediaAvailable())work.run();
         else if(retries>0)main.postDelayed(()->whenVisible(j,work,retries-1),80);
         else finish(j,"cancel","");
     }
@@ -277,7 +300,7 @@ final class DayMedia {
                 m.setAudioSamplingRate(44100);
                 m.setAudioChannels(1);
                 m.setAudioEncodingBitRate(96000);
-                m.setMaxDuration(60000);
+                m.setMaxDuration(DayVoice.LIMIT_MS);
                 m.setMaxFileSize(AUDIO_LIMIT);
                 m.setOutputFile(j.file.getFD());
                 m.setOnErrorListener((r,what,extra)->main.post(()->finish(j,"error","录音被中断，请重试")));
@@ -291,9 +314,10 @@ final class DayMedia {
                 main.post(()->{
                     if(active!=j)return;
                     main.removeCallbacksAndMessages(null);
+                    if(!hold.held()){finish(j,"cancel","");return;}
                     j.recording=true;
                     // Finalize before Android's hard ceiling, keeping time for the AAC tail.
-                    main.postDelayed(()->stop(j),59600);
+                    main.postDelayed(()->stop(j),DayVoice.LIMIT_MS-400);
                     send(j.id,"recording",null,null,0,null);
                 });
             }catch(IOException|RuntimeException unavailable){
@@ -301,11 +325,6 @@ final class DayMedia {
                 main.post(()->finish(j,"error","麦克风暂不可用，请稍后重试"));
             }
         });
-    }
-
-    static int seconds(long millis){
-        if(millis<=0||millis>60000)throw new IllegalArgumentException();
-        return (int)((millis+999)/1000);
     }
 
     private void stop(Job j){
@@ -327,7 +346,7 @@ final class DayMedia {
                 int duration;
                 try{
                     meta.setDataSource(j.file.getFD(),0,length);
-                    duration=seconds(Long.parseLong(meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)));
+                    duration=DayVoice.recordedSeconds(Long.parseLong(meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)));
                 }finally{meta.release();}
                 byte[] bytes=new byte[(int)length];
                 j.file.seek(0);j.file.readFully(bytes);
@@ -390,6 +409,7 @@ final class DayMedia {
         }catch(JSONException ignored){}
     }
     void pause(){
+        hold.clear();
         Job j=active;
         if(j!=null&&!prompting())finish(j,"cancel","");
     }

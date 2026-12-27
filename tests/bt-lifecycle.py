@@ -100,7 +100,9 @@ class LifecycleCheck {
         boolean atHome(){return foreground;}
         final Calls calls=new Calls();
         static class Calls {boolean prompting(){return false;}void pause(){}}
-        final Calls dayMedia=new Calls(),dayVoice=new Calls();
+        final Calls dayMedia=new Calls();
+        final Voice readerVoice=new Voice();
+        static class Voice {int stopped;void stop(){stopped++;}}
         final Sand sand=new Sand();
         static class Sand {
             void activity(boolean visible){}
@@ -172,6 +174,7 @@ class LifecycleCheck {
             s.begin(h.game,"0123456789abcdef0123456789abcdef",role);
             assert s.active() && s.started.contains(h);
             h.onPause();
+            assert h.readerVoice.stopped==1;
             s.onActivityPaused(h);
             s.onActivityCreated(page,null);s.onActivityStarted(page);s.onActivityResumed(page);
             h.onStop();s.onActivityStopped(h);

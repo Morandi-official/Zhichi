@@ -3,6 +3,7 @@ import {esc as E,icon as I,key} from './platform.js';
 import {portrait} from './friends.js';
 import {outputLevel} from './calls/volume.js';
 import {dayNative} from './profile-store.js';
+import {bindDayHold} from './day-voice.js';
 import {dayStore} from './day-store.js';
 import {moods,face,mountDecor,mountCalendar,decorHTML} from './day-mood.js';
 
@@ -22,6 +23,7 @@ const paths={
  stop:'M5 5h14v14H5Z',wave:'M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4',
  smile:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 10v.7m6-.7v.7m-6 4q3 3 6 0',
  paper:'M3 12 21 3l-6 18-4-7-8-2Zm8 2L21 3',
+ reply:'M20.8 11.1c0 4.5-3.7 7.7-8.7 7.7H10l-5.5 2.4 1.2-4.4A7.3 7.3 0 0 1 3 11.1C3 6.7 6.7 3.5 12 3.5s8.8 3.1 8.8 7.6Z',
  more:'M5 12h.01M12 12h.01M19 12h.01'
 };
 const icon=(k,n=20)=>paths[k]?'<svg width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(k==='more'?4:1.8)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>':I(k,n);
@@ -30,6 +32,7 @@ const round=(k,i,name,cls='')=>btn(k,icon(i),'dy-icon '+cls,'aria-label="'+name+
 const code=id=>/^[a-f0-9]{32}$/.test(id);
 const photoLimit=9;
 const shareTime=t=>pad(new Date(t).getHours())+':'+pad(new Date(t).getMinutes());
+
 
 // Artwork belongs to this installation. Keep full-size photos out of WebView's
 // shared 5 MiB localStorage quota, where game saves and profiles also live.
@@ -50,11 +53,13 @@ function decoration(owner,value){
 }
 export function mountDay(root,self,notice,buzz){
  const d=dayStore(self,changed,notice,{native:dayNative,moments:invalidate});
- root.innerHTML='<section class="mo-scene"><div class="mo-wall"></div><div id="mo-scroll"><header id="mo-head"></header><div class="mo-center"><div id="mo-compose"></div><div id="mo-feed"></div></div></div></section><div id="day-layer" hidden></div>';
+ root.innerHTML='<section class="mo-scene"><div class="mo-wall"></div><div id="mo-scroll"><header id="mo-head"></header><div class="mo-center"><div class="mo-side"><div id="mo-compose"></div><div id="mo-side-month"></div></div><div id="mo-feed" role="region" aria-label="日常动态"></div></div></div><div class="mo-front" aria-hidden="true"></div></section><div id="day-layer" hidden></div>';
  const $=q=>root.querySelector(q),find=id=>$('#'+id),layer=find('day-layer'),feed=find('mo-feed'),scroll=find('mo-scroll');
  const who=mine=>mine?self:d.peer||{name:'伙伴',avatar:0};
  let alive=true,mode='',pair=d.pair,ready=false,posts=[],more=false,selected='',month='',decor,rec=null,draft=null,checking=false;
  let generation=0,loadTicket=0,calTicket=0,posting=false,refreshTimer,playing,commenting='',commentLock=false;
+ const expanded=new Set(),threads=new Set(),replyDrafts=new Map();
+ let loading=false;
  const media=new Map(),waiting=new Map(),requests=new Set();
  async function ask(op,args={},scope=pair){
   if(!alive||pair!==scope)throw Error('绑定关系已改变，请重新打开');
@@ -82,7 +87,10 @@ export function mountDay(root,self,notice,buzz){
  }
  function silence(){
   if(!playing)return;
-  playing.player.pause();playing.btn.innerHTML=icon('play',16)+playing.label;playing=null;
+  const {player,btn:button}=playing;playing=null;
+  player.ontimeupdate=player.onended=player.onerror=null;
+  player.pause();player.removeAttribute('src');player.load?.();
+  soundState(button,false);
   if(alive&&checking&&!commenting){checking=false;invalidate()}
  }
  function head(){
@@ -90,34 +98,40 @@ export function mountDay(root,self,notice,buzz){
   find('mo-head').innerHTML='<div class="mo-bar"><h1>Day to Day</h1>'+btn('pair',partner,'dy-pill')+
    round('calendar','calendar','心情日历')+round('settings','more','装饰、提醒与过往日记')+'</div>';
   const today=new Date();
-  const tag=selected?selected.replace(/-/g,' / '):(today.getMonth()+1)+'月'+today.getDate()+'日　星期'+'日一二三四五六'[today.getDay()];
+  const tag=selected?selected.replace(/-/g,' / '):(today.getMonth()+1)+'月'+today.getDate()+'日 · 星期'+'日一二三四五六'[today.getDay()];
   const caption=selected?'这一天':pair?'我们的日常':'我的日常';
   find('mo-compose').innerHTML='<div class="mo-hero"><div><small>'+tag+'</small><h2>'+caption+'</h2></div>'+
    (selected?btn('all','全部动态','mo-button'):btn('compose',I('plus',18)+' 发动态','mo-button'))+'</div>'+
-   (!selected?btn('compose',portrait(self.avatar,38)+'<span>记录这一刻…</span>'+icon('photo',22)+icon('wave',22),'mo-quick'):'')+
+   (!selected?btn('compose',portrait(self.avatar,36)+'<span>'+(draft?'继续编辑草稿':'记录这一刻…')+'</span>'+icon('photo',21)+icon('wave',21),'mo-quick'):'')+
    (d.status!=='online'?btn('retry',d.status==='connecting'?'正在连接…':'已离线 · 轻点重试','dy-sync'):'')
  }
  function modal(name,title,body,cls=''){
+  layer.classList.toggle('editing-art',name==='decorate');
   mode=name;root.classList.add('dy-open');layer.hidden=false;
   layer.innerHTML='<section role="dialog" aria-modal="true" aria-label="'+E(title)+'" class="dy-panel '+cls+'"><div class="dy-title"><h2>'+E(title)+'</h2>'+round('close','x','关闭')+'</div>'+body+'</section>';
   layer.firstChild.scrollTop=0
  }
  function close(force=false){
   if(posting&&!force)return;
-  cancelCapture();if(mode==='compose')silence();
+  hold?.destroy();hold=null;cancelCapture();
+  if(mode==='compose'){
+   if(draft&&!draft.text.trim()&&!draft.images.length&&!draft.audio&&draft.mood==null)draft=null;
+   silence();head()
+  }
+  layer.classList.remove('editing-art');
   mode='';layer.hidden=true;layer.innerHTML='';root.classList.remove('dy-open')
  }
  function changed(){
   if(!alive)return;
   if(pair!==d.pair){
-   checking=false;off();pair=d.pair;posts=[];selected='';commenting='';posting=false;
+   checking=false;loading=false;expanded.clear();threads.clear();replyDrafts.clear();off();pair=d.pair;posts=[];selected='';commenting='';posting=false;
    if(draft&&draft.scope!==pair){draft=null;notice('伙伴已变更，未发布的草稿不会转发')}
-   close(true);ready=false;feed.innerHTML='';
+   close(true);ready=false;sideMonth='';sideCalendar();feed.innerHTML='';
    notice(pair?'已与 '+(d.peer?.name||'伙伴')+' 绑定':'已解除绑定')
   }
   head();
   if(mode==='pair')pairPanel();
-  if(d.status==='online'&&!ready){ready=true;load()}
+  if(d.status==='online'&&!ready){ready=true;load();sideCalendar(true)}
   if(d.status!=='online')ready=false
  }
  function invalidate(){
@@ -125,6 +139,7 @@ export function mountDay(root,self,notice,buzz){
   refreshTimer=setTimeout(()=>{
    if(!alive||!ready)return;
    if(mode==='calendar')calendar();
+   sideCalendar(true);
    if(commenting||playing){checking=true;return}
    load(false,true)
   },320)
@@ -135,7 +150,9 @@ export function mountDay(root,self,notice,buzz){
     text:p.text.slice(0,160),mood:p.mood,media:p.media.map(m=>({mime:m.mime,duration:m.duration}))}))})
  }
  async function load(next=false,quiet=false){
+  if(next&&(loading||!more||!posts.length))return;
   const ticket=++loadTicket;
+  loading=true;
   const query=selected?{date:selected,offset:-new Date(selected+'T12:00:00').getTimezoneOffset()}:{};
   if(next&&posts.length)query.before=posts.at(-1).id;
   try{
@@ -149,13 +166,16 @@ export function mountDay(root,self,notice,buzz){
     query.before=fresh.at(-1).id
    }
    if(quiet&&(playing||commenting)){checking=true;return}
-   const anchor=quiet&&scroll.scrollTop>100?[...feed.querySelectorAll('article')].find(a=>a.getBoundingClientRect().bottom>scroll.getBoundingClientRect().top):null;
+   const anchor=!next&&scroll.scrollTop>100?[...feed.querySelectorAll('article')].find(a=>a.getBoundingClientRect().bottom>scroll.getBoundingClientRect().top):null;
    const y=anchor?.getBoundingClientRect().top;
-   posts=next?posts.concat(fresh):fresh;more=r.more;
+   const count=posts.length,ids=new Set(posts.map(p=>p.id));
+   posts=next?posts.concat(fresh.filter(p=>!ids.has(p.id))):fresh;
+   more=r.more&&fresh.length>0&&(!next||posts.length>count);
+   if(commenting&&!posts.some(p=>p.id===commenting))commenting='';
    const visible=new Set(posts.flatMap(p=>p.media.map(m=>m.id)));
    for(const [id,url] of media)if(!visible.has(id)){URL.revokeObjectURL(url);media.delete(id)}
    if(mode==='zoom'&&!posts.some(p=>p.id===find('mo-view')?.dataset.post))close();
-   mirror();paint();
+   mirror();paint(next?count:0);
    if(anchor){
     const n=feed.querySelector('[data-post="'+anchor.dataset.post+'"]');
     if(n)scroll.scrollTop+=n.getBoundingClientRect().top-y
@@ -164,13 +184,20 @@ export function mountDay(root,self,notice,buzz){
    if(!alive||ticket!==loadTicket)return;
    if(!posts.length)feed.innerHTML=btn('retry','未连上日常 · 重试','dy-more');
    if(!quiet)fail(e)
-  }
+  }finally{if(ticket===loadTicket)loading=false}
  }
+ // Keep the manual next-page button for retries and for users reading a voice note.
+ const pager=new IntersectionObserver(rows=>{
+  if(!ready||!alive||mode||loading||commenting||playing||!more)return;
+  if(rows.some(r=>r.isIntersecting&&r.target.isConnected))load(true)
+ },{root:scroll,rootMargin:'0px 0px 140px'});
  function scheduleMedia(){
+  pager.disconnect();
+  const tail=feed.querySelector('[data-day=more]');if(tail)pager.observe(tail);
   const imgs=[...feed.querySelectorAll('img[data-asset]')];
   for(const el of imgs){
    el.loading='lazy';
-   if(media.has(el.dataset.asset))el.src=media.get(el.dataset.asset);
+   if(media.has(el.dataset.asset)){if(!el.hasAttribute('src'))el.src=media.get(el.dataset.asset)}
    else watcher.observe(el)
   }
  }
@@ -205,41 +232,76 @@ export function mountDay(root,self,notice,buzz){
   waiting.set(id,task);return task
  }
  function audioButton(asset,local=false){
-  return btn(local?'hear':'listen',icon('play',16)+icon('wave',19)+' '+Math.ceil(asset.duration)+'″','mo-sound','data-id="'+E(asset.id||'')+'"')
+  const seconds=Math.max(1,Math.ceil(asset.duration||1));
+  return btn(local?'hear':'listen','<span class="mo-playicon">'+icon('play',16)+'</span><span class="mo-track" aria-hidden="true"></span><span>'+seconds+'″</span>',
+   'mo-sound','aria-pressed="false" aria-label="播放 '+seconds+' 秒语音" data-seconds="'+seconds+'" data-id="'+E(asset.id||'')+'"')
  }
- function paint(){
-  silence();watcher.disconnect();
-  const text=$('#mo-reply')?.value||'';
+ function soundState(button,on){
+  button.querySelector('.mo-playicon').innerHTML=icon(on?'stop':'play',16);
+  button.setAttribute('aria-pressed',String(on));
+  button.setAttribute('aria-label',(on?'停止':'播放')+' '+button.dataset.seconds+' 秒语音');
+  button.style.setProperty('--played','0%')
+ }
+ function thread(p){
+  const count=p.comments.length;
+  if(!count)return '';
+  const all=threads.has(p.id),extra=count-2;
+  const items=all?p.comments:p.comments.slice(-2);
+  return '<div class="mo-comments">'+(extra>0?btn('thread',all?'收起评论':'查看全部 '+count+' 条评论','mo-expand','aria-expanded="'+all+'"'):'')+
+   items.map(c=>'<div class="mo-reply">'+portrait(who(c.mine).avatar,26)+'<div><div class="mo-meta"><b>'+E(who(c.mine).name)+'</b>'+
+    '<time>'+when(c.at)+'</time>'+(c.mine?btn('uncomment',icon('x',14),'','aria-label="删除评论" data-id="'+c.id+'"'):'')+
+    '</div><p>'+E(c.text)+'</p></div></div>').join('')+'</div>'
+ }
+ function bodyText(p){
+  if(!p.text)return '';
+  const long=p.text.length>260||p.text.split('\n').length>7;
+  const open=expanded.has(p.id);
+  const text=long&&!open?Array.from(p.text.split('\n',7).join('\n')).slice(0,240).join('').trimEnd()+'…':p.text;
+  return '<p class="mo-text">'+E(text)+'</p>'+(long?btn('expand',open?'收起正文':'显示更多','mo-expand','aria-expanded="'+open+'"'):'')
+ }
+ function gallery(photos){
+  if(!photos.length)return '';
+  return '<div class="mo-photos count-'+photos.length+'">'+photos.map((a,i)=>btn('zoom',
+    '<img alt="照片 '+(i+1)+'" data-asset="'+a.id+'" decoding="async">','','data-i="'+i+'" aria-label="查看照片 '+(i+1)+' / '+photos.length+'"')).join('')+'</div>'
+ }
+ function paint(appendFrom=0){
+  if(!appendFrom)silence();
+  watcher.disconnect();
   const focused=$('#mo-reply')===document.activeElement;
-  const cards=posts.map(p=>{
+  const cards=posts.slice(appendFrom).map(p=>{
    const author=who(p.mine);
    const photos=p.media.filter(m=>m.mime==='image/jpeg'),voice=p.media.find(m=>m.mime==='audio/mp4');
-   const mood=Number.isInteger(p.mood)?face(p.mood,p.mine,40):'';
-   const gallery=photos.map((a,i)=>btn('zoom','<img alt="照片 '+(i+1)+'" data-asset="'+a.id+'">','','data-i="'+i+'"')).join('');
-   const authorLink='<div class="mo-person">'+portrait(author.avatar,40)+'<div><strong>'+E(author.name)+'</strong><time>'+when(p.at)+(p.shared?'':' · 仅自己')+'</time></div>'+mood+'</div>';
-   const comments=p.comments.map(c=>'<div class="mo-reply"><b>'+E(who(c.mine).name)+'</b> '+E(c.text)+' <small>'+when(c.at)+'</small>'+
-    (c.mine?btn('uncomment',icon('x',13),'','aria-label="删除评论" data-id="'+c.id+'"'):'')+'</div>').join('');
-   const input=p.id===commenting?'<div class="dy-input"><input id="mo-reply" placeholder="说点什么…" aria-label="评论" value="'+E(text)+'" maxlength="400" enterkeyhint="send">'+btn('send',icon('paper',19),'dy-add','aria-label="发送评论"')+'</div>':'';
-   return '<article class="mo-card" data-post="'+p.id+'" data-owner="'+(p.mine?'mine':'peer')+'">'+authorLink+
-    (p.text?'<p class="mo-text">'+E(p.text)+'</p>':'')+
-    (photos.length?'<div class="mo-photos count-'+photos.length+'">'+gallery+'</div>':'')+
-    '<div class="mo-actions">'+(voice?audioButton(voice):'')+'<i></i>'+(p.mine?btn('erase','删除','mo-delete'):'')+
-    btn('comment',icon('chat',17)+(p.comments.length||'评论'),'mo-comment')+'</div>'+
-    (comments?'<div class="mo-comments">'+comments+'</div>':'')+input+'</article>'
+   const mood=moods[p.mood]?'<span class="mo-face" role="img" aria-label="心情 · '+E(moods[p.mood])+'">'+face(p.mood,p.mine,25)+'</span>':'';
+   const authorLink='<div class="mo-person"><strong>'+E(author.name)+'</strong>'+mood+
+    '<time>'+when(p.at)+'</time>'+(p.shared?'':'<small>仅自己</small>')+
+    (p.mine?btn('erase',icon('more',17),'mo-delete','aria-label="删除动态"'):'')+'</div>';
+   const input=p.id===commenting?'<div class="dy-input"><input id="mo-reply" placeholder="说点什么…" aria-label="评论" value="'+E(replyDrafts.get(p.id)||'')+'" maxlength="400" enterkeyhint="send">'+btn('send',icon('paper',19),'dy-add','aria-label="发送评论"')+'</div>':'';
+   return '<article class="mo-card" data-post="'+p.id+'" data-owner="'+(p.mine?'mine':'peer')+'">'+portrait(author.avatar,42)+'<div class="mo-body">'+authorLink+
+    '<div class="mo-copy">'+bodyText(p)+'</div>'+gallery(photos)+(voice?audioButton(voice):'')+
+    '<div class="mo-actions">'+btn('comment',icon('reply',18)+(p.comments.length||'评论'),'mo-comment','aria-label="评论动态" aria-expanded="'+(p.id===commenting)+'"')+'</div>'+
+    '<div class="mo-thread">'+thread(p)+'</div>'+input+'</div></article>'
   }).join('');
+  const tail=more?btn('more','更早的动态','dy-more'):'';
+  if(appendFrom){
+   feed.querySelector('[data-day=more]')?.remove();
+   feed.insertAdjacentHTML('beforeend',cards+tail);
+   scheduleMedia();return
+  }
   feed.innerHTML=(cards||(selected?'<div class="mo-blank">这一天还没有动态</div>':
     '<section class="mo-empty"><div>'+face(0,true,55)+face(8,false,55)+'</div><h3>把喜欢的瞬间留在这里</h3><p>'+(pair?'发给 '+E(who(false).name)+' 一张照片，或者说句话。':'未绑定时，发出的动态仅自己可见。')+'</p>'+
     (pair?'':btn('pair',I('people',18)+' 绑定伙伴','dy-quiet'))+'</section>'))+
-    (more?btn('more','更早的动态','dy-more'):'');
+    tail;
   scheduleMedia();
   if(focused&&$('#mo-reply'))$('#mo-reply').focus()
  }
  async function listen(el,source){
   const old=playing;silence();if(old?.btn===el)return;
   const player=new Audio();player.volume=outputLevel("game");
-  const label=el.innerHTML.replace(/^<svg.*?<\/svg>/,'');
-  playing={btn:el,player,label};
-  el.innerHTML=icon('pause',16)+label;
+  playing={btn:el,player};
+  soundState(el,true);
+  player.ontimeupdate=()=>{
+   if(playing?.player===player&&player.duration>0)el.style.setProperty('--played',Math.min(100,100*player.currentTime/player.duration)+'%')
+  };
   player.onended=()=>{if(playing?.player===player)silence()};
   player.onerror=()=>{if(playing?.player===player){silence();notice('无法播放这段录音，请重试')}};
   try{
@@ -259,10 +321,18 @@ export function mountDay(root,self,notice,buzz){
    if(mode==='zoom'&&ticket===calTicket)viewer.innerHTML=btn('close','<img alt="查看照片" src="'+url+'">')
   }catch(e){viewer.textContent='暂时无法打开这张照片';fail(e)}
  }
+ let hold;
+ function resetCapture(){
+  const r=rec;
+  rec=null;clearInterval(r.timer);clearTimeout(r.guard);
+  if(r.op==='record')hold?.clear();
+  recording()
+ }
  function cancelCapture(){
   if(!rec)return;
-  const r=rec;rec=null;clearInterval(r.timer);
-  dayNative?.(r.channel,{op:'cancel',id:r.id});
+  const r=rec;
+  resetCapture();
+  dayNative?.('media',{op:'cancel',id:r.id});
   r.resolve(null)
  }
  function capture(op){
@@ -270,23 +340,47 @@ export function mountDay(root,self,notice,buzz){
   if(rec||posting)return Promise.resolve(null);
   silence();
   return new Promise(resolve=>{
-   const id=key(),channel=op==='dictate'?'voice':'media';
-   rec={id,channel,op,resolve,chunks:[]};
-   if(!dayNative(channel,{op:op==='dictate'?'start':op,id})){
+   const id=key();
+   const r=rec={id,op,resolve,chunks:[]};
+   if(!dayNative('media',{op,id})){
     cancelCapture();notice('请重新点按');return
    }
-   recording('正在准备…')
+   if(op==='record'){
+    // Fallback for a dropped WebView event. Android owns the hard 60s cap.
+    r.guard=setTimeout(()=>{if(rec===r){cancelCapture();notice('录音已中断，请重试')}},80000);
+    recording()
+   }
   })
  }
- function recording(msg=''){
-  const hint=find('mo-record');
-  if(!hint)return;
-  hint.hidden=!msg;hint.textContent=msg;
-  for(const [k,title] of [['record','录音'],['dictate','转文字']]){
-   const b=$('[data-day='+k+']');if(!b)continue;
-   const active=rec?.op===k;
-   b.innerHTML=icon(active?'stop':k==='record'?'wave':'dayMic',18)+(active?'完成':title);
-   b.classList.toggle('active',active)
+ function recording(){
+  const hint=find('mo-record'),b=$('.mo-hold');
+  if(!hint||!b)return;
+  const r=rec?.op==='record'?rec:null;
+  const active=!!r&&!r.ending,cancel=active&&!!r.cancel;
+  const label=draft?.audio?'已有语音':!r?'按住说话':r.ending?'处理中…':cancel?'松开取消':'松开结束';
+  if(b.dataset.label!==label){
+   b.dataset.label=label;b.innerHTML=icon('wave',18)+label
+  }
+  b.disabled=!!draft?.audio;
+  b.classList.toggle('active',active);b.classList.toggle('cancel',cancel);
+  b.classList.toggle('busy',!!r?.ending);
+  b.setAttribute('aria-pressed',String(active));
+  hint.hidden=!active;hint.classList.toggle('cancel',cancel);
+  const elapsed=r?.at!=null?Math.min(60,Math.floor((performance.now()-r.at)/1000)):0;
+  const msg=!active?'':cancel?'松开取消 · 滑回继续':r.at==null?'正在开启麦克风…':
+   (elapsed>=50?'还剩 '+(60-elapsed)+' 秒':pad(elapsed)+'″')+' · 上滑取消';
+  if(hint.textContent!==msg)hint.textContent=msg
+ }
+ function endHold(abort){
+  const r=rec;
+  if(r?.op!=='record'||r.ending)return;
+  if(abort){cancelCapture();return}
+  if(r.at==null||performance.now()-r.at<350){
+   cancelCapture();notice('说话时间太短，请按住说话');return
+  }
+  r.ending=true;clearInterval(r.timer);recording();
+  if(!dayNative('media',{op:'stop',id:r.id})){
+   cancelCapture();notice('录音已中断，请重试')
   }
  }
  function dayEvent({detail:m}){
@@ -298,30 +392,41 @@ export function mountDay(root,self,notice,buzz){
   }
   if(m.type==='daySettings')permissions();
   if(m.type==='dayHelp')notice('请从系统设置或桌面小组件列表操作');
-  if(!rec||rec.id!==m.id||!['dayMedia','voice'].includes(m.type))return;
+  if(!rec||rec.id!==m.id||m.type!=='dayMedia')return;
   const r=rec;
   if(m.state==='chunk'){r.chunks.push(m.data);return}
   if(m.state==='recording'){
-   const at=Date.now();
-   const update=()=>recording('正在录音  '+pad(Math.min(60,Math.floor((Date.now()-at)/1000)))+'″ / 60″');
-   update();r.timer=setInterval(update,300);return
+   if(r.op!=='record'||r.ending||r.at!=null)return;
+   r.at=performance.now();recording();buzz(12);r.timer=setInterval(recording,250);return
   }
-  if(m.state==='processing'){clearInterval(r.timer);recording('正在处理…');return}
-  if(m.state==='listening'||m.state==='partial'){recording(m.text||'请说话…');return}
+  if(m.state==='processing'){
+   if(r.op!=='record')return;
+   if(r.cancel)return cancelCapture();
+   r.ending=true;clearInterval(r.timer);hold?.clear();recording();return
+  }
   if(!['result','error','cancel'].includes(m.state))return;
-  rec=null;clearInterval(r.timer);recording();
+  resetCapture();
   if(m.state==='error')notice(m.text||'录入失败，请重试');
-  r.resolve(m.state!=='result'?null:r.channel==='voice'?m.text:{mime:m.mime,data:r.chunks.join(''),duration:m.duration||0})
+  r.resolve(m.state!=='result'||r.cancel?null:{mime:m.mime,data:r.chunks.join(''),duration:m.duration||0})
  }
  function compose(){
   silence();
   if(!draft)draft={text:'',mood:null,scope:pair,images:[],audio:null,nonce:key()};
   modal('compose','发动态','<textarea id="mo-write" maxlength="2000" rows="4" placeholder="此刻想分享什么？" aria-label="动态文字">'+E(draft.text)+'</textarea>'+
-   '<div id="mo-picks"></div><div id="mo-record" role="status" hidden></div><div class="mo-toolbar">'+btn('photo',icon('photo',18)+'照片')+btn('record',icon('wave',18)+'录音')+
-   btn('dictate',icon('dayMic',18)+'转文字')+'</div><h3>此刻心情 <small>选填</small></h3><div class="mo-moods">'+moods.map((m,i)=>btn('mood',face(i,true,39)+'<span>'+E(m)+'</span>','','data-i="'+i+'" aria-pressed="'+(draft.mood===i)+'"')).join('')+
+   '<div id="mo-picks"></div><div class="mo-toolbar"><div id="mo-record" role="status" hidden></div>'+btn('photo',icon('photo',18)+'照片')+
+   btn('record',icon('wave',18)+'按住说话','mo-hold','aria-describedby="mo-record"')+'</div><h3>此刻心情 <small>选填</small></h3><div class="mo-moods">'+moods.map((m,i)=>btn('mood',face(i,true,39)+'<span>'+E(m)+'</span>','','data-i="'+i+'" aria-pressed="'+(draft.mood===i)+'"')).join('')+
    '</div><div class="mo-recipient">'+(pair?portrait(who(false).avatar,24)+' 分享给 '+E(who(false).name):'仅自己可见 · 存于云端')+'</div>'+
    btn('publish','发布','dy-primary')+btn('discard','清空草稿','dy-danger'),'mo-editor');
   find('mo-write').oninput=e=>{draft.text=e.target.value};
+  hold=bindDayHold($('.mo-hold'),{
+   start(){
+    if(rec||posting||!draft||draft.audio)return false;
+    add('record').catch(fail);
+    return rec?.op==='record'
+   },
+   preview(cancel){if(rec?.op==='record'){rec.cancel=cancel;recording();buzz(8)}},
+   end:endHold
+  });
   picks()
  }
  const local=m=>'data:'+m.mime+';base64,'+m.data;
@@ -331,22 +436,17 @@ export function mountDay(root,self,notice,buzz){
   el.innerHTML='<div class="mo-thumbs">'+draft.images.map((p,i)=>'<div><img src="'+local(p)+'" alt="照片 '+(i+1)+'">'+
    btn('dropPhoto',I('x',15),'','aria-label="移除照片" data-i="'+i+'"')+'</div>').join('')+'</div>'+
    (a?'<div class="mo-audio">'+audioButton(a,true)+round('dropVoice','x','删除录音')+'</div>':'')
+  recording()
  }
  async function add(op){
-  if(rec){
-   if(rec.op===op&&op!=='photo')dayNative(rec.channel,{op:'stop',id:rec.id});
-   return
-  }
+  if(rec||posting||!draft)return;
   const t=draft;
   if(op==='photo'&&t.images.length>=photoLimit)return notice('一条动态最多 9 张图片');
-  if(op==='record'&&t.audio)return notice('请先移除上一次的录音');
+  if(op==='record'&&t.audio)return;
   const result=await capture(op);
-  if(!result||mode!=='compose'||t!==draft)return;
+  if(!result||!alive||mode!=='compose'||t!==draft)return;
   if(op==='photo')t.images.push(result);
-  else if(op==='record')t.audio=result;
-  else{
-   t.text=(t.text+(t.text?' ':'')+result).slice(0,2000);find('mo-write').value=t.text
-  }
+  else t.audio=result;
   picks()
  }
  async function publish(el){
@@ -379,7 +479,7 @@ export function mountDay(root,self,notice,buzz){
    t.attempt=attempt;
    await ask('publish',{nonce:t.nonce,...body},t.scope);
    if(!alive||t!==draft)return;
-   draft=null;posting=false;close();selected='';scroll.scrollTop=0;head();buzz(10);notice('已发布');await load()
+   draft=null;posting=false;close();selected='';scroll.scrollTop=0;head();sideCalendar(true);buzz(10);notice('已发布');await load()
   }catch(e){fail(e)}
   finally{if(t===draft){posting=false;if(el.isConnected){layer.firstChild.inert=false;el.textContent='发布'}}}
  }
@@ -436,7 +536,8 @@ export function mountDay(root,self,notice,buzz){
  function wall(){
   let html=decorHTML(decor);
   $('.mo-wall').innerHTML=html;
-  root.classList.toggle('mo-dressed',!!html)
+  $('.mo-front').innerHTML=decorHTML(decor,'front');
+  root.classList.toggle('mo-dressed',!!html);sideCalendar()
  }
  function decorate(){
   modal('decorate','背景与贴纸','<div id="mo-art"></div>','mo-art');
@@ -446,6 +547,25 @@ export function mountDay(root,self,notice,buzz){
     try{decor=await decoration(self.key,v);wall();if(mode==='decorate')close();notice('装饰已保存')}
     catch(e){fail(e)}
    }})
+ }
+ // Keep one scrollable timeline. Only wider screens fetch the compact month.
+ let sideMonth='',sideQuery='',sideTicket=0;
+ function sideCalendar(refresh=false){
+  const target=find('mo-side-month');
+  if(!alive)return;
+  if(!ready||root.clientWidth<950||!target.getClientRects().length){
+   sideTicket++;sideQuery='';target.replaceChildren();return
+  }
+  const current=sideMonth||localDate(Date.now()).slice(0,7);
+  const key=pair+'/'+current+'/'+(d.peer?.name||'');
+  if(!refresh&&key===sideQuery)return;
+  sideQuery=key;
+  const ticket=++sideTicket;
+  ask('calendar',{month:current,offset:-new Date(current+'-15T12:00:00').getTimezoneOffset()}).then(info=>{
+   if(!alive||ticket!==sideTicket)return;
+   mountCalendar(target,{month:current,days:info.days,me:self.name,peer:pair?who(false).name:'',
+    change:m=>{sideMonth=m;sideCalendar()},select:date=>show(date)})
+  }).catch(()=>{if(ticket===sideTicket){sideQuery='';target.replaceChildren()}})
  }
  async function calendar(){
   const ticket=++calTicket,current=month;
@@ -461,7 +581,7 @@ export function mountDay(root,self,notice,buzz){
   }catch(e){fail(e)}
  }
  function show(date=''){
-  loadTicket++;selected=date;posts=[];more=false;commenting='';scroll.scrollTop=0;feed.innerHTML='';head();
+  loadTicket++;loading=false;checking=false;silence();selected=date;posts=[];more=false;commenting='';scroll.scrollTop=0;feed.innerHTML='';head();
   if(ready)load();else d.retry()
  }
  async function act(el){
@@ -472,7 +592,7 @@ export function mountDay(root,self,notice,buzz){
   switch(k){
    case 'close':return close();
    case 'all':return show();
-   case 'more':return load(true);
+   case 'more':if(!loading)return load(true);return;
    case 'retry':if(d.status==='online')load();else d.refresh();return;
    case 'settings':return settings();
    case 'archive':return archive();
@@ -485,7 +605,7 @@ export function mountDay(root,self,notice,buzz){
    case 'decorate':return decorate();
    case 'calendar':month=(selected||localDate(Date.now())).slice(0,7);return calendar();
    case 'compose':return compose();
-   case 'record':case 'photo':case 'dictate':return add(k);
+   case 'photo':return add(k);
    case 'mood':
     draft.mood=draft.mood===i?null:i;
     for(const b of layer.querySelectorAll('[data-day=mood]'))b.setAttribute('aria-pressed',String(+b.dataset.i===draft.mood));
@@ -503,9 +623,20 @@ export function mountDay(root,self,notice,buzz){
     const n=p.media.filter(a=>a.mime==='image/jpeg').length;
     return zoom(p,(+v.dataset.index+n+(k==='prevImg'?-1:1))%n)
    }
+   case 'thread':case 'expand':{
+    if(!post)return;
+    const isThread=k==='thread',opened=isThread?threads:expanded;
+    const box=el.closest(isThread?'.mo-thread':'.mo-copy');
+    const was=opened.has(pid);
+    if(was)opened.delete(pid);else opened.add(pid);
+    box.innerHTML=isThread?thread(post):bodyText(post);
+    if(was&&box.getBoundingClientRect().top<find('mo-head').getBoundingClientRect().bottom)
+     box.closest('article').scrollIntoView({block:'start'});
+    return
+   }
    case 'comment':{
     if(commentLock)return;
-    const prev=find('mo-reply');if(prev)prev.value='';
+    if(!post)return;
     commenting=commenting===pid?'':pid;paint();
     if(commenting){const input=find('mo-reply');input.focus();input.scrollIntoView({block:'center'})}
     else if(checking){checking=false;load(false,true)}
@@ -515,7 +646,7 @@ export function mountDay(root,self,notice,buzz){
     const text=find('mo-reply').value.trim();if(!text||commentLock)return;
     commentLock=true;
     try{
-     await ask('comment',{id:pid,text});commenting='';checking=false;buzz(9);await load()
+     await ask('comment',{id:pid,text});replyDrafts.delete(pid);commenting='';checking=false;buzz(9);await load()
     }finally{commentLock=false}
     return
    }
@@ -526,7 +657,9 @@ export function mountDay(root,self,notice,buzz){
    }
    case 'remove':{
     el.disabled=true;
-    try{await ask(el.dataset.op,{id:el.dataset.id});close();await load()}
+    try{await ask(el.dataset.op,{id:el.dataset.id});
+     if(el.dataset.op==='delete')replyDrafts.delete(el.dataset.id);
+     close();await load()}
     finally{el.disabled=false}
     return
    }
@@ -561,6 +694,9 @@ export function mountDay(root,self,notice,buzz){
   if(el&&!el.disabled&&(!mode||layer.contains(el)))act(el).catch(fail);
   else if(e.target===layer&&!['compose','decorate'].includes(mode))close()
  }
+ function remember(e){
+  if(e.target.id==='mo-reply'&&commenting)replyDrafts.set(commenting,e.target.value)
+ }
  function enter(e){
   if(e.key!=='Enter'||e.isComposing||e.keyCode===229)return;
   const k=e.target.id==='mo-reply'?'send':e.target.id==='day-join'?'join':'';
@@ -571,18 +707,18 @@ export function mountDay(root,self,notice,buzz){
  }
  document.addEventListener('input',adjust);
  function visibility(){if(document.hidden)silence();else d.collect()}
- const fit=()=>root.style.setProperty('--dy-height',root.clientHeight+'px');
+ const fit=()=>{root.style.setProperty('--dy-height',root.clientHeight+'px');sideCalendar()};
  const resize=window.ResizeObserver?new ResizeObserver(fit):null;
  resize?.observe(root);fit();
- root.addEventListener('click',click);root.addEventListener('keydown',enter);
+ root.addEventListener('input',remember);root.addEventListener('click',click);root.addEventListener('keydown',enter);
  window.addEventListener('duoDay',dayEvent);document.addEventListener('visibilitychange',visibility);
  decoration(self.key).then(v=>{if(alive&&v&&!decor){decor=v;wall()}}).catch(()=>{});
  dayNative?.('opened');head();d.start();
  function stop(){
   document.removeEventListener("input",adjust);
-  alive=false;cancelCapture();off();resize?.disconnect();watcher.disconnect();
+  alive=false;hold?.destroy();hold=null;cancelCapture();off();resize?.disconnect();watcher.disconnect();
   window.removeEventListener('duoDay',dayEvent);document.removeEventListener('visibilitychange',visibility);
-  root.removeEventListener('click',click);root.removeEventListener('keydown',enter);d.stop()
+  pager.disconnect();root.removeEventListener('input',remember);root.removeEventListener('click',click);root.removeEventListener('keydown',enter);d.stop()
  }
  stop.open=target=>{
   if(posting||mode==='compose')return;
@@ -592,6 +728,6 @@ export function mountDay(root,self,notice,buzz){
   }else if(/^20\d\d-\d\d-\d\d$/.test(target))show(target);
   else show()
  };
- stop.back=()=>{if(mode)close();else if(selected)show();else return false;return true};
+ stop.back=()=>{if(mode)close();else if(commenting){commenting='';paint();if(checking){checking=false;invalidate()}}else if(selected)show();else return false;return true};
  return stop
 }

@@ -156,6 +156,104 @@ def combine(old, new):
     return chunk(old.header, vals + chunk(package, old.types + names + b''.join(blocks)))
 
 
+# The signed arm64 comic release runs in its own process and resource space.
+# Keep dex, native libraries, manifests and art out of the shared class graph.
+READER_HASH = '2e20ddb6f384967dc84a7da3c9e43bb9afc35b972207d550c9afd0d065afe119'
+READER_ENTRY = 'reader/legado.apk'
+FACTORY = PKG+'.ReaderFactory'
+
+
+def add_reader_components(manifest, app):
+    """Internal-only routes for the audited 3.26.34 build. Never import its
+    exported readers, replacement launcher, analytics or shared storage roots."""
+    a = '{'+NS+'}'
+    app.set(a+'appComponentFactory', FACTORY)
+    # AndroidX uses a package-private signature permission for dynamically
+    # registered non-exported receivers on platforms before Android 13.
+    private = APPLICATION_ID+'.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+    manifest.insert(1, ET.Element('permission', {a+'name':private, a+'protectionLevel':'signature'}))
+    for name in (private, 'android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+                 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'):
+        manifest.insert(2, ET.Element('uses-permission', {a+'name':name}))
+
+    def component(kind, name, **options):
+        attrs = dict(name=name, process=':reader', exported='false', **options)
+        return ET.SubElement(app, kind, {a+key:value for key,value in attrs.items()})
+
+    def activity(name, changes='', **options):
+        # Use a framework theme during launch. ReaderFactory applies the real
+        # activity style after mounting that process's resources.
+        if changes:
+            options['configChanges'] = changes
+        component('activity', 'io.legado.app.'+name, theme='@android:style/Theme.Material.Light.NoActionBar', **options)
+
+    locale = 'locale|screenLayout|uiMode|layoutDirection'
+    rotate = locale+'|orientation|screenSize'
+    resize = rotate+'|smallestScreenSize'
+    activity('ui.main.MainActivity', resize, alwaysRetainTaskState='true',
+             windowSoftInputMode='adjustResize', supportsPictureInPicture='true')
+    activity('ui.welcome.WelcomeActivity', locale, windowSoftInputMode='stateHidden|adjustPan')
+    activity('lib.permission.PermissionActivity')
+    activity('ui.qrcode.QrCodeActivity', locale, launchMode='singleTask')
+    activity('ui.about.CrashReportActivity', locale, launchMode='singleTask', excludeFromRecents='true')
+    activity('ui.dict.DictActivity', rotate)
+    activity('ui.file.FileManageActivity', rotate)
+    activity('receiver.SharedReceiverActivity')
+    for name in ('OnLineImport', 'VerificationCode', 'OpenUrlConfirm'):
+        activity('ui.association.'+name+'Activity', resize+'|keyboardHidden')
+    activity('ui.association.FileAssociationActivity', locale, launchMode='singleTop')
+
+    for mode, services in (
+        ('dataSync', ('CacheBook','BookSourceCheck','ExportBook','Download')),
+        ('mediaPlayback', ('TTSReadAloud','HttpReadAloud','AudioPlay','VideoPlay')),
+    ):
+        for name in services:
+            component('service', 'io.legado.app.service.'+name+'Service', foregroundServiceType=mode)
+    component('receiver', 'io.legado.app.receiver.MediaButtonReceiver')
+    component('service', 'androidx.room.MultiInstanceInvalidationService')
+    locale_service = component('service', 'androidx.appcompat.app.AppLocalesMetadataHolderService', enabled='false')
+    ET.SubElement(locale_service, 'meta-data', {a+'name':'autoStoreLocales', a+'value':'true'})
+    camera = component('service', 'androidx.camera.core.impl.MetadataHolderService', enabled='false')
+    ET.SubElement(camera, 'meta-data', {
+        a+'name':'androidx.camera.core.impl.MetadataHolderService.DEFAULT_CONFIG_PROVIDER',
+        a+'value':'androidx.camera.camera2.Camera2Config$DefaultProvider'})
+
+    # Do not register a second androidx.startup.InitializationProvider under
+    # the same class name. Initialization belongs to the reader process.
+    component('provider', FACTORY+'$Bootstrap', authorities=APPLICATION_ID+'.reader.boot', initOrder='2000')
+    files = component('provider', 'androidx.core.content.FileProvider',
+                      authorities=APPLICATION_ID+'.fileProvider', grantUriPermissions='true')
+    ET.SubElement(files, 'meta-data', {a+'name':'android.support.FILE_PROVIDER_PATHS',
+                                      a+'resource':'@xml/reader_file_paths'})
+
+
+def append_reader(tmp, source):
+    check(APPLICATION_ID == PKG+'.unity', 'Native reader requires the combined package')
+    data = source.read_bytes()
+    check(sha256(data).hexdigest() == READER_HASH, 'Unexpected Legado comic-arm64-v8a 3.26.34 input')
+    with ZipFile(tmp/'combined.apk', 'a') as out:
+        check(READER_ENTRY not in out.NameToInfo, 'Duplicate reader archive')
+        out.writestr(READER_ENTRY, data, compress_type=ZIP_DEFLATED, compresslevel=6)
+
+
+def verify_reader(dest, tree):
+    with ZipFile(dest) as out:
+        check(out.getinfo(READER_ENTRY).compress_type == ZIP_DEFLATED)
+        check(sha256(out.read(READER_ENTRY)).hexdigest()==READER_HASH, 'Reader archive corrupted')
+        check(not any(n.startswith('assets/') and n.lower().endswith('.apk') for n in out.namelist()),
+              'No APK may be served through the WebView')
+        shell = out.read('classes.dex')
+        for suffix in ('','$Bootstrap'):
+            check(('L'+FACTORY.replace('.','/')+suffix+';').encode() in shell,'Reader factory not compiled')
+    check(FACTORY in tree and FACTORY+'$Bootstrap' in tree and 'io.legado.app.ui.main.MainActivity' in tree)
+    check(APPLICATION_ID+'.reader.boot' in tree and APPLICATION_ID+'.fileProvider' in tree)
+    check('io.legato.kazusa.fileProvider' not in tree and 'io.legado.app.api.ReaderProvider' not in tree)
+    check(len(re.findall(r'android:process\(.*?\)=":reader"', tree))==26, 'Unexpected reader process routes')
+    paths = check_output(['aapt2','dump','xmltree','--file','res/xml/reader_file_paths.xml',dest]).decode()
+    check(re.findall(r'^ *E: ([^ ]+)',paths,re.M)==['paths','cache-path'] and 'path="reader-share/"' in paths,
+          'Reader URI grants must be limited to its private share cache')
+
+
 def prepare(tmp, old):
     ET.register_namespace('android', NS)
     tree = ET.parse('android/AndroidManifest.xml')
@@ -194,6 +292,8 @@ def prepare(tmp, old):
         a+'authorities': APPLICATION_ID+'.androidx-startup', a+'exported': 'false'})
     ET.SubElement(provider, 'meta-data', {a+'name': 'okhttp3.internal.platform.PlatformInitializer',
         a+'value': 'androidx.startup'})
+    if os.environ.get('DUO_SAND_NATIVE') == '1':
+        add_reader_components(manifest, app)
     tree.write(tmp/'AndroidManifest.xml', encoding='utf-8', xml_declaration=True)
     with (tmp/'stable.ids').open('w') as out:
         for line in (tmp/'original.ids').read_text().splitlines():
@@ -277,6 +377,8 @@ def verify(tmp, source, tv, additional=0):
     check('智齿组合' in badges and '研究版' not in badges and 'CinemaApplication' in tree)
     check('com.chinasoul.bt.OfflineDownloadService' in tree)
     check('0x7f100001' in tree and '0x7f100022' in tree)
+    if os.environ.get('DUO_SAND_NATIVE') == '1':
+        verify_reader(dest, tree)
     print(f'Verified {len(names)} TV and {len(own)} shell resources, two unchanged TV dex files and one launcher.')
 
 
@@ -284,6 +386,9 @@ if __name__ == '__main__':
     action, folder, src = sys.argv[1:]
     directory = Path(folder)
     source = Path(src)
+    if action == 'append-reader':
+        append_reader(directory, source)
+        sys.exit(0)
     check(sha256(source.read_bytes()).hexdigest() == HASH, 'Requires the standard 0.9.45 universal.apk')
     with ZipFile(source) as tv:
         old = Table(tv.read('resources.arsc'))

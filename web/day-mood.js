@@ -200,80 +200,181 @@ const stickers=[
 const stickerSVG=i=>'<svg viewBox="0 0 100 100" aria-hidden="true" '+stroke+'>'+stickers[i][1]+'</svg>';
 const palette=['#fff7ed','#ffe8e7','#f1e9fb','#e0eefb','#dcf4eb','#ebf1d4','#fff1bb','#f3e8dc'];
 const photo=s=>typeof s==='string'&&s.length<=4200000&&/^data:image\/(?:png|webp|jpe?g);base64,[A-Za-z\d+/]+={0,2}$/.test(s)?s:'';
+const minSticker=10,maxSticker=65;
 function draft(v){
  const entries=Array.isArray(v?.stickers)?v.stickers:[];
+ // Each side is stored back-to-front. Existing compositions predate front
+ // stickers, so their positions and original stacking order are retained.
+ const safe=entries.filter(d=>Number.isInteger(d?.id)&&d.id>=0&&d.id<stickers.length).slice(0,20)
+  .map(d=>({id:d.id,x:clamp(d.x,0,100,50),y:clamp(d.y,0,100,50),size:clamp(d.size,minSticker,maxSticker,19),
+    angle:clamp(d.angle,-180,180,0),front:d.front===true}));
  return {
   color:typeof v?.color==='string'&&/^#[\da-f]{6}$/i.test(v.color)?v.color:palette[0],
   image:photo(v?.image),veil:clamp(v?.veil,0,.88,.28),
-  stickers:entries.filter(d=>Number.isInteger(d?.id)&&d.id>=0&&d.id<stickers.length).slice(0,20)
-    .map(d=>({id:d.id,x:clamp(d.x,0,100,50),y:clamp(d.y,0,100,50),size:clamp(d.size,10,45,19),angle:clamp(d.angle,-180,180,0)}))
+  stickers:safe.filter(s=>!s.front).concat(safe.filter(s=>s.front))
  }
 }
 function pose(d){
  return '--dm-x:'+d.x+'%;--dm-y:'+d.y+'%;--dm-size:'+d.size+';--dm-r:'+d.angle+'deg'
 }
-function labels(v,editing){
+function labels(v,editing,front=false){
  return v.stickers.map((s,i)=>{
+  if(!editing&&s.front!==front)return '';
   const attrs='class="dm-sticker" style="'+pose(s)+'"';
   const inner=stickerSVG(s.id);
-  return editing?'<button type="button" '+attrs+' aria-label="'+stickers[s.id][0]+'贴纸" data-dm-index="'+i+'">'+inner+'</button>':
+  return editing?'<button type="button" '+attrs+' aria-label="'+stickers[s.id][0]+'贴纸" data-dm-index="'+i+'" data-front="'+s.front+'">'+inner+'</button>':
    '<span '+attrs+'>'+inner+'</span>'
  }).join('')
 }
-export function decorHTML(value){
+export function decorHTML(value,plane='back'){
  if(!value)return '';
  styles();
  const v=draft(value);
+ if(plane==='front'){
+  const top=labels(v,false,true);
+  return top?'<div class="dm-art dm-front" aria-hidden="true">'+top+'</div>':''
+ }
  return '<div class="dm-art" aria-hidden="true" style="background-color:'+v.color+'">'+
   (v.image?'<img alt="" draggable="false" src="'+v.image+'" style="opacity:'+(1-v.veil)+'">':'')+
   labels(v,false)+'</div>'
 }
+const decimal=n=>Math.round(n*1000)/1000;
+const radians=a=>a*Math.PI/180;
+const degrees=r=>r*180/Math.PI;
+const turn=a=>decimal((a%360+540)%360-180);
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const middle=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+const heading=(a,b)=>Math.atan2(b.y-a.y,b.x-a.x);
+function centered(x,y,size,box){
+ const r=Math.min(box.width,box.height)*size/200;
+ return {x:clamp(x,r,box.width-r,box.width/2),y:clamp(y,r,box.height-r,box.height/2)}
+}
+function centerOf(s,box){return centered(box.width*s.x/100,box.height*s.y/100,s.size,box)}
+// Chromium may retarget a touch on the selected sticker to a nearby button.
+// Resolve overlapping touch targets by distance to their actual centers.
+export function stickerGrip(s,box,point,knob){
+ const radius=distance(point,knob);
+ return radius<=21&&radius<distance(point,centerOf(s,box))
+}
+// The editor stores percentages of the full wallpaper, never screen pixels.
+// Rebase after each finger joins/leaves to avoid jumps at gesture handoff.
+export function stickerPose(s,box,start,now,handle=false){
+ const {width,height}=box;
+ if(!width||!height||start.length<1||start.length!==now.length)return s;
+ const origin=centerOf(s,box);
+ let size=s.size,angle=s.angle,x=origin.x,y=origin.y;
+ if(start.length===2||handle){
+  const a=handle?origin:start[0],b=handle?start[0]:start[1];
+  const c=handle?origin:now[0],d=handle?now[0]:now[1];
+  const from=distance(a,b),to=distance(c,d);
+  if(from<2||to<2)return s;
+  size=decimal(clamp(s.size*to/from,minSticker,maxSticker,s.size));
+  const rotation=heading(c,d)-heading(a,b);
+  angle=turn(s.angle+degrees(rotation));
+  if(!handle){
+   const pivot=middle(a,b),next=middle(c,d),ratio=size/s.size;
+   const dx=origin.x-pivot.x,dy=origin.y-pivot.y;
+   x=next.x+ratio*(Math.cos(rotation)*dx-Math.sin(rotation)*dy);
+   y=next.y+ratio*(Math.sin(rotation)*dx+Math.cos(rotation)*dy)
+  }
+ }else{
+  x+=now[0].x-start[0].x;y+=now[0].y-start[0].y
+ }
+ const p=centered(x,y,size,box);
+ return {...s,size,angle,x:decimal(100*p.x/width),y:decimal(100*p.y/height)}
+}
+
+function bounds(rows,i){
+ const split=rows.filter(s=>!s.front).length;
+ return rows[i]?.front?[split,rows.length-1]:[0,split-1]
+}
+export function moveLayer(rows,i,key){
+ const s=rows[i];
+ if(!s)return i;
+ const [first,last]=bounds(rows,i);
+ let dest;
+ if(key==='front'){
+  s.front=!s.front;
+  dest=s.front?rows.length-1:first
+ }else if(key==='top'||key==='bottom')dest=key==='top'?last:first;
+ else if(key==='up'||key==='down')dest=clamp(i+(key==='up'?1:-1),first,last,i);
+ else return i;
+ rows.splice(i,1);rows.splice(dest,0,s);
+ return dest
+}
+const glyphs={
+ layers:'M2 7l10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5',
+ small:'M5 12h14',big:'M5 12h14M12 5v14',turn:'M18 7a8 8 0 1 0 1 9M19 3v6h-6',
+ remove:'M4 6h16m-10 0V3h4v3M7 6l1 15h8l1-15M11 10v7m2-7v7',
+ top:'M4 3h16M12 21V7m-6 6 6-6 6 6',bottom:'M4 21h16M12 3v14m-6-6 6 6 6-6',
+ up:'M12 21V4m-7 7 7-7 7 7',down:'M12 3v17m-7-7 7 7 7-7'
+};
+const toolButton=(key,title,words=false)=>'<button type="button" data-dm-tool="'+key+'" aria-label="'+title+'">'+
+ icon(glyphs[key])+(words?title:'')+'</button>';
 export function mountDecor(el,{value,choose,cancel,save}){
  styles();
- const v=draft(value);
- let focus=-1,drag,busy=false;
+ const v=draft(value),list=v.stickers;
+ let focus=-1,busy=false,layerMode=false,drag=null,corner,knob;
  el.innerHTML=`<section class="dm-design">
   <div class="dm-work">
    <div class="dm-screen">
     <div class="dm-art dm-edit"><img alt="" draggable="false" hidden><div class="dm-paper" aria-hidden="true">
      <div></div><div></div><div></div>
-    </div><div class="dm-items"></div></div>
+    </div><div class="dm-items"></div><div class="dm-outline" hidden></div>
+    <button type="button" class="dm-handle" aria-label="拖动缩放和旋转" hidden>${icon('M4 20 20 4M4 13v7h7M13 4h7v7')}</button></div>
    </div>
-   <div class="dm-tray">
-    <strong>贴纸</strong>
+  </div>
+  <div class="dm-dock">
+   <div class="dm-row">
+    ${toolButton('layers','图层',true)}
+    <div class="dm-tools" hidden>
+     ${toolButton('small','缩小')}${toolButton('big','放大')}${toolButton('turn','旋转')}${toolButton('remove','删除贴纸')}
+    </div>
+    <span class="dm-guide">拖动贴纸 · 双指缩放旋转</span>
+    <button type="button" data-dm-tool="save">保存装扮</button>
+   </div>
+   <div class="dm-palette">
     <div class="dm-choices">${stickers.map(([name],i)=>'<button type="button" data-dm-add="'+i+'" aria-label="添加'+name+'">'+stickerSVG(i)+'</button>').join('')}</div>
+    <div class="dm-line"><button type="button" data-dm-tool="choose">${icon('M3 5h18v14H3ZM4 16l5-5 4 4 3-3 4 4M15 9h.1')} 相册</button>
+     <div class="dm-colors">${palette.map((s,i)=>'<button type="button" data-dm-color="'+i+'" style="background:'+s+'" aria-label="'+['奶油','樱粉','浅紫','水蓝','薄荷','青梨','柠黄','燕麦'][i]+'"></button>').join('')}
+      <label><input class="dm-color" type="color" aria-label="自选背景色"></label>
+     </div>
+    </div>
+    <label class="dm-veil" hidden>柔光<input type="range" min="0" max="88" aria-label="照片柔光"><output></output><button type="button" data-dm-tool="clear">移除照片</button></label>
    </div>
+   <section class="dm-layers" hidden aria-label="贴纸图层">
+    <div class="dm-stack"></div>
+    <div class="dm-order">
+     ${toolButton('top','置顶',true)}${toolButton('up','上移',true)}${toolButton('down','下移',true)}${toolButton('bottom','置底',true)}
+     <button type="button" data-dm-tool="front" aria-label="显示在动态上方"></button>
+    </div>
+   </section>
   </div>
-  <div class="dm-tools" hidden>
-    <span></span>
-    <button type="button" data-dm-tool="small" aria-label="缩小">${icon('M5 12h14')}</button>
-    <button type="button" data-dm-tool="big" aria-label="放大">${icon('M5 12h14M12 5v14')}</button>
-    <button type="button" data-dm-tool="turn" aria-label="旋转">${icon('M18 7a8 8 0 1 0 1 9M19 3v6h-6')}</button>
-    <button type="button" data-dm-tool="remove" aria-label="删除贴纸">${icon('M4 6h16m-10 0V3h4v3M7 6l1 15h8l1-15M11 10v7m2-7v7')}</button>
-  </div>
-  <div class="dm-msg" role="status">轻点添加贴纸，拖动调整位置</div>
-  <div class="dm-line"><strong>背景</strong><button type="button" data-dm-tool="clear" hidden>移除照片</button><button type="button" data-dm-tool="choose">${icon('M3 5h18v14H3ZM4 16l5-5 4 4 3-3 4 4M15 9h.1')} 相册</button></div>
-  <div class="dm-colors">${palette.map((s,i)=>'<button type="button" data-dm-color="'+i+'" style="background:'+s+'" aria-label="'+['奶油','樱粉','浅紫','水蓝','薄荷','青梨','柠黄','燕麦'][i]+'"></button>').join('')}
-   <label><input class="dm-color" type="color" aria-label="自选背景色"></label>
-  </div>
-  <label class="dm-veil" hidden>柔光<input type="range" min="0" max="88" aria-label="照片柔光"><output></output></label>
-  <div class="dm-actions"><button type="button" data-dm-tool="cancel">取消</button><button type="button" data-dm-tool="save">保存装扮</button></div>
+  <div class="dm-msg" role="status" hidden></div>
  </section>`;
  const root=el.firstChild,find=s=>root.querySelector(s),art=find('.dm-art'),items=find('.dm-items'),
-  controls=find('.dm-tools'),msg=find('.dm-msg'),img=find('.dm-art img'),veil=find('.dm-veil'),tint=find('.dm-color');
+  controls=find('.dm-tools'),msg=find('.dm-msg'),img=find('.dm-art img'),veil=find('.dm-veil'),tint=find('.dm-color'),
+  screen=find('.dm-screen'),work=find('.dm-work'),scene=el.closest('#day')?.querySelector('.mo-scene'),
+  handle=find('.dm-handle'),outline=find('.dm-outline'),panel=find('.dm-layers'),stack=find('.dm-stack');
  const tool=id=>find('[data-dm-tool="'+id+'"]');
- const resize=()=>{
-  root.style.setProperty('--dm-viewport',innerWidth+'/'+innerHeight);
+ let errorTimer;
+ const error=message=>{
+  msg.hidden=false;msg.textContent=message;clearTimeout(errorTimer);
+  errorTimer=setTimeout(()=>{msg.hidden=true},2400)
  };
- resize();
- if(typeof ResizeObserver!=='undefined'){
-  const observer=new ResizeObserver(()=>root.isConnected?resize():observer.disconnect());
-  observer.observe(root)
- }
+ const resize=()=>{
+  const w=work.clientWidth,h=work.clientHeight;
+  if(w<1||h<1)return;
+  const ratio=(scene?.clientWidth||innerWidth)/(scene?.clientHeight||innerHeight);
+  const width=Math.min(w,h*ratio);
+  if(Math.abs(screen.clientWidth-width)>1||Math.abs(screen.clientHeight-width/ratio)>1)abort();
+  screen.style.width=width+'px';screen.style.height=width/ratio+'px';
+  update()
+ };
  function wall(){
   art.style.backgroundColor=v.color;tint.value=v.color;
   for(const b of root.querySelectorAll('[data-dm-color]'))b.setAttribute('aria-pressed',String(v.color===palette[+b.dataset.dmColor]));
-  img.hidden=veil.hidden=tool('clear').hidden=!v.image;
+  img.hidden=veil.hidden=!v.image;
   if(v.image){
    if(img.getAttribute('src')!==v.image)img.src=v.image;
    img.style.opacity=1-v.veil;
@@ -281,58 +382,107 @@ export function mountDecor(el,{value,choose,cancel,save}){
    veil.querySelector('output').textContent=Math.round(v.veil*100)+'%'
   }else img.removeAttribute('src')
  }
+ function layerTray(){
+  if(!layerMode)return;
+  if(!list.length){stack.innerHTML='<span>还没有贴纸，点「图层」返回添加</span>';return}
+  const rows=list.map((s,i)=>{
+   const name=stickers[s.id][0];
+   return '<button type="button" data-dm-layer="'+i+'" aria-label="选择'+name+' · 第'+(i+1)+'层" aria-pressed="'+(focus===i)+'">'+
+    stickerSVG(s.id)+'<span>'+name+'</span><small>'+(s.front?'动态上方':'动态下方')+'</small></button>'
+  });
+  stack.innerHTML=rows.reverse().join('');
+  const current=find('[data-dm-layer="'+focus+'"]');
+  if(!current)return;
+  const box=stack.getBoundingClientRect(),rect=current.getBoundingClientRect();
+  if(rect.left<box.left)stack.scrollLeft-=box.left-rect.left;
+  if(rect.right>box.right)stack.scrollLeft+=rect.right-box.right;
+  if(rect.top<box.top)stack.scrollTop-=box.top-rect.top;
+  if(rect.bottom>box.bottom)stack.scrollTop+=rect.bottom-box.bottom
+ }
  function activate(i){
-  focus=i;
-  controls.hidden=i<0;
-  msg.hidden=i>=0;
-  if(i<0)msg.textContent='轻点添加贴纸，拖动调整位置';
-  else{
-   const s=v.stickers[i];
-   controls.firstElementChild.textContent=stickers[s.id][0];
-   tool('small').disabled=s.size<=10;
-   tool('big').disabled=s.size>=45
-  }
-  Array.from(items.children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
+  const s=list[i];focus=s?i:-1;
+  controls.hidden=handle.hidden=outline.hidden=!s;
+  // Layer selection must let a user move an obscured sticker without
+  // promoting it above the rest of the composition.
+  outline.classList.toggle('dm-movable',layerMode);
+  find('.dm-guide').hidden=!!s;
+  const [low,high]=bounds(list,focus);
+  for(const key of ['up','top'])tool(key).disabled=!s||i===high;
+  for(const key of ['down','bottom'])tool(key).disabled=!s||i===low;
+  tool('front').disabled=!s;
+  tool('front').textContent=s?.front?'动态上方':'动态下方';
+  tool('front').setAttribute('aria-pressed',String(!!s?.front));
+  Array.from(items.children).forEach((b,j)=>b.setAttribute('aria-pressed',String(focus===j)));
+  msg.hidden=true;update();layerTray()
  }
  function update(){
-  const s=v.stickers[focus];
-  if(s)items.children[focus].style.cssText=pose(s)
+  const s=list[focus];if(!s)return;
+  const box=drag?.box||art.getBoundingClientRect();
+  if(!box.width||!box.height)return;
+  const style=pose(s);
+  items.children[focus].style.cssText=style;
+  outline.style.cssText=style;
+  tool('small').disabled=s.size<=minSticker;
+  tool('big').disabled=s.size>=maxSticker;
+  const {x,y}=centerOf(s,box),radius=Math.max(23,Math.min(box.width,box.height)*s.size/200);
+  // Pick an in-bounds corner, including when the sticker touches an edge.
+  const a=radians(s.angle);
+  let dx=0,dy=0;
+  for(const [i,j] of drag?.handle&&corner?[corner]:[[1,1],[1,-1],[-1,1],[-1,-1]]){
+   corner=[i,j];
+   dx=radius*(Math.cos(a)*i-Math.sin(a)*j);
+   dy=radius*(Math.cos(a)*j+Math.sin(a)*i);
+   if(x+dx>=15&&x+dx<=box.width-15&&y+dy>=15&&y+dy<=box.height-15)break
+  }
+  knob={x:clamp(x+dx,12,box.width-12,12),y:clamp(y+dy,12,box.height-12,12)};
+  handle.style.left=knob.x+'px';handle.style.top=knob.y+'px'
  }
  function reflow(i){items.innerHTML=labels(v,true);activate(i)}
- function error(message){msg.hidden=false;msg.textContent=message}
  function remove(){
   if(focus<0)return;
-  v.stickers.splice(focus,1);
-  reflow(-1)
+  list.splice(focus,1);
+  reflow(layerMode?Math.min(focus,list.length-1):-1)
  }
  function alter(key){
-  const s=v.stickers[focus];
+  const s=list[focus];
   if(!s)return;
   if(key==='remove')return remove();
-  if(key==='turn')s.angle=s.angle>=165?s.angle-345:s.angle+15;
-  if(key==='big'||key==='small')s.size=clamp(s.size+(key==='big'?3:-3),10,45,19);
-  update();activate(focus)
+  if(['top','bottom','up','down','front'].includes(key))return reflow(moveLayer(list,focus,key));
+  if(key==='turn')s.angle=turn(s.angle+15);
+  if(key==='big'||key==='small')s.size=clamp(s.size+(key==='big'?3:-3),minSticker,maxSticker,19);
+  update()
  }
  function add(id){
-  if(v.stickers.length>=20)return error('已有 20 枚贴纸，请先移除一枚');
-  // Leave space for the feed. Prefer empty places in the page margins.
+  if(list.length>=20)return error('已有 20 枚贴纸，请先移除一枚');
   let x,y;
   for(let j=0;j<20;j++){
    x=j%2?87:13;y=11+(j*27)%79;
-   if(v.stickers.every(d=>Math.hypot(d.x-x,d.y-y)>10))break
+   if(list.every(d=>Math.hypot(d.x-x,d.y-y)>10))break
   }
-  v.stickers.push({id,x,y,size:19,angle:v.stickers.length%2?8:-8});
-  reflow(v.stickers.length-1)
+  const index=list.filter(s=>!s.front).length;
+  list.splice(index,0,{id,x,y,size:19,angle:list.length%2?8:-8,front:false});
+  reflow(index)
  }
  root.onclick=async e=>{
   const b=e.target.closest('button');
   if(!b||b.disabled||drag)return;
   if(b.hasAttribute('data-dm-add'))return add(+b.dataset.dmAdd);
+  if(b.hasAttribute('data-dm-layer'))return activate(+b.dataset.dmLayer);
   if(b.hasAttribute('data-dm-index'))return activate(+b.dataset.dmIndex);
   if(b.hasAttribute('data-dm-color')){v.color=palette[+b.dataset.dmColor];wall();return}
   const key=b.dataset.dmTool;
+  if(key==='layers'){
+   layerMode=!layerMode;panel.hidden=!layerMode;find('.dm-palette').hidden=layerMode;
+   b.setAttribute('aria-pressed',String(layerMode));
+   activate(layerMode&&focus<0?list.length-1:focus);return
+  }
   if(key==='cancel')return cancel();
-  if(key==='save')return save(draft(v));
+  if(key==='save'){
+   if(busy)return;
+   busy=b.disabled=true;
+   try{await save(draft(v))}finally{busy=b.disabled=false}
+   return
+  }
   if(key==='clear'){v.image='';wall();return}
   if(key!=='choose')return alter(key);
   if(busy)return;
@@ -348,42 +498,68 @@ export function mountDecor(el,{value,choose,cancel,save}){
  tint.oninput=()=>{v.color=tint.value;wall()};
  veil.oninput=e=>{v.veil=Number(e.target.value)/100;wall()};
  img.onerror=()=>{v.image='';wall();error('照片无法显示，请换一张试试')};
- // The browser's fling guard can otherwise swallow the first toolbar tap
- // immediately after a fast drag. Only stickers consume the touch gesture.
- items.addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault()},{passive:false});
+ const fingers=new Map();
+ const point=(e,box)=>({x:e.clientX-box.left,y:e.clientY-box.top});
+ function rebase(){
+  drag.from={...list[focus]};
+  drag.start=Array.from(fingers.values())
+ }
+ function abort(){
+  if(!drag)return;
+  list[focus]=drag.initial;drag=null;
+  const ids=Array.from(fingers.keys());fingers.clear();
+  for(const id of ids)if(art.hasPointerCapture(id))art.releasePointerCapture(id);
+  update()
+ }
+ art.oncontextmenu=e=>e.preventDefault();
+ art.addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault()},{passive:false});
  art.onpointerdown=e=>{
-  if(!e.isPrimary||e.button!==0||drag)return;
-  const b=e.target.closest('[data-dm-index]');
-  if(!b)return activate(-1);
-  const box=b.getBoundingClientRect();
-  activate(+b.dataset.dmIndex);
-  const s=v.stickers[focus];
-  drag={id:e.pointerId,s,x:s.x,y:s.y,dx:e.clientX-box.left-box.width/2,dy:e.clientY-box.top-box.height/2};
-  b.setPointerCapture(e.pointerId)
+  if(e.button!==0||busy||fingers.size>=2||fingers.has(e.pointerId))return;
+  e.preventDefault();
+  if(!drag){
+   const b=e.target.closest('[data-dm-index]');
+   const button=e.target.closest('.dm-handle');
+   if(b)activate(+b.dataset.dmIndex);
+   if(focus<0)return;
+   const box=art.getBoundingClientRect();
+   const grip=!!button&&stickerGrip(list[focus],box,point(e,box),knob);
+   drag={box,initial:{...list[focus]},handle:grip,blank:!b&&!button&&e.target!==outline}
+  }else{drag.handle=false;drag.blank=false}
+  try{art.setPointerCapture(e.pointerId)}catch{abort();return}
+  fingers.set(e.pointerId,point(e,drag.box));rebase()
  };
  art.onpointermove=e=>{
-  if(!drag||drag.id!==e.pointerId)return;
-  const {s,dx,dy}=drag,box=art.getBoundingClientRect();
-  const r=Math.min(box.width,box.height)*s.size/200;
-  s.x=+(clamp(e.clientX-dx-box.left,r,box.width-r,r)*100/box.width).toFixed(2);
-  s.y=+(clamp(e.clientY-dy-box.top,r,box.height-r,r)*100/box.height).toFixed(2);
+  if(!drag||!fingers.has(e.pointerId)||drag.blank)return;
+  fingers.set(e.pointerId,point(e,drag.box));
+  list[focus]=stickerPose(drag.from,drag.box,drag.start,Array.from(fingers.values()),drag.handle);
   update()
  };
- art.onpointercancel=e=>{
-  if(e.pointerId===drag?.id){drag.s.x=drag.x;drag.s.y=drag.y;update();drag=null}
+ art.onpointerup=e=>{
+  if(!drag||!fingers.has(e.pointerId))return;
+  art.onpointermove(e);
+  fingers.delete(e.pointerId);
+  if(fingers.size){drag.handle=false;rebase();return}
+  const clear=drag.blank;drag=null;
+  if(clear)activate(-1);else update()
  };
- art.onpointerup=art.onlostpointercapture=e=>{if(e.pointerId===drag?.id)drag=null};
+ art.onlostpointercapture=art.onpointercancel=e=>{
+  if(fingers.has(e.pointerId))abort()
+ };
  items.onkeydown=e=>{
-  if(!e.target.hasAttribute('data-dm-index'))return;
+  if(!e.target.hasAttribute('data-dm-index')||drag)return;
   activate(+e.target.dataset.dmIndex);
   if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();return remove()}
   if(!/^Arrow/.test(e.key))return;
   e.preventDefault();
-  const s=v.stickers[focus],axis=/Right|Left/.test(e.key)?'x':'y';
+  const s=list[focus],axis=/Right|Left/.test(e.key)?'x':'y';
   s[axis]=clamp(s[axis]+(/Right|Down/.test(e.key)?2:-2),0,100,50);
   update()
  };
- wall();reflow(-1)
+ wall();reflow(-1);resize();
+ if(typeof ResizeObserver!=='undefined'){
+  const observer=new ResizeObserver(()=>root.isConnected?resize():observer.disconnect());
+  observer.observe(work);if(scene)observer.observe(scene)
+ }
 }
 
 function styles(){
@@ -424,56 +600,91 @@ function styles(){
 .dm-stats b{flex:1}
 .dm-stats span{width:22%;text-align:right}
 .dm-art{position:absolute;inset:0;overflow:hidden;container-type:size;pointer-events:none;isolation:isolate}
+.dm-art:not(.dm-edit) *{pointer-events:none}
 .dm-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
-.dm-art .dm-sticker{position:absolute;display:block;touch-action:none;user-select:none;--dm-side:calc(var(--dm-size)*1cqmin);width:var(--dm-side);aspect-ratio:1;--dm-gap:calc(var(--dm-side)/2);left:clamp(var(--dm-gap),var(--dm-x),100% - var(--dm-gap));top:clamp(var(--dm-gap),var(--dm-y),100% - var(--dm-gap));transform:translate(-50%,-50%);transition:none}
-.dm-sticker svg,.dm-choices svg{width:100%;height:100%;display:block;pointer-events:none}
+.dm-art .dm-sticker,.dm-outline{position:absolute;display:block;touch-action:none;user-select:none;--dm-side:calc(var(--dm-size)*1cqmin);width:var(--dm-side);aspect-ratio:1;--dm-gap:calc(var(--dm-side)/2);left:clamp(var(--dm-gap),var(--dm-x),100% - var(--dm-gap));top:clamp(var(--dm-gap),var(--dm-y),100% - var(--dm-gap));transform:translate(-50%,-50%);transition:none}
+.dm-sticker svg,.dm-choices svg,.dm-stack svg{width:100%;height:100%;display:block;pointer-events:none}
 .dm-sticker svg{transform:rotate(var(--dm-r));filter:drop-shadow(0 1.5px 0 white) drop-shadow(0 1px 2px #573d3520)}
-.dm-design{color-scheme:light}
-.dm-design button{color:#514255}
-.dm-work{display:grid;grid-template-columns:minmax(0,1fr) minmax(112px,37%);gap:4cqw;align-items:center}
-.dm-screen{position:relative;width:min(100%,44vw);aspect-ratio:var(--dm-viewport);margin:auto;overflow:hidden;border-radius:18px;box-shadow:0 0 0 1px #826b5140,0 7px 20px #5e41351a}
-.dm-art.dm-edit{pointer-events:auto}
-.dm-edit button.dm-sticker{cursor:grab;pointer-events:auto;border-radius:24%}
-.dm-edit .dm-sticker[aria-pressed=true]{z-index:1;outline:1.5px dashed #ab6a5e;outline-offset:1px}
+.dm-design{display:grid;grid-template-rows:minmax(0,1fr) auto;height:100%;width:100%;gap:10px;color-scheme:light;position:relative;container-type:inline-size}
+.dm-design [hidden]{display:none!important}
+.dm-design button{color:#5f4946;font-size:13px;display:flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;padding:0}
+.dm-design button:disabled{opacity:.42}
+.dm-design button:focus-visible{outline:2px solid #ab5d4e}
+.dm-work{position:relative;min-width:0;min-height:0;display:grid;place-items:center;contain:size layout}
+.dm-screen{position:relative;overflow:hidden;border-radius:18px;box-shadow:0 0 0 1px #826b5140,0 6px 18px #5e41351a}
+.dm-art.dm-edit,.dm-edit button{pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.dm-edit button.dm-sticker{cursor:grab;border-radius:24%;z-index:1;padding:0;background:none;min-height:0;min-width:0}
+.dm-edit button.dm-sticker[data-front=true]{z-index:3}
 .dm-edit button.dm-sticker:active{cursor:grabbing}
 .dm-edit .dm-sticker:before{content:'';position:absolute;inset:50% auto auto 50%;width:max(100%,36px);aspect-ratio:1;transform:translate(-50%,-50%)}
-.dm-paper{position:absolute;inset:0;pointer-events:none;padding:12% 12% 0;opacity:.72}
-.dm-paper>div{background:#fff9;border-radius:8cqw;box-shadow:0 1px 4px #93777712;height:22%;padding:7% 8%;margin:0 0 7%;display:grid;align-content:center;gap:4cqmin}
-.dm-paper>div:before,.dm-paper>div:after{content:'';height:3cqmin;background:#decfd085;border-radius:99px;width:40%}
+.dm-outline{pointer-events:none;z-index:4;transform:translate(-50%,-50%) rotate(var(--dm-r));border-radius:15%;outline:1.5px dashed #a8584a;outline-offset:1px;box-shadow:0 0 0 2px #ffffffe8}
+.dm-outline.dm-movable{pointer-events:auto;cursor:grab}
+.dm-design button.dm-handle{position:absolute;z-index:5;cursor:nwse-resize;transform:translate(-50%,-50%);width:40px;height:40px;min-height:0;border-radius:50%;background:none;transition:none}
+.dm-handle svg{box-sizing:border-box;padding:4px;width:26px;height:26px;background:#924b42;color:white;box-shadow:0 2px 5px #643b3b36,0 0 0 2px #fff;border-radius:50%;pointer-events:none}
+.dm-paper{position:absolute;z-index:2;inset:0;pointer-events:none;padding:16% 8% 0;opacity:.65}
+.dm-paper>div{background:#fff9;border-radius:5cqw;box-shadow:0 1px 4px #93777712;height:22%;padding:7% 8%;margin:0 0 6%;display:grid;align-content:center;gap:3cqmin}
+.dm-paper>div:before,.dm-paper>div:after{content:'';height:2.6cqmin;background:#decfd085;border-radius:99px;width:40%}
 .dm-paper>div:after{width:90%;background:#c1afcc59}
-.dm-tray{text-align:center}
-.dm-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:7px}
-.dm-choices button{background:#ffffffb8;border-radius:14px;aspect-ratio:1;width:min(100%,58px);margin:auto;padding:6px;box-shadow:0 1px 2px #53352610}
+.dm-dock{min-width:0;min-height:0}
+.dm-row,.dm-tools,.dm-line,.dm-veil,.dm-colors,.dm-order{display:flex;align-items:center;gap:6px}
+.dm-row{justify-content:space-between;gap:4px}
+.dm-guide{color:#896d64;font-size:12px;text-align:center}
+.dm-dock button[data-dm-tool]{min-height:39px;border-radius:14px;flex:none}
+.dm-design .dm-row>[data-dm-tool],.dm-line [data-dm-tool]{padding:0 10px;font-weight:620;background:#f0e5dc}
+.dm-design .dm-row>[data-dm-tool=save]{background:#924b42;color:#fff;padding:0 15px}
+.dm-design [data-dm-tool=layers][aria-pressed=true]{color:#8d443c;background:#f8d9ca}
+.dm-tools{justify-content:center;gap:3px}
+.dm-tools button{width:40px;background:#f5ede6}
+.dm-tools button[data-dm-tool=remove]{color:#b33f51;background:#ffe3e5}
+.dm-choices,.dm-stack{display:flex;gap:6px;overflow:auto;padding:7px 1px;scrollbar-width:none;overscroll-behavior:contain;min-height:60px;align-items:center}
+.dm-choices::-webkit-scrollbar,.dm-stack::-webkit-scrollbar{display:none}
+.dm-choices button{background:#ffffffb8;border-radius:14px;width:46px;height:46px;flex:none;padding:4px;box-shadow:0 1px 2px #53352610}
 .dm-choices button:nth-child(4n+1) svg{transform:rotate(-10deg)}
 .dm-choices button:nth-child(4n+4) svg{transform:rotate(7deg)}
-.dm-tools,.dm-line,.dm-veil,.dm-actions,.dm-colors{display:flex;align-items:center;gap:7px}
-.dm-tools,.dm-msg{min-height:46px;margin-top:7px}
-.dm-tools span{flex:1;font-weight:600}
-.dm-tools button{width:39px;height:39px;border-radius:14px;background:#ece6e4}
-.dm-tools button[data-dm-tool=remove]{color:#ba4251;background:#ffe1e4}
-.dm-msg{display:grid;place-items:center;font-size:13px;color:#7a6b76}
-.dm-line strong{flex:1}
-.dm-line button{height:38px;display:flex;align-items:center;gap:4px;padding:0 10px;background:#eee6f5;border-radius:18px;color:#6f519b;font-size:13px}
-.dm-line button[data-dm-tool=clear]{background:transparent}
-.dm-colors{margin:10px 0 15px;justify-content:space-between;gap:2px}
-.dm-colors button,.dm-colors label{position:relative;width:9.5%;aspect-ratio:1;border-radius:50%;box-shadow:0 0 0 1px #76624817 inset}
-.dm-colors button[aria-pressed=true]{outline:2px solid #795d89;outline-offset:1px}
-.dm-colors label{overflow:hidden;background:conic-gradient(#ff9b9a,#ffe57d,#96dfb2,#9db6f2,#e498f1,#ff9b9a)}
-.dm-colors label:focus-within{outline:2px solid #795d89}
-.dm-colors input.dm-color{position:absolute;inset:0;height:100%;padding:0;opacity:0;cursor:pointer}
-.dm-veil{margin:12px 0;font-size:13px}
-.dm-veil input[type=range]{flex:1;min-width:0;accent-color:#8766c5;background:none;box-shadow:none;padding:0}
-.dm-veil output{min-width:3.4em}
-.dm-actions{margin:12px 0 0}
-.dm-actions button{min-height:45px;border-radius:26px;font-weight:650;padding:0 20px;background:#ede6e6}
-.dm-actions button:last-child{flex:1;background:#6950a2;color:#fff}
-@media (orientation:landscape){
- .dm-work{display:block}.dm-screen{width:min(36vw,100%);height:auto}
- .dm-tray strong{display:none}.dm-choices{grid-template-columns:repeat(5,minmax(0,1fr));margin-top:12px}
- .dm-choices button{max-width:46px}
+.dm-stack>span{font-size:13px;color:#866b64;margin:auto}
+.dm-stack button{flex:none;display:grid;grid-template-columns:36px auto;grid-template-rows:auto auto;gap:0 4px;min-height:46px;padding:3px 9px 3px 4px;border-radius:14px;background:#ffffffc9;justify-items:start}
+.dm-stack button[aria-pressed=true]{background:#ffecdd;box-shadow:inset 0 0 0 1.6px #a35c4d}
+.dm-stack button small{color:#876862;font-size:11px}
+.dm-stack svg{grid-row:span 2;width:36px;height:36px}
+.dm-order{justify-content:space-between;gap:3px}
+.dm-order button[data-dm-tool]{font-size:11px;min-height:43px;gap:0;flex:1;flex-direction:column}
+.dm-order button[data-dm-tool=front]{min-width:86px;flex:1.65;background:#efe4da;font-size:13px;flex-direction:row;gap:6px}
+.dm-order button[data-dm-tool=front]:before{content:'';display:block;width:14px;height:14px;border-radius:4px;border:1px solid currentColor}
+.dm-order button[data-dm-tool=front][aria-pressed=true]{background:#ffdfcd;color:#883e31}
+.dm-order button[data-dm-tool=front][aria-pressed=true]:before{content:'✓';line-height:13px;background:#924b42;color:white}
+.dm-colors{flex:1;min-width:0;justify-content:space-evenly;gap:2px}
+.dm-colors button,.dm-colors label{position:relative;flex:1;min-width:0;max-width:36px;aspect-ratio:1;border-radius:50%;box-shadow:0 0 0 1px #76624817 inset}
+.dm-colors button[aria-pressed=true]{outline:2px solid #92534a;outline-offset:1px}
+.dm-colors label{overflow:hidden;background:conic-gradient(#ff9b9a,#ffe57d,#96dfb2,#9db6f2,#bdaaf5,#ff9b9a)}
+.dm-colors label:focus-within{outline:2px solid #80534c}
+.dm-colors input.dm-color{position:absolute;inset:0;width:100%;height:100%;padding:0;opacity:0;cursor:pointer}
+.dm-veil{font-size:13px}
+.dm-veil input[type=range]{flex:1;min-width:0;accent-color:#a45b4f;background:none;box-shadow:none;padding:0}
+.dm-veil output{min-width:3.1em}
+.dm-msg{position:absolute;top:10px;left:50%;z-index:9;transform:translateX(-50%);padding:10px 14px;border-radius:20px;background:#593b36e8;color:white;white-space:nowrap;pointer-events:none}
+@media (orientation:landscape),(min-width:740px){
+ .dm-design{grid-template-columns:minmax(0,1fr) clamp(230px,34%,310px);grid-template-rows:minmax(0,1fr);gap:16px}
+ .dm-dock{align-self:stretch;display:flex;flex-direction:column;justify-content:safe center;overflow:auto;overscroll-behavior:contain}
+ .dm-palette,.dm-layers{flex:none}
+ .dm-row{display:grid;grid-template-columns:1fr 1fr;gap:6px;flex:none}
+ .dm-row>[data-dm-tool=save]{grid-area:1/2/2/3}
+ .dm-tools,.dm-guide{grid-column:1/-1;min-height:40px}
+ .dm-tools button{flex:1}
+ .dm-choices{display:grid;grid-template-columns:repeat(5,1fr);margin:4px 0}
+ .dm-choices button{width:100%;height:auto;aspect-ratio:1}
+ .dm-dock .dm-line{flex-direction:column;align-items:stretch}
+ .dm-line .dm-colors{padding:5px 2px}
+ .dm-stack{flex-direction:column;overflow:auto;max-height:min(37vh,390px);padding:7px 2px}
+ .dm-stack button{width:100%;justify-content:start}
+ .dm-order{flex-wrap:wrap}
+ .dm-order button[data-dm-tool=front]{flex-basis:100%}
+}
+@container (max-width:345px){
+ .dm-tools button{width:34px}
+ .dm-design .dm-row>[data-dm-tool]{padding:0 8px;font-size:12px}
+ .dm-guide{font-size:11px}
 }
 @container (max-width:315px){
- .dm-choices button{max-width:45px}.dm-tools{gap:4px}
  .dm-head button[data-dm-nav="1"]{right:21%}
 }
 `;

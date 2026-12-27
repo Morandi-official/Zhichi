@@ -15,7 +15,7 @@ class Base {
     protected void onResume(){resumes++;}
 }
 class MainActivity extends Base {
-    MainActivity sand=this,calls=this,cinema=this,dayVoice=this,dayMedia=this;
+    MainActivity sand=this,calls=this,cinema=this,dayMedia=this;
     final Voice readerVoice=new Voice();
     static class Voice { int stopped; void stop(){stopped++;} }
     void dayEvent(String json){}

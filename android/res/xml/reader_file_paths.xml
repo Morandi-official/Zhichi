@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only copies explicitly staged for reader sharing. Never expose the
+         whole cache, app files, databases, credentials or external storage. -->
+    <cache-path name="reader_cache" path="reader-share/" />
+</paths>

@@ -39,13 +39,21 @@ public final class DayMediaCheck {
     public static void main(String[] args)throws Exception{
         assert DayMedia.PHOTO_LIMIT==1500000 && DayMedia.AUDIO_LIMIT==1000000;
         assert DayMedia.CHUNK<=65536 && DayMedia.CHUNK%4==0;
-        assert DayMedia.seconds(1)==1;
-        assert DayMedia.seconds(1000)==1;
-        assert DayMedia.seconds(1200)==2;
-        assert DayMedia.seconds(59634)==60;
-        assert DayMedia.seconds(60000)==60;
-        invalid(()->DayMedia.seconds(0));
-        invalid(()->DayMedia.seconds(60001));
+        DayVoice guard=new DayVoice();
+        assert !guard.held();
+        guard.down(DayVoice.TOUCH);
+        assert guard.held() && !guard.up(DayVoice.KEY);
+        assert guard.up(DayVoice.TOUCH) && !guard.held();
+        guard.down(DayVoice.KEY);guard.clear();
+        assert !guard.held() && !guard.up(DayVoice.KEY);
+        invalid(()->DayVoice.recordedSeconds(349));
+        assert DayVoice.recordedSeconds(350)==1;
+        assert DayVoice.recordedSeconds(1000)==1;
+        assert DayVoice.recordedSeconds(1200)==2;
+        assert DayVoice.recordedSeconds(59634)==60;
+        assert DayVoice.recordedSeconds(60000)==60;
+        invalid(()->DayVoice.recordedSeconds(0));
+        invalid(()->DayVoice.recordedSeconds(60001));
         assert DayMedia.scaled(3024,4032,1920)==1440;
         assert DayMedia.scaled(4032,4032,1920)==1920;
         assert DayMedia.scaled(480,640,1920)==480;

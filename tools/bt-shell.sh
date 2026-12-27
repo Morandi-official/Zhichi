@@ -73,6 +73,15 @@ appid=cn.twoplay.arcade.watch
 if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   appid=cn.twoplay.arcade.unity
   namespace=(--rename-resources-package "$appid")
+  # Pin the original signed reader inside the APK, outside the assets exposed
+  # to LocalSite. A cached release is allowed only with the very same digest.
+  reader_apk="${DUO_READER_APK:-$scratch/legado.apk}"
+  if [[ -z "${DUO_READER_APK:-}" ]]; then
+    curl --disable --fail --silent --show-error --location --max-redirs 5 \
+        --proto '=https' --proto-redir '=https' --retry 3 --max-filesize 80000000 \
+        --connect-timeout 15 --max-time 180 -o "$reader_apk" \
+        'https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.34/legado-3.26.34-comic-arm64-v8a.apk'
+  fi
   python3 -I tools/native-sand/pack.py metadata "$scratch"
   python3 -I tools/native-sand/player.py "$DUO_SAND_APK" "$scratch/player" "$jadx"
 fi
@@ -93,6 +102,7 @@ d8 -JXmx512M --release --min-api 26 --lib "$platform" --output "$scratch/dex" "$
 python3 -I tools/xt/package.py assemble "$scratch" "$tv" "$xt" "$jadx"
 if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   python3 -I tools/native-sand/pack.py append "$scratch"
+  python3 -IB tools/bt/package.py append-reader "$scratch" "$reader_apk"
   python3 -I tests/sand-activity.py "$scratch/combined.apk"
 fi
 (cd "$scratch" && zip -q -X -0 combined.apk "$rtc_so")
