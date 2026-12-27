@@ -1,0 +1,45 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="cn.twoplay.arcade.unity" android:versionCode="1" android:versionName="offline-probe">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35"/>
+    <!-- Deliberately no INTERNET, storage, notifications, mic, identifiers, or account access. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <application android:appComponentFactory="cn.twoplay.arcade.MusicProbe$Factory"
+        android:allowBackup="false" android:extractNativeLibs="true"
+        android:usesCleartextTraffic="false" android:label="Offline probe"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name="cn.twoplay.arcade.MusicProbe" android:exported="true"
+            android:screenOrientation="sensorLandscape">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <provider android:name="cn.twoplay.arcade.MusicProbe$Bootstrap"
+            android:process=":music" android:exported="false" android:initOrder="2000"
+            android:authorities="cn.twoplay.arcade.unity.music.bootstrap"/>
+        <provider android:name="com.tencent.mmkv.MMKVContentProvider" android:process=":music"
+            android:exported="false" android:authorities="cn.twoplay.arcade.unity.MMKVContentProvider"/>
+        <provider android:name="org.xjy.android.treasure.provider.TreasureProvider"
+            android:process=":music" android:exported="false"
+            android:authorities="cn.twoplay.arcade.unity.treasurepreferences"/>
+        <provider android:name="com.netease.cloudmusic.iot.IotProvider"
+            android:process=":music" android:exported="false"
+            android:authorities="cn.twoplay.arcade.unity.iot.default"/>
+        <provider android:name="androidx.startup.InitializationProvider"
+            android:process=":music" android:exported="false"
+            android:authorities="cn.twoplay.arcade.unity.androidx-startup">
+            <meta-data android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+                android:value="androidx.startup"/>
+        </provider>
+        <service android:name="com.netease.cloudmusic.service.PlayService"
+            android:exported="false" android:process=":music" android:foregroundServiceType="mediaPlayback"/>
+        <activity android:name="com.netease.cloudmusic.home.MainActivity"
+            android:process=":music" android:exported="false"
+            android:launchMode="singleTop" android:screenOrientation="sensorLandscape"
+            android:configChanges="keyboardHidden|screenLayout|uiMode"
+            android:windowSoftInputMode="adjustNothing" />
+    </application>
+</manifest>

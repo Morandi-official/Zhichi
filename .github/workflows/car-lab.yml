@@ -1,0 +1,37 @@
+name: Car application single-package integration feasibility
+on: workflow_dispatch
+permissions: {}
+jobs:
+  compile:
+    if: >-
+      github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
+      github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    name: Disposable offline music host with no application credentials
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - name: Check hosted toolchain
+        run: |
+          set -eu
+          bash ci/sdk.sh
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
+      - name: Verify original arm64 application and build temporary shell
+        run: |
+          set -euo pipefail
+          umask 077
+          file="$RUNNER_TEMP/car37.apk"
+          curl --fail --silent --show-error --proto '=https' --max-time 150 --retry 2 --max-filesize 36637997 \
+            'https://d3.music.126.net/74c888bb-2777-4e88-8c81-b5d27d5f01d1.apk' -o "$file"
+          echo "8135b78c637018db2ed9e4d3c20e6c73feb2f57ccdc67e65b8511a78552401ef  $file" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$file" > "$RUNNER_TEMP/cert"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 54254d2be09daef48dedc2b4a4f497d153e14ed9d70814fc9c360ee9240827f7' "$RUNNER_TEMP/cert"
+          bash ci/music-probe/build.sh "$file" "$RUNNER_TEMP/music-test"
+      - name: Run on an isolated Android device
+        run: bash ci/music-avd.sh
