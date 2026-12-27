@@ -56,7 +56,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
  // The mirrored feed opens with the viewer's own identity. Do not touch
  // their journal outbox, invoke widget operations or install edit handlers.
  const d=dayStore(self,changed,notice,reading?{storage:{getItem:()=>null,setItem(){}},moments:invalidate}:{native:dayNative,moments:invalidate});
- root.innerHTML='<section class="mo-scene"><div class="mo-wall"></div><div id="mo-scroll"><header id="mo-head"></header><div class="mo-center"><div class="mo-side"><div id="mo-compose"></div><div id="mo-side-month"></div></div><div id="mo-feed" role="region" aria-label="日常动态"></div></div></div><div class="mo-front" aria-hidden="true"></div></section><div id="day-layer" hidden></div>';
+ root.innerHTML='<section class="mo-scene"><div class="mo-wall"></div><header id="mo-head"></header><div id="mo-scroll"><div class="mo-center"><div class="mo-side"><div id="mo-compose"></div><div id="mo-side-month"></div></div><div id="mo-feed" role="region" aria-label="日常动态"></div></div></div><div class="mo-front" aria-hidden="true"></div></section><div id="day-layer" hidden></div>';
  const $=q=>root.querySelector(q),find=id=>$('#'+id),layer=find('day-layer'),feed=find('mo-feed'),scroll=find('mo-scroll');
  const who=mine=>mine?self:d.peer||{name:'伙伴',avatar:0};
  let alive=true,mode='',pair=d.pair,ready=false,posts=[],more=false,selected='',month='',decor,rec=null,draft=null,checking=false;
@@ -111,6 +111,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
  }
  function modal(name,title,body,cls=''){
   if(mode==='glass')endPreview();
+  root.classList.toggle('mo-month-open',name==='calendar');
   layer.classList.toggle('editing-art',name==='decorate');
   mode=name;root.classList.add('dy-open');layer.hidden=false;
   layer.innerHTML='<section role="dialog" aria-modal="true" aria-label="'+E(title)+'" class="dy-panel '+cls+'"><div class="dy-title"><h2>'+E(title)+'</h2>'+round('close','x','关闭')+'</div>'+body+'</section>';
@@ -125,7 +126,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
   }
   if(mode==='glass')endPreview();
   layer.classList.remove('editing-art');
-  mode='';layer.hidden=true;layer.innerHTML='';root.classList.remove('dy-open')
+  mode='';layer.hidden=true;layer.innerHTML='';root.classList.remove('dy-open','mo-month-open')
  }
  function changed(){
   if(!alive)return;

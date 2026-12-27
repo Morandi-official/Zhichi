@@ -1152,13 +1152,13 @@ button.dy-task{padding:3px 0}
 @media(max-width:345px){.dy-top h1{font-size:17px}.dy-top .dy-icon{min-width:34px}.dy-top .dy-pill{font-size:12px;padding:4px 6px;gap:3px}.dy-setting>svg{display:none}}
 
 /* Shared moments. Keep the wall stationary as the two-person stream moves. */
-#day .mo-scene{position:relative;isolation:isolate;height:100%;width:100%;overflow:hidden;--plum:#8d5153;--ink:#392f32;--ink2:#816e70;--front:var(--ink);color:var(--ink)}
-.mo-wall,#mo-scroll{position:absolute;inset:0}
+#day .mo-scene{display:flex;flex-direction:column;position:relative;isolation:isolate;height:100%;width:100%;overflow:hidden;--plum:#8d5153;--ink:#392f32;--ink2:#816e70;--front:var(--ink);color:var(--ink)}
+.mo-wall{position:absolute;inset:0}
 .mo-wall{background:radial-gradient(ellipse at 94% 0,#ffdaac91,transparent 46%),radial-gradient(ellipse at 10% 26%,#f8c5cb81,transparent 40%),linear-gradient(145deg,#fff4e4,#f7f2ed 55%,#e4e9ec)}
-#mo-scroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:none;scroll-padding-bottom:22px}
+#mo-scroll{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;scroll-padding-bottom:22px}
 .mo-center,.mo-bar{width:min(100%,680px);margin:auto;padding:0 clamp(12px,4.6vw,28px)}
 .mo-center{padding-bottom:44px}
-#mo-head{position:sticky;top:0;z-index:3;background:#fff9f3bd;backdrop-filter:blur(18px)}
+#mo-head{position:relative;flex:none;z-index:3;background:#fff9f3bd;backdrop-filter:blur(18px)}
 .mo-bar,.mo-hero,.mo-quick,.mo-person,.mo-comment,.mo-actions,.mo-sound,.mo-toolbar,.mo-toolbar button,.mo-row,.mo-recipient,.mo-button,.mo-audio,.mo-viewbar{display:flex;align-items:center;gap:8px}
 .mo-bar{min-height:66px}
 .mo-bar h1{font:bold italic clamp(20px,5.1vw,28px)/1.1 Georgia,serif;flex:1;white-space:nowrap;letter-spacing:-.05em}
@@ -1174,7 +1174,7 @@ button.dy-task{padding:3px 0}
 .mo-dressed .mo-hero{padding:14px;border-radius:20px;margin:16px 0 12px;background:#fffaf4ec}
 .mo-dressed .dy-sync,.mo-dressed .dy-more{background:#fffaf4ee;border-radius:18px;padding:9px 14px;margin-top:6px}
 #mo-feed{margin-top:15px;min-width:0}
-#mo-scroll{scroll-padding-top:72px}
+#mo-scroll{scroll-padding-top:6px}
 #day .mo-card{
  --divider:#98685a23;display:flex;gap:11px;align-items:flex-start;
  background:#fffdf9ef;margin:0;padding:17px 15px 8px;border-radius:0;box-shadow:none;border-bottom:1px solid var(--divider);
@@ -1316,8 +1316,8 @@ button.dy-task{padding:3px 0}
 @media(min-width:950px) and (orientation:landscape){
  .mo-bar,.mo-center{width:min(96%,1090px)}
  .mo-center{display:grid;grid-template-columns:minmax(280px,32%) 1fr;align-items:start;gap:4%}
- .mo-side{position:sticky;top:76px;min-width:0}
- @media(min-height:730px){#day:not(.mo-dressed) #mo-side-month{display:block;margin-top:19px}}
+ .mo-side{position:sticky;top:10px;min-width:0;max-height:calc(var(--dy-height,100vh) - 88px);overflow:auto;scrollbar-width:none}
+ @media(min-height:730px){#day #mo-side-month{display:block;margin-top:19px}}
  #mo-side-month .dm-cal{box-shadow:0 8px 24px #63391d0a;border-radius:21px}
  #mo-side-month .dm-stamp{width:16px}
  #mo-side-month .dm-head{min-height:53px;height:18cqw}
@@ -1696,9 +1696,20 @@ body{background:var(--paper-base)}
 #day .mo-quick,#day.mo-dressed .mo-hero{background-color:rgba(255,253,250,var(--mo-start-a,.93));border-color:rgba(255,255,255,var(--mo-start-a,.93))}
 #day .mo-card,#day.mo-dressed .mo-card,#day .mo-empty,#day .mo-blank,
 #day.mo-dressed .dy-sync,#day.mo-dressed .dy-more{background-color:rgba(255,253,248,var(--mo-feed-a,.91))}
-#day #mo-side-month .dm-cal,#day #mo-month .dm-cal{background-color:rgba(255,253,246,var(--mo-month-a,1))}
-#day .mo-calendar{background:rgba(255,249,243,var(--mo-month-a,1))}
-#day .mo-calendar .dy-title{background:transparent}
+/* Only one surface paints the month. Keep the timeline mounted at its
+   exact scroll position; a clear calendar must not reveal posts behind it. */
+#day #mo-side-month .dm-cal{background-color:rgba(255,253,246,var(--mo-month-a,1))}
+#day.mo-month-open :is(#mo-head,#mo-scroll),#day:is(.mo-month-open,.mo-clear)+nav{visibility:hidden}
+#day:is(.mo-month-open,.mo-clear) :is(.mo-wall,.mo-front){position:fixed}
+#day.mo-month-open #day-layer{background:transparent;align-items:center;padding:max(8px,env(safe-area-inset-top)) 6px max(8px,env(safe-area-inset-bottom))}
+#day .mo-calendar{
+ display:flex;flex-direction:column;overflow:hidden;border-radius:24px;
+ background:rgba(255,253,246,var(--mo-month-a,1));
+ box-shadow:0 8px 35px rgba(25,16,50,calc(.14 * var(--mo-month-a,1)))
+}
+#day .mo-calendar .dy-title{flex:none;background:transparent}
+#mo-month{min-height:0;overflow:auto;overscroll-behavior:contain}
+#day #mo-month .dm-cal{background-color:transparent}
 #day-layer.mo-adjust{align-items:flex-end;background:transparent;padding:8px}
 #day-layer .mo-glass{padding:0 16px max(12px,env(safe-area-inset-bottom));width:min(100%,420px);border-radius:24px;box-shadow:0 5px 23px #4b242438,0 0 0 1px #8d51531a}
 .mo-glass .dy-title{padding:7px 0 5px}
@@ -1712,5 +1723,5 @@ body{background:var(--paper-base)}
 .mo-preview button{min-height:38px;font-size:13px;white-space:nowrap}
 .mo-preview [data-peek]{touch-action:none;user-select:none;max-width:none}
 .mo-preview .mo-button{padding:8px 18px}
-#day.mo-clear #mo-scroll,#day-layer.mo-peeking .mo-glass{opacity:0}
+#day.mo-clear :is(#mo-head,#mo-scroll),#day-layer.mo-peeking .mo-glass{opacity:0}
 @media (orientation:landscape){#day-layer.mo-adjust{justify-content:end}#day-layer .mo-glass{width:min(46vw,390px);min-width:284px}}
