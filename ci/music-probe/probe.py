@@ -93,9 +93,10 @@ def exercise():
     x,y,r,b = map(int,re.findall(r'\d+',buttons[0].get('bounds','')))
     offline()
     require(resumed(ENTRY), 'unexpected foreground activity')
-    sh('input','tap',str((x+r)//2),str((y+b)//2))  # only gesture ever issued
+    sh('input','tap',str((x+r)//2),str((y+b)//2))
     print('PASS opened launcher button',flush=True)
     start = time.monotonic()
+    accepted=False
     prev = ()
     while time.monotonic() - start < 45:
         time.sleep(1)
@@ -115,7 +116,21 @@ def exercise():
         if any(t in labels.lower() for t in ('隐私','同意并继续','服务协议','隐私权','privacy',
                                              'terms of service','同意并使用')):
             print('PASS original activity resumed, consent wall present',flush=True)
-            require(False,'consent required, no acceptance or further interaction')
+            require(not accepted and '隐私' in labels and '网易云' in labels, 'ambiguous or second privacy prompt')
+            # The operator explicitly authorized a single press in the offline, disposable test AVD.
+            ok=[n for n in nodes if n.get('text','').strip() in ('同意','同意并继续','同意并使用','我同意','同意并进入','同意并开启') and n.get('enabled')=='true']
+            if len(ok)!=1:
+                print('CHECK consent button count',len(ok),flush=True)
+                require(False,'specific button unavailable')
+            require(not any(n.get('package') == 'com.android.permissioncontroller' for n in tree),'system permission prompt')
+            offline()
+            require(resumed(APP+'/com.netease.cloudmusic.iot.app.Loading') or resumed(MAIN),'unexpected foreground')
+            x,y,r,b=map(int,re.findall(r'\d+',ok[0].get('bounds','')))
+            sh('input','tap',str((x+r)//2),str((y+b)//2))
+            accepted=True
+            print('PASS authorized offline privacy button pressed once',flush=True)
+            time.sleep(3)
+            continue
         if any(t in labels for t in ('签名不一致','环境异常','安全验证','校验失败','请下载官方','授权失败')):
             require(False, 'security or licensing notice')
         if any(t in labels for t in ('扫码登录','立即登录','登录后使用','登录后才能')):
