@@ -139,6 +139,13 @@ for second in range(1,91):
     if stable==4: break
     a,b = c,d
 PYCPU
+# A scratch profile must never try to enroll with the private production pair.
+if (( ${version:-0} >= 143 )); then
+  adb shell cmd connectivity airplane-mode enable
+  adb shell svc wifi disable
+  adb shell svc data disable
+  test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+fi
 adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
 echo "Installed disposable copy"
 if [[ "${SAND_THEME_PROBE:-}" == 1 ]]; then
