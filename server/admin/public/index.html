@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1d1a21">
+<meta name="referrer" content="no-referrer">
+<title>智齿组合 · 管理台</title>
+<link rel="stylesheet" href="/admin/console.css">
+<script src="/admin/console.js" defer></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <symbol id="logo" viewBox="0 0 48 48">
+  <path d="M20 5a19 19 0 1 0 23 23C25 35 14 21 20 5" fill="#ffcc91" stroke="none"/>
+  <path d="M32 5q0 10 10 10-10 0-10 10 0-10-10-10 10 0 10-10" fill="#ffad98" stroke="#ffad98"/>
+  <circle cx="43" cy="6" r="2" stroke="none" fill="#95dbbc"/>
+  <path d="M8 24q2 3 4 0M19 29q2 3 4 0" stroke="#582f2e"/>
+ </symbol>
+ <symbol id="dashboard" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v11h-7zM3 14h7v7H3zM14 18h7v3h-7z"/></symbol>
+ <symbol id="person" viewBox="0 0 24 24"><circle cx="10" cy="7" r="4"/><path d="M2 21a8 8 0 0 1 13-6.2m0 3.7 2.5 2.5L23 15"/></symbol>
+ <symbol id="duo" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 5a3 3 0 0 1 0 6m2 4q4 1 4 6"/></symbol>
+ <symbol id="line" viewBox="0 0 24 24"><path d="M1 12h5l4-9 5 18 3-9h5"/></symbol>
+ <symbol id="ticket" viewBox="0 0 24 24"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4ZM14 5v3m0 3v2m0 3v3"/></symbol>
+ <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v13m-6-6 6 6 6-6M3 17v4h18v-4"/></symbol>
+ <symbol id="history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6m3-3v5l4 2"/></symbol>
+ <symbol id="refresh" viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14A9 9 0 0 1 5 18l-2-3m0 6v-6h6"/></symbol>
+ <symbol id="exit" viewBox="0 0 24 24"><path d="M10 4H3v16h7m-1-8h13m-5-5 5 5-5 5"/></symbol>
+</svg>
+<main id="signin">
+ <form id="login" class="paper" method="post" action="/admin/api/login">
+  <svg class="moon" aria-hidden="true"><use href="#logo"/></svg>
+  <h1>智齿组合</h1>
+  <p>用 OpenList 管理员账号进入管理台</p>
+  <label>用户名<input name="username" required maxlength="128" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+  <label>密码<input name="password" type="password" required autocomplete="current-password" maxlength="512"></label>
+  <label>动态验证码 <small>开启两步验证时填写</small><input name="otp_code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
+  <p role="alert" id="warning"></p>
+  <button type="submit" class="main" disabled>登录管理台</button>
+ </form>
+</main>
+<div id="desk" hidden>
+ <aside>
+  <a href="#overview" class="brand"><svg aria-hidden="true" class="moon"><use href="#logo"/></svg>智齿组合</a>
+  <nav aria-label="管理台">
+   <a href="#overview"><svg><use href="#dashboard"/></svg>服务概览</a>
+   <a href="#members"><svg><use href="#person"/></svg>用户管理</a>
+   <a href="#rooms"><svg><use href="#duo"/></svg>好友房间</a>
+   <a href="#quality"><svg><use href="#line"/></svg>通话与同步</a>
+   <a href="#gifts"><svg><use href="#ticket"/></svg>福利兑换</a>
+   <a href="#build"><svg><use href="#down"/></svg>测试版本</a>
+   <a href="#reports"><svg><use href="#line"/></svg>沙画诊断</a>
+   <a href="#audit"><svg><use href="#history"/></svg>操作记录</a>
+  </nav>
+  <button id="logout" type="button"><svg><use href="#exit"/></svg>退出</button>
+ </aside>
+ <main id="overview">
+  <header>
+   <div><h1>服务概览</h1><p id="checked" role="status"></p></div>
+   <button id="refresh"><svg><use href="#refresh"/></svg>刷新</button>
+  </header>
+  <div id="totals" class="tiles"></div>
+  <div id="health"></div>
+  <section id="members" aria-labelledby="memberTitle">
+   <div class="member-title">
+    <h2 id="memberTitle">用户管理</h2>
+    <span id="access"></span>
+   </div>
+   <div id="profiles"></div>
+   <p id="accountNote" role="status"></p>
+   <details id="grantHistory" class="paper">
+    <summary>发放记录<span id="pending"></span></summary>
+    <div id="ledger"></div>
+   </details>
+  </section>
+  <section id="rooms" class="paper">
+   <h2>好友房间 <span id="count"></span></h2>
+   <div id="sessions"></div>
+  </section>
+  <section id="quality" class="paper">
+   <h2>通话与同步</h2>
+   <p>汇总近 7 个 UTC 日期内最新的双人日志，最多 512 KiB、1,000 条。帧率和 RTT 为采样均值。RTT 只计房间网络往返时间，硬件占比仅统计已确认的编解码器。缺失项用“—”表示。</p>
+   <div id="stats"></div>
+  </section>
+  <div class="split">
+   <section id="gifts" class="paper">
+    <h2>沙画福利兑换</h2>
+    <p id="issued"></p>
+    <form id="issue">
+     <label>份数<input name="count" type="number" min="1" max="10" value="1" required inputmode="numeric"></label>
+     <label>每份金币<input name="coins" type="number" readonly value="500"></label>
+     <button type="submit" class="main">生成兑换码</button>
+    </form>
+    <details><summary>查看最近 100 份的兑换状态</summary><div id="codes"></div></details>
+   </section>
+   <section id="build" class="paper">
+    <h2>最新测试版</h2>
+    <div id="release"></div>
+    <button id="download"><svg><use href="#down"/></svg>下载 APK</button>
+   </section>
+  </div>
+  <section id="reports" class="paper">
+   <h2>沙画诊断</h2>
+   <p>输入玩家主动提交的八位回执号，可查询近七天内的启动诊断。</p>
+   <form id="lookup"><input name="receipt" type="text" required maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" pattern="[A-Fa-f0-9]{8}" aria-label="诊断回执号" placeholder="八位回执号">
+   <button type="submit" class="main">查询</button></form>
+   <div id="result" role="status"></div>
+  </section>
+  <section id="audit" class="paper">
+   <h2>操作记录</h2>
+   <div id="events"></div>
+  </section>
+  <footer>智齿组合 · 管理台　时间按北京时间显示</footer>
+ </main>
+</div>
+<dialog id="confirm" aria-labelledby="title">
+ <h2 id="title"></h2>
+ <div id="recipient" hidden></div>
+ <p id="description"></p>
+ <div id="content" hidden></div>
+ <textarea id="rewards" readonly hidden aria-label="新兑换码" spellcheck="false"></textarea>
+ <p id="problem" role="alert"></p>
+ <div class="dialog-actions">
+  <button id="cancel" autofocus>取消</button>
+  <button id="approve" class="main">确认</button>
+ </div>
+</dialog>
+<p id="toast" role="status" hidden></p>
+<noscript>请启用 JavaScript 使用管理台。</noscript>
+</body>
+</html>
