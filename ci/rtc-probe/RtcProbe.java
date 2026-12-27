@@ -1,0 +1,200 @@
+package cn.twoplay.arcade;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.WindowManager;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+
+import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.webrtc.EglBase;
+import org.webrtc.VideoSink;
+
+/**
+ * Isolated emulator-only activity. The native library, EGL texture layer,
+ * microphone, Camera2 session, codecs, SDP, ICE and RTP are real. Signaling
+ * is exchanged in-process. No relay credentials, persistent profiles or
+ * application assets are used. Never included in a distributed APK.
+ */
+public final class RtcProbe extends Activity {
+    private static final String TAG="RtcProof";
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private EglBase egl;
+    private WebView view;
+    private RtcWindow window;
+    private final RtcEngine[] peers=new RtcEngine[2];
+    private boolean refused,finished,stopping;
+    private int round,up,down,off,opened,stats,shown,encoded,decoded,phase;
+    private boolean picture,voice;
+    private final AtomicInteger captured=new AtomicInteger(),received=new AtomicInteger();
+
+    private boolean granted(String name){return checkSelfPermission(name)==PackageManager.PERMISSION_GRANTED;}
+    private static JSONObject fields(Object... args) {
+        JSONObject o=new JSONObject();
+        try { for (int i=0;i<args.length;i+=2) o.put((String)args[i],args[i+1]); }
+        catch(Exception e){throw new AssertionError(e);}
+        return o;
+    }
+
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        FrameLayout root=new FrameLayout(this);
+        view=new WebView(this);
+        root.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        setContentView(root);
+        refused=!granted(Manifest.permission.CAMERA)||!granted(Manifest.permission.RECORD_AUDIO);
+        ui.postDelayed(()->fail("watchdog"),refused?15000:113000);
+        view.post(this::begin);
+    }
+
+    private void begin(){
+        if (finished) return;
+        round++;
+        up=down=off=opened=stats=shown=encoded=decoded=phase=0;
+        picture=voice=stopping=false;
+        captured.set(0);received.set(0);
+        RtcEngine.initialize(this);
+        egl=EglBase.create();
+        if (!refused) {
+            window=new RtcWindow(view,egl.getEglBaseContext());
+            window.layout(fields("x",0,"y",0,"w",1,"h",1,"left",0,"top",0,"right",1,
+                    "bottom",1,"local",false,"remote",true,"mirror",false));
+            window.meter(true);
+        }
+        for (int i=0;i<(refused?1:2);i++){
+            final int index=i;
+            VideoSink local=f->{if(index==0)captured.incrementAndGet();};
+            VideoSink remote=f->{
+                if(index==1) {
+                    received.incrementAndGet();
+                    window.remote().onFrame(f);
+                }
+            };
+            peers[i]=new RtcEngine(this,egl.getEglBaseContext(),local,remote,new Peer(index));
+        }
+        if (!refused) {
+            // Only one physical microphone and one camera. The two roles
+            // exchange on the second negotiation, reusing the same lens.
+            peers[1].start(round==2,new JSONArray(),fields("video",false,"mute",true,
+                    "volume",0.2,"stats",true,"height",360));
+        }
+        peers[0].start(round==1,new JSONArray(),fields("video",true,"front",true,
+                "mute",false,"volume",0.1,"height",360,"stats",true));
+        if(!refused) ui.postDelayed(this::check,1250);
+    }
+    private final class Peer implements RtcEngine.Listener {
+        final int index;
+        Peer(int i){index=i;}
+        @Override public void event(String op,JSONObject data){
+            if (finished||stopping) return;
+            if (refused) {
+                if ("failure".equals(op)&&"permission".equals(data.optString("reason"))) phase=1;
+                else fail("permission");
+                return;
+            }
+            switch(op){
+                case "offer":case "answer":case "ice":
+                    if (data.toString().length()>("ice".equals(op)?4096:48000)) {fail("oversize");break;}
+                    peers[1-index].signal(op,data);
+                    break;
+                case "connected":up|=1<<index;break;
+                case "picture":if(index==1)picture=true;break;
+                case "voice":if(index==1)voice=true;break;
+                case "failure":fail("engine-"+index+"-"+data.optString("reason"));break;
+                case "camera":
+                    if (index==0) {
+                        if (data.optBoolean("video")) opened++;
+                        else off++;
+                    }
+                    break;
+                case "stats":
+                    for(java.util.Iterator<String> keys=data.keys();keys.hasNext();){
+                        String k=keys.next();
+                        if(!k.startsWith("c") || !(data.opt(k) instanceof Number)) {
+                            fail("stats-shape");return;
+                        }
+                    }
+                    if(index==0 && data.optDouble("cSrcFps",0)>0 && data.optDouble("cTxFps",0)>0) {
+                        stats|=1;encoded=data.optInt("cTxCodec");
+                    }
+                    if(index==1 && data.optDouble("cRxFps",0)>0) {
+                        stats|=2;decoded=data.optInt("cRxCodec");
+                    }
+                    break;
+                default:break;
+            }
+        }
+        @Override public void released(){
+            peers[index]=null;
+            down|=1<<index;
+            if (finished) return;
+            if (refused) {
+                if(phase!=1){fail("missing-refusal");return;}
+                clear();
+                finished=true;
+                Log.i(TAG,"PASS denied permissions");
+                finish();
+            } else if (down==3) {
+                clear();
+                if (!stopping) {fail("early-release");return;}
+                if (round==1) ui.postDelayed(RtcProbe.this::begin,1200);
+                else {
+                    finished=true;
+                    Log.i(TAG,"PASS native pair Camera2 EGL audio video restart teardown");
+                    finish();
+                }
+            }
+        }
+    }
+    private void check(){
+        if(finished||stopping)return;
+        int fps=window.visibleFps();
+        if(fps>0)shown++;
+        Log.i(TAG,"round="+round+" phase="+phase+" connected="+up+" video="+picture+
+                " audio="+voice+" stats="+stats+" camera="+opened+" displayed="+fps+
+                " source="+captured.get()+" decoded="+received.get());
+        if (phase==0 && up==3 && voice && picture && stats==3 && shown>0 &&
+                opened==1 && captured.get()>=4 && received.get()>=3){
+            if (encoded!=decoded || encoded==0){fail("codec");return;}
+            phase=1;
+            peers[0].update(fields("video",false,"mute",true,"stats",false));
+            peers[1].update(fields("volume",0));
+        } else if (phase==1 && off==1) {
+            phase=2;
+            shown=stats=0;received.set(0);captured.set(0);
+            peers[0].update(fields("video",true,"mute",false,"stats",true));
+            peers[1].update(fields("volume",0.25));
+        } else if (phase==2 && opened>=2 && stats==3 && shown>0 &&
+                captured.get()>=4 && received.get()>=3){
+            Log.i(TAG,"PASS round "+round+" decoded camera frames, audio, EGL, close/reopen camera");
+            stopping=true;
+            for(RtcEngine e:peers)e.close();
+            return;
+        }
+        ui.postDelayed(this::check,1250);
+    }
+    private void clear(){
+        if(window!=null){window.dispose();window=null;}
+        if(egl!=null){egl.release();egl=null;}
+    }
+    private void fail(String reason){
+        if(finished)return;
+        finished=true;
+        Log.e(TAG,"FAIL native pair "+reason);
+        for (RtcEngine e:peers) if(e!=null)e.close();
+        finish();
+    }
+    @Override public void onDestroy(){
+        ui.removeCallbacksAndMessages(null);
+        for (RtcEngine e:peers) if(e!=null)e.close();
+        super.onDestroy();
+    }
+}

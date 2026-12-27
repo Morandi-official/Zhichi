@@ -172,7 +172,7 @@ sand(2) # Confirm v130 persisted the changed state before applying the update.
 fixture('verify')
 print('AVD prepared and restarted ci.130',flush=True)
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(137)
+assert uid==version(138)
 assert open_editor()==b
 fixture('verify')
 # Offline scratch AVD only. Simulate an already delivered five-pass cache for this owner.
@@ -193,6 +193,7 @@ sh('pm','grant',pkg,'android.permission.POST_NOTIFICATIONS')
 fixture('day-alarm')
 fixture('day-write')
 fixture('day-reopen')
+print('PASS Android 15 WebView Day POST and URL isolation',flush=True)
 fixture('verify-five')
 print('PASS Android 15 offline Day tab, mood draft, calendar, reminders, cold restart and retained identity',flush=True)
 

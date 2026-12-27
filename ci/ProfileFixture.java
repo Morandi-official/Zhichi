@@ -162,6 +162,58 @@ public final class ProfileFixture extends Instrumentation {
         });
         return done.await(4,TimeUnit.SECONDS)&&ok[0];
     }
+    // Exercise the actual installed MainActivity WebViewClient, including
+    // ProfileStore.attach. No URL is opened. A null result delegates transport
+    // to WebView. An Android 403 would have blocked every feed POST locally.
+    private boolean dayTransport(Context c,final android.app.Activity a) throws Exception {
+        java.lang.reflect.Field exit=c.getClassLoader().loadClass("cn.twoplay.arcade.LocalSite")
+            .getDeclaredField("SAND_EXIT");
+        exit.setAccessible(true);
+        java.net.URL base=new java.net.URL((String)exit.get(null));
+        String feed=new java.net.URL(base,"/v1/day/feed").toString();
+        if(!"https".equals(base.getProtocol())||base.getHost().isEmpty())return false;
+        final WebView[] lobby={null};
+        final WebViewClient[] handler={null};
+        runOnMainSync(new Runnable(){@Override public void run(){
+            WebView active=web(a.getWindow().getDecorView());
+            if(active!=null&&"https://appassets.androidplatform.net/ui/index.html".equals(active.getUrl())){
+                lobby[0]=active;
+                handler[0]=active.getWebViewClient();
+            }
+        }});
+        if(handler[0]==null)return false;
+        final String origin="https://appassets.androidplatform.net";
+        class Request implements android.webkit.WebResourceRequest {
+            final String method,url;
+            final boolean main,redirect;
+            Request(String verb,String uri,boolean frame,boolean followed){
+                method=verb;url=uri;main=frame;redirect=followed;
+            }
+            public android.net.Uri getUrl(){return android.net.Uri.parse(url);}
+            public String getMethod(){return method;}
+            public boolean hasGesture(){return false;}
+            public boolean isForMainFrame(){return main;}
+            public boolean isRedirect(){return redirect;}
+            public java.util.Map<String,String> getRequestHeaders(){
+                return java.util.Collections.singletonMap("Origin",origin);
+            }
+        }
+        for(String method:new String[]{"POST","OPTIONS"}){
+            Request valid=new Request(method,feed,false,false);
+            if(handler[0].shouldInterceptRequest(lobby[0],valid)!=null)return false;
+            for(Request invalid:new Request[]{
+                 new Request(method,feed,true,false),new Request(method,feed,false,true),
+                 new Request(method,feed+"?to=elsewhere",false,false),
+                 new Request(method,"https://other.invalid/v1/day/feed",false,false),
+                 new Request(method,origin+"/ui/index.html",false,false),
+                 new Request(method,base.toString(),false,false),
+                 new Request("GET",feed,false,false)}){
+                android.webkit.WebResourceResponse response=handler[0].shouldInterceptRequest(lobby[0],invalid);
+                if(response==null||response.getStatusCode()!=403)return false;
+            }
+        }
+        return true;
+    }
     private void day(Context c) throws Exception {
         if(!c.getSharedPreferences("ephemeral_update_probe",0).contains("owner"))return;
         final android.content.Intent intent=new android.content.Intent(android.content.Intent.ACTION_MAIN)
@@ -176,6 +228,8 @@ public final class ProfileFixture extends Instrumentation {
             Thread.sleep(400);
         }
         if(!boot)return;
+        answer="day-transport";
+        if(!dayTransport(c,a))return;
         answer="day-editor";
         if(!inPage(a,"btn('compose').click();const w=el('#mo-write'),m=()=>document.querySelectorAll('.mo-moods [data-day=mood]');"
              +"if(!w||w.value||m().length!==10||!['photo','record','dictate','publish','discard'].every(k=>btn(k)))return false;"

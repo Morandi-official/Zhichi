@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Standalone test application. Use only a temporary test key on a fresh emulator.
+set -euo pipefail
+umask 077
+fixture="$(realpath "$(dirname "$0")")"
+src="$(realpath "$1")/android/src/cn/twoplay/arcade"
+aar="$(realpath "$2")"
+[[ "$#" == 2 || ( "$#" == 3 && "$3" == --compile-only ) ]]
+echo "a7fce0bd117e52e7dcf5f89a8a706ff4b7c03fb54f496fb404a03f87b215e343  $aar" | sha256sum -c -
+mkdir -p classes dex lib/x86_64
+native='lib/x86_64/libjingle_peerconnection_so.so'
+unzip -p "$aar" classes.jar >rtc.jar
+unzip -p "$aar" "jni/${native#lib/}" >"$native"
+echo '07448a43dc6631a29698f26f8a337af94c4fe24edc5986465624daa42b048686  rtc.jar' | sha256sum -c -
+echo "ef2dc44b37e826464022965daf9c8bf1c4d25efa7d9f0b8d692c6c90fc9ea80b  $native" | sha256sum -c -
+java_files=("$src"/Rtc{Camera,Engine,Meter,Window}.java)
+echo 'Building standalone WebRTC test on Android 15'
+javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$ANDROID_JAR:$(dirname "$(command -v d8)")/core-lambda-stubs.jar" \
+    -classpath rtc.jar -d classes "${java_files[@]}" "$fixture/RtcProbe.java"
+mapfile -t compiled < <(find classes -name '*.class' -type f)
+test "${#compiled[@]}" -gt 1
+d8 --lib "$ANDROID_JAR" --release --min-api 26 --output dex rtc.jar "${compiled[@]}"
+aapt2 link -I "$ANDROID_JAR" --manifest "$fixture/AndroidManifest.xml" -o base.apk
+(cd dex && zip -q -X -0 ../base.apk classes*.dex)
+zip -q -X -0 base.apk "$native"
+zipalign -f -P 16 4 base.apk aligned.apk
+zipalign -c -P 16 4 aligned.apk
+if [[ "${3:-}" == --compile-only ]]; then exit 0; fi
+[[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$ANDROID_SERIAL" == emulator-5554 ]]
+[[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]
+keytool -genkeypair -alias scratch -dname 'CN=Disposable WebRTC test' -validity 1 \
+    -keyalg RSA -keysize 2048 -storetype PKCS12 -keystore scratch.p12 -storepass temporary
+apksigner sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26 \
+    --v1-signing-enabled false --v4-signing-enabled false --out fixture.apk aligned.apk
+apksigner verify fixture.apk
+adb install --no-streaming fixture.apk
+
+pkg=cn.twoplay.arcade
+exercise() {
+    local expected="$1" until=$((SECONDS + $2))
+    adb logcat -c
+    adb shell am start -W -n "$pkg/.RtcProbe" > launch.txt
+    grep -q 'Status: ok' launch.txt
+    while (( SECONDS < until )); do
+        adb logcat -d -v raw -s RtcProof:I '*:S' >probe.log
+        if grep -q '^FAIL ' probe.log; then break; fi
+        if grep -Fq "$expected" probe.log; then
+            sed -nE '/^(PASS round [12]|round=[12] phase=)[a-zA-Z0-9 .,=_-]{1,152}$/p' probe.log | tail -10
+            echo "$expected"
+            return 0
+        fi
+        sleep 1
+    done
+    echo 'Failed to confirm expected loopback result'
+    # Do not print raw logcat, addresses, SDP, ICE or media.
+    sed -nE '/^((PASS|FAIL) |round=[12] phase=)[a-zA-Z0-9 .,=_-]{1,152}$/p' probe.log | tail -10
+    adb logcat -b crash -d | sed -nE 's/.*(Rtc[A-Za-z]+[.]java:[0-9]+).*/\1/p' | head -6
+    return 1
+}
+exercise 'PASS denied permissions' 30
+adb shell am force-stop "$pkg"
+for perm in CAMERA RECORD_AUDIO; do
+    adb shell pm grant "$pkg" "android.permission.$perm"
+done
+exercise 'PASS native pair' 130
