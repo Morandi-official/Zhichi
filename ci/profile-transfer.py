@@ -155,7 +155,9 @@ def sand(n):
     time.sleep(2)
     restart()
 
-uid=version(130)
+prior=int(os.environ['ZHICHI_UPGRADE_FROM'])
+assert prior in (130,141)
+uid=version(prior)
 fixture('seed')
 sand(1) # On a blank AVD, spend the real grant via the album, verify level 2 and 5,300.
 a=open_editor()
@@ -168,11 +170,11 @@ locate('profile')
 time.sleep(2)
 restart()
 assert open_editor()==b
-sand(2) # Confirm v130 persisted the changed state before applying the update.
+sand(2) # Confirm the previous app persisted the changed state before applying the update.
 fixture('verify')
-print('AVD prepared and restarted ci.130',flush=True)
+print(f'AVD prepared and restarted ci.{prior}',flush=True)
 assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
-assert uid==version(141)
+assert uid==version(142)
 assert open_editor()==b
 fixture('verify')
 fixture('day-live')
@@ -200,3 +202,5 @@ fixture('verify-five')
 print('PASS Android 15 offline Day tab, mood draft, calendar, reminders, cold restart and retained identity',flush=True)
 
 print('PASS Day widget, real RemoteViews, two-owner updates, mood shortcut, pagination and notification lifecycle',flush=True)
+
+print(f'PASS Android 15 upgrade ci.{prior} to ci.142',flush=True)

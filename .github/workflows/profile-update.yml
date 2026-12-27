@@ -7,6 +7,18 @@ jobs:
       github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
       github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
       github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    name: upgrade (${{ matrix.from }} to 142)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - from: 130
+            pinned: 9cb281dbb8c8045fa6c888e73f6c6dae46db5c85
+          - from: 141
+            pinned: 7d09ebe13cfe1c0a7677e16d3ae75dd910a8fa89
+    env:
+      ZHICHI_UPGRADE_FROM: ${{ matrix.from }}
+      ZHICHI_UPGRADE_SHA: ${{ matrix.pinned }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -36,9 +48,9 @@ jobs:
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
           git -C source fetch --quiet --no-tags --filter=blob:none origin \
-            9cb281dbb8c8045fa6c888e73f6c6dae46db5c85 \
-            7d09ebe13cfe1c0a7677e16d3ae75dd910a8fa89
-          git -C source merge-base --is-ancestor 9cb281dbb8c8045fa6c888e73f6c6dae46db5c85 7d09ebe13cfe1c0a7677e16d3ae75dd910a8fa89
+            "$ZHICHI_UPGRADE_SHA" \
+            a129d0599e9c31c873f22787f0cc144738703814
+          git -C source merge-base --is-ancestor "$ZHICHI_UPGRADE_SHA" a129d0599e9c31c873f22787f0cc144738703814
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -61,10 +73,10 @@ jobs:
               > "$RUNNER_TEMP/build$2.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build$2.log" | tail -1; exit 1; }
             echo "Built version code $2"
           }
-          compile 9cb281dbb8c8045fa6c888e73f6c6dae46db5c85 130
-          compile 7d09ebe13cfe1c0a7677e16d3ae75dd910a8fa89 141
-          mv "$RUNNER_TEMP/out130/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
-          mv "$RUNNER_TEMP/out141/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
+          compile "$ZHICHI_UPGRADE_SHA" "$ZHICHI_UPGRADE_FROM"
+          compile a129d0599e9c31c873f22787f0cc144738703814 142
+          mv "$RUNNER_TEMP/out${ZHICHI_UPGRADE_FROM}/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+          mv "$RUNNER_TEMP/out142/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
       - name: Verify native Sand progress, wallet, edited profile, volumes and opaque Blade slot after an in-place upgrade
         run: |
           set -euo pipefail
