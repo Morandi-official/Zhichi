@@ -155,6 +155,7 @@ public final class CloudFixture extends Instrumentation {
             }
             if(data==null)return s.toString();
             s.append("-len").append(data.length());
+            if(data.startsWith("%")){s.append("-encoded");data=Uri.decode(data);}
             JSONObject obj=new JSONObject(data);
             s.append("-sand").append(kind(obj.opt("sand")));
             JSONObject g=obj.optJSONObject("sand");
