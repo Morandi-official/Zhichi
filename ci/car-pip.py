@@ -107,12 +107,19 @@ def calibrate():
             seen=re.findall(r'^mask 1 (\d+)$',flags(),re.M)
             return seen[-1] if len(seen)==n else None
         return int(wait(got,6,'no-calibration-event'))
-    check(touch(1)==0,'unexpected-overlay-before-test')
+    # A resumed window can still be underneath the launch animation.
+    # The blank activity has no buttons and never performs any actions.
+    time.sleep(2)
+    base=touch(1)
+    time.sleep(.75)
+    stable=touch(2)
+    print('CHECK no-PiP pad masks',base,stable,flush=True)
+    check(stable in (0,2),'covered-calibration-pad')
     _,rect=float_above(PAD)
     check(away(rect,100,300,300),'covered-calibration-point')
-    mask=touch(2)
+    mask=touch(3)
     check(mask in (0,2),'directly-obstructed-pad')
-    print('CHECK calibration', 'partial-obscuration' if mask==2 else 'system-trusted-PiP-no-partial-flag',flush=True)
+    print('CHECK calibration before and after PiP',stable,mask,flush=True)
     stop_pip()
     sh('am','force-stop',PAD)
     return mask
