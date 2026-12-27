@@ -7,7 +7,7 @@ SIGNER='75b2690694cebc674c7cbc0e91b6f383db32b98d8d1836b0a95c6a4772954483'
 PACKAGE='cn.twoplay.arcade.unity'
 # Pin a single reviewed client commit, never a branch, version string or input flag.
 # The sentinel (or a missing SOURCE_SHA) can only produce test packages.
-APPROVED_SOURCE='e08158839adc59fa04f09539215628ee11b4ac58'
+APPROVED_SOURCE='63fff56fe81eedbf548dee9c461ba769c87bd5ab'
 STABLE_VERSION='1.9.0'
 
 def approved(sha):

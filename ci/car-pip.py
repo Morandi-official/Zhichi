@@ -40,9 +40,9 @@ def guard(code):
     check(sh('getprop','ro.build.version.sdk')=='35' and 'Physical size: 540x1200' in sh('wm','size'),'wrong-device')
     offline()
     package=sh('dumpsys','package',APP)
-    name={159:'1.8.4-ci.159',160:'1.9.0'}[code]
+    name={159:'1.8.4-ci.159',161:'1.9.0'}[code]
     check('versionCode='+str(code)+' ' in package and 'versionName='+name in package.split(),'wrong-app-build')
-    if code==160:reader['guard']()
+    if code==161:reader['guard']()
     uids=dict(re.findall(r'package:(\S+)\s+uid:(\d+)',sh('pm','list','packages','-U','cn.twoplay')))
     check(all(p in uids for p in (APP,FLOAT,PAD)) and len({uids[p] for p in (APP,FLOAT,PAD)})==3,'distinct-UIDs')
     print('PASS isolated API 35, code',code,'distinct UIDs',flush=True)
@@ -301,7 +301,7 @@ def exercise(code,first):
     for phase in ('plain','pip'):
         n=len(opens[code,phase])
         print('CHECK opens',code,phase,n,'of',2,flush=True)
-        if code==160 or phase=='plain':check(n==2,'missed-car-open')
+        if code==161 or phase=='plain':check(n==2,'missed-car-open')
         for k in ('-open','-scroll'):
             frames=summaries[code,phase+k]
             if frames:summarize(code,phase+k,frames)
@@ -311,14 +311,14 @@ def exercise(code,first):
 
 def main():
     compare=os.getenv('COMPARE_159')=='true'
-    guard(159 if compare else 160)
+    guard(159 if compare else 161)
     mask=calibrate()
     if compare:
         exercise(159,True)
-        note('same AVD, same scratch signer, offline update 159 to 160')
+        note('same AVD, same scratch signer, offline update 159 to 161')
         check('Success' in adb('install','-r','--no-streaming','smoke.apk',timeout=160),'upgrade')
         offline()
-    exercise(160,not compare)
+    exercise(161,not compare)
     print('PASS isolated simulated picture in picture. Calibration mask',mask,
           'No WeChat, call media, account, music playback or physical-device latency measurement.',flush=True)
 
