@@ -72,3 +72,12 @@ fun zhichiCdn(raw:String):String {
 edit(core/'RemoteVideo.kt','.url(info.url)','.url(zhichiCdn(info.url))')
 for arg in ('url','job.key.url'):
     edit(src/'ArtworkLoader.kt','.url('+arg+')','.url(com.hongguotv.core.zhichiCdn('+arg+'))')
+
+# TV uses the first contact to focus an unfocused button. Phone and tablet
+# users expect ACTION_UP to click. Preserve keyboard/D-pad navigation.
+edit(src/'TvDialog.kt','isFocusableInTouchMode = true','isFocusable = true; isFocusableInTouchMode = false')
+for screen in ('TvComponents','EpisodePanel','HomeScreen','MainActivity','ThirdSourceScreen'):
+    f=src/(screen+'.kt')
+    s=f.read_text()
+    # Only clickable controls. Leave focusable scroll containers alone.
+    f.write_text(re.sub(r'isFocusableInTouchMode\s*=\s*true(?=;\s*isClickable\s*=\s*true)', 'isFocusableInTouchMode=false',s))
