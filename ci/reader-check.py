@@ -17,7 +17,7 @@ MAIN = APP + '/cn.twoplay.arcade.MainActivity'
 LABELS = ('大厅', '阅读', '日常', '我的')
 TITLE = '星光落在窗台'
 SECOND = '第二章清晨'
-XML = '/data/local/tmp/reader-check.xml'
+last_status = None
 stage = 'runner guard'
 
 
@@ -80,13 +80,25 @@ def screen():
     # Dump with the exact stock UIAutomator service, only on the synthetic AVD.
     if not foreground():
         return []
-    msg = sh('uiautomator', 'dump', XML, soft=True)
-    if XML not in msg or 'ERROR:' in msg:
-        return []
+    global last_status
+    path = '/data/local/tmp/reader-' + str(time.monotonic_ns()) + '.xml'
+    sh('uiautomator', 'dump', path, soft=True)
+    raw = adb('exec-out', 'cat', path, soft=True)
     try:
-        root = ET.fromstring(adb('exec-out', 'cat', XML))
-    except ET.ParseError:
+        root = ET.fromstring(raw[raw.index('<hierarchy'):raw.rindex('</hierarchy>')+12])
+    except (ValueError, ET.ParseError):
+        if last_status != 'empty':
+            print('CHECK no current hierarchy', flush=True)
+        last_status = 'empty'
         return []
+    if root.find(".//node[@package='android'][@text='Viewing full screen']") is not None:
+        hint = root.find(".//node[@package='android'][@text='Got it'][@resource-id='android:id/ok'][@enabled='true']")
+        if hint is not None:
+            xy = list(map(int, re.findall(r"-?[0-9]+", hint.get("bounds", ""))))
+            if len(xy) == 4 and 0 < xy[0] < xy[2] <= 540 and 0 < xy[1] < xy[3] <= 1200:
+                print('CHECK Android fullscreen tutorial', flush=True)
+                sh('input', 'tap', str((xy[0]+xy[2])//2), str((xy[1]+xy[3])//2))
+                return []
     items = []
     for n in root.iter('node'):
         if n.get('package') != APP or n.get('enabled') != 'true':
@@ -103,6 +115,12 @@ def screen():
             label = n.get(attr, '').strip()
             if label:
                 items.append((label, (x0+x1)//2, (y0+y1)//2))
+    ids = LABELS + ('建房', '加入房间', '阅读示例', '书源', '恢复推荐', '目录', '接着读', '返回', '下一章', TITLE, SECOND)
+    status = (len(root.findall('.//node')), len(items), sum(t == '#switch' for t, x, y in items),
+              tuple(i for i, k in enumerate(ids) if k in compact(items)))
+    if status != last_status:
+        print('CHECK nodes, labels, switches, present indexes', *status, flush=True)
+        last_status = status
     return items
 
 
