@@ -13,7 +13,7 @@ with ZipFile(sys.argv[1]) as z:
  for name in sorted(z.namelist()):
   if name.startswith('assets/') and not name.endswith('/'):
    h.update(name.encode()+b'\0'+hashlib.sha256(z.read(name)).digest())
-assert h.hexdigest()=='9d181ac51983673125ec9780d1b124bf03911aa94fbdfd018f629a5479254ba6'
+assert h.hexdigest()=='72eb6b371f01a9e56b1e3616f43e872a27d9de1e8a9e77e74318a075bca12d3c'
 PYTHON
 echo 'PASS matched all packaged assets'
 chrome=$(command -v google-chrome)
