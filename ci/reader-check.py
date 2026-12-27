@@ -67,7 +67,7 @@ def guard():
     check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
-    check('versionCode=150 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    check('versionCode=151 ' in sh('dumpsys', 'package', APP), 'wrong-version')
     isolated()
 
 
@@ -170,13 +170,13 @@ def start():
 
 def catalogue():
     with ZipFile('smoke.apk') as package:
-        source = package.getinfo('assets/reader/catalog.json')
+        source = package.getinfo('reader/sources.json')
         check(0 < source.file_size <= 12*1024*1024, 'catalogue-size')
         rows = json.loads(package.read(source))
     check(isinstance(rows, list) and rows, 'no-sources')
     check(len({s['bookSourceUrl'] for s in rows}) == len(rows), 'duplicate-sources')
     recommended = [s['bookSourceName'] for s in rows if s.get('enabled') is True]
-    check(0 < len(recommended) <= 16, 'default-source-count')
+    check(len(recommended) == len(rows) == 39, 'default-source-count')
     return len(rows), recommended
 
 
@@ -270,6 +270,16 @@ def native(reopen):
                 break
     raise ProbeError('missing-native-shelf')
 
+def seeded():
+    for _ in range(20):
+        logs=sh('logcat','-d','-s','ReaderSeeds:I','*:S',soft=True)
+        check('unavailable' not in logs,'native-source-transaction-failed')
+        if 'ready' in logs:
+            print('PASS native catalogue ready inside packaged reader',flush=True)
+            return
+        time.sleep(.5)
+    raise ProbeError('native-source-transaction-missing')
+
 def main():
     guard()
     count, recommended = catalogue()
@@ -284,6 +294,7 @@ def main():
     tap(landing, '阅读', True)
 
     native(False)
+    seeded()
     isolated()
     step('return to the main hall')
     for _ in range(4):
@@ -294,8 +305,10 @@ def main():
     print('PASS Android back to the hall',flush=True)
     step('open native a second time')
     sh('am','force-stop',APP)
+    sh('logcat','-c')
     tap(start(), '阅读', True)
     native(True)
+    seeded()
     isolated()
     print('PASS second launch, without reinstall or network',flush=True)
 
