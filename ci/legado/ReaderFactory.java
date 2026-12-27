@@ -3,7 +3,6 @@ package cn.twoplay.arcade;
 import android.app.*;
 import android.content.*;
 import android.content.pm.ApplicationInfo;
-import android.content.res.Resources;
 import android.content.res.loader.ResourcesLoader;
 import android.content.res.loader.ResourcesProvider;
 import android.database.Cursor;

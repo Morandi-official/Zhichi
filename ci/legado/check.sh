@@ -72,17 +72,5 @@ adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
 app=cn.twoplay.arcade.unity
 adb logcat -c
 adb shell am start -W -n "$app/cn.twoplay.arcade.Launcher" >/dev/null
-sleep 16
-adb shell dumpsys activity activities |grep -m1 'mResumedActivity\|topResumedActivity'|cut -c1-170 || :
-adb logcat -d -s AndroidRuntime:E |grep -E '(Exception|Error|Caused by:|\.arcade\.|\.legado\.)'|head -30|cut -c1-210 || :
-adb shell uiautomator dump /data/local/tmp/reader.xml >/dev/null
-adb exec-out cat /data/local/tmp/reader.xml >evidence/reader.xml
-python3 -IB - <<'PY'
-import xml.etree.ElementTree as E
-root=E.parse('evidence/reader.xml')
-nodes=[n for n in root.iter() if n.get('package')=='cn.twoplay.arcade.unity']
-def labels(nodes):return [n.get('text','') or n.get('content-desc','') for n in nodes]
-v=labels(nodes)
-print('Reader shell',len(nodes),[x[:32] for x in v if x][:18])
-assert len(nodes)>5 and any(s in v for s in ('Bookshelf','书架','My','我的','Books','Discover','发现'))
-PY
+trap 'adb logcat -d -s AndroidRuntime:E |grep -E "(Exception|Error|Caused by:|\.arcade\.|\.legado\.)"|head -24|cut -c1-230 || :; adb emu kill >/dev/null 2>&1 || :' EXIT
+timeout 250 python3 -IB "$src/check.py"
