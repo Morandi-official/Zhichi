@@ -1,0 +1,70 @@
+name: Check cloud saves on two offline emulators
+on: workflow_dispatch
+permissions: {}
+jobs:
+  compile:
+    if: >-
+      github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
+      github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    name: In-place upgrade, blank destination and original device retention
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - name: Check hosted toolchain
+        run: |
+          /usr/bin/python3 -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          "$JAVA_HOME_21_X64/bin/java" -version
+          node --version
+          bash ci/sdk.sh
+      - name: Fetch encrypted inputs
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' --location \
+            -o inputs.gcm https://github.com/Morandi-official/Zhichi/releases/download/ci-inputs-184/zhichi-ci-inputs-184.gcm
+          echo '7045c12dc3b315a965b34873d65c8f1555b1ec051a8f794b00b86d025d201fa8  inputs.gcm' | sha256sum --check
+      - name: Pin both application sources
+        run: |
+          set -euo pipefail
+          umask 077
+          git init -q source
+          git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
+          git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
+          git -C source fetch --quiet --no-tags --filter=blob:none origin \
+            a129d0599e9c31c873f22787f0cc144738703814 \
+            0bf53e62b25c3bda3e3eb175561ffffe08ecd8e7
+          git -C source merge-base --is-ancestor a129d0599e9c31c873f22787f0cc144738703814 0bf53e62b25c3bda3e3eb175561ffffe08ecd8e7
+      - name: Authenticate inputs
+        env:
+          ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
+        run: |
+          node ci/envelope.mjs open sand-ui-v1 ci/sand-ui.gcm "$RUNNER_TEMP/sand-ui.zip"
+          node ci/envelope.mjs open inputs-v184 "$RUNNER_TEMP/inputs.gcm" "$RUNNER_TEMP/inputs.tar.gz"
+          cd "$RUNNER_TEMP"
+          echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check
+      - name: Build both pinned versions without production signing credentials
+        run: |
+          set -euo pipefail
+          umask 077
+          cd source
+          compile() {
+            local dest="$RUNNER_TEMP/out$2"
+            git checkout -q --detach "$1"
+            test "$(git rev-parse HEAD)" = "$1"
+            env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+              JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$dest" "$2" \
+              > "$RUNNER_TEMP/build$2.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build$2.log" | tail -1; exit 1; }
+            echo "Built version code $2"
+          }
+          compile a129d0599e9c31c873f22787f0cc144738703814 142
+          compile 0bf53e62b25c3bda3e3eb175561ffffe08ecd8e7 143
+          mv "$RUNNER_TEMP/out142/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+          mv "$RUNNER_TEMP/out143/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
+      - name: Export, transfer and verify both devices without an online account
+        run: bash ci/cloud-avd.sh
