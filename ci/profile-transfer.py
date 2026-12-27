@@ -175,6 +175,8 @@ assert 'Success' in adb('install','--no-streaming','-r','updated.apk')
 assert uid==version(138)
 assert open_editor()==b
 fixture('verify')
+fixture('day-live')
+print('PASS Android 15 live Day tab, real TLS, WebSocket and feed list with a disposable profile',flush=True)
 # Offline scratch AVD only. Simulate an already delivered five-pass cache for this owner.
 sh('cmd','connectivity','airplane-mode','enable')
 fixture('wrong-replica')

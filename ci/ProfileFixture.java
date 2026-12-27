@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 /** Disposable hosted API 35 AVD only. Runs in the ephemeral scratch-signed app.
- * No game code, login, player data, product signature, or Internet access.
+ * No real login, player data or product signature. The synthetic Day
+ * owner only reads their own empty feed before the offline checks.
  * A marker exercises the exact Blade slot; it is not a playable .sol file. */
 public final class ProfileFixture extends Instrumentation {
     private String phase;
@@ -230,6 +231,19 @@ public final class ProfileFixture extends Instrumentation {
         if(!boot)return;
         answer="day-transport";
         if(!dayTransport(c,a))return;
+        if("day-live".equals(phase)){
+            // Only load() paints .mo-empty. Exercise actual WebView TLS, CSP,
+            // WSS and POST. No binding, mutation, response or identity logging.
+            answer="day-list";
+            for(int i=0;i<75;i++){
+                if(inPage(a,"return !!el('#mo-feed .mo-empty') && !btn('retry');")){
+                    answer="ok";return;
+                }
+                if(i==38)inPage(a,"if(btn('retry'))btn('retry').click();return true;");
+                Thread.sleep(400);
+            }
+            return;
+        }
         answer="day-editor";
         if(!inPage(a,"btn('compose').click();const w=el('#mo-write'),m=()=>document.querySelectorAll('.mo-moods [data-day=mood]');"
              +"if(!w||w.value||m().length!==10||!['photo','record','dictate','publish','discard'].every(k=>btn(k)))return false;"
@@ -450,7 +464,7 @@ public final class ProfileFixture extends Instrumentation {
         Context c=getTargetContext();
         if(Build.VERSION.SDK_INT==35 && Build.HARDWARE.startsWith("ranchu") &&
            "cn.twoplay.arcade.unity".equals(c.getPackageName())){
-            try {if("day-alarm".equals(phase))alarm(c);else if("day-write".equals(phase)||"day-reopen".equals(phase))day(c);else check(c);}catch(Exception e){answer+="-failed";}
+            try {if("day-alarm".equals(phase))alarm(c);else if("day-live".equals(phase)||"day-write".equals(phase)||"day-reopen".equals(phase))day(c);else check(c);}catch(Exception e){answer+="-failed";}
         }
         Bundle result=new Bundle();
         result.putString("fixture",answer);
