@@ -38,10 +38,10 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin 0e9736bc3e2e4fb8ba63b21f63d660953a986239
-          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 0e9736bc3e2e4fb8ba63b21f63d660953a986239
-          git -C source checkout -q --detach 0e9736bc3e2e4fb8ba63b21f63d660953a986239
-          test "$(git -C source rev-parse HEAD)" = '0e9736bc3e2e4fb8ba63b21f63d660953a986239'
+          git -C source fetch --quiet --no-tags --filter=blob:none origin d4a36cbbbd944256c117dd1c214c5e38e2dfbe64
+          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 d4a36cbbbd944256c117dd1c214c5e38e2dfbe64
+          git -C source checkout -q --detach d4a36cbbbd944256c117dd1c214c5e38e2dfbe64
+          test "$(git -C source rev-parse HEAD)" = 'd4a36cbbbd944256c117dd1c214c5e38e2dfbe64'
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -61,6 +61,10 @@ jobs:
               python3 -IB - "$RUNNER_TEMP/build157.log" <<'PYBUILD'
           import sys,re
           s=open(sys.argv[1],errors="replace").read()
+          for found in re.findall(r'File "[^"]*/([a-zA-Z_-]+[.]py)", line ([0-9]+)|([a-zA-Z]+(?:Error|Exception))[: ]|([A-Za-z0-9_]+[.]java) \(at line (\d+)\)',s)[-16:]:
+              print("build check", *found)
+          for tag in re.findall(r'^CHECK [a-zA-Z ]{1,50}$',s,re.M)[-3:]:
+              print("build step",tag)
           for f,line in re.findall(r'File "[^"]*/(package.py|pack.py|player.py|build.py|app-build.mjs)", line (\d+)',s)[-5:]:
               print("build location",f,line)
           for match in ("CHECK package","CHECK alignment","curl:","error:","AssertionError","BadZipFile","java.lang.","Traceback","IOException","Mismatched resource","Unexpected","Permission denied","429","403","404","500","502","503","biometric","No such file","Killed","MemoryError","FAIL"):
