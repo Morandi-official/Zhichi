@@ -63,8 +63,8 @@ jobs:
             echo "Built version code $2"
           }
           compile a129d0599e9c31c873f22787f0cc144738703814 142
-          compile ba75e24df1532190db5eff51085450b77f396cd3 144
+          compile ba75e24df1532190db5eff51085450b77f396cd3 145
           mv "$RUNNER_TEMP/out142/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
-          mv "$RUNNER_TEMP/out144/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
+          mv "$RUNNER_TEMP/out145/unsigned.apk" "$RUNNER_TEMP/updated-unsigned.apk"
       - name: Export, transfer and verify both devices without an online account
         run: bash ci/cloud-avd.sh
