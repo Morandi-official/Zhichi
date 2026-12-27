@@ -419,7 +419,7 @@ READER_MAIN = 'io.legado.app.ui.main.MainActivity'
 
 def shelf_fixture(phase):
     """Instrument only a cold, synthetic installation, not a user's database."""
-    check(phase in ('seed', 'progress'), 'fixture-phase')
+    check(phase in ('seed', 'progress', 'media'), 'fixture-phase')
     guard()
     sh('am', 'force-stop', APP)
     check(not sh('pidof', APP + ':reader', soft=True), 'reader-busy')
@@ -774,6 +774,9 @@ def main():
     isolated()
     print('PASS second launch, without reinstall or network',flush=True)
     search_fixture_books()
+    step('private automotive service on offline emulator')
+    shelf_fixture('media')
+    print('PASS private media service, browser root and session token without account or playback',flush=True)
     print('PASS offline single APK Hongguo TV and Legado regression',flush=True)
 
 if __name__=='__main__':

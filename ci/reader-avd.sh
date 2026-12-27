@@ -187,12 +187,47 @@ public final class ShelfFixture extends Instrumentation {
             }
         }
     }
+    // Offline emulator only. Negotiate a session without requesting media,
+    // reading any metadata or calling transport controls.
+    private void mediaProbe(Context ctx) throws Exception {
+        final String pkg=ctx.getPackageName();
+        final android.content.ComponentName name=new android.content.ComponentName(
+            pkg,"com.netease.cloudmusic.service.AutomotiveService");
+        final android.content.pm.ServiceInfo info=ctx.getPackageManager().getServiceInfo(name,0);
+        require(!info.exported && info.enabled && (pkg+".music").equals(info.processName),"media-process");
+        final java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        final String[] state={"media-timeout"};
+        final android.media.browse.MediaBrowser[] b=new android.media.browse.MediaBrowser[1];
+        runOnMainSync(()->{
+            try{
+                b[0]=new android.media.browse.MediaBrowser(ctx,name,new android.media.browse.MediaBrowser.ConnectionCallback(){
+                    @Override public void onConnectionFailed(){state[0]="media-refused";done.countDown();}
+                    @Override public void onConnectionSuspended(){state[0]="media-suspended";done.countDown();}
+                    @Override public void onConnected(){
+                        try{
+                            if(!b[0].isConnected()||!"nm_root".equals(b[0].getRoot())){state[0]="media-root";return;}
+                            android.media.session.MediaController c=new android.media.session.MediaController(ctx,b[0].getSessionToken());
+                            state[0]=pkg.equals(c.getPackageName())?"ok":"media-session";
+                        }catch(RuntimeException e){state[0]="media-"+e.getClass().getSimpleName();}
+                        finally{done.countDown();}
+                    }
+                },null);
+                b[0].connect();
+            }catch(RuntimeException e){state[0]="bind-"+e.getClass().getSimpleName();done.countDown();}
+        });
+        boolean ready=done.await(20,java.util.concurrent.TimeUnit.SECONDS);
+        runOnMainSync(()->{if(b[0]!=null)b[0].disconnect();});
+        require(ready&&"ok".equals(state[0]),state[0]);
+    }
     @Override public void onStart(){
         String result="error";
         try{
             Context ctx=getTargetContext();
             require(HOST.equals(ctx.getPackageName())&&Build.VERSION.SDK_INT==35,"target");
             require(Settings.Global.getInt(ctx.getContentResolver(),Settings.Global.AIRPLANE_MODE_ON,0)==1,"online");
+            if("media".equals(phase)){
+                mediaProbe(ctx);
+            }else{
             boolean first="seed".equals(phase);
             require(first||"progress".equals(phase),"phase");
             File path=ctx.getDatabasePath("legado.db");
@@ -201,6 +236,7 @@ public final class ShelfFixture extends Instrumentation {
                           first?SQLiteDatabase.OPEN_READWRITE:SQLiteDatabase.OPEN_READONLY)){
                 if(first)seed(ctx,db);
                 verify(db,!first);
+            }
             }
             result="ok";
         }catch(Mismatch e){result=e.getMessage();}
