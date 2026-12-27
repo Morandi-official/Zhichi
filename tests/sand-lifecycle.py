@@ -16,6 +16,17 @@ class Base {
 }
 class MainActivity extends Base {
     MainActivity sand=this,calls=this,cinema=this,dayMedia=this;
+    long musicTouch;
+    boolean musicAway;
+    final Music music = new Music();
+    static class Music {
+        boolean open;
+        boolean switching(){return open;}
+        void home(){open=false;}
+        void close(){open=false;}
+    }
+    static class JSONObject {static String quote(String s){return s;}}
+    boolean trusted(Game g){return g!=null;}
     final Voice readerVoice=new Voice();
     static class Voice { int stopped; void stop(){stopped++;} }
     void dayEvent(String json){}
@@ -37,6 +48,7 @@ class MainActivity extends Base {
     void pausePanel(){}
     void endCall(){ended++;}
     static class Game {
+        void evaluateJavascript(String code, Object cb){}
         int pauses,resumes;
         void onResume(){resumes++;}
         void onPause(){pauses++;}
@@ -67,7 +79,16 @@ checks="""
         assert pauses==4&&stops==3&&starts==3&&resumes==4;
         System.out.println("Window handoff, real background, visible return, permissions and TV lifecycle passed");
     }
-    public static void main(String[] args){new MainActivity().check();}
+    void checkMusic(){
+        onStart();onResume();music.open=true;
+        onPause();onStop();
+        assert visible && ended==0;
+        music.open=false;musicEvent("background");
+        assert !visible && ended==1 && paused;
+        onStart();onResume();
+        assert !musicAway && visible && !paused && ended==1;
+    }
+    public static void main(String[] args){new MainActivity().check();new MainActivity().checkMusic();}
 }
 """
 Path('lab').mkdir(exist_ok=True)
