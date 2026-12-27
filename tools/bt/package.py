@@ -172,7 +172,8 @@ def add_reader_components(manifest, app):
     # registered non-exported receivers on platforms before Android 13.
     private = APPLICATION_ID+'.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
     manifest.insert(1, ET.Element('permission', {a+'name':private, a+'protectionLevel':'signature'}))
-    for name in (private, 'android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+    for name in (private, 'android.permission.USE_BIOMETRIC',
+                 'android.permission.ACCESS_WIFI_STATE', 'android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
                  'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'):
         manifest.insert(2, ET.Element('uses-permission', {a+'name':name}))
 
@@ -245,6 +246,7 @@ def verify_reader(dest, tree):
         shell = out.read('classes.dex')
         for suffix in ('','$Bootstrap'):
             check(('L'+FACTORY.replace('.','/')+suffix+';').encode() in shell,'Reader factory not compiled')
+    check("android.permission.USE_BIOMETRIC" in tree, "Reader security preferences need biometric availability checks")
     check(FACTORY in tree and FACTORY+'$Bootstrap' in tree and 'io.legado.app.ui.main.MainActivity' in tree)
     check(APPLICATION_ID+'.reader.boot' in tree and APPLICATION_ID+'.fileProvider' in tree)
     check('io.legato.kazusa.fileProvider' not in tree and 'io.legado.app.api.ReaderProvider' not in tree)
