@@ -69,7 +69,7 @@ def guard():
     check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
-    check('versionCode=155 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    check('versionCode=157 ' in sh('dumpsys', 'package', APP), 'wrong-version')
     isolated()
 
 
@@ -640,6 +640,87 @@ def search_fixture_books():
     print('PASS reader back to shelf, app hall and airplane mode still enabled', flush=True)
 
 
+def test_car(landing):
+    step('original car UI from signed-in fixture profile, offline')
+    import runpy
+    probe=runpy.run_path(str(Path(__file__).resolve().parent/'music-probe/probe.py'))
+    car=APP+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
+    loading=APP+'/com.netease.cloudmusic.iot.app.Loading'
+    active=probe['resumed']
+    def open_car():
+        tap(landing,'我的',True)
+        for attempt in range(6):
+            time.sleep(.45)
+            rows=screen()
+            label=next((label for label,x,y in rows if '网易云' in label and y<1070),None)
+            if label:
+                tap(rows,label)
+                return
+            check(foreground(), 'profile-not-active')
+            sh('input','swipe','275','939','275','506','420')
+        raise ProbeError('missing-music-entrance')
+    sh('logcat','-c')
+    pid=sh('pidof', APP)
+    opened=False
+    try:
+        open_car()
+        accepted=False
+        end=time.monotonic()+70
+        while time.monotonic()<end:
+            time.sleep(.8)
+            if not (active(car) or active(loading)):
+                continue
+            tree=probe['ui']()
+            if not tree:continue
+            nodes=[n for n in tree if n.get('package')==APP]
+            labels=' '.join(s for n in nodes for s in (n.get('text',''),n.get('content-desc','')))
+            check(not any(n.get('package')=='com.android.permissioncontroller' for n in tree),'system-permission')
+            if not accepted and '隐私' in labels and '网易云' in labels:
+                buttons=[n for n in nodes if n.get('text','').strip() in ('同意','同意并继续','同意并使用','我同意','同意并进入','同意并开启') and n.get('enabled')=='true']
+                check(len(buttons)==1,'privacy-screen')
+                isolated()
+                probe['offline']()
+                check(active(loading) or active(car),'wrong-music-window')
+                x,y,u,v=map(int,re.findall(r'\d+',buttons[0].get('bounds','')))
+                sh('input','tap',str((x+u)//2),str((y+v)//2))
+                accepted=True
+                print('PASS authorized single car privacy dialog in disposable emulator',flush=True)
+                time.sleep(3)
+                continue
+            hits=sum(1 for t in ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM','每日推荐','排行榜','本地音乐','收藏') if t in labels)
+            print('CHECK car controls',len(nodes),hits,flush=True)
+            if active(car) and hits>=2 and len(nodes)>=5:
+                time.sleep(4)
+                check(active(car) and sh('pidof',APP+'.music',soft=True),'player-gone')
+                check(accepted,'no-first-launch')
+                opened=True
+                print('PASS original car RN home alive with navigation controls',flush=True)
+                break
+        check(opened,'native-car-unavailable')
+        isolated()
+        sh('input','keyevent','KEYCODE_HOME')
+        time.sleep(2)
+        check(not active(car),'background')
+        check(sh('pidof',APP)==pid,'shell-restarted')
+        for _ in range(3):
+            sh('am','start','-W','-n',MAIN)
+            time.sleep(1)
+            if foreground():break
+            if active(car):
+                sh('input','keyevent','KEYCODE_BACK')
+                time.sleep(1)
+                if foreground():break
+        check(foreground(),'return-to-shell')
+        check(APP not in sh('logcat','-b','crash','-d','-v','raw',soft=True),'car-crash')
+        rows=wait_for(lambda r:locate(r,'大厅',True))
+        tap(rows,'大厅',True)
+        print('PASS back to original shell from music',flush=True)
+        return hall()
+    except ProbeError:
+        probe['diagnostics']()
+        raise
+
+
 def main():
     guard()
     count, recommended = catalogue()
@@ -649,7 +730,7 @@ def main():
     check('fixture=ok' in seed and 'INSTRUMENTATION_CODE: -1' in seed, 'profile-seed')
     sh('am', 'force-stop', APP)
     step('four tabs and inline room actions')
-    landing=start()
+    landing=test_car(start())
     sh('logcat','-c')
     landing=hongguo(landing,False)
     landing=hongguo(landing,True)
