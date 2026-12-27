@@ -59,7 +59,7 @@ jobs:
           umask 077
           git init -q test-server
           git -C test-server remote add origin https://github.com/Morandi-official/Zhichi.git
-          git -C test-server sparse-checkout set --no-cone '/server/' '/tests/saves-loopback.cjs'
+          git -C test-server sparse-checkout set --no-cone '/server/' '/tests/saves-loopback.cjs' '/web/*.js'
           server='df0a9592066256b2ec35f0461ed9651729d3f00c'
           git -C test-server fetch --quiet --no-tags --filter=blob:none origin "$server"
           git -C test-server checkout -q --detach "$server"

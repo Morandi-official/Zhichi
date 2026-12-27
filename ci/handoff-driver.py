@@ -7,6 +7,7 @@ adb=reader['adb']
 check=reader['check']
 def run():
     reader['guard']()
+    print('PASS emulator offline and installed version',flush=True)
     backend=ci.parent/'test-server'
     with subprocess.Popen(['node',str(ci/'handoff-fixture.mjs'),str(backend)],
                           env={'PATH':os.environ['PATH'],'HOME':str(Path.cwd())},
@@ -14,7 +15,9 @@ def run():
                           stderr=subprocess.DEVNULL) as server:
         routed=False
         try:
-            ready=json.loads(server.stdout.readline())
+            first=server.stdout.readline()
+            check(bool(first),'fixture not running')
+            ready=json.loads(first)
             port=ready['port']
             check(type(port)==int and 1024<port<65536 and re.fullmatch('[A-Za-z0-9]{12}',ready['code']),'disposable fixture')
             adb('reverse','--no-rebind','tcp:29443','tcp:'+str(port))
@@ -42,6 +45,6 @@ def run():
 if __name__=='__main__':
     try:run()
     except BaseException as e:
-        msg=str(e) if isinstance(e,reader['ProbeError']) else type(e).__name__
+        msg=str(e) if isinstance(e,reader['ProbeError']) else 'ui check' if isinstance(e,SystemExit) else 'runner exception'
         label=msg if re.fullmatch('[a-z -]{1,55}',msg) else 'unexpected failure'
         sys.exit('FAIL handoff test / '+label)
