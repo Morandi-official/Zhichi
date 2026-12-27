@@ -3,12 +3,21 @@ import argparse, hashlib, io, json, re, zipfile
 from pathlib import Path
 
 PIN="2e20ddb6f384967dc84a7da3c9e43bb9afc35b972207d550c9afd0d065afe119"
+HG_PIN="c6259485c6559017c7ee1e86de2a0ba521a713384a696d5b2ff64e2c83a8762b"
 ROOT=Path(__file__).resolve().parents[2]
 def check(ok, text):
     if not ok:raise SystemExit(text)
 def verify(apk):
     with zipfile.ZipFile(apk) as z:
-        check([n for n in z.namelist() if n.endswith('.apk')]==['reader/legado.apk'],'unreviewed inner APK')
+        check([n for n in z.namelist() if n.endswith('.apk')]==['reader/legado.apk','reader/hongguo.apk'],'unreviewed inner APK')
+        tv=z.read('reader/hongguo.apk')
+        check(hashlib.sha256(tv).hexdigest()==HG_PIN,'unreviewed Hongguo module')
+        check(z.read('reader/hongguo.apk.sha256')==HG_PIN.encode(),'wrong TV asset checksum')
+        with zipfile.ZipFile(io.BytesIO(tv)) as module:
+            check(module.testzip() is None,'Hongguo module ZIP corrupt')
+            dex=b''.join(module.read(x) for x in module.namelist() if re.fullmatch(r'classes[0-9]*[.]dex',x))
+            for symbol in [b'Lcom/hongguotv/nativeapp/MainActivity;',b'duoId',b'duoTheme',b'duoPlayer',b'duoOpen',b'duoGain',b'duoAdjust',b'duoBrowse']:
+                check(symbol in dex,'missing TV bridge')
         reader=z.read('reader/legado.apk')
         check(hashlib.sha256(reader).hexdigest()==PIN,'wrong payload')
         catalog=z.read('assets/reader/catalog.json')
