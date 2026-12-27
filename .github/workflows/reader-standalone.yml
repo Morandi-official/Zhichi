@@ -63,7 +63,7 @@ jobs:
           s=open(sys.argv[1],errors="replace").read()
           for found in re.findall(r'File "[^"]*/([a-zA-Z_-]+[.]py)", line ([0-9]+)|([a-zA-Z]+(?:Error|Exception))[: ]|([A-Za-z0-9_]+[.]java) \(at line (\d+)\)',s)[-16:]:
               print("build check", *found)
-          for tag in re.findall(r'^CHECK [a-zA-Z ]{1,50}$',s,re.M)[-3:]:
+          for tag in re.findall(r'^CHECK [a-zA-Z0-9 ]{1,50}$',s,re.M)[-3:]:
               print("build step",tag)
           for f,line in re.findall(r'File "[^"]*/(package.py|pack.py|player.py|build.py|app-build.mjs)", line (\d+)',s)[-5:]:
               print("build location",f,line)
