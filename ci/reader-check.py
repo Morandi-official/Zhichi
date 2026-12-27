@@ -67,7 +67,7 @@ def guard():
     check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
-    check('versionCode=151 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    check('versionCode=152 ' in sh('dumpsys', 'package', APP), 'wrong-version')
     isolated()
 
 
