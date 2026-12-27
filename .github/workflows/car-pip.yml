@@ -7,6 +7,11 @@ on:
         type: boolean
         required: true
         default: false
+      corner_badge:
+        description: 'Replace system PiP with a visible non-interactive TEST badge on the disposable emulator, outside the controls'
+        type: boolean
+        required: false
+        default: false
       compare_159:
         description: 'Also build the previous client and run it on the very same disposable device before upgrading'
         type: boolean
@@ -23,6 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
+      CORNER_BADGE: ${{ inputs.corner_badge }}
       COMPARE_159: ${{ inputs.compare_159 }}
       CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
     permissions:

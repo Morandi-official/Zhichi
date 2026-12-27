@@ -12,6 +12,7 @@ probe=runpy.run_path(str(HERE/'music-probe/probe.py'))
 APP=reader['APP']
 CAR=APP+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
 PLAYER=APP+'/com.netease.cloudmusic.'
+BADGE=os.environ.get('CORNER_BADGE')=='true'
 FLOAT='cn.twoplay.pipfloat'
 PAD='cn.twoplay.pippad'
 FIXTURE='/cn.twoplay.pipmock.PipFixture'
@@ -89,7 +90,7 @@ def away(rect,x,top,bottom):
 def float_above(target):
     global roll
     roll+=1
-    sh('am','start','-W','-n',FLOAT+FIXTURE,'--ei','round',str(roll))
+    sh('am','start','-W','-n',FLOAT+('/cn.twoplay.pipmock.CornerBadge' if BADGE else FIXTURE),'--ei','round',str(roll))
     wait(lambda:active(target),18,'underlying-window-not-resumed')
     tick,_=pin(True)
     return pin(True,tick)
@@ -119,7 +120,8 @@ def calibrate():
     check(away(rect,100,300,300),'covered-calibration-point')
     mask=touch(3)
     check(mask in (0,2),'directly-obstructed-pad')
-    print('CHECK calibration before and after PiP',stable,mask,flush=True)
+    print('CHECK calibration before and after', 'TEST badge' if BADGE else 'PiP',stable,mask,flush=True)
+    if BADGE:check(stable==0 and mask==2,'badge-did-not-set-partial-flag')
     stop_pip()
     sh('am','force-stop',PAD)
     return mask
@@ -249,7 +251,7 @@ def measure(code,phase,pip,marker):
 
 
 def trial(code,phase,first=False):
-    pip=phase=='pip'
+    pip=phase in ('pip','badge')
     note('music room '+str(code)+' '+phase)
     offline()
     sh('am','force-stop',APP)
@@ -270,7 +272,7 @@ def trial(code,phase,first=False):
     sh('input','tap',str(x),str(y))
     latency=observe_player(first,code,pip,tapped)
     if latency is None:
-        print('CHECK previous build stayed in studio with a live unobstructed PiP',flush=True)
+        print('CHECK previous build stayed in studio with the separate window outside the button',flush=True)
     else:
         opens[code,phase].append(latency)
         measure(code,phase,pip,marker)
@@ -297,8 +299,9 @@ def exercise(code,first):
     # Exclude one-time unpacking, consent, first-launch migration and initial
     # code-cache pressure. Each timed trial starts fresh host/player processes.
     trial(code,'setup',first)
-    for phase in ('plain','pip','pip','plain'):trial(code,phase)
-    for phase in ('plain','pip'):
+    aux='badge' if BADGE else 'pip'
+    for phase in ('plain',aux,aux,'plain'):trial(code,phase)
+    for phase in ('plain',aux):
         n=len(opens[code,phase])
         print('CHECK opens',code,phase,n,'of',2,flush=True)
         if code==161 or phase=='plain':check(n==2,'missed-car-open')
@@ -319,7 +322,7 @@ def main():
         check('Success' in adb('install','-r','--no-streaming','smoke.apk',timeout=160),'upgrade')
         offline()
     exercise(161,not compare)
-    print('PASS isolated simulated picture in picture. Calibration mask',mask,
+    print('PASS isolated', 'corner badge' if BADGE else 'picture in picture', 'calibration mask',mask,
           'No WeChat, call media, account, music playback or physical-device latency measurement.',flush=True)
 
 
