@@ -1,0 +1,20 @@
+{
+  "input": 17965,
+  "count": 286,
+  "enabled": 12,
+  "post": 140,
+  "get": 146,
+  "html_css_get": 132,
+  "gbk_family": 74,
+  "health_favored": 36,
+  "raw_bytes": 295002,
+  "gz_bytes": 37115,
+  "sha256": "b4d78d996810731a11a2c38059f64f43ba7ea069244466dbc739c8dd1ee15402",
+  "byRepository": {
+    "shidahuilang/shuyuan-bak": 69,
+    "luanmuc/legado-book-sources": 45,
+    "Lcfyn/legado-sources": 96,
+    "someok/booksources": 74,
+    "yolo52/Yuedu": 2
+  }
+}
