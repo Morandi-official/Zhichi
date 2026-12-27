@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<paths>
+    <cache-path name="reader_cache" path="reader-share/" />
+    <external-cache-path name="reader_external_cache" path="reader-share/" />
+    <files-path name="reader_files" path="reader-share/" />
+</paths>

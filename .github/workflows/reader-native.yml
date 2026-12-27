@@ -1,0 +1,27 @@
+name: Native reader integration check
+on: workflow_dispatch
+permissions: {}
+jobs:
+  compile:
+    if: >-
+      github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
+      github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    name: Pinned MD3 component on offline Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - name: Check hosted toolchain
+        run: |
+          /usr/bin/python3 -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          "$JAVA_HOME_21_X64/bin/java" -version
+          node --version
+          bash ci/sdk.sh
+      - name: Verify the upstream release and launch the native bookshelf
+        run: bash ci/legado/check.sh
