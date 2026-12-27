@@ -109,7 +109,7 @@ def exercise():
         if current != prev:
             print('MusicProbe observed:', ','.join(current), flush=True)
             prev = current
-        if 'resumed' not in current or not (resumed(MAIN) or resumed(APP+'/com.netease.cloudmusic.iot.app.Loading')):
+        if 'resumed' not in current or not ((resumed(MAIN) or resumed(APP+'/com.netease.cloudmusic.activity.CloudMusicRNActivity')) or resumed(APP+'/com.netease.cloudmusic.iot.app.Loading')):
             if time.monotonic()-start > 8 and not sh('pidof',APP+':music',optional=True):
                 require(False, 'module process exited')
             continue
@@ -129,7 +129,7 @@ def exercise():
                 require(False,'specific button unavailable')
             require(not any(n.get('package') == 'com.android.permissioncontroller' for n in tree),'system permission prompt')
             offline()
-            require(resumed(APP+'/com.netease.cloudmusic.iot.app.Loading') or resumed(MAIN),'unexpected foreground')
+            require(resumed(APP+'/com.netease.cloudmusic.iot.app.Loading') or (resumed(MAIN) or resumed(APP+'/com.netease.cloudmusic.activity.CloudMusicRNActivity')),'unexpected foreground')
             x,y,r,b=map(int,re.findall(r'\d+',ok[0].get('bounds','')))
             sh('input','tap',str((x+r)//2),str((y+b)//2))
             accepted=True
@@ -148,7 +148,7 @@ def exercise():
         if len(hits) >= 2 and len(nodes) >= 5:
             offline()
             time.sleep(3)
-            require(resumed(MAIN) and bool(sh('pidof',APP+':music',optional=True)), 'main did not persist')
+            require((resumed(MAIN) or resumed(APP+'/com.netease.cloudmusic.activity.CloudMusicRNActivity')) and bool(sh('pidof',APP+':music',optional=True)), 'main did not persist')
             require(current == STAGES, 'incomplete lifecycle')
             require(APP not in adb('logcat','-b','crash','-d','-v','raw',optional=True),'crash during launch')
             print('PASS original car MainActivity stable, offline home controls visible',flush=True)

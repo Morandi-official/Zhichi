@@ -42,8 +42,11 @@
             android:process=":music" android:exported="false" android:screenOrientation="sensorLandscape"/>
         <activity android:name="com.netease.cloudmusic.home.MainActivity"
             android:process=":music" android:exported="false"
-            android:launchMode="singleTop" android:screenOrientation="sensorLandscape"
-            android:configChanges="keyboardHidden|screenSize|uiMode"
-            android:windowSoftInputMode="adjustNothing" />
+            android:screenOrientation="sensorLandscape" />
+        <activity android:name="com.netease.cloudmusic.activity.CloudMusicRNActivity"
+            android:process=":music" android:exported="false"
+            android:launchMode="singleTask" android:screenOrientation="sensorLandscape"
+            android:configChanges="keyboardHidden|locale|orientation|uiMode|screenSize|smallestScreenSize|fontScale"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
     </application>
 </manifest>

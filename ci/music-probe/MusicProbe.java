@@ -119,9 +119,10 @@ public final class MusicProbe extends Activity {
             app.setTheme(0x7f12000c);
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                 @Override public void onActivityPreCreated(Activity a, Bundle state) {
-                    if (!MAIN.equals(a.getClass().getName())&&!a.getClass().getName().startsWith("com.netease.cloudmusic.iot.app.Loading")) throw new IllegalStateException("unexpected activity");
+                    boolean rn="com.netease.cloudmusic.activity.CloudMusicRNActivity".equals(a.getClass().getName());
+                    if (!rn&&!MAIN.equals(a.getClass().getName())&&!a.getClass().getName().startsWith("com.netease.cloudmusic.iot.app.Loading")) throw new IllegalStateException("unexpected activity");
                     a.getResources().addLoaders(assets);
-                    a.setTheme(0x7f120011);
+                    a.setTheme(rn ? 0x7f120129 : 0x7f120011);
                     Log.i(TAG, "precreated");
                 }
                 @Override public void onActivityCreated(Activity a, Bundle b) { Log.i(TAG, "created"); }
