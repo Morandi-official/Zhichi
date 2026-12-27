@@ -518,6 +518,19 @@ def shelf_wait(predicate, seconds=35):
         time.sleep(.6)
     if not shelf_foreground():
         dump=sh('dumpsys','activity','activities')
+        tree=ui_exception=''
+        path='/data/local/tmp/reader-ui.xml'
+        sh('uiautomator','dump',path,soft=True)
+        try:
+            tree=ET.fromstring(adb('exec-out','cat',path,soft=True))
+            ui_exception=' '.join(n.get('text','') for n in tree.iter('node') if n.get('package')==APP)
+        except ET.ParseError:pass
+        directory='/sdcard/Android/data/'+APP+'/cache/crash'
+        reports=sh('ls','-1t',directory,soft=True).splitlines()
+        if reports and re.fullmatch(r'crash-[0-9_.:-]+[.]log',reports[0]):
+            ui_exception+=' '+sh('cat',directory+'/'+reports[0],soft=True)
+        print('CHECK native report types',list(dict.fromkeys(re.findall(r'\b[\w.$]+(?:Exception|Error)\b',ui_exception)))[:8],flush=True)
+        print('CHECK native report stack',list(dict.fromkeys(re.findall(r'\bat ([a-zA-Z_$][\w.$<>]+)\((?:[^)]{1,80}?:)?([0-9]+)\)',ui_exception)))[:22],flush=True)
         print('CHECK active',re.findall(r'(?:io[.]legado[.]|cn[.]twoplay[.])[a-z0-9A-Z_.$]*Activity',str([x for x in dump.splitlines() if 'ResumedActivity' in x]))[:3],flush=True)
         logs=adb('logcat','-d','-v','raw',soft=True)
         print('CHECK exception names',list(dict.fromkeys(re.findall(r'\b[\w.$]+(?:Exception|Error)\b',logs)))[-18:],flush=True)
