@@ -166,6 +166,17 @@ class Board:
             x = median(cols)
             if abs(x-self.cx) > 224*k:
                 continue
+            # A falling pail can already cross the centre scan line even
+            # though its lip is still below the picture. Its base extends
+            # far below the seated silhouette (bottom at cy + 29*k). Detect
+            # that pose independently of every rim pixel. Only landed pails
+            # contribute to the travel test. A stripe across any one of
+            # them must still fail, regardless of all the other frames.
+            low_band = (lavender(*p[i, j])
+                        for i in range(round(x-16*k), round(x+16*k))
+                        for j in range(round(self.cy+39*k), round(self.cy+47*k)))
+            if fraction(low_band) >= .80:
+                continue
             rows = [(fraction(lavender(*p[i, y]) for i in range(round(x-20*k), round(x+20*k))), y)
                     for y in range(round(self.cy-46*k), round(self.cy+7*k))]
             samples.append((*min(rows), path.name, x))
