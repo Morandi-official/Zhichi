@@ -256,7 +256,7 @@ def ui(tag):
         # A transparent, key-only top window sometimes has a valid but empty
         # accessibility tree. Always inspect the visible lower activity too.
         if (during_game and b"android:id/aerr_" not in raw
-                and not any(t.encode() in raw for t in ("经典 100","兼容模式","退出游戏","退出"))):
+                and not any(t.encode() in raw for t in ("福利兑换","兼容模式","退出游戏","退出"))):
             path = path+".all.xml"
             adb("shell", "uiautomator", "dump", "--windows", path, timeout=10)
             all_windows = adb("exec-out", "cat", path, timeout=4)
@@ -691,7 +691,7 @@ def probe():
 
 
 def ready(nodes):
-    return (find(nodes,"经典 100") and find(nodes,"福利兑换")
+    return (not find(nodes,"经典 100") and find(nodes,"福利兑换")
             and not any("正在准备沙画" in p[0] or "兼容模式" in p[0] for p in nodes))
 
 

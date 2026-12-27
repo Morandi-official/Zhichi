@@ -97,6 +97,15 @@ if Path('android/src/cn/twoplay/arcade/SandMenu.java').is_file():
             with ((story if name in clips else res)/name).open('xb') as dst:
                 dst.write(bundle.read(name))
 assets=Path('lab/assets')
+# This scratch tree came from the pinned archive. Retire the old 100-level
+# engine here too. levels/ contains the recovery board's 100 packs of 25.
+if code>=141:
+    for folder in ('assets', 'cocos-js', 'src'):
+        legacy=assets/'sand'/folder
+        if legacy.is_dir():
+            shutil.rmtree(legacy)
+    for filename in ('classic.js', 'application.js', 'lw_version.json'):
+        (assets/'sand'/filename).unlink(missing_ok=True)
 # Replace every editable resource from today's checkout. Preserve frozen
 # game media, fonts and pre-extracted offline assets from the private set.
 for item in assets.rglob('*'):
@@ -149,6 +158,10 @@ echo "CHECK profile upgrade"
 node tests/profile-store.mjs
 echo "CHECK wallet"
 node tests/sand-unity-wallet.mjs
+if (( code >= 141 ));then
+  node tests/sand-redeem.mjs
+  node tests/sand-economy.mjs lab/assets/sand
+fi
 
 # All compilers run here. The signing job runs on an entirely fresh runner.
 echo "CHECK package"
