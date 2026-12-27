@@ -145,7 +145,23 @@ try{
  await check(writing(0,{box:'private2'},b));
  console.log('PASS all 18 fields, sparse atomic merge, stale writes, monotonic awards and concurrent CAS');
 
- let rev=3;
+ // A non-empty, newly initialized Flash file is also a rollback.
+ function blade(available){
+  const b=Buffer.concat([Buffer.from([0,191,0,0,0,0]),Buffer.from('TCSO'),
+    Buffer.from([0,4,0,0,0,0,0,15]),Buffer.from('so_doubleedged1'),
+    Buffer.from([0,0,0,3,31]),Buffer.from('levels_unlocked'),Buffer.from([9,25,1]),
+    Buffer.from(Array.from({length:12},(_,i)=>[4,Number(available.includes(i+1))]).flat()),Buffer.from([0])]);
+  b.writeUInt32BE(b.length-6,2);
+  return b.toString('base64')
+ }
+ const fourth=blade([1,2,3,4]);
+ await check(writing(3,{blade:fourth}));
+ for(const back of [blade([1]),blade([1,2,3,5]),fourth.slice(0,-12),'bad-slot',json({levels_unlocked:[1,0,0,0,0,0,0,0,0,0,0,0]})])
+  await check(writing(4,{blade:back}),422);
+ assert.equal((await check(reading)).data.blade,fourth);
+ await check(writing(4,{blade:blade([1,2,3,4,5])}));
+ console.log('PASS Blade TCSO flags, unexpected slot, missing middle level and new first-level rollback');
+ let rev=5;
  for(let i=0;i<14;i++)rev=(await check(writing(rev,{ice:'round-'+i}))).rev;
  const raw=new DatabaseSync(datafile,{readOnly:true});
  active.push(raw);

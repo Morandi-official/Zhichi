@@ -38,14 +38,38 @@ function includesAll(before,after){
  const values=new Set(after);
  progress(before.every(v=>values.has(v)))
 }
-function flashLevel(s){
- if(!s.trim().startsWith('{'))return;
- let obj;
- try{obj=JSON.parse(s)}catch{return} // Flash bytes remain opaque.
- if(!object(obj))return;
- requireValue(!Object.hasOwn(obj,'owner'));
- const n=obj.levels_unlocked;
- return uint(n)?n:typeof n==='string'&&/^\d+$/.test(n)?Number(n):undefined
+// The packaged Ruffle build uses a TCSO container with an AMF3 dense
+// array of twelve level flags. Read only this known field. Never convert,
+// deserialize arbitrary AMF objects, or reserialize a player's slot.
+const levelTag=Buffer.concat([Buffer.from([31]),Buffer.from('levels_unlocked'),Buffer.from([9,25,1])]);
+function bladeFlags(s,name){
+ if(!s)return;
+ if(s.trim().startsWith('{')){
+  let o;
+  try{o=JSON.parse(s)}catch{return}
+  if(!object(o))return;
+  requireValue(!Object.hasOwn(o,'owner'));
+  const n=o.levels_unlocked;
+  if(Array.isArray(n)&&n.length===12&&n.every(x=>x===0||x===1))
+   return n.reduce((m,v,i)=>m|(v<<i),0);
+  if((uint(n)||typeof n==='string'&&/^\d+$/.test(n))&&Number(n)<=12)return (1<<Number(n))-1;
+  return
+ }
+ const b=Buffer.from(s,'base64');
+ if(b.length<64||b.readUInt16BE(0)!==191||b.readUInt32BE(2)!==b.length-6||
+    b.toString('latin1',6,10)!=='TCSO'||b.readUInt16BE(16)!==15||
+    b.toString('latin1',18,33)!==(name==='blade'?'so_doubleedged1':'so_doubleedged2')||
+    b.readUInt32BE(33)!==3)return;
+ const start=b.indexOf(levelTag,37);
+ if(start<0||b.indexOf(levelTag,start+1)!==-1)return;
+ let pos=start+levelTag.length,flags=0;
+ for(let i=0;i<12;i++){
+  if(b[pos++]!==4)return;
+  const bit=b[pos++];
+  if(bit!==0&&bit!==1)return;
+  flags|=bit<<i
+ }
+ if(b[pos]===0)return flags
 }
 function unity(s){
  // Android may wrap Base64 at column boundaries. Reject malformed encodings
@@ -80,8 +104,8 @@ function validate(name,s,previous){
  requireValue(slots.has(name)&&nonempty(s));
  if(flash.has(name)){
   if(name==='blade'||name==='blade2'){
-   const prev=previous&&flashLevel(previous),next=flashLevel(s);
-   if(prev!=null&&next!=null)progress(next>=prev)
+   const prev=bladeFlags(previous,name),next=bladeFlags(s,name);
+   if(prev!=null)progress(next!=null&&(prev&next)===prev)
   }
   return
  }
