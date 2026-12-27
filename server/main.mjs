@@ -1,3 +1,4 @@
+import {optionalIce} from './ice.mjs';
 import fs from 'node:fs';
 import {listen} from './network.mjs';
 import {catalog} from '../web/catalog.js';
@@ -8,6 +9,8 @@ if(process.argv.includes('--probe')){
 const cred=process.env.CREDENTIALS_DIRECTORY;
 const release=!!cred;
 const server=listen(catalog,{
+ adminOrigin:release?'https://games.example.invalid':null,
+ ice:optionalIce(cred),
  port:release?443:4316,
  dir:process.env.STATE_DIRECTORY||null,
  tls:release?{cert:fs.readFileSync(cred+'/server.pem'),key:fs.readFileSync(cred+'/server.key')}:null,
