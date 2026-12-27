@@ -1,0 +1,43 @@
+name: Legado 更新检查
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "上游版本号，latest 表示最新正式版"
+        type: string
+        required: true
+        default: latest
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Compare Legado sources and test the current reader
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    if: >-
+      github.repository == 'Morandi-official/Zhichi' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.actor_id == '204281968' &&
+      github.triggering_actor == 'Morandi-official'
+    steps:
+      - name: Check out reviewed reader and upstream snapshot
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: bcf8aca539ddbbb3faeb89c4e5a4f15c386a8ba7
+          persist-credentials: false
+          sparse-checkout: |
+            third_party/legado
+            tools/legado
+            web
+            tests
+      - name: Verify the pinned assets and run offline regression tests
+        run: |
+          set -eu
+          python3 -IB tools/legado/upstream.py
+          python3 -IB tools/legado/themes.py --check
+          python3 -IB tools/legado/test_update.py
+          node --test tests/legado-reader.mjs tests/hall-nav.mjs
+      - name: Read candidate metadata and report changes
+        env:
+          LEGADO_READ_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.release }}
+        run: python3 -IB tools/legado/upstream.py --check "$VERSION" --summary "$GITHUB_STEP_SUMMARY"
