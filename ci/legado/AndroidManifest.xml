@@ -13,6 +13,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application android:label="Reader QA" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:appComponentFactory="cn.twoplay.arcade.ReaderFactory">
         <activity android:exported="true" android:name="cn.twoplay.arcade.Launcher" />
+        <provider android:name="cn.twoplay.arcade.Launcher$Book" android:authorities="cn.twoplay.arcade.unity.qa.fixture" android:exported="false">
+            <grant-uri-permission android:path="/RiverLantern.txt" />
+        </provider>
         <activity android:name="io.legado.app.ui.main.MainActivity" android:process=":reader" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:configChanges="locale|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|layoutDirection" android:alwaysRetainTaskState="true" android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize" android:supportsPictureInPicture="true" />
         <activity android:name="io.legado.app.ui.welcome.WelcomeActivity" android:process=":reader" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:configChanges="locale|screenLayout|uiMode|layoutDirection" android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="stateHidden|adjustPan" />
         <activity android:name="io.legado.app.lib.permission.PermissionActivity" android:process=":reader" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:enableOnBackInvokedCallback="true" />
