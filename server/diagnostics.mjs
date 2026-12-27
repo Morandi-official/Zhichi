@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto';
 import {promises as fs} from 'node:fs';
 import path from 'node:path';
 
-import {metric} from '../web/performance-fields.js';
+import {metric,playbackFields,volumeFields} from '../web/performance-fields.js';
 const games=new Set(['air','blade','box','ice','drift','sand','papa','slime','rabbit']);
 const online=p=>p?.hello&&!p.hidden&&p.ws?.readyState===1;
 export function validate(p,m,now){
@@ -30,6 +30,8 @@ export function validate(p,m,now){
  let measured=false;
  for(const [k,v] of Object.entries(m.data)){
    if(!metric(k,v))return;
+   if(volumeFields.includes(k)&&(!m.call||activity!=='bt'||m.data.bMode!==3))return;
+   if(playbackFields.includes(k)&&(group!=='b'||m.data.bMode!==3||k==='bSource'&&v===0||k!=='bSrcFps'&&!Number.isInteger(v)))return;
    if(k[0]==='c'){if(!m.call)return;measured=true}
    if(k[0]==='g'||k[0]==='b'){if(k[0]!==group)return;measured=true}
    if((k==='eco'||k==='detail')&&group!=='g')return;
