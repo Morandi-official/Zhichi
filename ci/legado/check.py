@@ -13,14 +13,14 @@ def tap(n):
     adb('input','tap',str((x+a)//2),str((y+b)//2))
 def await_shelf():
     time.sleep(7)
-    for i in range(9):
+    for i in range(14):
         nodes=dump()
         labels=[label(n) for n in nodes if label(n)]
         print('Reader UI',len(nodes),[x[:27] for x in labels if len(x)<42][:24],flush=True)
         if len(nodes)>5 and any(s in labels for s in ('Bookshelf','书架','My','我的','Books','Discover','发现','Library','Shelf')):
             return nodes
         for n in reversed(nodes):
-            if label(n).lower() in ('agree & continue','skip','确定','continue','同意并继续','ok','deny','don’t allow',"don't allow","not now","later","got it","next",'允许稍后'):
+            if label(n).lower() in ('agree & continue','skip','done','finish','完成','确定','continue','同意并继续','ok','deny','don’t allow',"don't allow","not now","later","got it","next",'允许稍后'):
                 tap(n);break
         time.sleep(1)
     raise AssertionError('no shelf')

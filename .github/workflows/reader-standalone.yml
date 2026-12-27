@@ -1,4 +1,4 @@
-name: Check reader on an offline Android emulator
+name: Check native reading via the hall on Android
 on: workflow_dispatch
 permissions: {}
 jobs:
@@ -7,7 +7,7 @@ jobs:
       github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
       github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
       github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
-    name: Hall, source settings and standalone chapter retention
+    name: Single APK navigation, native bookshelf and relaunch
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -38,10 +38,10 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin c3c3914d6065c54bb8fe6cd461082b262d03a9da
-          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 c3c3914d6065c54bb8fe6cd461082b262d03a9da
-          git -C source checkout -q --detach c3c3914d6065c54bb8fe6cd461082b262d03a9da
-          test "$(git -C source rev-parse HEAD)" = 'c3c3914d6065c54bb8fe6cd461082b262d03a9da'
+          git -C source fetch --quiet --no-tags --filter=blob:none origin 61b106ded452f8f5240ce0368b2644d6b13b96e0
+          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 61b106ded452f8f5240ce0368b2644d6b13b96e0
+          git -C source checkout -q --detach 61b106ded452f8f5240ce0368b2644d6b13b96e0
+          test "$(git -C source rev-parse HEAD)" = '61b106ded452f8f5240ce0368b2644d6b13b96e0'
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -56,8 +56,8 @@ jobs:
           umask 077
           cd source
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out147" 147 \
-            >"$RUNNER_TEMP/build147.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build147.log" | tail -1; exit 1; }
-          mv "$RUNNER_TEMP/out147/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out148" 148 \
+            >"$RUNNER_TEMP/build148.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build148.log" | tail -1; exit 1; }
+          mv "$RUNNER_TEMP/out148/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Verify standalone reader on the offline AVD
         run: bash ci/reader-avd.sh

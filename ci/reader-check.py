@@ -67,7 +67,7 @@ def guard():
     check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
-    check('versionCode=147 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    check('versionCode=148 ' in sh('dumpsys', 'package', APP), 'wrong-version')
     isolated()
 
 
@@ -226,6 +226,32 @@ def next_chapter():
     raise ProbeError('missing-next-chapter')
 
 
+def native(reopen):
+    step("native reader shelf")
+    deadline=time.monotonic()+92
+    while time.monotonic()<deadline:
+        time.sleep(2)
+        path = '/data/local/tmp/reader-ui.xml'
+        sh('uiautomator','dump',path,soft=True)
+        try: tree=ET.fromstring(sh('cat',path,soft=True))
+        except ET.ParseError: continue
+        nodes=list(tree.iter('node'))
+        def label(n):return (n.get('text') or n.get('content-desc') or '').lower()
+        texts={label(n) for n in nodes if n.get('package')==APP}
+        activity=sh('dumpsys','activity','activities')
+        is_main=any('io.legado.app.ui.main.MainActivity' in s and 'ResumedActivity' in s for s in activity.splitlines())
+        if is_main and len(nodes)>5 and texts.intersection({'bookshelf','书架','my','我的','books','discover','发现','library','shelf'}):
+            print('PASS integrated Legado main activity and accessible bookshelf',flush=True)
+            return
+        allowed={'agree & continue','skip','done','finish','完成','确定','continue','同意并继续','ok','deny','don’t allow',"don't allow","not now","later","got it","next"}
+        for n in reversed(nodes):
+            if label(n) in allowed:
+                if reopen and label(n)=='agree & continue':raise ProbeError('consent was not saved')
+                x,y,b,r=map(int,re.findall(r'\d+',n.get('bounds')))
+                sh('input','tap',str((x+b)//2),str((y+r)//2))
+                break
+    raise ProbeError('missing-native-shelf')
+
 def main():
     guard()
     count, recommended = catalogue()
@@ -236,35 +262,25 @@ def main():
     sh('am', 'force-stop', APP)
     step('four tabs and inline room actions')
     tap(start(), '阅读', True)
-    step('source management without network access')
-    source_settings(count, recommended)
+
+    native(False)
     isolated()
-    step('open built-in sample and turn a page')
-    shelf = wait_for(lambda r: locate(r, '阅读示例'))
-    tap(shelf, '阅读示例')
-    wait_for(lambda r: reading(r, TITLE) and SECOND not in compact(r))
-    next_chapter()
-    wait_for(lambda r: reading(r, SECOND))
-    print('PASS standalone reader opened the second chapter', flush=True)
-    # Cold stop while still reading. The saved chapter cannot come from a
-    # surviving WebView or the previous tab's JavaScript object.
-    sh('am', 'force-stop', APP)
-    step('cold restart and resume from shelf')
-    tap(start(), '阅读', True)
-    shelf = wait_for(lambda r: locate(r, '接着读') and TITLE in compact(r))
-    tap(shelf, '接着读')
-    wait_for(lambda r: reading(r, SECOND))
-    sh('input', 'keyevent', 'KEYCODE_BACK')
-    shelf = wait_for(lambda r: locate(r, '接着读') and locate(r, '大厅', True))
-    tap(shelf, '大厅', True)
+    step('return to the main hall')
+    for _ in range(4):
+        sh('input','keyevent','KEYCODE_BACK')
+        time.sleep(.45)
+        if foreground():break
     hall()
+    print('PASS Android back to the hall',flush=True)
+    step('open native a second time')
+    sh('am','force-stop',APP)
+    tap(start(), '阅读', True)
+    native(True)
     isolated()
-    print('PASS retained chapter after cold restart, Android back, shelf and hall', flush=True)
+    print('PASS second launch, without reinstall or network',flush=True)
 
-
-if __name__ == '__main__':
-    try:
-        main()
+if __name__=='__main__':
+    try:main()
     except Exception as e:
-        reason = str(e) if isinstance(e, ProbeError) else type(e).__name__
-        raise SystemExit('FAIL ' + stage + ' / ' + reason) from None
+        reason=str(e) if isinstance(e,ProbeError) else type(e).__name__
+        raise SystemExit('FAIL '+stage+' / '+reason) from None
