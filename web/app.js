@@ -7,7 +7,6 @@ import {dayStore} from './day-store.js';
 import {mountDay} from './day.js';
 import {renderReader,mountReader,leaveReader} from './reader.js';
 import {Together} from './together.js';
-import {Arrival} from './arrival.js';
 import {Bond,bondControls} from './bond.js';
 import {PairedPerformance} from './performance.js';
 import {storage,mountStorage} from './storage.js';
@@ -210,7 +209,7 @@ function refreshPause(){
 }
 function signal(life,ping){
  if(life==='offline')bond.pause(true);
- if(life==='offline'){arrival.cancel();party.stop();creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end('房间连接已断开，请重新邀请一起看')}
+ if(life==='offline'){party.stop();creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end('房间连接已断开，请重新邀请一起看')}
  s.net=life;s.ping=ping;
  if(life!=='online'){session?.fx.sand?.offline?.();diagnostics.ready=false;diagnostics.check()}
  document.querySelectorAll('[data-net]').forEach(n=>{n.innerHTML=ui.linkText(s)});
@@ -288,7 +287,7 @@ function leaveRoom(exit=false){
  goodbye()
 }
 function goodbye(){
- arrival.cancel();party.stop();
+ party.stop();
  live.end();lobby=null;creating=false;
  together();
  phone.finish();
@@ -334,7 +333,6 @@ function dispatchFrame(m){
  if(m.t==='bond'){bond.event(m);return}
  if(m.t==='follow'){party.event(m);return}
  if(m.t==='cinema'&&m.app==='tree'){party.treeEvent(m);return}
- if(m.t==='call'&&m.op==='invite'&&arrival.invite(m))return;
  if(m.t==='spectate'){
   live.event(m,party.following&&m.seat===sharedRoom()?.host);
   if(m.op!=='data')party.update();
@@ -353,13 +351,14 @@ function dispatchFrame(m){
  if((!cinema.local&&(m.t==='left'||m.t==='replace'))||(m.t==='room'&&m.phase!=='lobby'))cinema.end();
  if(m.t==='call'){phone.event(m);return}
  if(m.t==='hello'){
+   // Only servers without paired controls need the old room-based panel.
+   s.manualSpectate=m.bond!==1;
    bond.hello(m);
    if(read('leave')){offlineLeave=true;link.send('join',{code:read('leave'),resume:true});return}
    if(s.code&&(!s.room?.solo||lobby)){attempting=true;link.send('join',{code:s.code,resume:true})}
    return
  }
  if(m.t==='err'){
-   arrival.cancel();
    creating=false;
    if(s.room?.solo&&attempting&&['expired','missing','full'].includes(m.code)){
     live.end();lobby=null;attempting=false;saveCode(null);return notice('房间已结束，练习可以继续')
@@ -385,8 +384,7 @@ function dispatchFrame(m){
  if(m.t==='snap'){if(session&&!session.solo)session.snap(m);return}
  if((m.t==='pad'||m.t==='refresh')&&session&&!session.solo&&session.room.round===m.round){session.fx.mem.netInput?.(m);return}
  if(m.t!=='room')return;
- if(m.bond===1)arrival.cancel();
- if(m.phase!=='lobby'){arrival.reset();party.roomEvent(m)}
+ if(m.phase!=='lobby'){party.roomEvent(m)}
  if(offlineLeave){link.send('leave');return}
  if(s.room?.solo){
    if(!creating&&!lobby&&m.bond!==1){link.send('leave');return}
@@ -401,8 +399,8 @@ function dispatchFrame(m){
      link.send('leave');phone.finish();return notice('练习期间已退出双人对局')
    }
    const joined=lobby&&!lobby.players[1-lobby.seat]?.online&&m.players[1-m.seat]?.online;
-   creating=attempting=false;lobby=m;arrival.room(m);party.roomEvent(m);saveCode(m.code);phone.sync();live.roomChanged();
-   if(joined&&!phone.s&&!m.bond)notice('好友已加入，可开启视频同步');
+   creating=attempting=false;lobby=m;party.roomEvent(m);saveCode(m.code);phone.sync();live.roomChanged();
+   if(joined&&!phone.s&&!m.bond)notice('好友已加入，可发起视频通话');
    return
  }
  const r=s.room;
@@ -417,12 +415,15 @@ function dispatchFrame(m){
      return
    }
    s.dispatch=false;s.nextRoom=null;
-   closeRunner();s.room=m;arrival.room(m);party.roomEvent(m);
+   closeRunner();s.room=m;party.roomEvent(m);
    if(m.bond===1){
-     if(wasMatch||inHall()&&(!r||s.page==='lobby'))goto('home',true);
+     if(wasMatch||inHall()&&(r?.bond!==1||s.page==='lobby'))goto('home',true);
      else refreshRoomBadge();
      return
    }
+   // An ongoing call or manually joined room survives stopping follow.
+   // Restore the ordinary room controls without interrupting the call.
+   if(r?.bond===1&&inHall()){goto('home',true);return}
    // A reconnect, new game selection or a peer joining must not replace
    // the reading surface. Calls and active games still have their own UI.
    if(s.page==='reader'){refreshRoomBadge();return}
@@ -470,7 +471,7 @@ const live=new Spectate(link,desk,phone,{
  session:()=>session,room:sharedRoom,phoneRoom,notice,
  blocked:()=>hidden||party.tree||cinema.active||cinema.sid||cinema.offered,
  create:el=>{
-  if(!creating&&session?.solo&&!lobby)creating=enterRoom('create',{game:session.g.id},el)
+  if(!creating&&session?.solo&&!lobby)creating=transmit('create',{game:session.g.id})
  },
  copy:code=>{
   if(native?.copy){native.copy(code);notice('房间码已复制')}
@@ -486,7 +487,6 @@ const live=new Spectate(link,desk,phone,{
   if(!on&&s.room&&!s.room.solo&&s.room.phase==='lobby')goto('lobby')
  }
 });
-const arrival=new Arrival(phone);
 const bond=new Bond({
  link,read,store,notice,
  canShow:()=>!hidden&&!membership.locked()&&!offlineLeave,
@@ -497,20 +497,11 @@ const bond=new Bond({
  }})
 });
 window.addEventListener('duoAuthorized',()=>bond.sync());
-function enterRoom(kind,data,container){
- const auto=!!container?.querySelector('[data-arrival]')?.checked;
- if(!auto)arrival.cancel();
- const video=auto&&arrival.arm();
- const sent=transmit(kind,{...data,...(video?{autoVideo:1}:{})});
- if(!sent)arrival.cancel();
- return sent
-}
 const party=new Together({
  bond,
  state:s,link,phone,live,cinema,notice,room:sharedRoom,dialog:()=>dialog,session:()=>session,
  clearDialog,practice:k=>startPractice(k,0,false),
  home:()=>{scroll=0;goto('home');pages.firstChild.scrollTop=0},
- create:el=>enterRoom('create',{game:'blade'},el),copy:()=>handle('copy'),
  refreshScene:on=>{
   if(on&&phone.ready)phone.action('close');
   if(on)clearDialog();
@@ -575,7 +566,7 @@ function handle(a,arg,source){
  }
  case 'tree':party.openTree();break;
  case 'cinema':clearDialog();party.watch(arg==='hg'?'hg':arg==='xt');break;
- case 'call':clearDialog();arrival.reset();phone.open();break;
+ case 'call':clearDialog();phone.open();break;
  case 'home':
    if(session)return modal('leave');
    if(inHall()&&(!r||s.page==='lobby'))pages.firstChild.scrollTop=0;
@@ -594,7 +585,6 @@ function handle(a,arg,source){
  case 'sandReport':if(s.page==='detail'&&s.detail==='sand')native?.sandReport?.();break;
  case 'studio':goto('studio');break;
  case 'me':goto('my');break;
- case 'focus':s.focus=arg;goto(s.page,true);break;
  case 'cat':s.cat=arg;goto(s.page,true);break;
  case 'favorite':
    s.fav=s.fav.includes(arg)?s.fav.filter(k=>k!==arg):[arg,...s.fav];
@@ -605,7 +595,7 @@ function handle(a,arg,source){
    if(session&&r.phase==='end'){transmit('choose',{game:r.game});closeRunner();r.phase='lobby';r.outcome=null}
    s.cat='all';goto('home');pages.querySelector('.collection').scrollIntoView({block:'start'});break;
  case 'choose':if(party.sharing){party.play(games[arg]);break}if(transmit('choose',{game:arg}))goto('lobby');break;
- case 'create':enterRoom('create',{game:arg},source?.parentElement);break;
+ case 'create':transmit('create',{game:arg});break;
  case 'picture':if(s.page==='detail'){modal('picture',arg);if(native&&games[s.detail].landscape&&!tablet())native.landscape(true)}break;
  case 'keyboard':{
    const m=session?.fx.mem;
@@ -676,7 +666,7 @@ function handle(a,arg,source){
    if(arg==='fps30')native?.gameRefresh?.(s.page==='play'&&!prefs.fps30);setMusic();document.querySelector('[data-action="toggle/'+arg+'"]')?.classList.toggle('on',prefs[arg]);if(arg==='haptic')buzz(15);if(arg==='sfx')desk.play('bell');break;
  case 'join':case 'settings':case 'how':case 'badge':case 'practice':case 'menu':case 'emotes':
    if(a==='practice'&&(arg==='sand'||arg==='rabbit'))return startPractice(arg,0,false);
-   if(a==='emotes'&&r?.solo)return live.panel();
+   if(a==='emotes'&&r?.solo)return s.manualSpectate&&live.panel();
    if(a==='menu'&&session?.finished)return;
    modal(a,arg);break;
  case 'sandShortcut':{
@@ -743,7 +733,7 @@ document.addEventListener('submit',e=>{
  if(e.target.id==='enter'){
    const code=id('code').value.trim().match(/(?:^|\D)([1-9][0-9]{5})(?:\D|$)/)?.[1];
    if(!code)return notice('请输入 6 位房间码');
-   enterRoom('join',{code},e.target);
+   transmit('join',{code});
  }else if(e.target.id==='profile-form'){
    const name=Array.from(id('name').value.normalize('NFC').replace(/[^\p{L}\p{N}_. -]/gu,'').trim()).slice(0,10).join('');
    if(!name)return notice('请输入中文、字母或数字昵称');
@@ -756,22 +746,18 @@ document.addEventListener('submit',e=>{
 let swipe=null;
 document.addEventListener('pointerdown',e=>{
  if(!hidden&&!cinema.active)desk.unlock();
- const b=e.target.closest('.spotbtn,#lightbox');swipe=b?{x:e.clientX,y:e.clientY,at:now(),el:b}:null
+ const b=e.target.closest('#lightbox');swipe=b?{x:e.clientX,y:e.clientY,at:now(),el:b}:null
 },{capture:true,passive:true});
 document.addEventListener('pointerup',e=>{
  if(swipe&&swipe.el.id==='lightbox'&&dialog?.kind==='picture'&&Math.abs(e.clientX-swipe.x)>42&&Math.abs(e.clientY-swipe.y)<77){
    handle('photo',e.clientX<swipe.x?1:-1)
- }
- if(swipe&&Math.abs(e.clientX-swipe.x)>50&&Math.abs(e.clientY-swipe.y)<38&&inHall()){
-  const list=ui.featureChoices(),pos=list.indexOf(s.focus);
-  s.focus=list[(pos+(e.clientX<swipe.x?1:-1)+list.length)%list.length];goto(s.page,true)
  }
  swipe=null
 },{passive:true});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='GoBack'){e.preventDefault();back()}});
 function visibility(on){
  if(hidden===!!on)return;hidden=!!on;
- if(hidden){bond.pause();arrival.cancel();party.stop(!party.linked);closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
+ if(hidden){bond.pause();party.stop(!party.linked);closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();
  if(hidden)window.dispatchEvent(new Event('game-save-ready'));

@@ -6,7 +6,7 @@ with sync_playwright() as pl:
  errors=[]
  p.on('pageerror',lambda e:errors.append(str(e)))
  p.goto('http://127.0.0.1:4315/')
- p.locator('.spot').wait_for()
+ p.locator('.library .apps .cinema-home').wait_for()
  games=p.evaluate("Array.from(document.querySelectorAll('.tile'),v=>v.dataset.action.split('/')[1])")
  assert sorted(games)==['air','blade','box','drift','ice','papa','slime']
  for g in games:

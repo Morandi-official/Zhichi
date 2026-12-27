@@ -9,12 +9,12 @@ def attach(p):
  p.on('pageerror',lambda e:errors.append('JS: '+str(e)[:200]))
  p.on('console',lambda m:errors.append(m.text[:140]) if m.type=='error' else None)
  p.goto('http://127.0.0.1:4315/')
- p.locator('.spot').wait_for()
+ p.locator('.library .apps .cinema-home').wait_for()
  p.evaluate("""()=>{
    const prefs={music:true,sfx:true,haptic:false,reduce:false,fps30:true,quality:'low'}
    localStorage.setItem('duo_prefs',JSON.stringify(prefs))
  }""")
- p.reload();p.locator('.spot').wait_for()
+ p.reload();p.locator('.library .apps .cinema-home').wait_for()
  p.locator('[data-action="me"]').last.tap()
  p.evaluate("""async()=>{
     const {catalog}=await import('./catalog.js')
@@ -69,7 +69,7 @@ def run(p,game,seat):
       p.screenshot(path='inspections/night-'+game+'-end.png')
       p.locator('[data-action=leave]').tap()
       p.set_viewport_size({'width':390,'height':844})
-      p.locator('.spot').wait_for()
+      p.locator('.library .apps .cinema-home').wait_for()
       break
     assert not errors,errors[-3:]
     assert metrics.get('active') and metrics['n']>prev,metrics

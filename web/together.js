@@ -1,21 +1,16 @@
 import {native,now} from './platform.js';
 import {StarLink} from './star-link.js';
 import {Mirror} from './mirror.js';
-import {arrivalCheck} from './views.js';
 
 function element(tag,id){
  const el=document.createElement(tag);el.id=id;el.hidden=true;document.body.appendChild(el);return el
 }
-// A device-bound session is independent of a call. Manually joined rooms
-// retain their per-call grant. Neither grant can substitute for the other.
+// Only the device-bound viewer switch initiates follow. Calls are independent.
 export class Together{
  constructor(deps){
   Object.assign(this,deps);
   this.surface=element('div','sharedSurface');
   this.shield=element('div','sharedShield');
-  this.stopKey=element('button','stopFollow');
-  this.stopKey.textContent='跟随房主 · 退出同步';
-  this.stopKey.onclick=()=>this.stop(true);
   this.shell=element('section','starShell');
   // Android reports a wide gesture region on some tablets. Only a
   // physical cutout should lower the header. Keep the gesture bar clear.
@@ -35,19 +30,10 @@ export class Together{
  call(on){
   this.state.inCall=on;
   for(const node of document.querySelectorAll('#pages [data-action="call"] span')){
-   node.textContent=on?'通话中':this.room()?.bond?'视频通话':'视频同步'
+   node.textContent=on?'通话中':'视频通话'
   }
-  if(this.linked||this.room()?.bond===1||this.phone.s?.independent)return;
-  if(!on)return this.stop(true);
-  const call=this.phone.s;
-  if(!this.phone.ready||call.peer.pairView!==1||!this.room()?.players.every(p=>p?.follow))return;
-  this.bound=call;this.start()
  }
- get granted(){
-  if(this.linked)return this.bond.grants(this.room());
-  return !!this.bound&&this.bound===this.phone.s&&this.phone.ready&&
-   this.bound.code===this.room()?.code&&this.phone.visible
- }
+ get granted(){return !!this.bond?.grants(this.room())}
  get available(){
   const owner=this.room()?.seat===this.room()?.host;
   // Support joining a host already in solo play or browsing BT/XT.
@@ -55,38 +41,28 @@ export class Together{
   return (!this.session()||owner&&this.session().solo)&&
    (!this.busy||owner&&this.cinema.local&&!this.cinema.pending)
  }
- start(){
-  if(this.room()?.bond||!this.granted||this.active||this.starting||!this.pair||this.room().seat!==this.room().host)return;
-  clearTimeout(this.pending);
-  if(!this.available){this.pending=setTimeout(()=>this.start(),500);return}
-  if(this.link.send('follow',{op:'start'})){
-   this.starting=true;
-   this.pending=setTimeout(()=>{this.stop();this.notice('画面同步连接超时')},6000)
-  }else this.stop()
- }
  event(m){
-  if(m.op==='error'){if(this.starting)this.stop();this.notice(m.text);return}
+  if(m.op==='error'){this.notice(m.text);return}
   if(m.op==='start'){
    const r=this.room(),owner=r?.host===r?.seat;
    if(this.active&&this.sid===m.sid)return;
    const linked=r?.bond===1&&this.bond?.grants(r);
-   if((r?.bond===1?!linked:!this.granted||owner&&!this.starting)||!this.pair||this.active||!this.available){
+   if(!linked||!this.pair||this.active||!this.available){
     this.link.send('follow',{op:'end',sid:m.sid});if(!this.active)this.stop();return
    }
-   this.starting=false;clearTimeout(this.pending);
    this.owner=owner;this.sid=m.sid;this.linked=!!linked;
    this.mirror=new Mirror(this.surface,this.state,this.dialog);
-   this.lastView=null;this.sent=0;this.lastPulse=now();
+   this.lastView=null;this.sent=0;
    if(this.phone.ready)this.phone.action('close');
-   if(!linked||!owner)this.clearDialog();
+   if(!owner)this.clearDialog();
    if(owner){
     if(this.tree){this.panel.hidden=true;this.offerTree()}
     else if(this.cinema.local)this.autoWatch=this.cinema.nativeSid;
     else if(!this.session()&&this.state.page==='lobby')this.home();
-    this.notice(linked?'正在向搭档共享智齿画面':'画面同步中，搭档将跟随你')
+    this.notice('正在向搭档共享智齿画面')
    }else{
     if(this.tree)this.closeTree();
-    this.notice(linked?'正在跟随搭档，可随时停止':'正在跟随房主，可随时退出同步')
+    this.notice('正在跟随搭档，可随时停止')
    }
    this.timer=setInterval(()=>this.update(),70);
    this.update();return
@@ -94,12 +70,11 @@ export class Together{
   if(!this.sid||m.sid!==this.sid)return;
   if(m.op==='end'){this.stop();return}
   if(m.op==='view'&&this.following&&!this.busy&&!this.tree&&!this.session()){
-   this.lastPulse=now();this.mirror.apply(m.d);this.showMirror(true)
+   this.mirror.apply(m.d);this.showMirror(true)
   }
  }
  showMirror(flag){
   if(this.surface.hidden===flag)this.surface.hidden=this.shield.hidden=!flag;
-  this.stopKey.hidden=!flag||!!this.linked
  }
  update(){
   const r=this.room(),session=this.session();
@@ -108,9 +83,6 @@ export class Together{
   if(this.following){
    const free=r.phase==='lobby'&&!this.tree&&!this.busy&&!session;
    this.showMirror(free);
-   if(!free){this.lastPulse=now();return}
-   const label=now()-this.lastPulse>4200?'等待同步 · 退出':'跟随房主 · 退出同步';
-   if(this.stopKey.textContent!==label)this.stopKey.textContent=label;
    return
   }
   if(this.autoWatch){
@@ -146,8 +118,8 @@ export class Together{
    this.bond.stop();return
   }
   this.linked=false;
-  const id=this.sid;this.sid=null;this.starting=false;this.bound=this.autoWatch=null;
-  clearTimeout(this.pending);clearInterval(this.timer);
+  const id=this.sid;this.sid=null;this.autoWatch=null;
+  clearInterval(this.timer);
   if(!id)return;
   this.showMirror(false);this.mirror?.close();this.mirror=null;
   if(this.treeSid||this.offering)this.endStream(true);
@@ -164,7 +136,6 @@ export class Together{
   }
   if(this.active&&m.players.some(x=>!x?.online))this.stop();
   if(this.tree&&this.panel&&!this.panel.hidden)this.drawPanel();
-  this.start();
   // Both clients still submit their own ready signal. A stale selection
   // or a spectator invitation cannot launch a game in another room.
   if(this.following&&m.players[m.host]?.ready&&!m.players[m.seat]?.ready&&!this.busy&&!this.tree){
@@ -200,9 +171,7 @@ export class Together{
     if(scene!==this.scene)return;
     if(op==='exit')this.closeTree(true);
     if(op==='pair'){
-     if(this.active)this.stop(true);
-     else if(this.pair)this.phone.open();
-     else this.drawPanel()
+     if(!this.active)this.drawPanel()
     }
     if(op==='share'||op==='clear')this.stream?.publish(value)
    });
@@ -215,14 +184,10 @@ export class Together{
   if(this.sharing&&!this.treeSid)this.offerTree()
  }
  drawPanel(){
-  const r=this.room(),p=this.panel;
+  const p=this.panel;
   p.hidden=false;
-  p.innerHTML='<div><h2>一起看星空</h2>'+(r?
-   '<p>房间码　<strong>'+Number(r.code)+'</strong></p><p class="muted">视频接通后，同步星空和照片预览</p><button class="button primary" id="copyStar">复制房间码</button>':
-   arrivalCheck()+'<button class="button primary" id="createStar">创建双人房</button>')+
+  p.innerHTML='<div><h2>一起看星空</h2><p>请搭档在大厅打开「跟随搭档」，一起看星空和照片预览。</p>'+
    '<button class="button" id="soloStar">返回星空</button></div>';
-  if(r)p.querySelector('#copyStar').onclick=this.copy;
-  else p.querySelector('#createStar').onclick=()=>this.create(p);
   p.querySelector('#soloStar').onclick=()=>p.hidden=true
  }
  offerTree(){
@@ -232,7 +197,7 @@ export class Together{
  treeEvent(m){
   if(m.op==='error'){
    this.offering=false;this.notice(m.text);
-   if(this.active)this.stop(true);return
+   if(this.active)this.endStream(true);return
   }
   if(m.op==='invite'){
    if(!this.active||!this.pair||this.busy||this.session()||

@@ -1,4 +1,3 @@
-import {arrivalCheck} from './views.js';
 import {Uplink,GameStats} from './games/flash/media.js';
 import {BoardCaster,GameViewer,NativeSandCaster} from './spectate-media.js';
 import {catalog} from './catalog.js';
@@ -118,14 +117,14 @@ export class Spectate{
   const unity=s.fx.sand?.native;
   const hint=this.cast?'只有 '+esc(p?.name||'好友')+' 能看到本局游戏。结束直播后可以继续玩。':
    this.sid?'邀请 45 秒内有效。等待时可以继续游戏。':
-   !r?'把房间码发给好友。接通视频后，搭档会自动观战。':
-   !online?'把房间码发给好友。同步时，搭档会自动观战。':
+   !r?'请搭档在大厅打开「跟随搭档」，或创建观战房后邀请好友。':
+   !online?'把房间码发给好友。等对方加入后即可邀请观战。':
    '邀请 '+esc(p.name)+(unity?' 看你的游戏画面。对方不能操作游戏。':' 看你的游戏画面并听游戏声。对方不能操作游戏。');
   const action=this.sid?btn('stop',this.cast?'结束直播':'取消邀请'):
    !r?btn('create','创建观战房','primary'):online?btn('invite','邀请观战','primary'):'';
   this.show('<div class="panel live-card"><small>'+icon('cast',18)+' '+s.g.name+'</small><h2>'+caption+'</h2><p>'+hint+(unity?' 仅共享游戏画面，通话声音独立。':'')+'</p>'+
-   (r?'':arrivalCheck())+(r&&!this.sid?btn('copy','房间码　<b>'+r.code+'</b>　'+icon('copy',16),'full live-code'):'')+
-   '<div>'+btn('back','继续游戏')+(online?btn('call',this.phone.ready?'通话':'视频同步'):'')+action+'</div></div>','manage');
+   (r&&!this.sid?btn('copy','房间码　<b>'+r.code+'</b>　'+icon('copy',16),'full live-code'):'')+
+   '<div>'+btn('back','继续游戏')+(online?btn('call',this.phone.ready?'通话':'视频通话'):'')+action+'</div></div>','manage');
   s.hold(true);
   this.paused(true)
  }
@@ -251,7 +250,8 @@ export class Spectate{
     this.ui.view(true);
     this.desk.scene('blade');
     this.show('<canvas id="live-board"></canvas><span class="live-status">正在连接画面…</span>'+
-     '<div class="live-tools"><strong><i></i>'+catalog[m.game].name+'</strong>'+btn('audio','静音游戏')+btn('call',this.phone.ready?'通话':'视频同步')+btn('stop','退出观战')+'</div>','view');
+     '<div class="live-tools"><strong><i></i>'+catalog[m.game].name+'</strong>'+btn('audio','静音游戏')+
+     (this.ui.room()?.bond?'':btn('call',this.phone.ready?'通话':'视频通话')+btn('stop','退出观战'))+'</div>','view');
     this.board=this.el.querySelector('canvas');
     if(m.game==='air'||m.game==='sand')this.el.classList.add('portrait');
     if(m.game==='ice')this.board.style.imageRendering='pixelated';

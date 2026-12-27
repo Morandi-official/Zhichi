@@ -56,14 +56,14 @@ function clean(){
 }
 async function start(caller){
  const before=count('start');
- if(caller)phone.open(null,true);
+ if(caller)phone.open();
  else{
   const prior=count('permit');
   await phone.event({id:'0123456789abcdef',op:'invite',data:{video:true}});
   assert.equal(count('permit'),prior);
   phone.action('video')
  }
- assert.equal(last('permit').arrival,caller);
+ assert.equal(last('permit').arrival,false);
  assert.equal(count('start'),before);
  emit('permitted');await Promise.resolve();
  assert.equal(signals.at(-1).op,caller?'invite':'accept');

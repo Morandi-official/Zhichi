@@ -31,7 +31,7 @@ export class AndroidRtc{
  permit(){
   return new Promise((resolve,reject)=>{
    this.permitResult=ok=>{this.permitResult=null;ok?resolve():reject(Error('permission'))};
-   this.write('permit',{arrival:!!this.s.arrival})
+   this.write('permit',{arrival:false})
   })
  }
  connect(){

@@ -593,7 +593,7 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
  :root{--page-limit:1232px}
  .scroll.library{
   display:grid;grid-template-columns:minmax(0,.86fr) minmax(0,1fr);
-  grid-template-areas:'head head' 'cinema hero' 'title tabs' 'games games';
+  grid-template-areas:'head head' 'cinema cinema' 'title tabs' 'games games';
   gap:12px 20px;align-content:start
  }
  .library header{grid-area:head;min-height:65px;padding:12px 0 5px}
@@ -933,18 +933,14 @@ html:not(.sand-unity) #stage.sand-stage .playhead{
 }
 .apps .star-pick b{color:#ffebc7;letter-spacing:.055em}
 @media(min-width:950px) and (min-height:700px) and (orientation:landscape){
- .apps{margin:0}.apps .cinema-entry.cinema-home{min-height:0;height:auto}
+ .apps{margin:0}.apps .cinema-entry.cinema-home{min-height:154px;height:clamp(154px,16vw,192px)}
  .apps .cinema-entry .cinema-pick .cinema-caption b{font-size:clamp(14px,1.52vw,20px)}
  .spot .winter span{margin-left:6%}
 }
 @media(max-width:359px){.apps .cinema-entry .cinema-pick .cinema-caption b{font-size:12px}.apps .cinema-pick small{font-size:10px}.apps .cinema-entry .cinema-pick{padding-left:6%}}
-.arrival-check{display:flex;align-items:center;justify-content:center;gap:7px;min-height:42px;color:#e4e2fc;font-size:13px;cursor:pointer}
-.arrival-check input{accent-color:#9686ff;width:17px;height:17px;margin:0}
 .actions.entry-actions{flex-wrap:wrap;row-gap:2px;padding-top:1px}
-.entry-actions>.arrival-check{flex:1 0 100%;min-height:34px}
 #sharedSurface{position:fixed;inset:0;z-index:11;overflow:hidden;background:#101127;pointer-events:none}
 #sharedShield{position:fixed;inset:0;z-index:12;touch-action:none}
-#stopFollow{position:fixed;z-index:13;display:flex;align-items:center;gap:7px;min-height:40px;border-radius:30px;bottom:max(13px,env(safe-area-inset-bottom));right:max(12px,env(safe-area-inset-right));padding:0 14px;background:#13152ef0;color:#f8f9ff;border:1px solid #fff3;box-shadow:0 5px 16px #0005;font-size:13px}
 #starShell,#christmas-scene{position:fixed;inset:0;width:100%;height:100%;border:0;background:#061127}
 #starShell{z-index:14}
 #starShell>button{position:absolute;left:16px;top:10%;color:white;min-height:42px}
@@ -1422,14 +1418,13 @@ body{background:var(--paper-base)}
 .backfloat,.wall .fav{background:#201821b8}
 .intro h1{text-shadow:none}
 .intro p,.detail .blade-links button,.checkpoint,
-.detail .how li,.sheet:not(.sand-panel,.myth-book) .how li,.arrival-check,.gfx button{color:#5d4749}
+.detail .how li,.sheet:not(.sand-panel,.myth-book) .how li,.gfx button{color:#5d4749}
 .detail .facts span,.sheet:not(.sand-panel,.myth-book) .facts span{color:#664e52;background:var(--paper-raised)}
 .detail .facts span:first-child,.sheet:not(.sand-panel,.myth-book) .facts span:first-child{color:var(--paper-mint);background:#e3f0e9}
 .detail .how li:before,.sheet:not(.sand-panel,.myth-book) .how li:before,.history .together-icon{
  color:var(--paper-plum);background:var(--paper-blush)
 }
 .note{background:#ffedda;color:#774d32}
-.arrival-check input{accent-color:var(--paper-action)}
 .panel,.numbers,.medals:not(.big),.ds-card,.device-link{
  background:var(--paper-panel);border-color:var(--paper-line);box-shadow:var(--paper-lift)
 }
@@ -1588,7 +1583,7 @@ body{background:var(--paper-base)}
 }
 @media(min-width:950px) and (min-height:700px) and (orientation:landscape){
  .scroll.library.with-room{
-  grid-template-areas:'head head' 'room room' 'cinema hero' 'title tabs' 'games games'
+  grid-template-areas:'head head' 'room room' 'cinema cinema' 'title tabs' 'games games'
  }
  .duo-room{grid-area:room;margin:0;grid-template-columns:minmax(0,.86fr) minmax(0,1fr)}
  .player .avatar,.player .circle{width:42px;height:42px}
@@ -1686,3 +1681,12 @@ body{background:var(--paper-base)}
 @media(max-width:365px){#reader .rd-toolbar .rb,#reader .rd-preferences .rb{padding-inline:8px;min-width:38px;font-size:13px}}
 
 #day .mo-editor{scroll-padding-top:70px}
+/* Keep the first game row in reach on shorter landscape phones. */
+@media (orientation:landscape) and (max-height:510px) {
+ .library .apps{gap:5px;margin-bottom:8px}
+ .library .apps .cinema-entry.cinema-home{height:clamp(85px,24vh,118px)}
+ .library .apps .cinema-entry .cinema-pick{padding:5% 0 0 6%}
+ .library .apps .cinema-entry .cinema-caption b{font-size:clamp(13px,1.9vw,16px)}
+ .library .apps .cinema-pick small{font-size:11px}
+ .library .apps .cinema-entry .cinema-scene{width:96%;right:-8%}
+}

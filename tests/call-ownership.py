@@ -170,9 +170,10 @@ async def wait(page, test):
 
 async def start_call(host, guest, in_cinema=False):
     if in_cinema:
-        await tap(host,'menu','bt')
-        await tap(host,'call','bt')
+        # The call overlay is separate from the media activity's toolbar.
+        await host.evaluate('arcadeQA.phone.open()')
     else:
+        if await host.evaluate("arcadeQA.page==='home'"):await tap(host,'friends')
         await tap(host, 'call')
     await tap(guest, 'video', 'cmd')
     for page in (host, guest):
@@ -250,16 +251,19 @@ async def scenario(browser, base, port, hub, mode, repeat):
     p,q = pages
     await tap(p,'detail/drift');await tap(p,'create/drift')
     code = await p.locator('.copycode strong').inner_text()
-    await tap(q,'join');await q.locator('#enter [data-arrival]').uncheck();await q.fill('#code',code);await q.locator('#enter button').tap()
+    await tap(q,'join');await q.fill('#code',code);await q.locator('#enter button').tap()
     await wait(p, 'arcadeQA.room.players[1]?.online')
     if mode=='relay':
         # A call starts while the host is already browsing privately.
-        await tap(p,'cinema/xt');await tap(p,'local','bt')
+        await tap(p,'cinema/xt')
         await wait(p,'arcadeQA.cinema.local&&arcadeQA.cinema.surface')
         await start_call(p,q,in_cinema=True)
+        assert await p.evaluate('arcadeQA.cinema.local&&!arcadeQA.party.active')
+        await p.evaluate("arcadeQA.cinema.command('share')")
+        await tap(q,'accept','bt')
         for j in pages:
             await wait(j,'arcadeQA.cinema.active&&!arcadeQA.cinema.local')
-        await intact(pages,'already open XT becomes shared with no second invite')
+        await intact(pages,'already open XT remains private until explicit sharing')
         await tap(q,'menu','bt');await tap(q,'end','bt')
         for j in pages:await wait(j,'!arcadeQA.cinema.active')
         await tap(p,'chooseNew')
@@ -276,7 +280,7 @@ async def scenario(browser, base, port, hub, mode, repeat):
             # browsers where no host ICE candidates are made available.
             assert await j.evaluate("events.includes('setRemoteDescription')&&events.includes('setLocalDescription')")
     await intact(pages,path+' connected')
-    await wait(q,'arcadeQA.party.viewing')
+    assert await q.evaluate('!arcadeQA.party.active')
     for turn in range(repeat):
         for label,end in [('BT',p),('XT',q)]:
             if label=='XT':
@@ -284,20 +288,24 @@ async def scenario(browser, base, port, hub, mode, repeat):
                 await tap(p,'close','cmd')
                 await wait(q,'arcadeQA.phone.s.peer.mute')
             await tap(p,'cinema' if label=='BT' else 'cinema/xt')
+            await wait(p,'arcadeQA.cinema.local&&arcadeQA.cinema.surface')
+            await p.evaluate("arcadeQA.cinema.command('share')")
+            await tap(q,'accept','bt')
             for j in pages:
                 await wait(j,'arcadeQA.cinema.active')
                 await j.evaluate('window.detached=0')
             await tap(end,'menu','bt');await tap(end,'end','bt')
             for j in pages:
                 await wait(j,'!arcadeQA.cinema.active&&window.detached===1')
-            await wait(q,'arcadeQA.party.viewing')
+            assert await q.evaluate('!arcadeQA.party.active')
             if label=='XT':
                 assert await p.evaluate('original.muted&&!original.mic.enabled')
                 await p.locator('.cw-move').tap();await tap(p,'mic','cmd')
                 await tap(p,'close','cmd')
                 await wait(q,'!arcadeQA.phone.s.peer.mute')
             await intact(pages,label+' ended, same call after WebView handoff')
-        await tap(p,'detail/drift' if await p.evaluate("arcadeQA.page==='home'") else 'ready')
+        if await p.evaluate("arcadeQA.page==='home'"):await tap(p,'friends')
+        await asyncio.gather(tap(p,'ready'),tap(q,'ready'))
         for j in pages:
             await wait(j,"arcadeQA.room.phase==='play'")
         await tap(q,'menu');await tap(q,'quit')
@@ -306,7 +314,8 @@ async def scenario(browser, base, port, hub, mode, repeat):
             await wait(j,"arcadeQA.room.phase==='lobby'&&!arcadeQA.session")
             assert await j.evaluate("document.querySelector('#pages .copycode strong').innerText")==code
         await intact(pages,'guest leaves game, both seats back in same room')
-        await tap(p,'detail/drift' if await p.evaluate("arcadeQA.page==='home'") else 'ready')
+        if await p.evaluate("arcadeQA.page==='home'"):await tap(p,'friends')
+        await asyncio.gather(tap(p,'ready'),tap(q,'ready'))
         await wait(q,"arcadeQA.room.phase==='play'")
         hub.stdin.write('end\n');hub.stdin.flush();assert hub.stdout.readline().strip()=='ok'
         await tap(p,'returnLobby')
@@ -314,6 +323,8 @@ async def scenario(browser, base, port, hub, mode, repeat):
         await intact(pages,'result dismissal')
         await tap(p,'practice/drift');await tap(p,'solo0/drift')
         await wait(p,"arcadeQA.room.solo")
+        assert await q.evaluate('!arcadeQA.live.viewer')
+        await tap(p,'emotes');await tap(p,'invite','live');await tap(q,'accept','live')
         await wait(q,'!!arcadeQA.live.viewer')
         await tap(q,'stop','live')
         await wait(p,'!arcadeQA.live.active')
@@ -321,7 +332,8 @@ async def scenario(browser, base, port, hub, mode, repeat):
         for j in pages:
             await wait(j,"arcadeQA.room.phase==='lobby'&&!arcadeQA.session")
         await intact(pages,'spectator stop and solo exit')
-        await tap(p,'chooseNew');await q.locator('#sharedSurface .library').wait_for()
+        await tap(p,'chooseNew')
+        assert await q.locator('#sharedSurface').is_hidden()
         await intact(pages,'application list restored')
         print('Peak intervals (ms), blocked probes and control queue (bytes)',
               [await k.evaluate('gaps') for k in pages],flush=True)
@@ -334,7 +346,9 @@ async def scenario(browser, base, port, hub, mode, repeat):
         if reason=='real background':
             # Reverse order: establish sharing first and let the viewer
             # initiate a video call from the sharing controls.
-            await tap(p,'cinema');await tap(p,'invite','bt');await tap(q,'accept','bt')
+            await tap(p,'cinema');await wait(p,'arcadeQA.cinema.local&&arcadeQA.cinema.surface')
+            await p.evaluate("arcadeQA.cinema.command('share')")
+            await tap(q,'accept','bt')
             for j in pages:
                 await wait(j,'arcadeQA.cinema.active')
                 await j.evaluate('window.detached=0')
@@ -352,7 +366,8 @@ async def scenario(browser, base, port, hub, mode, repeat):
             assert await j.evaluate('!arcadeQA.phone.s&&captured.every(t=>t.readyState==="ended")')
         print('OK', reason,'does not reopen capture',flush=True)
     await start_call(p,q)
-    await tap(p,'friends');await tap(p,'quit');await tap(p,'leaveCall')
+    if await p.evaluate("arcadeQA.page==='home'"):await tap(p,'friends')
+    await tap(p,'quit');await tap(p,'leaveCall')
     await stopped(pages)
     await wait(q,'arcadeQA.room.players.filter(Boolean).length===1')
     for j in pages:

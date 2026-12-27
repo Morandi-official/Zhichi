@@ -364,8 +364,6 @@ export class Mirror{
   if(modal)d.m=modal
   const field=q(overlay,'#name,#code')||q(page,'#code')
   if(field)d.input=str(field.value,56)
-  const arrival=q(overlay,'[data-arrival]')||q(page,'[data-arrival]')
-  if(arrival)d.call=+arrival.checked
   if(s.page==='detail')d.z=bounded(life().games[s.detail]?.count)
   if(s.page==='my')d.z=profileState(page)
   if(s.page==='studio')d.z=studioState(page)
@@ -444,7 +442,6 @@ export class Mirror{
   if(replaced){renderPanel(panels,s,d.m);this.panelKey=panelKey}
   for(const el of all(view,'[data-net]'))if(fresh||replaced||this.snapshot?.n!==d.n)el.innerHTML=ui.linkText(s)
   for(const el of all(view,'#code,#name'))el.value=str(d.input,56)
-  for(const el of all(view,'[data-arrival]'))el.checked=!!d.call
   if(d.m?.k==='settings')put(panels,'#perfCount',bounded(d.m.c))
   for(const [i,input] of all(panels,'.duo-faders input').entries()){
    input.value=bounded(list(d.m?.l)[i],100);input.nextElementSibling.textContent=input.value+'%'

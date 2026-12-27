@@ -3,7 +3,7 @@
 let duetRole='solo',remote=null,onCommand=()=>{},mirrored=-1,consent=0;
 const pairKey=$('#pair'),shareKey=$('#share'),privacy=$('#privacy');
 $('#leave').onclick=()=>onCommand('exit');
-pairKey.onclick=()=>onCommand('pair');
+pairKey.hidden=true;
 
 function dismissLayer(){
  if(post.store())return true;
@@ -72,7 +72,7 @@ function role(value){
   showMenu(false);presses.clear();gesture=null;clearTimeout(tapTimer);tapTimer=0;
   $('.left #theme').disabled=true
  }else $('#theme').disabled=false;
- pairKey.textContent=value==='host'?'共赏中':value==='guest'?'跟随中':'一起看';
+ pairKey.hidden=true;
  photoChange()
 }
 function camera(){

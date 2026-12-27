@@ -200,6 +200,7 @@ export function bondControls({call,layout}){
   if(container&&bar.parentElement!==container)container.appendChild(bar);
   bar.hidden=!c.supported||!container||c.phase==='prompt';
   bar.classList.toggle('bf-float',c.busy);
+  bar.classList.toggle('bf-hall',!!slot&&c.active);
   if(!c.busy){offset=gesture=null;bar.style.cssText=''}
   const stalled=c.phase==='paused';
   const label=c.host?(stalled?'共享已暂停':c.active?'正在共享':'连接搭档中'):

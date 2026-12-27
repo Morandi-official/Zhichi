@@ -246,16 +246,13 @@ async def create(b,slot,storage=None):
    };
   })()""")
  await p.goto(base+'index.html')
- await p.locator('.spot').wait_for()
+ await p.locator('.library .apps .cinema-home').wait_for()
  await p.locator('.dot.ok').first.wait_for()
  assert not await p.evaluate("Boolean(window.arcadeQA)")
  return p
 async def tap(p,k):
  sel=p.locator('[data-action="'+k+'"]:visible').first
  await sel.tap()
- # This suite also exercises manually initiated room activities without a
- # call. The automatic entry flow is covered by holiday-pair.py.
- if k=='join':await p.locator('#enter [data-arrival]').uncheck()
 async def shot(p,name):
  await asyncio.sleep(.16)
  await p.screenshot(path=out/('release-'+name+'.png'),animations='disabled')
@@ -299,7 +296,7 @@ async def quit(p):
  await tap(p,'quit')
  await tap(p,'leave')
  await p.set_viewport_size({'width':393,'height':852})
- await p.locator('.spot').wait_for()
+ await p.locator('.library .apps .cinema-home').wait_for()
 async def point(p,x,y):
  b=await p.locator('#board').bounding_box()
  await p.touchscreen.tap(b['x']+b['width']*x/1280,b['y']+b['height']*y/720)
@@ -340,7 +337,7 @@ async def smoke(p,q,k):
  await q.set_viewport_size({'width':393,'height':852})
  await q.locator('.room-code').wait_for()
  await tap(q,'quit');await tap(q,'leave')
- await q.locator('.spot').wait_for()
+ await q.locator('.library .apps .cinema-home').wait_for()
  print('room',k,'ok',len(faults),flush=True)
 async def practice(p,k,i):
  await tap(p,'detail/'+k)
@@ -367,8 +364,9 @@ async def talk(p,q):
  for page in (p,q):
   await page.wait_for_function('() => document.querySelector(".cw-stage canvas").width>100&&document.querySelector(".cw-silhouette").hidden')
   await page.locator('#duocall.cw-mini').wait_for()
- await q.locator('#sharedSurface .library').wait_for()
- await tap(p,'detail/'+game)
+ assert await q.locator('#sharedSurface').is_hidden()
+ await tap(p,'chooseNew');await tap(p,'detail/'+game);await tap(p,'choose/'+game)
+ await asyncio.gather(tap(p,'ready'),tap(q,'ready'))
  await asyncio.gather(board(p,game),board(q,game))
  await movie_ready(p)
  call_video.clear();call_audio.clear();frames.clear()
@@ -526,7 +524,7 @@ async def special_controls(p,q):
    await q.set_viewport_size({'width':393,'height':852})
    await q.locator('.room-code').wait_for()
    await tap(q,'quit');await tap(q,'leave')
-   await q.locator('.spot').wait_for()
+   await q.locator('.library .apps .cinema-home').wait_for()
   assert not faults,faults[:2]
   print('Verified movie input',game,'both seats' if both else 'single player',flush=True)
 
@@ -657,7 +655,7 @@ async def private_live(p,q):
  print('Live: create mid-round, same canvas, pause and resume, switch sides, end on hide OK',flush=True)
 
 async def spectate(p,q):
- # Test manual spectator invitations after the guest opts out of following.
+ # A call grants no screen access. Spectating requires an invitation.
  mode=None if '--silent' in sys.argv else 'video'
  async def live(j,k):
   await j.locator('[data-live="'+k+'"]:visible').first.tap()
@@ -688,8 +686,7 @@ async def spectate(p,q):
   await tap(p,'call');await call(q,mode)
   for j in (p,q):
    await j.locator('#duocall.cw-live').wait_for()
-  await q.locator('#stopFollow').tap()
-  await tap(p,'friends')
+  assert await q.locator('#sharedSurface').is_hidden()
   await same_room(p)
  for i,k in enumerate(games):
   if i:
@@ -1518,7 +1515,7 @@ async def sand_world(p,q):
  assert not await p.locator('.sand-wrap').count()
  assert wallet(goods(await p.evaluate('localStorage.duo_sand_world')))==wallet(after)
  await p.reload()
- await p.locator('.spot').wait_for();await p.locator('.dot.ok').first.wait_for()
+ await p.locator('.library .apps .cinema-home').wait_for();await p.locator('.dot.ok').first.wait_for()
  await play(2)
  await hit('continue','')
  # Invite only after the resumed game is visible. The guest has no

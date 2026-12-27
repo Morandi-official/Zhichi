@@ -85,7 +85,7 @@ export class CallView{
   this.me.hidden=!s.camera;this.me.style.transform=s.front?'scaleX(-1)':'none';
   this.off.innerHTML=(s.muted?sign('mic',true):'')+(s.peer.mute?'<span>对方静音</span>':'')+(s.quiet?sign('speaker',true):'');
   this.buttons.innerHTML=incoming?
-    button('reject','end','拒绝','cw-bye')+button('video','video',s.peer.pairView===1?'接听并同步':'视频接听','cw-good'):
+    button('reject','end','拒绝','cw-bye')+button('video','video','视频接听','cw-good'):
     talk?
      button('mic','mic',s.muted?'开麦':'静音',s.muted?'cw-offkey':'',s.muted)+
      button('camera','video',s.camera?'关视频':'开视频',s.camera?'':'cw-offkey',!s.camera)+
@@ -104,13 +104,13 @@ export class CallView{
    toggle.setAttribute('aria-controls','cw-settings')
   }
   this.message.hidden=talk||wait;
-  this.message.textContent=incoming?(s.peer.pairView===1?'通话时同步房主的智齿画面。退出游戏后可继续通话。':'通话仅限当前房间。'):'请允许本次通话使用所需设备';
+  this.message.textContent=incoming?'视频通话不会改变画面共享状态。':'请允许本次通话使用所需设备';
   this.update(s)
  }
  update(s){
   const time=clock(Math.max(0,(performance.now()-s.since)/1000));
   const path=s.relay?'服务器中继':!s.connected?'连接中':s.rtcSample?.turn?'加密中继':'实时通话';
-  this.state.textContent=s.phase==='talk'?time+(s.details?' · '+path:'')+(s.camera&&s.details?' · '+['180p','360p','540p','720p','1080p'][s.quality]+' 上限':''):s.phase==='wait'?(s.independent?'等待对方接听':'等待对方接听 · 接通后同步房主画面'):s.phase==='prepare'?'正在准备设备':'仅限当前房间的两个人';
+  this.state.textContent=s.phase==='talk'?time+(s.details?' · '+path:'')+(s.camera&&s.details?' · '+['180p','360p','540p','720p','1080p'][s.quality]+' 上限':''):s.phase==='wait'?'等待对方接听':s.phase==='prepare'?'正在准备设备':'仅限当前房间的两个人';
   this.codec.hidden=!s.details||!s.videoPath;
   this.codec.textContent=s.videoPath||'';
   this.corner.textContent=s.phase==='talk'?time:'';
