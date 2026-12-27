@@ -6,6 +6,7 @@ if [[ $# -ne 4 ]]; then
     printf 'usage: %s ASSET_ROOT BT_0.9.45_UNIVERSAL_APK XT_0.2.16_APK JADX_1.5.7_ALL_JAR\n' "$0" >&2
     exit 2
 fi
+sdk_signer="${ANDROID_HOME:-/nonexistent}/build-tools/35.0.0/apksigner"
 source "$(cd "$(dirname "$0")" && pwd)/emu.env"
 assets="$(cd -- "$1" && pwd -P)"
 tv="$(realpath -e -- "$2")"
@@ -100,7 +101,8 @@ if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
     --connect-timeout 15 --max-time 160 -o "$car" \
     'https://d3.music.126.net/f4ceaa5f-ca58-4384-be40-9087f2c02c65.apk'
   echo "c8c533e19f4e3f0481bb19feaf1ce71f2f86a08ce715a49213955d3d9f394121  $car" | sha256sum -c - --status
-  apksigner verify --print-certs "$car" > "$scratch/car.cert"
+  if [[ ! -x "$sdk_signer" ]];then sdk_signer="$(command -v apksigner)";fi
+  "$sdk_signer" verify --print-certs "$car" > "$scratch/car.cert"
   grep -Fxq 'Signer #1 certificate SHA-256 digest: 54254d2be09daef48dedc2b4a4f497d153e14ed9d70814fc9c360ee9240827f7' "$scratch/car.cert"
   # Build-time symbols only. Actual classes come from the vendor's read-only APK.
   echo 'package com.netease.cloudmusic; public class CloudMusicApplication extends android.app.Application {}' >"$scratch/CloudMusicApplication.java"
