@@ -36,6 +36,10 @@
         </provider>
         <service android:name="com.netease.cloudmusic.service.PlayService"
             android:exported="false" android:process=":music" android:foregroundServiceType="mediaPlayback"/>
+        <activity android:name="com.netease.cloudmusic.iot.app.LoadingActivity"
+            android:process=":music" android:exported="false" android:screenOrientation="sensorLandscape"/>
+        <activity android:name="com.netease.cloudmusic.iot.app.LoadingAudioActivity"
+            android:process=":music" android:exported="false" android:screenOrientation="sensorLandscape"/>
         <activity android:name="com.netease.cloudmusic.home.MainActivity"
             android:process=":music" android:exported="false"
             android:launchMode="singleTop" android:screenOrientation="sensorLandscape"

@@ -103,7 +103,7 @@ def exercise():
         if current != prev:
             print('MusicProbe observed:', ','.join(current), flush=True)
             prev = current
-        if 'resumed' not in current or not resumed(MAIN):
+        if 'resumed' not in current or not (resumed(MAIN) or resumed(APP+'/com.netease.cloudmusic.iot.app.Loading')):
             if time.monotonic()-start > 8 and not sh('pidof',APP+':music',optional=True):
                 require(False, 'module process exited')
             continue

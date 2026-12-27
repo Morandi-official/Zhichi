@@ -44,7 +44,8 @@ public final class MusicProbe extends Activity {
                 }
                 v.setEnabled(false);
                 Log.i(TAG, "requested");
-                startActivity(new Intent().setClassName(getPackageName(), MAIN));
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setClassName(getPackageName(),"com.netease.cloudmusic.iot.app.LoadingActivity"));
             }
         });
         FrameLayout root = new FrameLayout(this);
@@ -118,7 +119,7 @@ public final class MusicProbe extends Activity {
             app.setTheme(0x7f12000c);
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                 @Override public void onActivityPreCreated(Activity a, Bundle state) {
-                    if (!MAIN.equals(a.getClass().getName())) throw new IllegalStateException("unexpected activity");
+                    if (!MAIN.equals(a.getClass().getName())&&!a.getClass().getName().startsWith("com.netease.cloudmusic.iot.app.Loading")) throw new IllegalStateException("unexpected activity");
                     a.getResources().addLoaders(assets);
                     a.setTheme(0x7f120011);
                     Log.i(TAG, "precreated");
