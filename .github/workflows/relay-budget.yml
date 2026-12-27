@@ -5,8 +5,15 @@ on:
       paired:
         description: Reviewed paired commit (full Git SHA)
         required: true
-        default: '450585397729cfc65cb96ece1304f6a8b45aafbf'
+        default: '962a3a47145991139d9025e55b177a31a42b7bf0'
         type: string
+      pressure:
+        description: Camera sender under the same congestion cycle (fixed stress or reactive encoder budget)
+        type: choice
+        options:
+          - adaptive
+          - fixed
+        default: adaptive
 permissions: {}
 jobs:
   relay:
@@ -31,10 +38,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.paired }}
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            server
-            tests
-            web
+            /server/
+            /tests/*.mjs
+            /web/*.js
+            /web/**/*.js
+            /package.json
+            /package-lock.json
       - name: Install pinned dependencies without lifecycle scripts
         env:
           PAIRED: ${{ inputs.paired }}
@@ -45,9 +56,13 @@ jobs:
       - name: Exercise a synthetic pair over loopback only
         env:
           CASE: ${{ matrix.scenario }}
+          MODE: ${{ inputs.pressure }}
         run: |
           case "$CASE" in
-            radio)  args=(BROWSE_RADIO=1 BROWSE_SECONDS=120);;
+            radio)
+              args=(BROWSE_RADIO=1 BROWSE_SECONDS=120)
+              if [[ "$MODE" == adaptive ]]; then args+=(BROWSE_ADAPTIVE=1); fi
+              ;;
             steady) args=(BROWSE_STEADY=1 BROWSE_SECONDS=90);;
             stall)  args=(BROWSE_SECONDS=30);;
             *) exit 1;;
