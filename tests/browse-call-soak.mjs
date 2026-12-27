@@ -103,20 +103,69 @@ function seat(){
  p.signal=op=>p.send('call',{op,id,data:{video:true,camAvc:true}});
  p.link.connect();peers.push(p);return p
 }
-function packet(seq,voice){
+const adaptive=process.env.BROWSE_ADAPTIVE==="1";
+let setupBudget,tune,offerCamera;
+if(adaptive){
+// Adaptive bitrate variant. Keep the original 60 packets/s per camera
+// throughout, including periods where the production encoder would choose
+// a lower cadence. This tests delivery at 60 Hz, not actual capture FPS.
+// No DOM, hardware or physical devices. Simulate a capable 1080p60 sensor.
+globalThis.CanvasRenderingContext2D=class {};
+globalThis.VideoEncoder={isConfigSupported:async()=>({supported:true})};
+const {Phone}=await import('../web/calls/phone.js');
+const {CallRelay,profiles}=await import('../web/calls/relay.js');
+const {startCamera,fastModes}=await import('../web/calls/rate.js');
+const {encoderConfig}=await import('../web/calls/hardware.js');
+assert(radio&&cameraHz===60,'requires BROWSE_RADIO=1 BROWSE_CAMERA=60');
+// Same production tuner and ladder for each live lane. Only the encoder
+// and the sensor are simulated. Count lower native FPS recommendations
+// separately so a 60-Hz packet result is never labelled real camera FPS.
+setupBudget=function(p){
+ const relay={fullHD:true,videoHD:true,fastSent:0,o:{playing:()=>false}};
+ const s={phase:'talk',connected:true,id,quality:4,tier:5,front:true,
+  peer:{video:true,fhd:true,vp:true,cam60:1,camAvc:true},relay,
+  captureHeight:1080,captureFps:60,
+  camera:{getSettings:()=>({width:1920,height:1080,frameRate:60,facingMode:'user'})}};
+ startCamera(s,null);
+ p.phone=Object.assign(Object.create(Phone.prototype),{s,link:p.link,view:{update(){}}});
+ p.plans={};p.offered=0;
+ tune(p);
+ assert.equal(p.plan.framerate,cameraHz);
+ assert.equal(p.plan.height,1080)
+};
+tune=function(p){
+ const {s}=p.phone;
+ p.phone.tune(s);
+ const preset=profiles[s.quality],plan=s.sendFps===60?fastModes[preset.height]:preset;
+ p.plan=encoderConfig('avc1.42e02a',Math.round(plan.height*16/9),plan.height,plan,true)
+};
+offerCamera=function(p,seq){
+ const s=p.phone.s,d=packet(seq,false,p.plan);
+ const key=p.plan.height+'p'+p.plan.framerate+'@'+p.plan.bitrate;
+ p.plans[key]=(p.plans[key]||0)+1;
+ p.offered+=d.length;
+ if(p.link.media(d))s.relay.fastSent++;
+ else CallRelay.prototype.pressure.call(s.relay,now())
+};
+}
+function packet(seq,voice,plan){
  const key=seq%60===1;
- const data=Buffer.alloc(voice?128:key?50000:12400);
+ // Preserve the baseline 1:59 IDR cycle and 50000:12400 byte ratio.
+ const ratio=50000/12400;
+ const data=Buffer.alloc(voice?128:!plan?(key?50000:12400):Math.round(plan.bitrate/(8*(59+ratio))*(key?ratio:1)));
  data[0]=67;data[1]=voice?5:key?6:7;data.write(id,2,'hex');data.writeUInt32BE(seq,10);
- data.writeUInt16BE(voice?48000:1920,14);data.writeUInt16BE(voice?960:1080,16);data.writeDoubleBE(now(),24);
+ data.writeUInt16BE(voice?48000:plan?.width??1920,14);data.writeUInt16BE(voice?960:plan?.height??1080,16);data.writeDoubleBE(now(),24);
  return data
 }
 const q=(a,f=.95)=>Math.round((a.sort((x,y)=>x-y)[Math.ceil(a.length*f)-1]??0)*10)/10;
 const payload=n=>{const b=Buffer.alloc(n);b.write('000000016742c0320000000165',0,'hex');return b.toString('base64')};
 const IDR=payload(98000),delta=[16200,13200,9800,7200].map(payload);
 async function load(a,b){
+ if(adaptive)for(const p of peers)setupBudget(p);
+ let retune=now()+1000;
  let hz=60,scale=0,trigger=true,voice=0,cam=0,frames=0,forced=0;
  const c=a.controller=new BrowseVideo({host:true,active:true,detail:true,mode:'browse',link:a.link,
-  bytes:Buffer.from(a.sid,'hex'),pipe:a.pipe,refreshHost(){},phone:{},
+  bytes:Buffer.from(a.sid,'hex'),pipe:a.pipe,refreshHost(){},phone:a.phone??{},
   perfReceipt:ms=>a.rtt.push(ms),call(k,val){
    if(k==='stream')hz=+val;
    if(k==='bandwidth')scale=+val;
@@ -147,6 +196,7 @@ async function load(a,b){
    b.pipe.resume();freeze=false;restored=t;
    console.log('held for',Math.round(t-pauseAt),'ms, speech packets',b.voice-voiceBase,'browse packets',sent-held)
   }
+  if(adaptive&&t>=retune){for(const p of peers)tune(p);retune=t+1000}
   if(t>=pulse){c.pulse(t);pulse=t+500}
   if(t>=nf){
    assert(hz>=24&&c.epoch);
@@ -158,7 +208,7 @@ async function load(a,b){
   }
   if(t>=nc){
    cam++;nc=Math.max(t+1,nc+1000/cameraHz);
-   for(const p of peers)p.link.media(packet(cam,false))
+   for(const p of peers)adaptive?offerCamera(p,cam):p.link.media(packet(cam,false))
   }
   if(t>=nv){
    voice++;nv=Math.max(t+1,nv+20);
@@ -179,6 +229,9 @@ async function load(a,b){
  }
  await sleep(450);
  assert(b.keyAt>restored&&now()-b.last<1100&&c.epoch);
+ if(adaptive) console.log('offered',JSON.stringify(peers.map(p=>({plans:p.plans,bytes:p.offered,
+  mbps:+(p.offered*8/(1e6*seconds)).toFixed(3),attemptedHz:+(cam/seconds).toFixed(2),
+  receivedHz:+(p.camera/seconds).toFixed(2),delivery:+(p.camera/cam).toFixed(5)}))));
  console.log('endurance',JSON.stringify({seconds,cameraHz,steady,tls:!!tls,sent,received:b.seen,forced,cam,voice,
   both:peers.map(p=>[p.camera,p.voice]),worstIntervalVoiceP95:wall,maxRss,errors:main.hub.stats.errors,reconnects:main.hub.stats.reconnects}));
  assert.equal(main.hub.stats.errors,0);assert.equal(main.hub.stats.reconnects,0);
