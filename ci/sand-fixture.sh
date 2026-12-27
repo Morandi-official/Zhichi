@@ -23,5 +23,14 @@ if [[ "${3:-}" == compile-only ]]; then exit 0; fi
 "$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26 \
     --v1-signing-enabled false --v4-signing-enabled false --out fixture.apk aligned.apk
 adb install --no-streaming fixture.apk >evidence/fixture-install.txt
-adb shell am instrument -w cn.twoplay.sceneprobe/.SandFixture >evidence/fixture-result.txt
-grep -q 'scene_fixture=created' evidence/fixture-result.txt
+mode="${3:-scene}"
+case "$mode" in
+    launch) expect=empty-profile ;;
+    scene) expect=created ;;
+    *) exit 1 ;;
+esac
+adb shell am instrument -w -e phase "$mode" cn.twoplay.sceneprobe/.SandFixture >evidence/fixture-result.txt
+grep -q "scene_fixture=$expect" evidence/fixture-result.txt
+grep -q 'INSTRUMENTATION_CODE: -1' evidence/fixture-result.txt
+adb shell am force-stop cn.twoplay.arcade.unity
+echo "PASS offline scratch fixture ($expect)"

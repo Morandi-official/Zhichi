@@ -156,6 +156,14 @@ if [[ "${PROFILE_UPGRADE_ONLY:-}" == 1 ]]; then
     timeout 300 python3 -IB "$GITHUB_WORKSPACE/ci/profile-avd.py"
     exit 0
 fi
+# A new installation waits for the owner. Only an ephemeral emulator,
+# using its own one-off signing key, may start these offline launch checks.
+# Do not seed its user identity, game, WebView or Unity data.
+if (( ${version:-0} >= 142 )); then
+    platform="$ANDROID_HOME/platforms/android-35/android.jar"
+    if [[ ! -f "$platform" ]]; then sdkmanager "platforms;android-35" >/dev/null; fi
+    bash "$GITHUB_WORKSPACE/ci/sand-fixture.sh" "$sdk" "$platform" launch
+fi
 adb logcat -c
 rc=0
 # This sets only the emulator QA observation budget for the full first

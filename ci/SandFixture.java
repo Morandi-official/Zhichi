@@ -10,8 +10,10 @@ import java.util.UUID;
 /** Only for empty profiles on fresh disposable emulators. Same scratch
  * signing key as the app under test. Never packaged with the client. */
 public final class SandFixture extends Instrumentation {
+    private boolean launchOnly;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        launchOnly=args!=null && "launch".equals(args.getString("phase"));
         start();
     }
     @Override public void onStart(){
@@ -20,7 +22,17 @@ public final class SandFixture extends Instrumentation {
         if (Build.VERSION.SDK_INT==35 && Build.HARDWARE.startsWith("ranchu")
                 && "cn.twoplay.arcade.unity".equals(c.getPackageName())) {
             SharedPreferences prefs=c.getSharedPreferences("lobby_profile_v1",Context.MODE_PRIVATE);
-            if(prefs.getAll().isEmpty()){
+            // These are scratch-key emulators only. Never install a credential,
+            // server grant or owner. Cold-launch probes keep a blank profile.
+            SharedPreferences access=c.getSharedPreferences("duo_install_v2",Context.MODE_PRIVATE);
+            if(prefs.getAll().isEmpty() && access.getAll().isEmpty() &&
+               access.edit().putBoolean("offline",true).commit() && access.getBoolean("offline",false)){
+                if(launchOnly){
+                    Bundle result=new Bundle();
+                    result.putString("scene_fixture","empty-profile");
+                    finish(-1,result);
+                    return;
+                }
                 String id=UUID.randomUUID().toString().replace("-","");
                 String name="莓果猫米露";
                 String who="0{\"avatar\":7,\"name\":\""+name+"\",\"key\":\""+id+"\"}";

@@ -52,8 +52,11 @@ public final class ProfileFixture extends Instrumentation {
         if(!seed && !"verify".equals(phase) && !cache && !cached && !conflict) return;
         SharedPreferences prefs=c.getSharedPreferences("lobby_profile_v1",0);
         SharedPreferences qa=c.getSharedPreferences("ephemeral_update_probe",0);
+        SharedPreferences access=c.getSharedPreferences("duo_install_v2",0);
         if(seed) {
-            if(!prefs.getAll().isEmpty() || !qa.getAll().isEmpty()) return;
+            if(!prefs.getAll().isEmpty() || !qa.getAll().isEmpty() || !access.getAll().isEmpty()) return;
+            // Disposable upgrade emulator only. No account, token or server binding.
+            if(!access.edit().putBoolean("offline",true).commit())return;
             String id=UUID.randomUUID().toString().replace("-","");
             String who="0{\"avatar\":7,\"name\":\"莓果猫米露\",\"key\":\""+id+"\"}";
             String life="0{\"xp\":250,\"games\":{\"blade\":{\"count\":6,\"wins\":2}},\"duels\":2,\"online\":6,"
@@ -62,6 +65,7 @@ public final class ProfileFixture extends Instrumentation {
             if(!qa.edit().putString("owner",id).commit() ||
                !prefs.edit().putString("self",who).putString("life",life).commit())return;
         }
+        if(!access.getBoolean("offline",false))return;
         String id=qa.getString("owner","");
         if(!id.matches("[a-f0-9]{32}"))return;
         String row=prefs.getString("self","");
