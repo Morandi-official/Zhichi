@@ -21,9 +21,9 @@ import java.util.zip.*;
 public final class MusicProbe extends Activity {
     private static final String TAG = "MusicProbe";
     private static final String MAIN = "com.netease.cloudmusic.home.MainActivity";
-    private static final String APPLICATION = "com.netease.cloudmusic.iot.IotApplication";
-    private static final String SHA = "8135b78c637018db2ed9e4d3c20e6c73feb2f57ccdc67e65b8511a78552401ef";
-    private static final long SIZE = 36637997L;
+    private static final String APPLICATION = "cn.twoplay.arcade.CarEntry";
+    private static final String SHA = "c8c533e19f4e3f0481bb19feaf1ce71f2f86a08ce715a49213955d3d9f394121";
+    private static final long SIZE = 74347825L;
     private static File product;
 
     private static boolean emulator() {
@@ -70,7 +70,7 @@ public final class MusicProbe extends Activity {
         File tmp = File.createTempFile("module-", ".tmp", dir);
         try {
             try (ZipFile zip = new ZipFile(info.sourceDir);
-                 InputStream in = zip.getInputStream(zip.getEntry("music/car37.apk"));
+                 InputStream in = zip.getInputStream(zip.getEntry("music/car62.apk"));
                  FileOutputStream out = new FileOutputStream(tmp)) {
                 // Android 14+ requires a read-only dynamic module, including during the copy.
                 if (!tmp.setReadOnly()) throw new IOException("read only");
@@ -95,7 +95,7 @@ public final class MusicProbe extends Activity {
             Log.i(TAG, "factory");
             try {
                 product = loadModule(info);
-                ClassLoader cl = new DelegateLastClassLoader(product.getAbsolutePath(), info.nativeLibraryDir, parent);
+                ClassLoader cl = new DelegateLastClassLoader(product.getAbsolutePath() + File.pathSeparator + info.sourceDir, info.nativeLibraryDir, parent);
                 Log.i(TAG, "module-loaded");
                 return cl;
             } catch (Exception e) { throw new IllegalStateException("module unavailable", e); }
@@ -114,17 +114,13 @@ public final class MusicProbe extends Activity {
             Application app = (Application) getContext().getApplicationContext();
             if (!APPLICATION.equals(app.getClass().getName())) throw new IllegalStateException("wrong app");
             Log.i(TAG, "attached");
-            final ResourcesLoader assets = new ResourcesLoader();
-            try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(product, ParcelFileDescriptor.MODE_READ_ONLY)) {
-                assets.addProvider(ResourcesProvider.loadFromApk(fd));
-            } catch (IOException e) { throw new IllegalStateException("resources unavailable", e); }
-            app.getResources().addLoaders(assets);
-            app.setTheme(0x7f12000b);
+            final ResourcesLoader assets = ((CarEntry)app).art;
+            app.setTheme(0x7f12000c);
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                 @Override public void onActivityPreCreated(Activity a, Bundle state) {
                     if (!MAIN.equals(a.getClass().getName())) throw new IllegalStateException("unexpected activity");
                     a.getResources().addLoaders(assets);
-                    a.setTheme(0x7f12035f);
+                    a.setTheme(0x7f120011);
                     Log.i(TAG, "precreated");
                 }
                 @Override public void onActivityCreated(Activity a, Bundle b) { Log.i(TAG, "created"); }

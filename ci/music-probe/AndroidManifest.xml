@@ -25,7 +25,7 @@
         <provider android:name="org.xjy.android.treasure.provider.TreasureProvider"
             android:process=":music" android:exported="false"
             android:authorities="cn.twoplay.arcade.unity.treasurepreferences"/>
-        <provider android:name="com.netease.cloudmusic.iot.IotProvider"
+        <provider android:name="com.netease.cloudmusic.iot.common.CarCommonProvider"
             android:process=":music" android:exported="false"
             android:authorities="cn.twoplay.arcade.unity.iot.default"/>
         <provider android:name="androidx.startup.InitializationProvider"

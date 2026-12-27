@@ -26,10 +26,10 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          file="$RUNNER_TEMP/car37.apk"
-          curl --fail --silent --show-error --proto '=https' --max-time 150 --retry 2 --max-filesize 36637997 \
-            'https://d3.music.126.net/74c888bb-2777-4e88-8c81-b5d27d5f01d1.apk' -o "$file"
-          echo "8135b78c637018db2ed9e4d3c20e6c73feb2f57ccdc67e65b8511a78552401ef  $file" | sha256sum -c -
+          file="$RUNNER_TEMP/car62.apk"
+          curl --fail --silent --show-error --proto '=https' --max-time 150 --retry 2 --max-filesize 74347825 \
+            'https://d3.music.126.net/f4ceaa5f-ca58-4384-be40-9087f2c02c65.apk' -o "$file"
+          echo "c8c533e19f4e3f0481bb19feaf1ce71f2f86a08ce715a49213955d3d9f394121  $file" | sha256sum -c -
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$file" > "$RUNNER_TEMP/cert"
           grep -Fxq 'Signer #1 certificate SHA-256 digest: 54254d2be09daef48dedc2b4a4f497d153e14ed9d70814fc9c360ee9240827f7' "$RUNNER_TEMP/cert"
           bash ci/music-probe/build.sh "$file" "$RUNNER_TEMP/music-test"
