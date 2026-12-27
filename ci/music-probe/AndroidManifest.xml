@@ -39,7 +39,7 @@
         <activity android:name="com.netease.cloudmusic.home.MainActivity"
             android:process=":music" android:exported="false"
             android:launchMode="singleTop" android:screenOrientation="sensorLandscape"
-            android:configChanges="keyboardHidden|screenLayout|uiMode"
+            android:configChanges="keyboardHidden|screenSize|uiMode"
             android:windowSoftInputMode="adjustNothing" />
     </application>
 </manifest>

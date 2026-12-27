@@ -21,7 +21,7 @@ jobs:
         run: |
           set -eu
           bash ci/sdk.sh
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
       - name: Verify original arm64 application and build temporary shell
         run: |
           set -euo pipefail
