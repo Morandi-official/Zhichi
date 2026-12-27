@@ -9,6 +9,11 @@ if [[ $# != 3 || ! "$3" =~ ^[1-9][0-9]{1,3}$ || "$3" -lt 47 || "$3" -gt 9999 ]];
 fi
 echo "CHECK prepare"
 source_dir="$PWD"
+if (( $3 >= 153 )); then
+  export DUO_HG_APK="$(realpath -e -- "$(dirname "$0")/hongguo/hongguo.module")"
+  export DUO_HG_SHA256=e25ece7ffb08988cbfaabb36306442029c38a43d26f18f6508ba1f98b34d24dc
+  echo "$DUO_HG_SHA256  $DUO_HG_APK" | sha256sum -c - >/dev/null
+fi
 archive="$(realpath -e -- "$1")"
 mkdir -p -- "$2"
 dest="$(realpath -e -- "$2")"

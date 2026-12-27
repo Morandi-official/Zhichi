@@ -31,7 +31,7 @@ test ! -e "$base/android-user/avd/sand-avd.avd"
 source "$base/reader-boot.sh"
 test "$PWD" = "$RUNNER_TEMP"
 test "$ANDROID_SERIAL" = emulator-5554
-test "$version" = 152
+test "$version" = 153
 test "$(adb emu avd name | head -1 | tr -d '\r')" = sand-avd
 platform="$ANDROID_HOME/platforms/android-35/android.jar"
 if [[ ! -f "$platform" ]];then sdkmanager 'platforms;android-35' >/dev/null;fi
@@ -55,4 +55,4 @@ test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
 echo 'PASS isolated API 35 AVD before install'
 adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
 bash "$ci/profile-fixture.sh" "$sdk" "$platform"
-timeout 480 python3 -IB "$ci/reader-check.py"
+timeout 640 python3 -IB "$ci/reader-check.py"

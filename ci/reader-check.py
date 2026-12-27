@@ -2,6 +2,7 @@
 Use accessibility and a built-in sample only. Never export any Android
 screenshots, source contents, profiles, window trees or logcat.
 """
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ from zipfile import ZipFile
 SERIAL = 'emulator-5554'
 APP = 'cn.twoplay.arcade.unity'
 MAIN = APP + '/cn.twoplay.arcade.MainActivity'
+HG = APP + '/com.hongguotv.nativeapp.MainActivity'
 LABELS = ('大厅', '阅读', '日常', '我的')
 TITLE = '星光落在窗台'
 SECOND = '第二章清晨'
@@ -67,7 +69,7 @@ def guard():
     check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
-    check('versionCode=152 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    check('versionCode=153 ' in sh('dumpsys', 'package', APP), 'wrong-version')
     isolated()
 
 
@@ -170,6 +172,11 @@ def start():
 
 def catalogue():
     with ZipFile('smoke.apk') as package:
+        path='reader/hongguo.apk'
+        check(package.namelist().count(path)==1, 'missing-single-hongguo')
+        check(0<package.getinfo(path).file_size<=16*1024*1024, 'hg-size')
+        check(sha256(package.read(path)).hexdigest()==package.read(path+'.sha256').decode('ascii'),'hg-sha')
+        check(not any(n.startswith('assets/') and n.endswith('.apk') for n in package.namelist()),'unexpected-asset-apk')
         source = package.getinfo('reader/sources.json')
         check(0 < source.file_size <= 12*1024*1024, 'catalogue-size')
         rows = json.loads(package.read(source))
@@ -280,6 +287,122 @@ def seeded():
         time.sleep(.5)
     raise ProbeError('native-source-transaction-missing')
 
+# Only inspect known public controls, never print arbitrary labels, accounts,
+# web data, player addresses, screenshots or unrestricted logs.
+HG_NAV = {
+    'home': ('首页','首頁','home'), 'search': ('搜索','搜尋','search'),
+    'rank': ('排行榜','rankings','ranking'), 'mine': ('我的','mine'),
+    'settings': ('设置','設置','settings'), 'exit': ('退出不看了','exit','退出'),
+    'stay': ('再看一会儿','再看一會兒','keep watching'),
+    'backup': ('本地备份','本地備份','local backup'),
+    'cancel': ('取消','cancel'), 'brand': ('红果tv','紅果tv','hongguotv','hongguo tv'),
+    'retry': ('重试','重試','retry'), 'later': ('稍后','later'),
+}
+def hg_foreground():
+    return any(HG in line and 'ResumedActivity' in line
+               for line in sh('dumpsys','activity','activities').splitlines())
+
+def hg_diagnostics():
+    logs=sh('logcat','-d','-v','brief','-s','AndroidRuntime:E','ActivityTaskManager:W','art:E','libc:F','*:S',soft=True)
+    classes=re.findall(r'\b([a-zA-Z.$]+(?:Exception|Error))\b',logs)
+    tags=('FATAL EXCEPTION','Fatal signal','Resources$NotFoundException','Cannot create Hongguo activity',
+          'ClassNotFoundException','NoSuchMethodError','VerifyError','Unable to instantiate activity',
+          'Unable to start activity','InflateException','UnsatisfiedLinkError','ANR in '+APP,'SecurityException')
+    traces=re.findall(r'at ((?:android\.|cn\.twoplay\.|com\.hongguotv\.|java\.)[A-Za-z0-9.$_]+)\(',logs)
+    print('DIAG HG known categories',[i for i,t in enumerate(tags) if t in logs],
+          'exception types',classes[-8:],'frames',traces[:12],flush=True)
+
+def hg_tree():
+    path='/data/local/tmp/hg-'+str(time.monotonic_ns())+'.xml'
+    sh('uiautomator','dump',path,soft=True)
+    try:root=ET.fromstring(adb('exec-out','cat',path,soft=True))
+    except ET.ParseError:return {},0,False
+    hits={}
+    native=0
+    landscape=False
+    for node in root.iter('node'):
+        coords=list(map(int,re.findall(r'-?[0-9]+', node.get('bounds',''))))
+        if len(coords)!=4:continue
+        x,y,r,b=coords
+        if not (0<=x<r<=1200 and 0<=y<b<=540):continue
+        point=((x+r)//2,(y+b)//2)
+        if node.get('package')=='android' and node.get('resource-id')=='android:id/ok' and node.get('text')=='Got it':
+            if any(n.get('text')=='Viewing full screen' for n in root.iter('node')):
+                hits['fullscreen']=point
+        if node.get('package')!=APP:continue
+        if r>540:landscape=True
+        if node.get('class','').startswith('android.widget.'):native+=1
+        for label in (node.get('text',''),node.get('content-desc','')):
+            text=' '.join(label.lower().split()).strip()
+            for alias,allowed in HG_NAV.items():
+                if text in allowed:hits.setdefault(alias,point)
+    return hits,native,landscape
+
+def hg_wait(limit=50):
+    until=time.monotonic()+limit
+    last=None
+    while time.monotonic()<until:
+        time.sleep(.8)
+        if not hg_foreground():continue
+        hits,n,wide=hg_tree()
+        status=(n,wide,tuple(sorted(hits)))
+        if last!=status:print('CHECK HG native views, landscape, known labels',*status,flush=True);last=status
+        if 'fullscreen' in hits:
+            sh('input','tap',*map(str,hits['fullscreen']))
+            continue
+        if 'backup' in hits and 'cancel' in hits:
+            sh('input','tap',*map(str,hits['cancel']))
+            continue
+        if n>=5 and wide and 'home' in hits and len(set(hits)&{'search','rank','mine','settings'})>=1:
+            return hits
+    raise ProbeError('native-catalogue-missing' if hg_foreground() else 'native-window-lost')
+
+def hongguo(rows,reopen):
+    step('Hongguo TV '+('reopen' if reopen else 'from hall'))
+    current=sh('pidof',APP)
+    check(current.isdigit(),'host-process')
+    choice=next((k for k,x,y in rows if '红果TV' in ''.join(k.split()) and y<1030),None)
+    check(choice,'no-short-drama-entry')
+    tap(rows,choice)
+    hits=hg_wait()
+    check(current==sh('pidof',APP),'process-restarted')
+    print('PASS Hongguo TV visible native catalogue in landscape',flush=True)
+    if not reopen:
+        step('Hongguo TV home and task resume')
+        sh('input','keyevent','KEYCODE_HOME')
+        time.sleep(2)
+        check(not hg_foreground() and current==sh('pidof',APP),'task-not-background')
+        sh('am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER',
+           '-f','0x10200000','-n',MAIN)
+        hg_wait(40)
+        check(current==sh('pidof',APP),'resume-restarted')
+        print('PASS Hongguo TV paused and resumed in the original task',flush=True)
+    step('Hongguo TV Android back and exit dialog')
+    saw_confirmation=False
+    for _ in range(6):
+        if foreground():break
+        check(hg_foreground(),'unexpected-on-back')
+        sh('input','keyevent','KEYCODE_BACK')
+        time.sleep(.9)
+        if foreground():break
+        hits,_,_=hg_tree()
+        if 'exit' in hits and 'stay' in hits:
+            saw_confirmation=True
+            if reopen:
+                # Test cancelling once, then leave through the same native button.
+                sh('input','tap',*map(str,hits['stay']))
+                hg_wait(20)
+                reopen=False
+                continue
+            sh('input','tap',*map(str,hits['exit']))
+            break
+    check(saw_confirmation,'no-exit-dialog')
+    rows=hall()
+    check(current==sh('pidof',APP),'return-restarted')
+    check(not re.search(r'FATAL EXCEPTION|Fatal signal',sh('logcat','-d','-s','AndroidRuntime:E','libc:F','*:S',soft=True)),'native-fatal')
+    isolated()
+    return rows
+
 def main():
     guard()
     count, recommended = catalogue()
@@ -290,6 +413,11 @@ def main():
     sh('am', 'force-stop', APP)
     step('four tabs and inline room actions')
     landing=start()
+    sh('logcat','-c')
+    landing=hongguo(landing,False)
+    landing=hongguo(landing,True)
+    print('PASS Hongguo TV two launches, return to portrait hall, original app process alive',flush=True)
+    isolated()
     sh('logcat','-c')
     tap(landing, '阅读', True)
 
@@ -311,9 +439,13 @@ def main():
     seeded()
     isolated()
     print('PASS second launch, without reinstall or network',flush=True)
+    print('PASS offline single APK Hongguo TV and Legado regression',flush=True)
 
 if __name__=='__main__':
     try:main()
     except Exception as e:
         reason=str(e) if isinstance(e,ProbeError) else type(e).__name__
+        if stage.startswith('Hongguo') and not isinstance(e,subprocess.TimeoutExpired):
+            try:hg_diagnostics()
+            except Exception:pass
         raise SystemExit('FAIL '+stage+' / '+reason) from None
