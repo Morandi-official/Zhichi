@@ -1,0 +1,110 @@
+name: Offline API 35 car player with picture in picture
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_offline_car:
+        description: 'Test NetEase 6.2.81 and accept its privacy dialog only on this disposable offline emulator'
+        type: boolean
+        required: true
+        default: false
+      compare_159:
+        description: 'Also build the previous client and run it on the very same disposable device before upgrading'
+        type: boolean
+        required: false
+        default: true
+permissions: {}
+jobs:
+  compile:
+    if: >-
+      inputs.confirm_offline_car && github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
+      github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    name: Music room launch, isolated PiP and HWUI costs on one API 35 AVD
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      COMPARE_159: ${{ inputs.compare_159 }}
+      CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - name: Check hosted toolchain
+        run: |
+          /usr/bin/python3 -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          "$JAVA_HOME_21_X64/bin/java" -version
+          node --version
+          bash ci/sdk.sh
+      - name: Fetch pinned build inputs
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' --location \
+            -o inputs.gcm https://github.com/Morandi-official/Zhichi/releases/download/ci-inputs-184/zhichi-ci-inputs-184.gcm
+          echo '7045c12dc3b315a965b34873d65c8f1555b1ec051a8f794b00b86d025d201fa8  inputs.gcm' | sha256sum --check
+      - name: Pin application source
+        run: |
+          set -euo pipefail
+          umask 077
+          git init -q source
+          git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
+          git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
+          pinned='e08158839adc59fa04f09539215628ee11b4ac58'
+          [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]
+          git -C source fetch --quiet --no-tags --filter=blob:none origin "$pinned"
+          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 "$pinned"
+          git -C source checkout -q --detach "$pinned"
+          test "$(git -C source rev-parse HEAD)" = "$pinned"
+          if [[ "$COMPARE_159" == true ]]; then
+            previous='e704194b7668a08ab06ab2163d74868c7120e71c'
+            git -C source merge-base --is-ancestor "$previous" "$pinned"
+            git -C source worktree add -q --detach ../source159 "$previous"
+            test "$(git -C source159 rev-parse HEAD)" = "$previous"
+          fi
+      - name: Authenticate inputs
+        env:
+          ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
+        run: |
+          node ci/envelope.mjs open sand-ui-v1 ci/sand-ui.gcm "$RUNNER_TEMP/sand-ui.zip"
+          node ci/envelope.mjs open inputs-v184 "$RUNNER_TEMP/inputs.gcm" "$RUNNER_TEMP/inputs.tar.gz"
+          cd "$RUNNER_TEMP"
+          echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check
+      - name: Build without production signing credentials
+        run: |
+          set -euo pipefail
+          umask 077
+          cd source
+          env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out160" 160 \
+            >"$RUNNER_TEMP/build160.log" 2>&1 || {
+              python3 -IB - "$RUNNER_TEMP/build160.log" <<'PYBUILD'
+          import sys,re
+          s=open(sys.argv[1],errors="replace").read()
+          for found in re.findall(r'File "[^"]*/([a-zA-Z_-]+[.]py)", line ([0-9]+)|([a-zA-Z]+(?:Error|Exception))[: ]|([A-Za-z0-9_]+[.]java) \(at line (\d+)\)',s)[-16:]:
+              print("build check", *found)
+          for tag in re.findall(r'^CHECK [a-zA-Z0-9 ]{1,50}$',s,re.M)[-3:]:
+              print("build step",tag)
+          for f,line in re.findall(r'File "[^"]*/(package.py|pack.py|player.py|build.py|app-build.mjs)", line (\d+)',s)[-5:]:
+              print("build location",f,line)
+          for match in ("CHECK package","CHECK alignment","curl:","error:","AssertionError","BadZipFile","java.lang.","Traceback","IOException","Mismatched resource","Unexpected","Permission denied","429","403","404","500","502","503","biometric","No such file","Killed","MemoryError","FAIL"):
+              if match in s:print("seen",match)
+          PYBUILD
+              exit 1
+            }
+          mv "$RUNNER_TEMP/out160/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+      - name: Build disposable 159 comparison from the pinned previous code
+        if: inputs.compare_159
+        run: |
+          set -euo pipefail
+          umask 077
+          cd source159
+          env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out159" 159 \
+            >"$RUNNER_TEMP/build159.log" 2>&1 || { echo 'Previous client build failed'; exit 1; }
+          mv "$RUNNER_TEMP/out159/unsigned.apk" "$RUNNER_TEMP/unsigned159.apk"
+      - name: Measure the offline studio player with and without picture in picture
+        run: bash ci/car-pip.sh
