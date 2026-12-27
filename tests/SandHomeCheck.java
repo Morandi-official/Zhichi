@@ -74,7 +74,62 @@ public class SandHomeCheck {
         game.sync(-1,-1,-1,-1,-1,row->{assert row!=null&&row[5]==stage;});
         player.drain();tick(0);
     }
+    static int gain=-1,frameRate;
+    static boolean during;
+    static int mix(int hz,int level){
+        assert UnityPlayer.draining:"mix escaped UnityMain";
+        gain=level;frameRate=hz;
+        if(during){
+            during=false;
+            game.qualityChanged(120,100); // while JNI is in progress
+        }
+        return 1;
+    }
+    static void volume(){
+        Looper.reset();
+        game.active(true);
+        game.qualityChanged(60,0);
+        player.drain();tick(0);
+        assert frameRate==60&&gain==0;
+        // Muted scene: recheck pooled sources. Don't accumulate GL jobs
+        // if the engine is temporarily busy with other scene work.
+        tick(5000);player.drain();tick(0);
+        assert frameRate==0&&gain==0;
+        for(int i=1;i<=22;i++)game.qualityChanged(90,i);
+        during=true;
+        player.drain();tick(0);
+        assert frameRate==90&&gain==22;
+        for(int n:new int[]{47,72,97,100}){
+            if(n!=47)tick(16);
+            player.drain();tick(0);
+            assert gain==n&&frameRate==(n==47?120:0);
+        }
+        // Full volume is idle. A mute cancels a live ramp immediately.
+        idle(5000);
+        game.qualityChanged(120,5);
+        player.drain();tick(0);
+        assert gain==75;
+        game.qualityChanged(120,0);
+        player.drain();tick(0);
+        assert gain==0;
+        game.qualityChanged(120,100);
+        game.active(false);game.active(true);
+        player.drain();idle(5000);
+        assert gain==0;
+        game.qualityChanged(90,8);
+        player.drain(); // pause before the old reply arrives
+        game.active(false);game.active(true);
+        game.qualityChanged(60,100);
+        tick(0);player.drain();idle(5000);
+        assert gain==100&&frameRate==60;
+        game.qualityChanged(90,101);
+        game.qualityChanged(90,-1);
+        idle(5000);
+        game.active(false);
+        System.out.println("Sand volume: initial mute, final GL write, ramp, refresh, stale jobs and pause passed.");
+    }
     public static void main(String[] args){
+        volume();
         Looper.reset();
         game.active(true);
         game.homeMayChange();idle(5000);

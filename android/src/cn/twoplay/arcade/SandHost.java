@@ -300,7 +300,7 @@ final class SandHost implements SandFrames.Listener {
     void volume(String id,int value){
         if(!owns(id)||value<0||value>100)return;
         volume=value;
-        if(resumed&&rendered)engine.quality(0,volume);
+        if(engine!=null)engine.quality(0,volume);
     }
     @SuppressWarnings("deprecation")
     void rate(boolean fast) {
@@ -375,6 +375,9 @@ final class SandHost implements SandFrames.Listener {
         if(start && engine.view().getParent()!=parent)return;
         resumed=start;
         if(start){
+            // Stage even a saved zero before PLAY. Unity still applies it
+            // only once the live scene exists, never during bootstrap.
+            engine.quality(0,volume);
             engine.resumePlay();
             checkPasses();
             engine.focus(home.hasWindowFocus());

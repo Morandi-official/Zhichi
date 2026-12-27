@@ -84,6 +84,9 @@ STUBS = {
             public Info m0=new Info();
             public Focus F=new Focus();
             public float e0=1, rendered=1;
+            public final int c0;
+            public ub(){this(77);}
+            public ub(int session){c0=session;}
             public boolean ad,want=true;
             public int playRequests;
             public long ms=4250;
@@ -214,8 +217,22 @@ public class XtCheck {
         detach.run();detach.run();assert p.q.callback==null;
         XtPlayer.Volume mix=new XtPlayer.Volume();
         a.f.c0=p;p.F.e=.2f;
-        assert mix.apply(a,45)&&p.e0==.45f&&Math.abs(p.rendered-.09f)<.00001f;
-        assert mix.apply(a,0)&&p.rendered==0;
+        for(int i=99;i>=0;i--){
+            double x=i*.01;
+            double expected=i<50?4*x*x*(1-x):x;
+            assert mix.apply(a,i)&&Math.abs(p.e0-expected)<.000001;
+            assert Math.abs(p.rendered-.2*expected)<.000001 && mix.audioSession()==0;
+        }
+        assert mix.apply(a,100)&&mix.audioSession()==0&&p.rendered==.2f;
+        p.F.e=1f;
+        assert mix.apply(a,99)&&mix.audioSession()==77;
+        assert mix.apply(a,80)&&mix.audioSession()==0;
+        for(int id:new int[]{-1,0,63}){
+            a.f.c0=new ub(id);
+            assert mix.apply(a,100)&&mix.audioSession()==Math.max(id,0);
+        }
+        a.f.c0=p;p.F.e=.2f;
+        assert mix.apply(a,0)&&p.rendered==0&&mix.audioSession()==0;
         mix.restore(a);assert p.e0==1f&&p.rendered==.2f;
         assert mix.apply(a,65);p.e0=0;mix.restore(a);assert p.e0==0;
         assert !mix.apply(a,100)&&!mix.apply(a,101)&&a.f.Q.rendered==1;
@@ -260,7 +277,7 @@ def verify(apk):
         ns+'eo': {'f':string,'c0':ns+'ub','I':'boolean','d0':ns+'Kp',
                   'u':'android.widget.FrameLayout','v':'android.widget.FrameLayout',
                   'E0':'android.widget.FrameLayout'}, ns+'jl': {'a':string},
-        ns+'ub': {'F':ns+'c2','e0':'float','m0':ns+'ap','q':ns+'gj'},
+        ns+'ub': {'F':ns+'c2','c0':'int','e0':'float','m0':ns+'ap','q':ns+'gj'},
         ns+'ap': {'o':ns+'bp'},ns+'bp': {'a':'float'},ns+'c2': {'e':'float'},
         ns+'gj': {'h':'boolean'},ns+'ko': dict.fromkeys(('a','b','r'),string)
     }
@@ -303,7 +320,7 @@ def main():
             (work/(name+'.java')).write_text(f'package {package};\n{body}')
         (work/'XtCheck.java').write_text(CHECK)
         subprocess.run(['java','-jar',ROOT/'tools/ecj.jar','-17','-proc:none','-encoding','UTF-8','-d',work,
-                        APP/'XtPlayer.java',*work.glob('*.java')],check=True,timeout=45)
+                        APP/'PlaybackLevel.java',APP/'XtPlayer.java',*work.glob('*.java')],check=True,timeout=45)
         subprocess.run(['java','-ea','-cp',work,'cn.twoplay.arcade.XtCheck'],check=True,timeout=20)
 
 

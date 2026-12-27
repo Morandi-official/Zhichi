@@ -174,7 +174,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     // Never try the default stream (which can be the ongoing conversation).
     boolean raiseVideo(KeyEvent key){
         if(key.getKeyCode()!=KeyEvent.KEYCODE_VOLUME_UP||mediaLevel!=100||
-                !active()||xt||privateVisit||!inPlayer||front==null||!home.separateAudio())return false;
+                !active()||privateVisit||!inPlayer||front==null||!home.separateAudio())return false;
         if(key.getAction()!=KeyEvent.ACTION_DOWN||key.getRepeatCount()!=0||
                 covered||!visible()||front.isDestroyed())return true;
         try{
@@ -187,9 +187,9 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         return true;
     }
     private boolean mixVolume() {
-        if(xt){lift.clear();return xtVolume.apply(front,mediaLevel);}
-        boolean applied=volume.apply(front,mediaLevel);
-        lift.set(applied?volume.audioSession():0,mediaLevel);
+        boolean applied=xt?xtVolume.apply(front,mediaLevel):volume.apply(front,mediaLevel);
+        int session=xt?xtVolume.audioSession():volume.audioSession();
+        lift.set(applied?session:0,mediaLevel);
         return applied;
     }
 

@@ -134,7 +134,7 @@ final class BtPlayer {
                     volumeField = instance.getClass().getField("p0");
                     setVolume = instance.getClass().getMethod("h0", float.class);
                 }
-                float current = volumeField.getFloat(instance), desired = percent / 100f;
+                float current = volumeField.getFloat(instance), desired = PlaybackLevel.gain(percent);
                 Gain change=mixed.get(instance);
                 if (current == 0f && (change==null || change.applied!=0f)) return false;
                 if (current != desired) {

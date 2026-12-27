@@ -347,7 +347,7 @@ final class RtcEngine {
         video=o.optBoolean("video",video);
         front=o.optBoolean("front",front);
         muted=o.optBoolean("mute",muted);
-        volume=Math.min(1,Math.max(0,o.optDouble("volume",volume)));
+        volume=PlaybackLevel.receiver(o.optDouble("volume",volume),volume);
         busy=o.optBoolean("busy",busy);
         hot=o.optBoolean("hot",hot);
         stats=o.optBoolean("stats",stats);
@@ -359,13 +359,14 @@ final class RtcEngine {
         post(()->{
             boolean enabled=video,wasFront=front,wasMuted=muted,wasHot=hot;
             int old=requested;
+            double previousVolume=volume;
             read(o);
             if (peer==null) return;
             if (wasMuted!=muted) {
                 mic.setEnabled(!muted);
                 peer.setAudioRecording(!muted);
             }
-            if (speaker!=null) speaker.setVolume(volume);
+            if (speaker!=null && volume!=previousVolume) speaker.setVolume(volume);
             if (enabled!=video || wasFront!=front || requested!=old || wasHot!=hot){
                 limitedUntil=0;slow=unhealthy=0;
                 capture();

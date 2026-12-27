@@ -1,7 +1,7 @@
 // The room remains the sole signalling and consent authority. The native
 // engine owns real-time tracks, audio and EGL, never room UI or storage.
 import {native} from '../platform.js';
-import {volume} from './volume.js';
+import {outputLevel} from './volume.js';
 import {metric} from '../performance-fields.js';
 
 export function nativeSupported(){
@@ -9,7 +9,7 @@ export function nativeSupported(){
 }
 const signals=new Set(['ice','offer','answer']);
 function mode(s,phone){
- return {video:!!s.camera,front:s.front,mute:!!s.muted,volume:s.quiet?0:volume('call'),
+ return {video:!!s.camera,front:s.front,mute:!!s.muted,volume:s.quiet?0:outputLevel('call'),
   height:({2:360,4:720,5:1080})[s.tier]||0,hot:!!s.hot,
   busy:!!(phone.urgent||performance.now()<s.slowUntil||s.playing&&phone.link?.lanes?.G?.busy),
   stats:!!(phone.perfActive&&s.connected&&phone.ready)}

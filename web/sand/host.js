@@ -103,7 +103,7 @@
  Object.defineProperty(window,'localStorage',{value:store});
  // All game voices in this frame end at the local output. Route the
  // listener volume AFTER the optional mono game-only spectator tap.
- let level=.65,held=false,closed=false,source=null,after=null;
+ let level=0,held=false,closed=false,source=null,after=null;
  // Plain messages only. No parent references, credentials, or network
  // permissions are handed to the game. The classic save has no such API.
  let pending=null;

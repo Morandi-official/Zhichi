@@ -21,9 +21,11 @@ function motionResolution(){
  front.width=stage.width=Math.round(W*animD);
  front.height=stage.height=Math.round(H*animD)
 }
+function letterOpen(){return duetRole==='solo'&&post.open()}
 function tick(ms){
  const elapsed=lastStamp?clamp((ms-lastStamp)/1000,0,.4):0,dt=min(.095,elapsed);
  lastStamp=ms;
+ if(letterOpen()){raf=requestAnimationFrame(tick);return}
  if(!light){
    slowSamples=clamp(slowSamples+(elapsed>.065?1:-1),0,7);
    if(slowSamples===7){light=1;motionResolution()}
@@ -41,7 +43,7 @@ function tick(ms){
  }
  coast(dt);followTick(dt);
  const theta=rot+clock*[.088,.151,.094][v];
- paintGPU(theta);atmosphere(ctx,theta,dt);place(zoom);
+ paintGPU(theta);atmosphere(ctx,theta,dt);place(zoom);post.update(elapsed*1000);
  raf=requestAnimationFrame(tick)
 }
 function setup(){

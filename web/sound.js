@@ -1,3 +1,4 @@
+import {playbackGain} from './gain.js';
 // Original short scores for 智齿组合. Scale degrees, one symbol per eighth
 // note. A dash sustains the preceding note, a dot is a rest. Letter degrees
 // continue above 9. Each head has a second, reharmonised eight-bar answer.
@@ -1125,7 +1126,7 @@ export class SoundDesk{
     const c=this._ctx;
     if(c&&c.state!=='closed'){
       // Apply immediately while suspended so resume cannot leak the old level.
-      volume(this._main,MIX_HEADROOM*next,c.currentTime,c.state==='running'?.018:0);
+      volume(this._main,MIX_HEADROOM*playbackGain(next),c.currentTime,c.state==='running'?.018:0);
     }
     return next;
   }
@@ -1271,12 +1272,12 @@ export class SoundDesk{
   }
   _connect(c){
     this._ctx=c;this._studioBus=null;
-    const main=gain(c,c.destination,MIX_HEADROOM*this._gameVolume);
+    const main=gain(c,c.destination,MIX_HEADROOM*playbackGain(this._gameVolume));
     this._main=main;
     this._musicGain=gain(c,main,this._music&&!this._studioOpen?(this._call?.5:1):0);
     this._effectsGain=gain(c,main,this._sfx?(this._call?.85:1):0);
     this._external=gain(c,this._musicGain,this._externalGame()?1:0);
-    this._bus=Object.freeze({ctx:c,out:this._external,effects:this._effectsGain});
+    this._bus=Object.freeze({ctx:c,out:this._external,monitor:this._main,effects:this._effectsGain});
     const bank=tables;
     this._bank=bank;
     this._effects=new Voices(c,this._effectsGain,bank,false);
@@ -1452,7 +1453,7 @@ export class SoundDesk{
       // Never raise their gain again, even if the next round starts at once.
       volume(this._external,0,c.currentTime,.02);
       this._external=gain(c,this._musicGain,0);
-      this._bus=Object.freeze({ctx:c,out:this._external,effects:this._effectsGain});
+      this._bus=Object.freeze({ctx:c,out:this._external,monitor:this._main,effects:this._effectsGain});
     }
     if(this._externalGame())volume(this._external,1,c.currentTime,.02);
     this._sync();

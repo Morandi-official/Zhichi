@@ -29,29 +29,29 @@ async function start(saved={}){
 }
 {
  const {volume,mediaLabel,key,set,native,writes,slider,levels}=await start();
- assert.deepEqual(['game','video','call'].map(volume),[.65,1,1]);
- for(const [xt,n] of [[false,100],[true,65],[true,65],[false,100]]){
+ assert.deepEqual(['game','video','call'].map(volume),[1,1,1]);
+ for(const [xt,n] of [[false,100],[true,100],[true,100],[false,100]]){
   mediaLabel(true,xt);
   assert.equal(+slider.value,n);
   assert.equal(slider['aria-label'],'视频音量');
   assert.equal(native.at(-1),n);
   assert.equal(slider.nextElementSibling.textContent,n+'%');
   mediaLabel(false,xt);
-  assert.equal(+slider.value,65);
+  assert.equal(+slider.value,100);
   assert.equal(slider.dataset.level,'game')
  }
- assert.deepEqual(native,[100,65,100]);
+ assert.deepEqual(native,[100]);
  assert.equal(writes.length,0);
  mediaLabel(true,true);
- assert.equal(key(-5),60);
+ assert.equal(key(-5),95);
  set('call',35);assert.equal(volume('call'),.35);
- assert.equal(native.at(-1),60);
- mediaLabel(false,true);key(5);assert.equal(volume('game'),.70);
- mediaLabel(true,false);assert.equal(+slider.value,60);
+ assert.equal(native.at(-1),95);
+ mediaLabel(false,true);key(-5);assert.equal(volume('game'),.95);
+ mediaLabel(true,false);assert.equal(+slider.value,95);
  assert.equal(key(0),0);
  mediaLabel(true,true);assert.equal(+slider.value,0);
- assert.equal(key(0),60);
- assert.deepEqual(levels.at(-1),['video',.60])
+ assert.equal(key(0),95);
+ assert.deepEqual(levels.at(-1),['video',.95])
 }
 for(const n of [0,1,21,65,74,99,100]){
  const {mediaLabel,volume,set,slider,native,writes}=await start({game:7,video:n,call:0});
@@ -73,5 +73,17 @@ for(const n of [0,1,21,65,74,99,100]){
  const {mediaLabel,key}=await start({video:0});
  mediaLabel(true,true);
  assert.equal(key(0),65,'unmute after an upgrade retains the prior fallback')
+}
+for(const k of ['call','game','video']){
+ const {outputLevel,set,volume}=await start();
+ let prev=-1;
+ for(let i=0;i<=100;i++){
+  set(k,i);
+  const x=i/100,amp=outputLevel(k);
+  assert(amp>prev&&amp>=0&&amp<=1);
+  assert.equal(amp,x<.5?x*(2*x)*(2-2*x):x);
+  assert.equal(volume(k),x);
+  prev=amp
+ }
 }
 console.log('BT and XT defaults, saved mute, persisted faders, player changes and local key routing passed');

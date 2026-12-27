@@ -6,6 +6,7 @@ $('#leave').onclick=()=>onCommand('exit');
 pairKey.onclick=()=>onCommand('pair');
 
 function dismissLayer(){
+ if(post.store())return true;
  if(viewer.open){viewer.close();return true}
  if(edit.open){edit.close();return true}
  if(!menu.hidden){showMenu(false);return true}
@@ -106,10 +107,11 @@ function followTick(dt){
  }
  remote.jump=false
 }
+function postTime(){return post.clock()}
 window.starScene={
  bind(fn){onCommand=fn},
- role,camera,dismissLayer,
- follow(c,age){remote={c,at:performance.now()-age,jump:!remote}},
+ role,camera,dismissLayer,postClock:postTime,
+ follow(c,age,mail){if(Number.isInteger(mail)&&mail>=0&&mail<6100)post.follow(c[0],mail+age);remote={c,at:performance.now()-age,jump:!remote}},
  clear(){
   if(duetRole!=='guest')return;
   viewer.close();mirrored=-1;images.splice(0).forEach(forget);rebuild()
@@ -125,7 +127,7 @@ window.starScene={
   }
  },
  close(){
-  consent++;onCommand=()=>{};cancelAnimationFrame(raf);clearTimeout(bakeTimer);clearTimeout(tapTimer);
+  post.close();consent++;onCommand=()=>{};cancelAnimationFrame(raf);clearTimeout(bakeTimer);clearTimeout(tapTimer);
   images.splice(0).forEach(forget);gl?.getExtension('WEBGL_lose_context')?.loseContext()
  }
 };

@@ -1,3 +1,4 @@
+import {playbackGain} from '../gain.js';
 import {nativeSandReady,mountNativeSand,sandHidden} from './sand-native.js';
 import {watchPasses} from './sand-grant.js';
 import {SandLedger,walletPort} from './sand-wallet.js';
@@ -33,7 +34,7 @@ export function playSand(board,fx,opt,compat){
  }catch{return compat(board,fx,opt)}
  let closed=false,held=false,mode='boot',pending=null,dialog,active,port,wrap,classic,watch;
  let passes;
- let gain=opt.sound?.gameVolume?.()??.65;
+ let gain=opt.sound?.gameVolume?.()??1;
  const ledger=new SandLedger(localStorage);
  const player={mem:{}};
  label.classList.add('sand-options');
@@ -83,7 +84,7 @@ export function playSand(board,fx,opt,compat){
  function use(target){
   const before=active;
   active=fx.sand=target;
-  target.close=close;target.volume=v=>{gain=v;player.sand.volume(v);classic?.ctrl?.volume(v)};
+  target.close=close;target.volume=v=>{gain=v;player.sand.volume(v);classic?.ctrl?.volume(playbackGain(v))};
   target.reward=m=>{if(pending&&pending.request===m.request)finish(m)};
   target.offline=()=>finish({status:'offline'});
   if(before&&before!==target)opt.sandSwitched?.()
@@ -169,7 +170,7 @@ export function playSand(board,fx,opt,compat){
   wrap.hidden=false;
   function ready(){
    classic.ctrl.reloadWallet();
-   classic.ctrl.volume(gain);
+   classic.ctrl.volume(playbackGain(gain));
    classic.ctrl.draw(()=>{if(active===classic&&!held)classic.onFrame?.(performance.now())});
    classic.ctrl.hold(held);classic.status.hidden=true;
    classic.ready=true;setMode('classic');use(classic)

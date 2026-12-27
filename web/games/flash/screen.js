@@ -1,3 +1,4 @@
+import {playbackGain} from '../../gain.js';
 import {layout,paint,press,reset,overprint} from './pad.js';
 import {Uplink,Downlink} from './media.js';
 import {cabinet} from './cabinet.js';
@@ -58,7 +59,7 @@ function mount(id,m,fx){
   try{
    m.keyboard?.attach(frame.contentWindow);
    const movie=m.movie=frame.contentWindow.duoMovie;
-   movie.mute(m.mute);movie.volume(fx.net.gameVolume?.()??1);
+   movie.mute(m.mute);movie.volume(playbackGain(fx.net.gameVolume?.()??1));
    movie.freeze(m.frozen);
    await movie.load(id,m.up||m.liveUp?(v,r)=>(m.up||m.liveUp)?.sound(v,r):null,surface=>{
     if(m.done||m.frozen||m.frame!==frame||!m.loaded)return;

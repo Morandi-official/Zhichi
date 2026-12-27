@@ -170,7 +170,8 @@ STUBS["cn.twoplay.arcade.BtSession"] = """
         boolean inPlayer=true;
         boolean xt,covered,privateVisit;
         static class XtPlayer { static class Volume {
-            boolean apply(Activity a,int percent){throw new AssertionError();}
+            boolean apply(Activity a,int percent){return true;}
+            int audioSession(){return 0;}
             void restore(Activity a){throw new AssertionError();}
         }}
         int mediaLevel=100;
@@ -190,6 +191,27 @@ import com.chinasoul.bt.*;
 import java.util.Arrays;
 import android.media.audiofx.LoudnessEnhancer;
 public class VolumeCheck {
+    static void range(){
+        BtPlayer.Volume mix=new BtPlayer.Volume();
+        NativePlayerActivity vod=new NativePlayerActivity();
+        vod.k=new a.gl();
+        float last=-1;
+        for(int i=0;i<=100;i++){
+            double x=i*.01;
+            double expected=i<50?4*x*x*(1-x):x;
+            assert mix.apply(vod,i);
+            assert vod.k.p0>last && Math.abs(vod.k.p0-expected)<.0000001;
+            assert mix.apply(vod,i) && vod.k.changes==i+1; // No cumulative attenuation.
+            assert PlaybackLevel.receiver(expected,.85)==expected;
+            last=vod.k.p0;
+        }
+        assert last==1f && PlaybackLevel.gain(0)==0 && PlaybackLevel.gain(1)<.001;
+        assert PlaybackLevel.gain(25)==.1875f && PlaybackLevel.gain(50)==.5f;
+        for(double invalid:new double[]{Double.NaN,Double.POSITIVE_INFINITY,-1,1.01})
+            assert PlaybackLevel.receiver(invalid,0)==0;
+        mix.restore(vod);
+        assert vod.k.p0==1f;
+    }
     static void hardware(){
         MainActivity owner=new MainActivity();
         BtSession session=owner.cinema;
@@ -238,15 +260,21 @@ public class VolumeCheck {
         proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
         session.setMediaLevel(100);
         assert session.audioLevels().isEmpty();
+        assert vod.audio.steps==2;
         session.privateVisit=false;session.xt=true;
+        session.setMediaLevel(100);
+        assert session.audioLevels().isEmpty(); // No XT measurements published.
         proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
+        proxy.dispatchKeyEvent(new KeyEvent(24,0,1));
+        proxy.dispatchKeyEvent(new KeyEvent(24,1,0));
+        assert vod.audio.steps==3 && vod.audio.level==8; // Safety limit applies to XT too.
         session.xt=false;session.inPlayer=false;
         proxy.dispatchKeyEvent(new KeyEvent(24,0,0));
-        assert vod.audio.steps==2;
+        assert vod.audio.steps==3;
         session.inPlayer=true;session.setMediaLevel(60);
         assert session.audioLevels().equals("60,53,0");
         owner.inCall=false;session.updateAudioMode();
-        assert session.audioLevels().isEmpty() && vod.audio.steps==2;
+        assert session.audioLevels().isEmpty() && vod.audio.steps==3;
     }
     static void retry(){
         long[] now={0};
@@ -322,7 +350,7 @@ public class VolumeCheck {
         assert !local.apply(first,60);
         first.k=new a.gl();other.k=new a.gl();live.l=new a.gl();
         assert local.apply(first,35) && remote.apply(other,82);
-        assert first.k.p0==.35f && other.k.p0==.82f;
+        assert first.k.p0==PlaybackLevel.gain(35) && other.k.p0==.82f;
         assert local.apply(first,35) && first.k.changes==1;
         assert local.apply(first,0) && first.k.p0==0;
         assert local.apply(first,63) && first.k.p0==.63f;
@@ -332,9 +360,9 @@ public class VolumeCheck {
         assert !local.apply(first,63) && first.k.p0==0;
         first.k.p0=1;
         assert local.apply(first,63) && first.k.p0==.63f;
-        assert local.apply(live,47) && live.l.p0==.47f;
+        assert local.apply(live,47) && live.l.p0==PlaybackLevel.gain(47);
         assert first.k.p0==.63f && other.k.p0==.82f;
-        local.restore(first);assert first.k.p0==1f && live.l.p0==.47f && other.k.p0==.82f;
+        local.restore(first);assert first.k.p0==1f && live.l.p0==PlaybackLevel.gain(47) && other.k.p0==.82f;
         local.restore(live);assert live.l.p0==1f;
         first.k.p0=.82f;local.restore(first);assert first.k.p0==.82f;
         assert local.apply(first,0);local.restore(first);assert first.k.p0==.82f;
@@ -358,20 +386,20 @@ public class VolumeCheck {
         assert android.media.audiofx.LoudnessEnhancer.attached==0;
         boost.set(51,100);boost.clear();
         assert android.media.audiofx.LoudnessEnhancer.attached==0;
-        retry();hardware();
+        range();retry();hardware();
         BtSession s=new MainActivity().cinema;
         NativePlayerActivity vod=new NativePlayerActivity();vod.k=new a.gl();
         s.front=vod;s.home.mediaReady=true;s.setMediaLevel(0);s.updateAudioMode();
         assert vod.k.changes==0 && s.handler.pending==null && vod.getWindow().getCallback()==vod;
         s.home.inCall=true;s.updateAudioMode();
         assert vod.k.p0==0 && s.handler.pending!=null && vod.getWindow().getCallback()!=vod;
-        s.setMediaLevel(21);assert vod.k.p0==.21f;
+        s.setMediaLevel(21);assert vod.k.p0==PlaybackLevel.gain(21);
         Runnable stale=s.handler.pending;
         s.home.inCall=false;s.updateAudioMode();stale.run();
         assert vod.k.p0==1 && s.handler.pending==null && vod.getWindow().getCallback()==vod;
         s.setMediaLevel(7);assert vod.k.p0==1;
         s.home.inCall=true;s.updateAudioMode();
-        assert vod.k.p0==.07f;
+        assert vod.k.p0==PlaybackLevel.gain(7);
         s.front=null;s.home.inCall=false;s.updateAudioMode();
         s.front=vod;s.updateAudioMode();
         assert vod.k.p0==1 && s.handler.pending==null;
@@ -392,7 +420,7 @@ def run():
             (work / f"{simple}.java").write_text(f"package {package};\n{text}")
         (work / "VolumeCheck.java").write_text(CHECK)
         subprocess.run(["java", "-jar", ROOT / "tools/ecj.jar", "-17", "-proc:none", "-encoding",
-                        "UTF-8", "-d", work, APP / "BtPlayer.java", APP / "BtLoudness.java", *work.glob("*.java")],
+                        "UTF-8", "-d", work, APP / "PlaybackLevel.java", APP / "BtPlayer.java", APP / "BtLoudness.java", *work.glob("*.java")],
                        check=True, timeout=30)
         subprocess.run(["java", "-ea", "-cp", work, "cn.twoplay.arcade.VolumeCheck"],
                        check=True, timeout=20)

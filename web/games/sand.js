@@ -1,3 +1,4 @@
+import {playbackGain} from '../gain.js';
 // The local game frame owns simulation on the playing device. There is no second copy
 // advancing on the room service or viewer.
 import {playSand} from './sand-session.js';
@@ -16,7 +17,7 @@ function mountWeb(board,fx,opt){
  back.setAttribute('data-sand-return','');
  back.textContent='返回主线';
  wrap.append(status,back);
- let classic=null,active=null,interval,paused=false,closed=false,audio=null,level=opt.sound.gameVolume?.()??.65;
+ let classic=null,active=null,interval,paused=false,closed=false,audio=null,level=opt.sound.gameVolume?.()??1;
  function createFrame(isClassic){
   const frame=document.createElement('iframe');
   if(isClassic)frame.setAttribute('data-classic','');
@@ -61,7 +62,7 @@ function mountWeb(board,fx,opt){
   },
   canvas:null,ready:false,onFrame:null,
   share(fn){audio=fn;active?.ctrl?.stream(fn)},
-  volume(v){level=v;active?.ctrl?.volume(v)},
+  volume(v){level=v;active?.ctrl?.volume(playbackGain(v))},
   close(){
    if(closed)return;
    closed=true;clearInterval(interval);
@@ -87,7 +88,7 @@ function mountWeb(board,fx,opt){
  };
  function bind(slot){
   const ctrl=slot.ctrl;
-  ctrl.volume(level);ctrl.stream(audio);
+  ctrl.volume(playbackGain(level));ctrl.stream(audio);
   ctrl.draw(()=>{if(active===slot&&api.ready&&!paused)api.onFrame?.(performance.now())});
   ctrl.hold(paused)
  }

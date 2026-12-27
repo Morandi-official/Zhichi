@@ -131,13 +131,13 @@ assert.equal(last('configure').video,true);assert.equal(camera.at(-1),true);
 
 listenLevels(k=>{if(k==='call')phone.playback()});
 const level=(k,n)=>input.input({target:{dataset:{level:k},valueAsNumber:n}});
-level('call',47);assert.equal(last('configure').volume,.47);
+level('call',47);assert.equal(last('configure').volume,.47*.94*1.06);
 const changed=count('configure');
 level('video',78);level('game',65);phone.playback();
 assert.equal(count('configure'),changed);assert.equal(volume('call'),.47);
 phone.action('mic');assert.equal(last('configure').mute,true);
 phone.action('listen');assert.equal(last('configure').volume,0);
-phone.action('listen');assert.equal(last('configure').volume,.47);
+phone.action('listen');assert.equal(last('configure').volume,.47*.94*1.06);
 assert.equal(volume('video'),.78);
 emit('stats',{cTxFps:59.8,cRxFps:58,cTxHw:2,cRxHw:2,cRtt:70,cTxW:1920,cTxH:1080,
  cCamFps:-1,cIce:2,cUnknown:1,cTxKbps:1e12,host:'private',bAppVol:100});

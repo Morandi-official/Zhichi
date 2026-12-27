@@ -53,6 +53,17 @@ static void *method(void *klass,const char *name,unsigned count,int first,int is
  return 0;
 }
 
+// Percentages arrive unmodified from the shared game fader. This player's
+// AudioSource accepts 0..1. Keep the upper half linear (100% is unity),
+// with smaller, continuous steps down to digital silence in the lower half.
+// Don't boost the mixed stream: some of the bundled effects peak at 0 dBFS.
+static float source_gain(int percent){
+ if(percent<=0)return 0.0f;
+ if(percent>=100)return 1.0f;
+ float x=(float)percent/100.0f;
+ return x<0.5f?x*(2.0f*x)*(2.0f-2.0f*x):x;
+}
+
 int sand_mix(int volumePercent){
  void *system=il2cpp_get_corlib();
  if(!system||!il2cpp_thread_current())return -1;
@@ -87,9 +98,7 @@ int sand_mix(int volumePercent){
  if(error||!sources)return -5;
  unsigned length=il2cpp_array_length(sources);
  if(length>256)return -6;
- if(volumePercent<0)volumePercent=0;
- if(volumePercent>100)volumePercent=100;
- float gain=(float)volumePercent/100.0f;
+ float gain=source_gain(volumePercent);
  void *gain_arg[]={&gain};
  int updated=0;
  for(unsigned i=0;i<length;i++){

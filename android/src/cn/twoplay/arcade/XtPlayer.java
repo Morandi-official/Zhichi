@@ -160,14 +160,34 @@ final class XtPlayer {
             Gain(float value) { original = value; }
         }
         private final WeakHashMap<Object, Gain> mixed = new WeakHashMap<>();
+        private int session;
+        int audioSession() { return session; }
+
+        // XT 0.2.16 pins Media3's generated audio session to ub.c0. This
+        // is distinct from the NoteDetail view's c0 (the video player).
+        // Enhancing is optional. An unknown build must still be mixable.
+        private final WeakHashMap<Object, Integer> sessions = new WeakHashMap<>();
+        private int sessionFor(Object player) {
+            Integer known = sessions.get(player);
+            if (known != null) return known;
+            int value = 0;
+            try {
+                Class<?> type = player.getClass();
+                if ("xt164.a.ub".equals(type.getName()) || "a.ub".equals(type.getName()))
+                    value = Math.max(0, type.getField("c0").getInt(player));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {}
+            sessions.put(player, value);
+            return value;
+        }
 
         boolean apply(Activity a, int percent) {
+            session = 0;
             if (percent < 0 || percent > 100) return false;
             try {
                 Object p = instance(a);
                 if (p == null) return false;
                 Controls c = api(p);
-                float now = c.volume.getFloat(p), desired = percent / 100f;
+                float now = c.volume.getFloat(p), desired = PlaybackLevel.gain(percent);
                 Gain gain = mixed.get(p);
                 if (now == 0f && (gain == null || gain.last != 0f)) return false;
                 if (now != desired) {
@@ -176,11 +196,15 @@ final class XtPlayer {
                     gain.last = desired;
                     mixed.put(p, gain);
                 }
+                // Never compensate a deliberate Media3 focus reduction.
+                if (percent > 80 && c.duck.getFloat(c.focus.get(p)) == 1f)
+                    session = sessionFor(p);
                 return true;
             } catch (Exception | LinkageError unsupported) { return false; }
         }
 
         void restore(Activity a) {
+            session = 0;
             if (mixed.isEmpty()) return;
             try {
                 Object p = instance(a);

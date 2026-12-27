@@ -1,5 +1,6 @@
 import {esc as E,icon as I,key} from './platform.js';
 import {portrait} from './friends.js';
+import {outputLevel} from './calls/volume.js';
 import {dayNative} from './profile-store.js';
 import {dayStore} from './day-store.js';
 import {moods,face,mountDecor,mountCalendar,decorHTML} from './day-mood.js';
@@ -234,7 +235,7 @@ export function mountDay(root,self,notice,buzz){
  }
  async function listen(el,source){
   const old=playing;silence();if(old?.btn===el)return;
-  const player=new Audio();
+  const player=new Audio();player.volume=outputLevel("game");
   const label=el.innerHTML.replace(/^<svg.*?<\/svg>/,'');
   playing={btn:el,player,label};
   el.innerHTML=icon('pause',16)+label;
@@ -564,6 +565,10 @@ export function mountDay(root,self,notice,buzz){
   const k=e.target.id==='mo-reply'?'send':e.target.id==='day-join'?'join':'';
   if(k){e.preventDefault();$('[data-day='+k+']')?.click()}
  }
+ function adjust(e){
+  if(playing&&e.target?.dataset?.level==='game')playing.player.volume=outputLevel('game')
+ }
+ document.addEventListener('input',adjust);
  function visibility(){if(document.hidden)silence();else d.collect()}
  const fit=()=>root.style.setProperty('--dy-height',root.clientHeight+'px');
  const resize=window.ResizeObserver?new ResizeObserver(fit):null;
@@ -573,6 +578,7 @@ export function mountDay(root,self,notice,buzz){
  decoration(self.key).then(v=>{if(alive&&v&&!decor){decor=v;wall()}}).catch(()=>{});
  dayNative?.('opened');head();d.start();
  function stop(){
+  document.removeEventListener("input",adjust);
   alive=false;cancelCapture();off();resize?.disconnect();watcher.disconnect();
   window.removeEventListener('duoDay',dayEvent);document.removeEventListener('visibilitychange',visibility);
   root.removeEventListener('click',click);root.removeEventListener('keydown',enter);d.stop()

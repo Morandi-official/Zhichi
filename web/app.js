@@ -1,3 +1,4 @@
+import {playbackGain} from './gain.js';
 import {btLevels,btLimitHint} from './bt-levels.js';
 import {dayNative} from './profile-store.js';
 import {dayStore} from './day-store.js';
@@ -475,7 +476,7 @@ const adjustMedia=listenLevels((k,value)=>{
   }
  }
  else {
-  desk.gameVolume(value);session?.fx.mem.movie?.volume?.(value);session?.fx.sand?.volume(value)
+  desk.gameVolume(value);session?.fx.mem.movie?.volume?.(playbackGain(value));session?.fx.sand?.volume(value)
  }
 });
 window.duoMediaKey=step=>{

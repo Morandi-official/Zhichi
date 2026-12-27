@@ -153,7 +153,7 @@ let game=open();
  assert.equal(game.canvas,classic.canvas);
  assert.equal(switched,1);
  assert.equal(other.reloads,0);
- assert.equal(other.volume,.3);
+ assert.equal(other.volume,.3*.6*1.4);
  assert.equal(other.stream,voice);
  late();other.draw();
  assert.deepEqual(samples,[world.canvas,classic.canvas]);

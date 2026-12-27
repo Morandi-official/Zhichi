@@ -70,7 +70,8 @@ export class StarLink{
    // Extrapolate flight locally. Coasting, motion and idle get different cadences.
    const idle=c[2]===c[1]&&Math.abs(c[8]-c[9])<.0001;
    if(this.force||key!==this.key||ms-this.last>=(idle?920:235)){
-    if(this.send({kind:'tree',c,rev:this.rev,count:this.packets.length,n:++this.seq,at:Math.round(this.clock())})){
+    const mail=this.scene.postClock?.();
+    if(this.send({kind:'tree',c,...(mail>=0?{mail}:{}),rev:this.rev,count:this.packets.length,n:++this.seq,at:Math.round(this.clock())})){
      this.force=false;this.key=key;this.last=ms
     }
    }
@@ -102,7 +103,7 @@ export class StarLink{
    if(!validCamera(d.c)||d.n<=this.seq||!int(d.count)||d.count<0||d.count>maximum*5||!int(d.at))return;
    if(this.rev!==d.rev){this.reset();this.rev=d.rev;this.scene.clear()}
    this.expected=d.count;this.seq=d.n;
-   this.scene.follow(d.c,Math.min(1200,Math.max(0,this.clock()-d.at)));
+   this.scene.follow(d.c,Math.min(1200,Math.max(0,this.clock()-d.at)),d.mail);
    return
   }
   if(d.kind!=='photo'||d.rev!==this.rev||!this.expected||d.n<0||d.n>=this.expected||

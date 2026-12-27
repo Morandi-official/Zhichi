@@ -325,7 +325,7 @@ final class SandProcess implements SandHost.Engine,ServiceConnection,SurfaceHold
     @Override public void quality(int targetHz,int volume){
         if(targetHz>0)hz=targetHz;
         gain=volume;
-        if(ready&&run)send(QUALITY,hz,gain,null);
+        if(ready&&(run||attached))send(QUALITY,hz,gain,null);
     }
     void rank(boolean close){
         if(run&&ready&&attached&&!reduced&&!restoring&&offerTicket==0)

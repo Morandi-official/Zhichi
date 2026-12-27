@@ -22,8 +22,9 @@ public final class LocalGame {
     private boolean buying;
     private int offerPrice;
     private volatile int volume=100,hz=60;
-    private volatile boolean queued;
-    private int lastHz;
+    // Only the Android main thread owns the pending job and its result.
+    private boolean queued;
+    private int lastHz,lastVolume=-1;
     private long question;
     private static native int frameNumber();
     private volatile int sampleEpoch;
@@ -412,7 +413,7 @@ public final class LocalGame {
     }
 
     public void active(boolean on){
-        if(on){current=this;lastHz=0;return;}
+        if(on){current=this;lastHz=0;lastVolume=-1;return;}
         if(current!=this)return;
         measure(false);
         current=null;
@@ -481,29 +482,46 @@ public final class LocalGame {
         }
     };
     public void qualityChanged(int target,int gain){
+        if(gain<0||gain>100)return;
         if(target>0)hz=target;
         volume=gain;
         main.removeCallbacks(update);
         if(current==this)update.run();
     }
+    // One job at a time. Read the latest slider value on UnityMain and
+    // reconcile it again on Android after the write. Otherwise, if a GL
+    // job is running as the slider reaches 100%, the last event is lost:
+    // full volume has no periodic rescan to correct the stale lower value.
     private final Runnable update=new Runnable(){
         public void run(){
-            if(current!=LocalGame.this)return;
-            if(!queued){
-                queued=true;
-                final int ticket=generation;
-                player.queueGLThreadEvent(()->{
-                    try{
-                        if(current!=LocalGame.this||ticket!=generation||!linked())return;
-                        int target=hz;
-                        if(quality(lastHz==target?0:target,volume)>=0)lastHz=target;
-                    }catch(LinkageError unsupported){/* leave game playing */}
-                    finally{queued=false;}
+            if(current!=LocalGame.this||queued)return;
+            queued=true;
+            final int ticket=generation,previous=lastVolume,rate=lastHz;
+            player.queueGLThreadEvent(()->{
+                if(ticket!=generation||current!=LocalGame.this)return;
+                int target=hz,requested=volume;
+                // Do not fade through higher values on initial load,
+                // resume or mute. Smooth only large live changes.
+                int next=previous<0||requested==0?requested:
+                        Math.max(previous-25,Math.min(previous+25,requested));
+                int count=-1;
+                try{
+                    if(linked())count=quality(rate==target?0:target,next);
+                }catch(LinkageError unsupported){/* leave game playing */}
+                final int result=count;
+                main.post(()->{
+                    if(ticket!=generation||current!=LocalGame.this)return;
+                    queued=false;
+                    if(result>=0){lastHz=target;lastVolume=next;}
+                    // Reconcile even if this write failed. A pause invalidates
+                    // this ticket and the new session owns its own queue.
+                    if(requested!=volume||target!=hz)run();
+                    else if(result>=0&&next!=volume)main.postDelayed(this,16);
+                    // The pool may create new sources. Unity owns the music
+                    // and effects toggles. Never unmute, stop or restart them.
+                    else if(volume<100)main.postDelayed(this,volume==0?125:400);
                 });
-            }
-            // New sounds may start on another AudioSource. Full gain needs
-            // no recurring work once it has been restored.
-            if(volume<100)main.postDelayed(this,500);
+            });
         }
     };
     private static long checkout(long quote,int cost){

@@ -593,7 +593,9 @@ export class Downlink{
   const buf=c.createBuffer(1,n,rate),data=buf.getChannelData(0);
   for(let k=0;k<n;k++)data[k]=view.getInt16(10+2*k,true)/32768;
   const source=c.createBufferSource();source.buffer=buf;
-  source.connect(bus.out);this.voices.add(source);
+  // The guest receives a pre-fader mix. Use their own game fader,
+  // without applying the background music duck a second time.
+  source.connect(bus.monitor??bus.out);this.voices.add(source);
   source.onended=()=>{this.voices.delete(source);source.disconnect()};
   if(this.playAt<c.currentTime+.004)this.playAt=c.currentTime+.026;
   source.start(this.playAt);this.playAt+=buf.duration

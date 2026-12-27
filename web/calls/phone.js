@@ -3,7 +3,7 @@ import {alignPlayout,negotiatedRepair} from './repair.js';
 import {startCamera,sourceSample,backoff,observeRtc,assessCamera,preferHD,highGame,wanted,sending,fastModes} from './rate.js';
 import {paceCamera,reduced} from './rtc-pace.js';
 import {key,native,read,store} from '../platform.js';
-import {volume} from './volume.js';
+import {outputLevel} from './volume.js';
 import {CallView} from './view.js';
 import {CallStats,primaryVideo} from './stats.js';
 import {SmoothMeter} from './smooth.js';
@@ -327,7 +327,7 @@ export class Phone{
   const s=this.s;
   if(s?.android){s.android.configure();return}
   if(!s?.ctx||!s.output||s.ctx.state==='closed')return;
-  s.output.gain.setTargetAtTime(s.quiet?0:volume('call'),s.ctx.currentTime,.009)
+  s.output.gain.setTargetAtTime(s.quiet?0:outputLevel('call'),s.ctx.currentTime,.009)
  }
  action(cmd){
   const s=this.s;if(!s)return;
@@ -427,7 +427,7 @@ export class Phone{
  }
  connect(s){
   clearTimeout(s.timer);
-  if(!s.android){s.output=speechOutput(s.ctx);s.output.gain.value=volume('call')}
+  if(!s.android){s.output=speechOutput(s.ctx);s.output.gain.value=outputLevel('call')}
   s.phase='talk';s.since=performance.now();s.mini=true;
   this.mix(true);native?.callActive?.(true);notifyCamera(s);this.draw();
   if(s.android)s.android.connect();
@@ -492,7 +492,7 @@ export class Phone{
   try{
    s.ctx=new AudioContext({latencyHint:'interactive'});
    s.ctx.resume().catch(()=>{});
-   s.output=speechOutput(s.ctx);s.output.gain.value=s.quiet?0:volume('call');
+   s.output=speechOutput(s.ctx);s.output.gain.value=s.quiet?0:outputLevel('call');
    const input=await navigator.mediaDevices.getUserMedia({audio,video:video?face(s.front,720):false});
    if(this.s!==s){input.getTracks().forEach(hangup);return}
    s.mic=input.getAudioTracks()[0];s.camera=input.getVideoTracks()[0];

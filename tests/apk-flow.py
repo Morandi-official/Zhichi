@@ -813,7 +813,7 @@ async def cinema(p,q):
   assert len(clip)==60
   for j in (p,q):await j.evaluate("Duo.browseHz=()=>120")
  xt='--xt' in sys.argv
- video_level=65 if xt else 100
+ video_level=100
  entry='cinema/xt' if xt else 'cinema'
  prefix='xt:' if xt else ''
  if xt:

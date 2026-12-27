@@ -219,7 +219,7 @@ def main():
         (work / "CacheCheck.java").write_text(CHECK)
         source = PROJECT / "android/src/cn/twoplay/arcade/BtPlayer.java"
         subprocess.run(["java", "-jar", PROJECT / "tools/ecj.jar", "-17", "-proc:none",
-                        "-encoding", "UTF-8", "-d", work, source, *work.glob("*.java")],
+                        "-encoding", "UTF-8", "-d", work, source, source.with_name("PlaybackLevel.java"), *work.glob("*.java")],
                        check=True, timeout=45)
         subprocess.run(["java", "-ea", "-cp", work, "cn.twoplay.arcade.CacheCheck", work],
                        check=True, timeout=20)
