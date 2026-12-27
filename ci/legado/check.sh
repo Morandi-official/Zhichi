@@ -73,4 +73,4 @@ app=cn.twoplay.arcade.unity
 adb logcat -c
 adb shell am start -W -n "$app/cn.twoplay.arcade.Launcher" >/dev/null
 trap 'adb logcat -d -s AndroidRuntime:E |grep -E "(Exception|Error|Caused by:|\.arcade\.|\.legado\.)"|head -24|cut -c1-230 || :; adb emu kill >/dev/null 2>&1 || :' EXIT
-timeout 440 python3 -IB "$src/check.py"
+timeout 250 python3 -IB "$src/check.py"

@@ -229,6 +229,8 @@ def next_chapter():
 def native(reopen):
     step("native reader shelf")
     last=None
+    started=False
+    misses=0
     deadline=time.monotonic()+100
     while time.monotonic()<deadline:
         time.sleep(2)
@@ -244,7 +246,15 @@ def native(reopen):
         target=next((a for a in ('cn.twoplay.arcade.MainActivity','io.legado.app.ui.main.MainActivity','io.legado.app.ui.welcome.WelcomeActivity','io.legado.app.ui.about.CrashReportActivity') if any(a in row and 'ResumedActivity' in row for row in activity.splitlines())), 'other')
         state=(target,len(nodes),sorted(texts.intersection({'agree & continue','next','done','finish','允许','书架','bookshelf','my','me','profile','explore','rss','crash report','restart app','我的','大厅','welcome','skip','ok','grant','allow'})))
         if last!=state:print('CHECK reader activity, nodes, known labels',*state,flush=True);last=state
-        if target.endswith('CrashReportActivity'):
+        if target.endswith('WelcomeActivity'):started=True
+        if started and target=='cn.twoplay.arcade.MainActivity':misses+=1
+        if target.endswith('CrashReportActivity') or misses>1:
+            errors=sh('logcat','-d','-v','brief','-s','AndroidRuntime:E','ActivityTaskManager:I','libc:F','DEBUG:F','art:E','ActivityManager:I',soft=True)
+            for row in errors.splitlines()[-420:]:
+                if any(k in row for k in ('Caused by:','FATAL EXCEPTION','Fatal signal','tombstone','Exception:','java.lang.','native crash','Process cn.twoplay.arcade.unity:reader','io.legado.app.ui.','ReaderBootstrap','NoClassDef','SecurityException','AndroidRuntime','VerifyError','UnsatisfiedLinkError')):
+                    print('DIAG',re.sub(r'(/data/|https?://)\S+','[path]',row.split(' extras')[0])[:208],flush=True)
+            print("reader still alive",bool(sh('pidof',APP+':reader',soft=True)),flush=True)
+
             errors=sh('logcat','-d','-s','AndroidRuntime:E',soft=True)
             print('ERROR classes', re.findall(r'(?:Caused by: )([a-zA-Z.]+(?:Exception|Error))',errors)[-6:],flush=True)
             raise ProbeError('native-crash-report')
@@ -269,7 +279,9 @@ def main():
     check('fixture=ok' in seed and 'INSTRUMENTATION_CODE: -1' in seed, 'profile-seed')
     sh('am', 'force-stop', APP)
     step('four tabs and inline room actions')
-    tap(start(), '阅读', True)
+    landing=start()
+    sh('logcat','-c')
+    tap(landing, '阅读', True)
 
     native(False)
     isolated()
