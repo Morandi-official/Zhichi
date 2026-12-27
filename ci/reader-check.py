@@ -1,0 +1,252 @@
+"""Offline smoke test of the shipped Android UI on a disposable API 35 AVD.
+Use accessibility and a built-in sample only. Never export any Android
+screenshots, source contents, profiles, window trees or logcat.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+SERIAL = 'emulator-5554'
+APP = 'cn.twoplay.arcade.unity'
+MAIN = APP + '/cn.twoplay.arcade.MainActivity'
+LABELS = ('大厅', '阅读', '日常', '我的')
+TITLE = '星光落在窗台'
+SECOND = '第二章清晨'
+XML = '/data/local/tmp/reader-check.xml'
+stage = 'runner guard'
+
+
+class ProbeError(Exception):
+    """Use only fixed status messages. Subprocess output stays on the AVD runner."""
+
+
+def check(test, code):
+    if not test:
+        raise ProbeError(code)
+
+
+def step(name):
+    global stage
+    stage = name
+    print('CHECK', stage, flush=True)
+
+
+def adb(*args, timeout=40, soft=False):
+    p = subprocess.run(['adb', '-s', SERIAL, *args], timeout=timeout,
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if p.returncode and soft:
+        return ''
+    check(p.returncode == 0, 'adb-failed')
+    return p.stdout.decode('utf-8', 'replace').strip()
+
+
+def sh(*args, **kw):
+    return adb('shell', *args, **kw)
+
+
+def isolated():
+    check(sh('settings', 'get', 'global', 'airplane_mode_on') == '1', 'airplane-mode')
+    for family in ('-4', '-6'):
+        routes = sh('ip', family, 'route', 'show', 'table', 'all')
+        check(not re.search(r'^default .*dev (wlan|rmnet|eth)', routes, re.M), 'external-route')
+
+
+def guard():
+    required = {'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_ACTIONS': 'true',
+                'GITHUB_REPOSITORY': 'Morandi-official/Zhichi', 'GITHUB_REPOSITORY_ID': '1505056345',
+                'GITHUB_REF': 'refs/heads/main', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+                'GITHUB_ACTOR_ID': '204281968', 'GITHUB_ACTOR': 'Morandi-official',
+                'GITHUB_TRIGGERING_ACTOR': 'Morandi-official', 'ANDROID_SERIAL': SERIAL}
+    check(all(os.environ.get(k) == v for k, v in required.items()), 'hosted-only')
+    check(Path.cwd() == Path(os.environ['RUNNER_TEMP']), 'scratch-only')
+    check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
+    check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
+    check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
+    check('versionCode=146 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    isolated()
+
+
+def foreground():
+    data = sh('dumpsys', 'activity', 'activities')
+    return any(MAIN in line and 'ResumedActivity' in line for line in data.splitlines())
+
+
+def screen():
+    # Dump with the exact stock UIAutomator service, only on the synthetic AVD.
+    if not foreground():
+        return []
+    msg = sh('uiautomator', 'dump', XML, soft=True)
+    if XML not in msg or 'ERROR:' in msg:
+        return []
+    try:
+        root = ET.fromstring(adb('exec-out', 'cat', XML))
+    except ET.ParseError:
+        return []
+    items = []
+    for n in root.iter('node'):
+        if n.get('package') != APP or n.get('enabled') != 'true':
+            continue
+        b = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', n.get('bounds', ''))
+        if not b:
+            continue
+        x0, y0, x1, y1 = map(int, b.groups())
+        if not (0 <= x0 < x1 <= 540 and 0 <= y0 < y1 <= 1200):
+            continue
+        if (n.get('checkable') == 'true' or n.get('class') == 'android.widget.Switch') and x0 > 315:
+            items.append(('#switch', (x0+x1)//2, (y0+y1)//2))
+        for attr in ('text', 'content-desc'):
+            label = n.get(attr, '').strip()
+            if label:
+                items.append((label, (x0+x1)//2, (y0+y1)//2))
+    return items
+
+
+def locate(items, label, nav=False):
+    return next(((x, y) for name, x, y in items if name == label and (not nav or y > 930)), None)
+
+
+def wait_for(predicate, seconds=50):
+    end = time.monotonic() + seconds
+    seen = False
+    while time.monotonic() < end:
+        rows = screen()
+        if rows:
+            seen = True
+            if predicate(rows):
+                return rows
+        time.sleep(.65)
+    if not foreground():
+        raise ProbeError('not-foreground')
+    raise ProbeError('expected-ui-missing' if seen else 'empty-accessibility-tree')
+
+
+def tap(rows, label, nav=False):
+    pt = locate(rows, label, nav)
+    check(pt and foreground(), 'wrong-tap-target')
+    sh('input', 'tap', *map(str, pt))
+    time.sleep(.7)
+
+
+def hall():
+    rows = wait_for(lambda r: all(locate(r, k, True) for k in LABELS) and
+                    locate(r, '建房') and locate(r, '加入房间'))
+    xs = [locate(rows, k, True)[0] for k in LABELS]
+    check(all(a < b for a, b in zip(xs, xs[1:])), 'tab-order')
+    check(not locate(rows, '好友房间', True), 'old-tab')
+    return rows
+
+
+def start():
+    isolated()
+    sh('input', 'keyevent', 'KEYCODE_WAKEUP')
+    sh('wm', 'dismiss-keyguard')
+    sh('am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c',
+       'android.intent.category.LAUNCHER', '-f', '0x10200000', '-n', MAIN)
+    return hall()
+
+
+def catalogue():
+    with ZipFile('smoke.apk') as package:
+        source = package.getinfo('assets/reader/catalog.json')
+        check(0 < source.file_size <= 12*1024*1024, 'catalogue-size')
+        rows = json.loads(package.read(source))
+    check(isinstance(rows, list) and rows, 'no-sources')
+    check(len({s['bookSourceUrl'] for s in rows}) == len(rows), 'duplicate-sources')
+    recommended = [s['bookSourceName'] for s in rows if s.get('enabled') is True]
+    check(0 < len(recommended) <= 16, 'default-source-count')
+    return len(rows), recommended
+
+
+def compact(rows):
+    return ''.join(''.join(k.split()) for k, x, y in rows)
+
+
+def source_label(rows, count):
+    return next((k for k, x, y in rows if ''.join(k.split()) == '书源·' + str(count)), None)
+
+
+def source_settings(count, recommended):
+    rows = wait_for(lambda r: locate(r, '阅读示例') and source_label(r, count))
+    tap(rows, source_label(rows, count))
+
+    def counter(r, n):
+        return re.search(str(count) + r'个书源·已启用' + str(n) + r'(?!\d)', compact(r))
+
+    total = len(recommended)
+    rows = wait_for(lambda r: locate(r, '恢复推荐') and counter(r, total))
+    # The right-hand controls expose role=switch. Some WebView releases
+    # flatten that role but retain the accessible name on the button.
+    target = next(((x, y) for k, x, y in rows if x > 345 and 260 < y < 970
+                   and (k == '#switch' or k in recommended)), None)
+    check(target and foreground(), 'source-switch')
+    sh('input', 'tap', *map(str, target))
+    changed = wait_for(lambda r: counter(r, total-1))
+    tap(changed, '恢复推荐')
+    restored = wait_for(lambda r: counter(r, total))
+    tap(restored, '返回')
+    print('PASS packaged sources, toggle and restore', count, total, flush=True)
+
+
+def reading(rows, text):
+    return locate(rows, '目录') and text in compact(rows) and not locate(rows, '大厅', True)
+
+
+def next_chapter():
+    for _ in range(9):
+        rows = wait_for(lambda r: locate(r, '目录'))
+        pt = locate(rows, '下一章')
+        if pt and pt[1] < 1140:
+            tap(rows, '下一章')
+            return
+        check(foreground(), 'reader-scroll')
+        sh('input', 'swipe', '258', '920', '258', '384', '360')
+    raise ProbeError('missing-next-chapter')
+
+
+def main():
+    guard()
+    count, recommended = catalogue()
+    step('synthetic offline profile')
+    seed = sh('am', 'instrument', '-w', '-e', 'phase', 'seed',
+              'cn.twoplay.updateprobe/.ProfileFixture', timeout=70)
+    check('fixture=ok' in seed and 'INSTRUMENTATION_CODE: -1' in seed, 'profile-seed')
+    sh('am', 'force-stop', APP)
+    step('four tabs and inline room actions')
+    tap(start(), '阅读', True)
+    step('source management without network access')
+    source_settings(count, recommended)
+    isolated()
+    step('open built-in sample and turn a page')
+    shelf = wait_for(lambda r: locate(r, '阅读示例'))
+    tap(shelf, '阅读示例')
+    wait_for(lambda r: reading(r, TITLE) and SECOND not in compact(r))
+    next_chapter()
+    wait_for(lambda r: reading(r, SECOND))
+    print('PASS standalone reader opened the second chapter', flush=True)
+    # Cold stop while still reading. The saved chapter cannot come from a
+    # surviving WebView or the previous tab's JavaScript object.
+    sh('am', 'force-stop', APP)
+    step('cold restart and resume from shelf')
+    tap(start(), '阅读', True)
+    shelf = wait_for(lambda r: locate(r, '接着读') and TITLE in compact(r))
+    tap(shelf, '接着读')
+    wait_for(lambda r: reading(r, SECOND))
+    sh('input', 'keyevent', 'KEYCODE_BACK')
+    shelf = wait_for(lambda r: locate(r, '接着读') and locate(r, '大厅', True))
+    tap(shelf, '大厅', True)
+    hall()
+    isolated()
+    print('PASS retained chapter after cold restart, Android back, shelf and hall', flush=True)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        reason = str(e) if isinstance(e, ProbeError) else type(e).__name__
+        raise SystemExit('FAIL ' + stage + ' / ' + reason) from None
