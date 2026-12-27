@@ -198,7 +198,7 @@ public final class ShelfFixture extends Instrumentation {
         final java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
         final String[] state={"media-timeout"};
         final android.media.browse.MediaBrowser[] b=new android.media.browse.MediaBrowser[1];
-        runOnMainSync(()->{
+        runOnMainSync(new Runnable(){public void run(){
             try{
                 b[0]=new android.media.browse.MediaBrowser(ctx,name,new android.media.browse.MediaBrowser.ConnectionCallback(){
                     @Override public void onConnectionFailed(){state[0]="media-refused";done.countDown();}
@@ -214,9 +214,9 @@ public final class ShelfFixture extends Instrumentation {
                 },null);
                 b[0].connect();
             }catch(RuntimeException e){state[0]="bind-"+e.getClass().getSimpleName();done.countDown();}
-        });
+        }});
         boolean ready=done.await(20,java.util.concurrent.TimeUnit.SECONDS);
-        runOnMainSync(()->{if(b[0]!=null)b[0].disconnect();});
+        runOnMainSync(new Runnable(){public void run(){if(b[0]!=null)b[0].disconnect();}});
         require(ready&&"ok".equals(state[0]),state[0]);
     }
     @Override public void onStart(){
