@@ -186,13 +186,20 @@ def add_reader_components(manifest, app):
         # activity style after mounting that process's resources.
         if changes:
             options['configChanges'] = changes
-        component('activity', 'io.legado.app.'+name, theme='@android:style/Theme.Material.Light.NoActionBar', **options)
+        return component('activity', 'io.legado.app.'+name, theme='@android:style/Theme.Material.Light.NoActionBar', **options)
 
     locale = 'locale|screenLayout|uiMode|layoutDirection'
     rotate = locale+'|orientation|screenSize'
     resize = rotate+'|smallestScreenSize'
-    activity('ui.main.MainActivity', resize, alwaysRetainTaskState='true',
+    # Upstream MainIntent.createHomeIntent asks PackageManager for the app's
+    # front door, including after first setup. Android checks MAIN/INFO first.
+    # Only callers within this UID may enter this private reader route. Keep
+    # MAIN/LAUNCHER on the hall alone. Never forward arbitrary external extras.
+    shelf = activity('ui.main.MainActivity', resize, alwaysRetainTaskState='true',
              windowSoftInputMode='adjustResize', supportsPictureInPicture='true')
+    internal = ET.SubElement(shelf, 'intent-filter')
+    ET.SubElement(internal, 'action', {a+'name':'android.intent.action.MAIN'})
+    ET.SubElement(internal, 'category', {a+'name':'android.intent.category.INFO'})
     activity('ui.welcome.WelcomeActivity', locale, windowSoftInputMode='stateHidden|adjustPan')
     activity('lib.permission.PermissionActivity')
     activity('ui.qrcode.QrCodeActivity', locale, launchMode='singleTask')
@@ -246,6 +253,7 @@ def verify_reader(dest, tree):
         shell = out.read('classes.dex')
         for suffix in ('','$Bootstrap'):
             check(('L'+FACTORY.replace('.','/')+suffix+';').encode() in shell,'Reader factory not compiled')
+    check('android.intent.category.INFO' in tree, 'Reader internal navigation not declared')
     check("android.permission.USE_BIOMETRIC" in tree, "Reader security preferences need biometric availability checks")
     check(FACTORY in tree and FACTORY+'$Bootstrap' in tree and 'io.legado.app.ui.main.MainActivity' in tree)
     check(APPLICATION_ID+'.reader.boot' in tree and APPLICATION_ID+'.fileProvider' in tree)
