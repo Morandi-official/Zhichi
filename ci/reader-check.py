@@ -640,7 +640,7 @@ def search_fixture_books():
     print('PASS reader back to shelf, app hall and airplane mode still enabled', flush=True)
 
 
-def test_car(landing):
+def test_car(landing,reopen=False):
     step('original car UI from signed-in fixture profile, offline')
     import runpy
     probe=runpy.run_path(str(Path(__file__).resolve().parent/'music-probe/probe.py'))
@@ -678,6 +678,7 @@ def test_car(landing):
             labels=' '.join(s for n in nodes for s in (n.get('text',''),n.get('content-desc','')))
             check(not any(n.get('package')=='com.android.permissioncontroller' for n in tree),'system-permission')
             if not accepted and '隐私' in labels and '网易云' in labels:
+                check(not reopen, 'privacy prompt appeared again')
                 buttons=[n for n in nodes if n.get('text','').strip() in ('同意','同意并继续','同意并使用','我同意','同意并进入','同意并开启') and n.get('enabled')=='true']
                 check(len(buttons)==1,'privacy-screen')
                 isolated()
@@ -694,7 +695,7 @@ def test_car(landing):
             if active(car) and hits>=2 and len(nodes)>=5:
                 time.sleep(4)
                 check(active(car) and sh('pidof',APP+'.music',soft=True),'player-gone')
-                check(accepted,'no-first-launch')
+                check(accepted or reopen,'no-first-launch')
                 opened=True
                 print('PASS original car RN home alive with navigation controls',flush=True)
                 break
@@ -717,7 +718,13 @@ def test_car(landing):
         rows=wait_for(lambda r:locate(r,'大厅',True))
         tap(rows,'大厅',True)
         print('PASS back to original shell from music',flush=True)
-        return hall()
+        rows=hall()
+        if not reopen:
+            sh('am','force-stop',APP)
+            isolated()
+            rows=test_car(start(),True)
+            print('PASS second cold start, original player navigation and no repeated consent',flush=True)
+        return rows
     except ProbeError:
         trace=adb('logcat','-b','crash','-d','-v','raw',soft=True)
         print('CHECK crash class',re.findall(r'\b[A-Za-z0-9_.$]+(?:Exception|Error)\b',trace)[:12],flush=True)
