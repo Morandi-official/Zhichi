@@ -1,6 +1,12 @@
 """Disposable offline emulator, no account, no cloud connection, no media access."""
-import subprocess as sp, xml.etree.ElementTree as ET, time, re
+import subprocess as sp, xml.etree.ElementTree as ET, time, re, os, json
 app='cn.twoplay.arcade.unity'
+# Never target a USB phone, personal emulator or a cloud data directory.
+assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
+assert os.environ.get('ANDROID_SERIAL')=='emulator-5554'
+assert sp.check_output(['adb','emu','avd','name'],text=True).splitlines()[0].strip()=='sand-avd'
+assert os.getcwd()==os.environ['RUNNER_TEMP']
+
 def adb(*cmd):
     return sp.check_output(['adb','shell',*cmd],text=True,timeout=22)
 def dump():
@@ -18,11 +24,11 @@ def tap(n):
     x,y,a,b=map(int,re.findall(r'\d+',n.get('bounds')))
     adb('input','tap',str((x+a)//2),str((y+b)//2))
 def await_shelf():
-    time.sleep(7)
+    time.sleep(5)
     for i in range(14):
         nodes=dump()
         labels=[label(n) for n in nodes if label(n)]
-        print('Reader UI',len(nodes),[x[:27] for x in labels if len(x)<42][:24],flush=True)
+        print('Reader UI',len(nodes),flush=True)
         if len(nodes)>5 and any(s in labels for s in ('Bookshelf','书架','My','我的','Books','Discover','发现','Library','Shelf')):
             return nodes
         for n in reversed(nodes):
@@ -35,10 +41,15 @@ def inspect_tab(nodes,choices):
         if label(n).lower() in choices:
             tap(n);time.sleep(2)
             after=dump()
-            print('tab',label(n),[label(m)[:30] for m in after if 0<len(label(m))<35][:20],flush=True)
+            print('PASS known navigation tab',len(after),flush=True)
             assert len(after)>6 and any(m.get('package')==app for m in after)
             return after
     raise AssertionError('missing tab')
+def verify_isolated():
+    assert adb('settings','get','global','airplane_mode_on').strip()=='1'
+    routes='\n'.join(adb('ip',v,'route','show','table','all') for v in ('-4','-6'))
+    assert not re.search(r'^default .*dev (wlan|rmnet|eth)',routes,re.M)
+verify_isolated()
 nodes=await_shelf()
 print('PASS shelf')
 nodes=inspect_tab(nodes,('my','me','profile','我的','more','settings'))
@@ -126,6 +137,14 @@ def exercise_book():
             continue
         if body(nodes) and 'fixture dispatched' in marks and ('read synthetic text' in marks or 'fixture document granted' in marks):
             print('PASS native TXT body visible from controlled document',flush=True)
+            # Exercise real user page turns. Do not seed, fake or synthesize a
+            # chapter index in the database. The isolated post-stop probe later
+            # requires non-zero position and an exact match across three launches.
+            for turn in range(3):
+                adb('input','swipe','466','660','69','660','300')
+                time.sleep(1.1)
+            assert body(page('page turns')), 'actual reader lost body after user gestures'
+            time.sleep(2)
             break
         if choose(nodes,dismiss+actions):continue
         if at_shelf(nodes):
@@ -156,38 +175,76 @@ def exercise_book():
     raise AssertionError('native shelf title missing after restart')
 exercise_book()
 
-# FileAssociationActivity sends a JSON source array to the original
-# BookSourceViewModel. Its BatchImportDialog title is (selected/total).
-# Preview only. Never press Save, Confirm, a source row or any checkbox.
-def verify_isolated():
-    assert adb('settings','get','global','airplane_mode_on').strip()=='1'
-    routes='\n'.join(adb('ip',v,'route','show','table','all') for v in ('-4','-6'))
-    assert not re.search(r'^default .*dev (wlan|rmnet|eth)',routes,re.M)
-def preview_sources():
+
+def isolate():
     verify_isolated()
     adb('am','force-stop',app)
-    adb('am','start','-W','-n',app+'/cn.twoplay.arcade.Launcher','--ez','qa_rules','true')
-    try:
-        for i in range(16):
-            time.sleep(1.6)
-            nodes=[n for n in dump() if n.get('package')==app]
-            labels=[n.get(k,'').strip().casefold() for n in nodes for k in ('text','content-desc') if n.get(k)]
-            known={'deselect all','select all','import book sources','sources management','import failed','invalid format','crash report','restart app','cancel','setting','confirm','全不选','全选','导入书源'}
-            flags=sorted(known.intersection(labels))
-            matches=[m for v in labels for m in re.findall(r'(?<!\d)(\d{1,3})\s*/\s*(\d{1,3})(?!\d)',v)]
-            total=next((int(t) for chosen,t in matches if t=='286' and int(chosen)<=286),0)
-            markers=sum(any(x in v for v in labels) for x in ('梧桐中文','笔趣阁','速读谷','书满屋网'))
-            log=adb('logcat','-d','-s','DuoReaderFixture:I')
-            reads=log.count('read pinned JSON')
-            print('Source preview',i,'nodes',len(nodes),'markers',markers,'count',total,
-                  'controls',flags,'opens',reads,flush=True)
-            assert not {'crash report','restart app','import failed','invalid format'}.intersection(flags)
-            if total==286 and reads>=2 and 'fixture rules permission' in log and (
-                markers or {'deselect all','select all','全不选','全选'}.intersection(flags)):
-                print('PASS original MD3 import preview reports 286 rules, no selection, save or activation by test',flush=True)
-                return
-        raise AssertionError('Native 286-rule import preview not verified')
-    finally:
-        adb('am','force-stop',app)
-        verify_isolated()
-preview_sources()
+    assert not adb('pidof',app+':reader','||','true').strip(),'reader process still active'
+    adb('logcat','-c')
+
+def stage(op):
+    isolate()
+    adb('am','start','-W','-n',app+'/cn.twoplay.arcade.Launcher','--es','qa_probe',op)
+    until=time.monotonic()+27
+    while time.monotonic()<until:
+        raw=adb('logcat','-d','-s','ReaderSeedProbe:I')
+        fail=re.search(r'FAIL ([A-Za-z0-9_-]{1,52})',raw)
+        if fail:raise AssertionError(op+' '+fail.group(1))
+        ok=re.search(r'PASS '+op+r' catalog=(\d+) existing=(\d+) progress=nonzero',raw)
+        if ok:
+            assert not adb('pidof',app+':reader','||','true').strip(),'probe invoked production process'
+            print('PASS',op,'seed count',int(ok[1]),'native intersections',int(ok[2]),'nonzero reading progress and shelf',flush=True)
+            return
+        time.sleep(.5)
+    raise AssertionError('probe timeout '+op)
+
+def management(nodes):
+    # Show the original native controls, never select a source or request its host.
+    ours=inspect_tab(nodes,('my','me','profile','我的'))
+    assert choose(ours,('sources management','book sources','书源管理','书源')),'missing native source management'
+    with open('assets/qa-expected.json',encoding='utf8') as f:
+        names={' '.join(r['n'].casefold().split()) for r in json.load(f)}
+    names.update(('syntheticconflict','syntheticuser'))
+    for attempt in range(7):
+        labels={normalized(n) for n in page('native sources') if label(n)}
+        hits={name for name in names if len(name)>1 and any(name in s for s in labels)}
+        if hits:
+            print('PASS seeded or preserved names visible in the original MD3 source manager',len(hits),flush=True)
+            return
+    raise AssertionError('native source manager visible rows not verified')
+
+def launch_update(name=None):
+    isolate()
+    if name:
+        out=sp.check_output(['adb','install','-r','--no-streaming',name],timeout=65,text=True)
+        assert 'Success' in out
+        print('PASS in-place install',name,flush=True)
+    verify_isolated()
+    assert re.search(r'versionCode=151\b',adb('dumpsys','package',app))
+    adb('am','start','-W','-n',app+'/cn.twoplay.arcade.Launcher')
+    until=time.monotonic()+50
+    while time.monotonic()<until:
+        log=adb('logcat','-d','-s','ReaderSeeds:I')
+        stage=re.search(r'unavailable (\d+)',log)
+        if stage: raise AssertionError('production auto-import failed at stage '+stage[1])
+        if re.search(r'ReaderSeeds\s*:\s*ready\b',log):break
+        time.sleep(.5)
+    else:raise AssertionError('no automatic completion from production ReaderSeeds')
+    for i in range(10):
+        nodes=page('upgraded shelf')
+        if at_shelf(nodes):
+            print('PASS pre-update local book is visible in the native shelf',flush=True)
+            return nodes
+        if body(nodes):adb('input','keyevent','KEYCODE_BACK')
+        elif not choose(nodes,dismiss):choose(nodes,shelf_labels)
+    raise AssertionError('old local book missing after in-place update')
+
+stage('baseline')  # 150 native reader, synthetic custom source and one colliding URL
+management(launch_update('update.apk'))
+stage('post')      # inspect the complete catalogue, then edit one source and delete another
+launch_update()
+stage('restart')   # cold process restart with an unchanged catalogue
+launch_update('delta.apk')
+stage('reinstall') # same URLs and payload, different bytes to force a new catalogue batch
+isolate()
+print('PASS actual 150 to 151 offline reader-host upgrade, custom source, URL conflict, edit, deletion, native book and reading progress',flush=True)

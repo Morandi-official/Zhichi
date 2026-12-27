@@ -16,33 +16,60 @@ platform="$ANDROID_HOME/platforms/android-35/android.jar"
 if [[ ! -f "$platform" ]];then sdkmanager 'platforms;android-35' >/dev/null;fi
 (
  cd "$base"
- mkdir classes reader assets
- # Public, immutable client input. Decode only JSON data. Never evaluate JS or visit source hosts.
- curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 400000 --max-time 90 \
-    -o catalog.js https://raw.githubusercontent.com/Morandi-official/Zhichi/647a731ff2b4bbd17c301e391373502423adcb7e/web/reader-catalog.js
- echo '0e8732e2574c17bc19ac2de9d563c570966b74521517194697873526916c7309  catalog.js'|sha256sum -c
- python3 -IB - <<'SOURCES'
-import json,hashlib
+ mkdir reader assets
+ # Read the exact standard JSON to be embedded. The fixture gets a reduced
+ # expectation list, with neither script evaluation nor source-host requests.
+ python3 -IB - "$src/sources.json" <<'SOURCES'
+import json,hashlib,sys
 from pathlib import Path
-source=Path('catalog.js').read_text('utf-8')
-assert source.startswith('export default ')
-rows=json.loads(source[15:])
-assert isinstance(rows,list) and len(rows)==286
-assert len({r['bookSourceUrl'] for r in rows})==286
-assert all(r['bookSourceUrl'].startswith('https://') and 'sourceUrls' not in r for r in rows)
-data=(json.dumps(rows,separators=(',',':'),ensure_ascii=False)+'\n').encode('utf-8')
-assert hashlib.sha256(data).hexdigest()=='32056fabafdbc75eab1c09132ae2d5fe1537e9c5d82dc9e7941451bb7e45632e'
-Path('assets/qa-sources.json').write_bytes(data)
-print('PASS pinned client JSON, 286 distinct source rules')
+data=Path(sys.argv[1]).read_bytes()
+rows=json.loads(data)
+assert len(data)<1048576 and isinstance(rows,list) and 3<=len(rows)<=20000
+assert len({r['bookSourceUrl'] for r in rows})==len(rows)
+assert all(isinstance(r['bookSourceUrl'],str) and r['bookSourceUrl']
+           and isinstance(r['bookSourceName'],str) and r['bookSourceName'] for r in rows)
+reduced=[]
+for r in rows:
+    one={'u':r['bookSourceUrl'],'n':r['bookSourceName']}
+    if isinstance(r.get('enabled'),bool): one['e']=r['enabled']
+    reduced.append(one)
+Path('assets/qa-expected.json').write_text(json.dumps(reduced,ensure_ascii=False,separators=(',',':')),'utf-8')
+Path('reader/sources.json').write_bytes(data)
+print('PASS seed input count',len(rows),'sha256',hashlib.sha256(data).hexdigest())
 SOURCES
  curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o reader/legado.apk https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.34/legado-3.26.34-comic-arm64-v8a.apk
  echo '2e20ddb6f384967dc84a7da3c9e43bb9afc35b972207d550c9afd0d065afe119  reader/legado.apk'|sha256sum -c
- javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d classes "$src"/*.java
- "$sdk/d8" --min-api 26 --lib "$platform" --output . classes/cn/twoplay/arcade/*.class
  "$sdk/aapt2" compile --dir "$src/res" -o res.zip
- "$sdk/aapt2" link -I "$platform" --manifest "$src/AndroidManifest.xml" -o base.apk res.zip
- zip -q -X -0 base.apk classes.dex reader/legado.apk assets/qa-sources.json
- "$sdk/zipalign" -P 16 4 base.apk unsigned.apk
+ for code in 150 151;do
+    mkdir "c$code" "d$code" "m$code"
+    if [[ "$code" == 150 ]];then
+       files=("$src/old/ReaderFactory.java" "$src/old/ReaderBootstrap.java")
+       embed=()
+    else
+       files=("$src/ReaderFactory.java" "$src/ReaderBootstrap.java" "$src/ReaderSeeds.java")
+       embed=(reader/sources.json)
+    fi
+    javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d "c$code"         "$src/Launcher.java" "$src/SeedProbe.java" "${files[@]}"
+    "$sdk/d8" --min-api 26 --lib "$platform" --output "d$code" "c$code"/cn/twoplay/arcade/*.class
+    sed "s/versionCode=\"150\"/versionCode=\"$code\"/" "$src/AndroidManifest.xml" > "m$code/AndroidManifest.xml"
+    "$sdk/aapt2" link -I "$platform" --manifest "m$code/AndroidManifest.xml" -o "base$code.apk" res.zip
+    zip -q -X -0 "base$code.apk" reader/legado.apk assets/qa-expected.json "${embed[@]}"
+    zip -q -X -j -0 "base$code.apk" "d$code/classes.dex"
+    "$sdk/zipalign" -P 16 4 "base$code.apk" "unsigned$code.apk"
+ done
+ # Same-version update with only one trailing LF in the seed asset.
+ # This changes the batch fingerprint without changing the catalogue.
+ printf '\n' >>reader/sources.json
+ zip -q -X -0 base151.apk reader/sources.json
+ "$sdk/zipalign" -P 16 4 base151.apk delta-unsigned.apk
+ python3 -IB - <<'DELTA'
+import zipfile
+def seeds(name):
+    with zipfile.ZipFile(name) as z:
+        return z.read("reader/sources.json")
+assert seeds("unsigned151.apk")+b'\n'==seeds("delta-unsigned.apk")
+DELTA
+ mv unsigned150.apk unsigned.apk
 )
 # Keep main's reviewed cold boot, scratch signing and idle checks. Stop at
 # the first provisioning step so neither APK can start with radios enabled.
@@ -86,9 +113,19 @@ done
 if grep -Eq '^default .*dev (wlan|rmnet|eth)' evidence/routes;then exit 1;fi
 test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
 echo 'PASS isolated API 35 AVD before install'
+# Same ephemeral signing key on both versions, no release secrets.
+"$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26    --v1-signing-enabled false --v4-signing-enabled false --out update.apk unsigned151.apk
+"$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26 --v1-signing-enabled false --v4-signing-enabled false --out delta.apk delta-unsigned.apk
+for item in smoke update delta;do
+   "$sdk/apksigner" verify --print-certs "$item.apk" > "evidence/$item.sign"
+   grep -F 'certificate SHA-256 digest:' "evidence/$item.sign" >"evidence/$item.cert"
+done
+cmp evidence/smoke.cert evidence/update.cert
+cmp evidence/smoke.cert evidence/delta.cert
+echo 'PASS both minimal hosts use the same ephemeral signing certificate'
 adb install --no-streaming smoke.apk >evidence/install.txt 2>&1
 app=cn.twoplay.arcade.unity
 adb logcat -c
 adb shell am start -W -n "$app/cn.twoplay.arcade.Launcher" >/dev/null
-trap 'adb logcat -d -s AndroidRuntime:E |grep -E "(Exception|Error|Caused by:|\.arcade\.|\.legado\.)"|head -24|cut -c1-230 || :; adb emu kill >/dev/null 2>&1 || :' EXIT
-timeout 440 python3 -IB "$src/check.py"
+trap 'adb emu kill >/dev/null 2>&1 || :' EXIT
+timeout 480 python3 -IB "$src/check.py"

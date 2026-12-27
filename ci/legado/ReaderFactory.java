@@ -71,6 +71,7 @@ public final class ReaderFactory extends AppComponentFactory {
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks(){
                 @Override public void onActivityPreCreated(Activity a,Bundle state){
                     a.getResources().addLoaders(assets);
+                    ReaderSeeds.install(app);
                     String name=a.getClass().getName();
                     a.setTheme(name.endsWith(".PermissionActivity")?0x7f140000:
                         name.contains(".association.")||name.endsWith(".SharedReceiverActivity")?0x7f14000d:0x7f140013);

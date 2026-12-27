@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.twoplay.arcade.unity" android:versionCode="148" android:versionName="1.8.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.twoplay.arcade.unity" android:versionCode="150" android:versionName="1.8.4">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
     <permission android:name="cn.twoplay.arcade.unity.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature" />
@@ -20,7 +20,6 @@
         </activity>
         <provider android:name="cn.twoplay.arcade.Launcher$Book" android:authorities="cn.twoplay.arcade.unity.qa.fixture" android:exported="false">
             <grant-uri-permission android:path="/RiverLantern.txt" />
-            <grant-uri-permission android:path="/LegadoRules.json" />
         </provider>
         <activity android:name="io.legado.app.ui.main.MainActivity" android:process=":reader" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:configChanges="locale|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|layoutDirection" android:alwaysRetainTaskState="true" android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize" android:supportsPictureInPicture="true">
             <intent-filter>

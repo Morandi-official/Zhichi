@@ -17,7 +17,6 @@ import java.nio.charset.StandardCharsets;
 public final class Launcher extends Activity {
     static final String TITLE = "RiverLantern";
     static final Uri BOOK = Uri.parse("content://cn.twoplay.arcade.unity.qa.fixture/"+TITLE+".txt");
-    static final Uri RULES=Uri.parse("content://cn.twoplay.arcade.unity.qa.fixture/LegadoRules.json");
     private static final int PICK=61;
     private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
     private static final int PERSIST = Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION;
@@ -26,11 +25,12 @@ public final class Launcher extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         if(b!=null)return;
-        if(getIntent().getBooleanExtra("qa_rules",false)) {
-            grantUriPermission(getPackageName(),RULES,READ|PERSIST);
-            if(!canRead(RULES))throw new IllegalStateException("No rules grant");
-            android.util.Log.i(LOG,"fixture rules permission");
-            open(RULES);
+        if(getIntent().hasExtra("qa_probe")) {
+            String op=getIntent().getStringExtra("qa_probe");
+            new Thread(new Runnable(){public void run(){
+                SeedProbe.run(Launcher.this, op);
+                runOnUiThread(new Runnable(){public void run(){finish();}});
+            }}, "seed-qa").start();
             return;
         }
         if(!getIntent().getBooleanExtra("qa_book",false)) {
@@ -85,7 +85,7 @@ public final class Launcher extends Activity {
         open(uri);
     }
     private void open(Uri uri) {
-        Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,RULES.equals(uri)?"application/json":"text/plain")
+        Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"text/plain")
             .setClassName(getPackageName(),"io.legado.app.ui.association.FileAssociationActivity")
             .addFlags(READ|PERSIST);
         android.util.Log.i(LOG,"fixture dispatched");
@@ -94,23 +94,17 @@ public final class Launcher extends Activity {
     }
 
     public static final class Book extends ContentProvider {
-        private File file,rules;
+        private File file;
         private static void valid(Uri u) {
-            if(!BOOK.equals(u)&&!RULES.equals(u)) throw new IllegalArgumentException("Unknown test fixture");
+            if(!BOOK.equals(u)) throw new IllegalArgumentException("Unknown test fixture");
         }
         @Override public boolean onCreate(){
-            rules=new File(getContext().getFilesDir(),"LegadoRules.json");
-            try(InputStream source=getContext().getAssets().open("qa-sources.json");
-                FileOutputStream out=new FileOutputStream(rules)) {
-                byte[] buf=new byte[8192];
-                for(int n;(n=source.read(buf))!=-1;)out.write(buf,0,n);
-            }catch(IOException e){throw new IllegalStateException("Pinned source list unavailable",e);}
             file=new File(getContext().getFilesDir(),TITLE+".txt");
             if(!file.isFile()){
                 StringBuilder lines=new StringBuilder();
                 for(int i=1;i<=3;i++){
                     lines.append("第").append(i).append("章 Golden Cove ").append(i).append("\n\n");
-                    for(int j=1;j<=9;j++)lines.append("MintBeacon ").append(i).append(" ").append(j)
+                    for(int j=1;j<=70;j++)lines.append("MintBeacon ").append(i).append(" ").append(j)
                         .append(". A little boat crossed the quiet water. We counted the stars.\n");
                     lines.append("\n");
                 }
@@ -124,7 +118,7 @@ public final class Launcher extends Activity {
             valid(uri);
             android.util.Log.i(LOG,"fixture query");
             if(cols==null)cols=new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE,"mime_type","last_modified","_id"};
-            File selected=RULES.equals(uri)?rules:file;
+            File selected=file;
             MatrixCursor c=new MatrixCursor(cols);
             MatrixCursor.RowBuilder row=c.newRow();
             for(String k:cols){
@@ -137,12 +131,12 @@ public final class Launcher extends Activity {
             }
             return c;
         }
-        @Override public String getType(Uri uri){valid(uri);return RULES.equals(uri)?"application/json":"text/plain";}
+        @Override public String getType(Uri uri){valid(uri);return "text/plain";}
         @Override public ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException{
             valid(uri);
             if(!"r".equals(mode))throw new FileNotFoundException("read only");
-            ParcelFileDescriptor fd=ParcelFileDescriptor.open(RULES.equals(uri)?rules:file,ParcelFileDescriptor.MODE_READ_ONLY);
-            android.util.Log.i(LOG,RULES.equals(uri)?"read pinned JSON":"read synthetic text");
+            ParcelFileDescriptor fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY);
+            android.util.Log.i(LOG,"read synthetic text");
             return fd;
         }
         @Override public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}
