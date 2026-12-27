@@ -130,16 +130,39 @@ const balloon=`<svg class="cinema-scene" aria-hidden="true" viewBox="0 0 260 128
 </svg>`;
 export function watchCaption(s){
  const r=s.room;
- return r&&r.seat===r.host&&!r.players[1-r.seat]?.online?'先自己看':'一起看'
+ return r?.bond?'一起看':'打开'
 }
+const fruitTheatre=`<svg class="cinema-scene" aria-hidden="true" viewBox="0 0 260 128" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+  <radialGradient id="hg-peach" cx=".34" cy=".26" r=".8"><stop stop-color="#ffd07a"/><stop offset=".46" stop-color="#ff7545"/><stop offset=".82" stop-color="#f44147"/><stop offset="1" stop-color="#8c1846"/></radialGradient>
+  <linearGradient id="hg-screen" x2=".2" y2="1"><stop stop-color="#A62445"/><stop offset="1" stop-color="#411232"/></linearGradient>
+  <pattern id="hg-tape" width="15" height="25" patternUnits="userSpaceOnUse"><path fill="#461631" d="M0 0H15V25H0Z"/><path fill="#ffd292" d="M2 2H10V6H2zM2 19H10V23H2z"/></pattern>
+ </defs>
+ <circle cx="195" cy="48" r="63" fill="#ffbf78" opacity=".24"/>
+ <path fill="#f2825d" d="M0 92Q65 48 130 89Q161 50 260 52V128H0Z"/>
+ <path fill="url(#hg-screen)" d="M0 104L28 94L31 73H41V91H53V85H62V92L84 88V72H95V93H125V110H239L260 95V129H0Z"/>
+ <path stroke="#ffd585" stroke-width="5" stroke-dasharray="3.5 5" d="M34 80h6m-6 6h6m48-6h6m-6 8h6"/>
+ <g transform="translate(178 74) rotate(10)">
+  <ellipse cy="39" rx="52" ry="8" fill="#5d102d" opacity=".65"/>
+  <path fill="url(#hg-peach)" d="M-2-33C-44-55-62-6-34 24Q-18 43-3 37Q17 44 35 22C62-12 39-58-2-33Z"/>
+  <path d="M-3-33Q-5-50 9-58" stroke="#611d25" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <path fill="#a5e289" d="M0-40Q17-64 42-55Q26-28 0-40"/>
+  <path d="M6-41L31-51" stroke="#417c45" stroke-width="2" stroke-linecap="round"/>
+  <path d="M-29-17Q-25-26-17-26" stroke="#ffeed0" stroke-width="6" fill="none" stroke-linecap="round"/>
+  <path fill="#fff6e3" d="M-7-13Q-11-15-11-10V14Q-11 19-6 17L15 4Q19 1 15-1Z"/>
+ </g>
+ <g transform="translate(-4 101) rotate(9)"><path fill="url(#hg-tape)" d="M0 0H135V25H0Z"/></g>
+ <path fill="#ffe6b3" d="M106 41l3 9 9 3-9 3-3 9-3-9-9-3 9-3zm124 26l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+</svg>`;
 function cinemaEntry(s){
  const entry=(xt,art,name)=>button(xt?'cinema/xt':'cinema',art+'<span class="cinema-caption"><b><em>'+(xt?'XT':'BT')+'</em>'+name+'</b><small><span data-watch-caption>'+watchCaption(s)+'</span>'+I('right',13)+'</small></span>','cinema-pick'+(xt?' xt-pick':''));
+ const hg=button('cinema/hg',fruitTheatre+'<span class="cinema-caption"><b>红果 TV</b><small>看短剧'+I('right',13)+'</small></span>','cinema-pick hg-pick','aria-label="打开红果 TV 短剧"');
  const star=button('tree','<span class="cinema-caption"><b>星愿圣诞</b><small>一起赏星'+I('right',13)+'</small></span>','cinema-pick star-pick','aria-label="打开星愿圣诞"');
- return '<div class="cinema-entry cinema-home">'+star+entry(false,theatre,'B 站')+entry(true,balloon,'小红书')+'</div>'
+ return '<div class="cinema-entry cinema-home">'+star+entry(false,theatre,'B 站')+entry(true,balloon,'小红书')+hg+'</div>'
 }
 export const arrivalCheck=()=>'<label class="arrival-check"><input type="checkbox" data-arrival checked>两人到齐时视频通话，同步房主的智齿画面</label>';
 const winter=()=>button('tree','<span><small>今日　✦　特别放映</small><strong>星愿圣诞</strong><i>轻触圣诞树，飞入银河 '+I('right',15)+'</i></span>','spotbtn winter','aria-label="星愿圣诞"');
-const phoneKey=s=>button('call',sign('video')+'<span>'+(s.inCall?'通话中':'视频同步')+'</span>','cw-entry');
+const phoneKey=s=>button('call',sign('video')+'<span>'+(s.inCall?'通话中':s.room?.bond?'视频通话':'视频同步')+'</span>','cw-entry');
 function roomActions(s){
  if(!s.room)return button('friends',I('plus',17)+'建房','button mini new-room','aria-haspopup="dialog"')+
   button('join',I('join',17)+'加入房间','button mini','aria-haspopup="dialog"');

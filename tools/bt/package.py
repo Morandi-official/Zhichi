@@ -289,13 +289,67 @@ def verify_reader(dest, tree):
             check(('L'+FACTORY.replace('.','/')+suffix+';').encode() in shell,'Reader factory not compiled')
     check('android.intent.category.INFO' in tree, 'Reader internal navigation not declared')
     check("android.permission.USE_BIOMETRIC" in tree, "Reader security preferences need biometric availability checks")
-    check(FACTORY in tree and FACTORY+'$Bootstrap' in tree and 'io.legado.app.ui.main.MainActivity' in tree)
+    route = HG_FACTORY if hg_enabled() else FACTORY
+    check('android:appComponentFactory(0x' in tree and route in tree and
+          FACTORY+'$Bootstrap' in tree and 'io.legado.app.ui.main.MainActivity' in tree)
     check(APPLICATION_ID+'.reader.boot' in tree and APPLICATION_ID+'.fileProvider' in tree)
     check('io.legato.kazusa.fileProvider' not in tree and 'io.legado.app.api.ReaderProvider' not in tree)
     check(len(re.findall(r'android:process\(.*?\)=":reader"', tree))==26, 'Unexpected reader process routes')
     paths = check_output(['aapt2','dump','xmltree','--file','res/xml/reader_file_paths.xml',dest]).decode()
     check(re.findall(r'^ *E: ([^ ]+)',paths,re.M)==['paths','cache-path'] and 'path="reader-share/"' in paths,
           'Reader URI grants must be limited to its private share cache')
+
+
+HG_ENTRY = 'reader/hongguo.apk'
+HG_ACTIVITY = 'com.hongguotv.nativeapp.MainActivity'
+HG_FACTORY = PKG+'.HgFactory'
+
+
+def hg_enabled():
+    return bool(os.environ.get('DUO_HG_APK'))
+
+
+def add_hg(app):
+    # Only the upstream Activity is reachable. No update provider, launcher,
+    # local network service, receiver, or broad storage permissions.
+    a = '{'+NS+'}'
+    app.set(a+'appComponentFactory', HG_FACTORY)
+    ET.SubElement(app, 'activity', {
+        a+'name': HG_ACTIVITY, a+'label': '红果 TV', a+'exported': 'false',
+        a+'theme': '@android:style/Theme.Material.NoActionBar',
+        a+'enableOnBackInvokedCallback': 'false',
+        a+'screenOrientation': '@integer/duo_cinema_orientation',
+        a+'configChanges': 'keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode'
+    })
+
+
+def append_hg(tmp, source):
+    check(hg_enabled() and APPLICATION_ID==PKG+'.unity', 'Hongguo requires the combined application')
+    check(source.is_file() and 0<source.stat().st_size<=16*1024*1024, 'Invalid Hongguo module size')
+    data = source.read_bytes()
+    digest = sha256(data).hexdigest()
+    check(digest==os.environ.get('DUO_HG_SHA256'), 'Hongguo module hash mismatch')
+    from io import BytesIO
+    with ZipFile(BytesIO(data)) as module:
+        check('resources.arsc' in module.NameToInfo and 'AndroidManifest.xml' in module.NameToInfo)
+        dex = b''.join(module.read(f) for f in module.namelist() if re.fullmatch(r'classes[0-9]*[.]dex',f))
+        for item in ('L'+HG_ACTIVITY.replace('.','/')+';', 'duoPlayer', 'duoOpen', 'duoAdjust',
+                     'duoId', 'duoGain', 'duoTheme', 'duoBrowse'):
+            check(item.encode() in dex, 'Missing Hongguo API '+item)
+    with ZipFile(tmp/'combined.apk','a') as out:
+        check(HG_ENTRY not in out.NameToInfo and HG_ENTRY+'.sha256' not in out.NameToInfo)
+        out.writestr(HG_ENTRY+'.sha256',digest.encode('ascii'),compress_type=ZIP_STORED)
+        out.writestr(HG_ENTRY,data,compress_type=ZIP_DEFLATED,compresslevel=9)
+
+
+def verify_hg(dest,tree):
+    names=re.findall(r'android:name\(0x\w+\)="([^"]+)"',tree)
+    check(names.count(HG_ACTIVITY)==1 and HG_FACTORY in tree, 'Missing native Hongguo route')
+    with ZipFile(dest) as out:
+        check(out.namelist().count(HG_ENTRY)==1 and out.namelist().count(HG_ENTRY+'.sha256')==1)
+        digest = sha256(out.read(HG_ENTRY)).hexdigest()
+        check(digest==os.environ.get('DUO_HG_SHA256') and digest.encode()==out.read(HG_ENTRY+'.sha256'))
+        check(b'Lcn/twoplay/arcade/HgFactory;' in out.read('classes.dex'))
 
 
 def prepare(tmp, old):
@@ -338,6 +392,7 @@ def prepare(tmp, old):
         a+'value': 'androidx.startup'})
     if os.environ.get('DUO_SAND_NATIVE') == '1':
         add_reader_components(manifest, app)
+        if hg_enabled(): add_hg(app)
     tree.write(tmp/'AndroidManifest.xml', encoding='utf-8', xml_declaration=True)
     with (tmp/'stable.ids').open('w') as out:
         for line in (tmp/'original.ids').read_text().splitlines():
@@ -423,6 +478,7 @@ def verify(tmp, source, tv, additional=0):
     check('0x7f100001' in tree and '0x7f100022' in tree)
     if os.environ.get('DUO_SAND_NATIVE') == '1':
         verify_reader(dest, tree)
+        if hg_enabled(): verify_hg(dest,tree)
     print(f'Verified {len(names)} TV and {len(own)} shell resources, two unchanged TV dex files and one launcher.')
 
 
@@ -430,6 +486,9 @@ if __name__ == '__main__':
     action, folder, src = sys.argv[1:]
     directory = Path(folder)
     source = Path(src)
+    if action == 'append-hg':
+        append_hg(directory,source)
+        sys.exit(0)
     if action == 'append-reader':
         append_reader(directory, source)
         sys.exit(0)

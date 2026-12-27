@@ -133,7 +133,8 @@ final class BtBrowse {
         if (!HOME.equals(name) && !(BT + "VideoDetailActivity").equals(name)
                 && !(BT + "PgcDetailActivity").equals(name)
                 && !(BT + "UpSpaceActivity").equals(name)
-                && !(BT + "DynamicDetailActivity").equals(name) && !XtPrivacy.browser(name)) {
+                && !(BT + "DynamicDetailActivity").equals(name) && !XtPrivacy.browser(name)
+                && !HgPlayer.ACTIVITY.equals(name)) {
             privacy(true);
             return;
         }
@@ -348,6 +349,7 @@ final class BtBrowse {
             root = XtPrivacy.publicContent(a,root);
             if (root == null) return null;
         }
+        if (HgPlayer.ACTIVITY.equals(a.getClass().getName()) && !HgPlayer.publicPage(a)) return null;
         View redacted = null;
         if (HOME.equals(a.getClass().getName())) {
             // Public tab index & views in the pinned 0.9.45 build. Refuse an

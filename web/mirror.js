@@ -1,6 +1,7 @@
 // Shared browsing is a view model. Only the local UI templates create content.
 // No HTML, URLs, scripts, arbitrary selectors or synthetic input cross the wire.
 import {gameOrder} from './game-order.js'
+import {mountDay} from './day.js'
 import * as ui from './views.js'
 import {catalog} from './catalog.js'
 import {icon as I,esc as E} from './platform.js'
@@ -13,7 +14,8 @@ import {layout,paint,overprint} from './games/flash/pad.js'
 import {stickSize} from './games/flash/custom.js'
 import {isTablet} from './games/flash/tablet.js'
 
-const ids=Object.keys(catalog),routes={home:ui.home,detail:ui.detail,friends:ui.friends,lobby:ui.lobby,my:ui.my,studio:ui.studio,storage}
+const unavailable=()=>'<section class="mi-idle">搭档正在阅读，返回大厅后继续跟随</section>'
+const ids=Object.keys(catalog),routes={home:ui.home,detail:ui.detail,friends:ui.friends,lobby:ui.lobby,my:ui.my,studio:ui.studio,storage,day:ui.day,reader:unavailable}
 const filters=['all','coop','versus','classic','fav'],quality=['auto','low','high']
 const flags=['music','sfx','haptic','reduce','fps30','perf']
 const sheets=['gameOrder','join','profile','settings','how','badge','practice','myths','picture','arrange','leave','exit','overwrite','resume','menu','emotes','error']
@@ -348,6 +350,13 @@ export class Mirror{
   if(!this.unlisten)this.observe()
   const page=document.getElementById('pages'),overlay=document.getElementById('overlays')
   if(!page||!overlay)return null
+  // Recreate published moments through the viewer's existing pair access.
+  // Never serialize post IDs, text, photos, credentials or editor contents.
+  if(s.page==='day'){
+   const el=q(page,'#mo-scroll')
+   return {v:1,p:'day',y:[fraction(el)],date:el?.dataset.dayFilter||''}
+  }
+  if(s.page==='reader')return {v:1,p:'reader'}
   const modal=panelState(s,this.dialog?.(),overlay)
   const d={v:1,p:s.page,f:s.focus,g:s.detail,c:filters.indexOf(s.cat),b:mask(ids,x=>s.fav.includes(x)),o:gameOrder(s.prefs?.gameOrder,ids),
     r:s.room?.game||null,n:s.ping==null?null:bounded(Math.round(s.ping),9999),
@@ -410,7 +419,14 @@ export class Mirror{
   const pageKey=JSON.stringify([d.p,d.f,d.g,d.c,d.b,d.o,d.a,d.u,z,!!s.room,room?.game,room?.players,room?.save,room?.restore])
   const fresh=this.pageKey!==pageKey
   if(fresh){
+    this.day?.();this.day=null
     pages.innerHTML=routes[d.p](s)
+    if(d.p==='day'){
+     const target=q(pages,'#day')
+     if(this.s.room?.bond===1){
+      this.day=mountDay(target,this.s.self,()=>{},()=>{},true)
+     }else target.innerHTML='<section class="mi-idle">搭档正在浏览日常</section>'
+    }
     if(d.p==='my')profileView(pages,d.z)
     if(d.p==='detail'){
      const title=q(pages,'.detail-manual .rowtitle:nth-last-of-type(1)')||all(pages,'.detail-manual .rowtitle').at(-1)
@@ -439,8 +455,13 @@ export class Mirror{
   // Keep the current nodes while scrolling. Between samples, ease on this
   // screen's own refresh clock independent of the sender's screen size.
   const y=list(d.y,3)
+  if(this.day){
+   this.day.followDate(typeof d.date==='string'&&/^20\d\d-\d\d-\d\d$/.test(d.date)?d.date:'')
+   const sheet=document.getElementById('day-mood-style')
+   if(sheet&&!q(this.shell.shadowRoot,'#day-mood-style'))this.shell.shadowRoot.append(sheet.cloneNode(true))
+  }
   this.scroll=sections.map((sel,i)=>{
-   const el=q(view,sel)
+   const el=q(view,this.day&&i===0?'#mo-scroll':sel)
    if(!el)return null
    const x=i===2,field=x?'scrollLeft':'scrollTop',dim=x?'Width':'Height'
    const to=Math.max(0,el['scroll'+dim]-el['client'+dim])*ratio(y[i])
@@ -494,6 +515,7 @@ export class Mirror{
   })
  }
  close(){
+  this.day?.();this.day=null
   this.closed=true;this.unlisten?.();this.watch?.disconnect()
   if(this.resize)window.removeEventListener('resize',this.resize)
   cancelAnimationFrame(this.raf)

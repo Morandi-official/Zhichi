@@ -139,6 +139,13 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             result->{if (bridgeRev==rev && outstanding>0) outstanding--;});
     }
     private VolumeWindow keys;
+    interface MediaGain {
+        boolean handles(Activity a);
+        boolean apply(Activity a,int percent);
+        int audioSession();
+        void restore(Activity a);
+    }
+    private MediaGain moduleGain;
     private final BtLoudness lift=new BtLoudness();
     private final XtPlayer.Volume xtVolume = new XtPlayer.Volume();
     // Published on the UI thread. The WebView bridge only reads this immutable
@@ -166,7 +173,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 }
             }catch(RuntimeException unavailable){}
         }
-        int status=mediaLevel>80&&volume.audioSession()<=0?-1:lift.status();
+        int source=moduleGain!=null&&moduleGain.handles(front)?moduleGain.audioSession():volume.audioSession();
+        int status=mediaLevel>80&&source<=0?-1:lift.status();
         levels=mediaLevel+","+systemLevel+","+status;
     }
     // Only a fresh hardware key-down at the app ceiling can reach this path.
@@ -187,6 +195,11 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         return true;
     }
     private boolean mixVolume() {
+        if(moduleGain!=null&&moduleGain.handles(front)){
+            boolean applied=moduleGain.apply(front,mediaLevel);
+            lift.set(applied?moduleGain.audioSession():0,mediaLevel);
+            return applied;
+        }
         boolean applied=xt?xtVolume.apply(front,mediaLevel):volume.apply(front,mediaLevel);
         int session=xt?xtVolume.audioSession():volume.audioSession();
         lift.set(applied?session:0,mediaLevel);
@@ -196,7 +209,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     void setMediaLevel(int percent) {
         if (percent < 0 || percent > 100) return;
         mediaLevel = percent;
-        if (home.separateAudio() && inPlayer && front != null) {
+        if (home.separateAudio() && front!=null && (inPlayer || moduleGain!=null&&moduleGain.handles(front))) {
             mixVolume();
             publishLevels();
         }
@@ -220,8 +233,16 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         handler.removeCallbacks(applyVolume);
         if (!pairedVideo()) clearLevels();
         if (front==null || !inPlayer || !home.separateAudio()) lift.clear();
-        if (front==null || !inPlayer) return;
+        if (front==null) return;
+        if (!inPlayer) {
+            if(moduleGain!=null&&moduleGain.handles(front)){
+                if(home.separateAudio())moduleGain.apply(front,mediaLevel);
+                else moduleGain.restore(front);
+            }
+            return;
+        }
         if (home.separateAudio()) applyVolume.run();
+        else if (moduleGain!=null&&moduleGain.handles(front)) moduleGain.restore(front);
         else if (xt) xtVolume.restore(front);
         else volume.restore(front);
     }
@@ -233,7 +254,9 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private WebView web;
     private Activity front;
     private Glass glass;
-    private boolean xt, host, privateVisit, covered, inPlayer, reported, preview;
+    private boolean xt, hg, host, privateVisit, covered, inPlayer, reported, preview;
+    private boolean hgPrepared, hgFirst;
+    private Runnable hgStart, hgMonitor;
     private long openedAt;
     private boolean trackPlayer;
     private boolean xtOpened;
@@ -262,6 +285,9 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
 
     BtSession(MainActivity main) {
         home=main;
+        moduleGain=new HgPlayer();
+        hgStart=this::prepareHg;
+        hgMonitor=this::checkHg;
         browse=new BtBrowse(new BtBrowse.Sink(){
             @Override public void video(String base64,byte[] raw,boolean key,int w,int h,int fps,int ageMs){
                 videoFrame(base64,raw,key,w,h,fps,ageMs);
@@ -309,7 +335,14 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             return true;
         } catch(Exception | LinkageError unavailable) { return false; }
     }
-    private boolean agreed() { return xt ? xtReady() : setupDone(); }
+    boolean hgReady(){
+        if(android.os.Build.VERSION.SDK_INT<30)return false;
+        try{
+            return home.getPackageManager().resolveActivity(
+                    new Intent().setClassName(home,HgPlayer.ACTIVITY),0)!=null;
+        }catch(RuntimeException unsupported){return false;}
+    }
+    private boolean agreed() { return hg ? hgReady() : xt ? xtReady() : setupDone(); }
     boolean active() { return web!=null; }
     boolean visible() {
         return active() && front!=null && !front.isFinishing() && front.hasWindowFocus();
@@ -325,13 +358,77 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         close();
     }
     private boolean isBt(Activity a) {
-        return a!=null && (xt ? XtPlayer.activity(a) : a.getClass().getName().startsWith(BT)) && a.getPackageName().equals(home.getPackageName());
+        return a!=null && (hg ? HgPlayer.activity(a) : xt ? XtPlayer.activity(a) : a.getClass().getName().startsWith(BT)) && a.getPackageName().equals(home.getPackageName());
+    }
+
+    // Loading the nested DEX, verifying the signed archive and setting up
+    // its resource provider can be expensive. Never do it on a call frame.
+    private long hgGeneration;
+    private void prepareHg(){
+        if(!hgReady()){failed();return;}
+        long generation=++hgGeneration;
+        new Thread(()->{
+            boolean loaded;
+            try{HgFactory.prepare(home.getApplication());loaded=true;}
+            catch(Exception | LinkageError error){loaded=false;}
+            final boolean success=loaded;
+            handler.post(()->{
+                if(!active()||!hg||generation!=hgGeneration)return;
+                if(!success){failed();return;}
+                hgPrepared=true;
+                if(host||privateVisit)launchHg();
+            });
+        },"drama-loader").start();
+    }
+    private void launchHg(){
+        if(!home.visibleApp(web)||home.isFinishing()||home.isDestroyed()){failed();return;}
+        try{
+            home.startActivity(new Intent().setClassName(home,HgPlayer.ACTIVITY));
+            handler.postDelayed(()->{if(front==null&&screens.isEmpty()&&(host||privateVisit||opening!=null))failed();},10000);
+        }catch(RuntimeException | LinkageError error){failed();}
+    }
+    // Hongguo has a single Activity for browsing, loading and playback.
+    // Re-use it across episode changes instead of replacing the window.
+    private void checkHg(){
+        handler.removeCallbacks(hgMonitor);
+        if(!hg||!active()||front==null||front.isFinishing()||front.isDestroyed())return;
+        if(pendingOpen instanceof HgPlayer.Request){
+            HgPlayer.Request request=(HgPlayer.Request)pendingOpen;
+            try{
+                if(request.open(front))pendingOpen=null;
+                else if(SystemClock.elapsedRealtime()-openedAt>12000L)throw new IllegalStateException();
+            }catch(Exception | LinkageError error){
+                pendingOpen=null;opening=null;
+                event("unavailable","null");front.finish();return;
+            }
+        }
+        boolean video=HgPlayer.player(front);
+        if(hgFirst||video!=inPlayer){
+            hgFirst=false;
+            clearListener();browse.stop();
+            if(video)stopVideo();
+            inPlayer=video;
+            reported=preview=false;tick=0;
+            updateAudioMode();
+            syncSource();
+        }
+        // Going back inside the guest module should return to the shared
+        // screen instead of leaving an independent guest catalogue visible.
+        if(!host&&!privateVisit&&opening!=null){
+            if(xtOpened&&!video){front.finish();return;}
+            if(!xtOpened&&SystemClock.elapsedRealtime()-openedAt>20000L){
+                opening=null;event("unavailable","null");front.finish();return;
+            }
+        }
+        handler.postDelayed(hgMonitor,video?90:70);
     }
 
     void begin(WebView owner,String id,String role) {
         if (web!=null || !id.matches("[a-f0-9]{32}")) return;
         xt = role.startsWith("xt:");
-        if (xt) role = role.substring(3);
+        hg = role.startsWith("hg:");
+        hgPrepared=xtOpened=false;
+        if (xt||hg) role = role.substring(3);
         if (!("host".equals(role)||"guest".equals(role)||"local".equals(role))) return;
         web=owner;sid=id;host="host".equals(role);privateVisit="local".equals(role);
         covered=inPlayer=reported=trackPlayer=false;tick=0;opening=null;openedAt=0;
@@ -339,6 +436,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         started.add(home);
         home.getApplication().registerActivityLifecycleCallbacks(this);
         if (!privateVisit && (!agreed() || xt && !host && !warmGuest())) { failed();return; }
+        if(hg){hgStart.run();return;}
         if (host||privateVisit) {
             try {
                 home.startActivity(new Intent().setClassName(home,(xt ? "com.chinasoul.xt." : BT)+"NativeMainActivity"));
@@ -354,7 +452,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         return xt ? XtPlayer.resolve(home,data,ready) : BtPlayer.resolve(home,data,ready);
     }
     private JSONObject sample() {
-        return xt ? XtPlayer.sample(front) : BtPlayer.sample(front);
+        return hg ? HgPlayer.sample(front) : xt ? XtPlayer.sample(front) : BtPlayer.sample(front);
     }
     void command(String id,String op,String value) {
         if (!active() || !sid.equals(id)) return;
@@ -366,7 +464,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 if(glass!=null)glass.update(value);
                 break;
             case "playerStats":
-                trackPlayer="1".equals(value) && !privateVisit && !covered && !xt && inPlayer && front!=null;
+                trackPlayer="1".equals(value) && !privateVisit && !covered && !xt && !hg && inPlayer && front!=null;
                 playback.clear();
                 break;
             case "binary":
@@ -424,11 +522,19 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 long now=SystemClock.elapsedRealtime();
                 // A matching ready frame confirms the previous navigation.
                 // Keep the original guard on cold opens and repeated retries.
-                int guard=xt && xtOpened && !target.equals(opening) ? 300 : 1200;
-                if((!visible()&&!home.visibleApp(web)) || (opening!=null && now-openedAt<guard)){
+                int guard=(xt||hg) && xtOpened && !target.equals(opening) ? 300 : 1200;
+                if((hg&&(!hgPrepared||front==null&&!screens.isEmpty())) || (!visible()&&!home.visibleApp(web)) || (opening!=null && now-openedAt<guard)){
                     event("defer",JSONObject.quote(target));return;
                 }
                 opening=target;openedAt=now;xtOpened=false;
+                if(hg){
+                    HgPlayer.Request episode=HgPlayer.Request.read(args);
+                    if(episode==null){opening=null;event("unavailable","null");return;}
+                    pendingOpen=episode;
+                    if(front!=null)checkHg();
+                    else if(screens.isEmpty())launchHg();
+                    return;
+                }
                 Object request=new Object();
                 pendingOpen=request;
                 if(!resolve(args,intent->{
@@ -461,7 +567,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 double speed=adjustment.getDouble("speed");
                 if(pos>=-1 && pos<=2678400000L && speed>=0.125 && speed<=5) {
                     boolean play=adjustment.getBoolean("play");
-                    if(xt)XtPlayer.adjust(front,pos,play,speed);
+                    if(hg)HgPlayer.adjust(front,pos,play,speed);
+                    else if(xt)XtPlayer.adjust(front,pos,play,speed);
                     else BtPlayer.adjust(front,pos,play,speed);
                 }
                 break;
@@ -497,11 +604,12 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                     lastPoll=SystemClock.uptimeMillis();
                     if(unlisten!=null && !(xt ? XtPlayer.observing(front,unlisten) : BtPlayer.observing(front,unlisten)))
                         clearListener();
-                    if(unlisten==null)unlisten=xt ? XtPlayer.observe(front,changed) : BtPlayer.observe(front,changed);
+                    if(!hg&&unlisten==null)unlisten=xt ? XtPlayer.observe(front,changed) : BtPlayer.observe(front,changed);
                     JSONObject state=sample();
+                    if(hg&&!host&&state!=null&&!state.optString("id").equals(opening))state=null;
                     if(state==null && trackPlayer)playback.clear();
                     if(state!=null) {
-                        if(xt && !host && opening!=null && opening.equals(state.optString("id")) && state.optBoolean("ready"))
+                        if((xt||hg) && !host && opening!=null && opening.equals(state.optString("id")) && state.optBoolean("ready"))
                             xtOpened=true;
                         state.put("stamp",System.currentTimeMillis());
                         // Keep diagnostics entirely separate from synchronized
@@ -512,7 +620,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                         event("sample",stats==null?state.toString():state.toString()+","+stats);
                         reported=true;
                     }else if(!reported){
-                        if(!preview && host && tick<12){
+                        if(!hg && !preview && host && tick<12){
                             JSONObject hint=xt ? XtPlayer.preview(front) : BtPlayer.preview(front);
                             if(hint!=null){
                                 hint.put("stamp",System.currentTimeMillis());
@@ -616,7 +724,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         if (xt && !host && inPlayer) XtPlayer.fitGuestNote(front);
         // A guest note is a pending video while XT resolves it locally.
         // Do not close that page on the host's next loading heartbeat.
-        if(host || inPlayer || !xt)event("mode",JSONObject.quote(inPlayer?"player":"browse"));
+        if(host || inPlayer || (!xt&&!hg))event("mode",JSONObject.quote(inPlayer?"player":"browse"));
         if(sharing()){if(streamFps>0)rate(front);browse.bind(front);}
         if(inPlayer&&!covered)changed.run();
     }
@@ -633,8 +741,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             else if(opening!=null){pendingOpen=null;opening=null;event("returned","null");}
             return;
         }
-        screens.add(a);front=a;inPlayer=xt ? XtPlayer.player(a) : BtPlayer.player(a);reported=preview=false;tick=0;
-        if(!host&&!privateVisit&&!inPlayer&&!(xt&&XtPlayer.detail(a))){a.finish();return;}
+        screens.add(a);front=a;inPlayer=!hg && (xt ? XtPlayer.player(a) : BtPlayer.player(a));reported=preview=false;tick=0;
+        if(!hg&&!host&&!privateVisit&&!inPlayer&&!(xt&&XtPlayer.detail(a))){a.finish();return;}
         try {
             ViewGroup decor=(ViewGroup)a.getWindow().getDecorView();
             // Keep the existing WebView attached on same-window resumes.
@@ -651,6 +759,14 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             updateAudioMode();
             home.resumeCallAudio();
             event("surface","true");
+            if(hg){
+                // The module sets foreground *after* super.onResume. Wait
+                // until that stack has returned before inspecting its screen.
+                hgFirst=true;
+                handler.removeCallbacks(hgMonitor);
+                handler.postDelayed(hgMonitor,0);
+                return;
+            }
             syncSource();
             handler.removeCallbacks(noteMode);
             if(xt && XtPlayer.detail(a)) handler.postDelayed(noteMode,60);
@@ -661,6 +777,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             clearLevels();lift.clear();
             if (fastWindow==a) rate(null);
             front=null;
+            if(hg)handler.removeCallbacks(hgMonitor);
             handler.removeCallbacks(noteMode);
             handler.removeCallbacks(applyVolume);
             refreshKeys();

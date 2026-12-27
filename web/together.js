@@ -6,8 +6,8 @@ import {arrivalCheck} from './views.js';
 function element(tag,id){
  const el=document.createElement(tag);el.id=id;el.hidden=true;document.body.appendChild(el);return el
 }
-// Accepted calls own one follow session. Switching activities replaces only
-// the activity stream. Explicit opt-out consumes the grant for this call.
+// A device-bound session is independent of a call. Manually joined rooms
+// retain their per-call grant. Neither grant can substitute for the other.
 export class Together{
  constructor(deps){
   Object.assign(this,deps);
@@ -35,14 +35,16 @@ export class Together{
  call(on){
   this.state.inCall=on;
   for(const node of document.querySelectorAll('#pages [data-action="call"] span')){
-   node.textContent=on?'通话中':'视频同步'
+   node.textContent=on?'通话中':this.room()?.bond?'视频通话':'视频同步'
   }
+  if(this.linked||this.room()?.bond===1||this.phone.s?.independent)return;
   if(!on)return this.stop(true);
   const call=this.phone.s;
   if(!this.phone.ready||call.peer.pairView!==1||!this.room()?.players.every(p=>p?.follow))return;
   this.bound=call;this.start()
  }
  get granted(){
+  if(this.linked)return this.bond.grants(this.room());
   return !!this.bound&&this.bound===this.phone.s&&this.phone.ready&&
    this.bound.code===this.room()?.code&&this.phone.visible
  }
@@ -54,7 +56,7 @@ export class Together{
    (!this.busy||owner&&this.cinema.local&&!this.cinema.pending)
  }
  start(){
-  if(!this.granted||this.active||this.starting||!this.pair||this.room().seat!==this.room().host)return;
+  if(this.room()?.bond||!this.granted||this.active||this.starting||!this.pair||this.room().seat!==this.room().host)return;
   clearTimeout(this.pending);
   if(!this.available){this.pending=setTimeout(()=>this.start(),500);return}
   if(this.link.send('follow',{op:'start'})){
@@ -67,23 +69,24 @@ export class Together{
   if(m.op==='start'){
    const r=this.room(),owner=r?.host===r?.seat;
    if(this.active&&this.sid===m.sid)return;
-   if(!this.granted||!this.pair||this.active||!this.available||owner&&!this.starting){
+   const linked=r?.bond===1&&this.bond?.grants(r);
+   if((r?.bond===1?!linked:!this.granted||owner&&!this.starting)||!this.pair||this.active||!this.available){
     this.link.send('follow',{op:'end',sid:m.sid});if(!this.active)this.stop();return
    }
    this.starting=false;clearTimeout(this.pending);
-   this.owner=owner;this.sid=m.sid;
+   this.owner=owner;this.sid=m.sid;this.linked=!!linked;
    this.mirror=new Mirror(this.surface,this.state,this.dialog);
    this.lastView=null;this.sent=0;this.lastPulse=now();
    if(this.phone.ready)this.phone.action('close');
-   this.clearDialog();
+   if(!linked||!owner)this.clearDialog();
    if(owner){
     if(this.tree){this.panel.hidden=true;this.offerTree()}
     else if(this.cinema.local)this.autoWatch=this.cinema.nativeSid;
     else if(!this.session()&&this.state.page==='lobby')this.home();
-    this.notice('画面同步中，搭档将跟随你')
+    this.notice(linked?'正在向搭档共享智齿画面':'画面同步中，搭档将跟随你')
    }else{
     if(this.tree)this.closeTree();
-    this.notice('正在跟随房主，可随时退出同步')
+    this.notice(linked?'正在跟随搭档，可随时停止':'正在跟随房主，可随时退出同步')
    }
    this.timer=setInterval(()=>this.update(),70);
    this.update();return
@@ -95,12 +98,13 @@ export class Together{
   }
  }
  showMirror(flag){
-  if(this.surface.hidden===flag)this.surface.hidden=this.shield.hidden=this.stopKey.hidden=!flag
+  if(this.surface.hidden===flag)this.surface.hidden=this.shield.hidden=!flag;
+  this.stopKey.hidden=!flag||!!this.linked
  }
  update(){
   const r=this.room(),session=this.session();
   if(!this.active)return;
-  if(!this.granted||!r||r.players.some(p=>!p?.online)||r.seat===r.host!==this.owner){this.stop(true);return}
+  if(!this.granted||!r||r.players.some(p=>!p?.online)||r.seat===r.host!==this.owner){this.stop(!this.linked);return}
   if(this.following){
    const free=r.phase==='lobby'&&!this.tree&&!this.busy&&!session;
    this.showMirror(free);
@@ -137,6 +141,11 @@ export class Together{
   }
  }
  stop(send=false){
+  if(this.linked&&send&&this.bond.busy){
+   if(this.bond.host){this.bond.info=true;this.bond.paint();return}
+   this.bond.stop();return
+  }
+  this.linked=false;
   const id=this.sid;this.sid=null;this.starting=false;this.bound=this.autoWatch=null;
   clearTimeout(this.pending);clearInterval(this.timer);
   if(!id)return;
@@ -167,10 +176,10 @@ export class Together{
   if(game.single){this.practice(game.id);return}
   if(this.link.send('choose',{game:game.id}))this.link.send('ready',{on:true})
  }
- watch(xt){
+ watch(channel){
   const c=this.cinema;
-  if(!this.sharing||!native?.cinema||xt&&!native.xtReady)return c.intro(xt);
-  c.xt=xt;
+  if(!this.sharing||!native?.cinema)return c.intro(channel);
+  c.choose(channel);
   if(!c.prepared())return c.firstVisit();
   c.command('invite')
  }

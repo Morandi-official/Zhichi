@@ -103,6 +103,9 @@ python3 -I tools/xt/package.py assemble "$scratch" "$tv" "$xt" "$jadx"
 if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   python3 -I tools/native-sand/pack.py append "$scratch"
   python3 -IB tools/bt/package.py append-reader "$scratch" "$reader_apk"
+  if [[ -n "${DUO_HG_APK:-}" ]]; then
+    python3 -IB tools/bt/package.py append-hg "$scratch" "$DUO_HG_APK"
+  fi
   python3 -I tests/sand-activity.py "$scratch/combined.apk"
 fi
 (cd "$scratch" && zip -q -X -0 combined.apk "$rtc_so")

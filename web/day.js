@@ -51,8 +51,10 @@ function decoration(owner,value){
   }
  })
 }
-export function mountDay(root,self,notice,buzz){
- const d=dayStore(self,changed,notice,{native:dayNative,moments:invalidate});
+export function mountDay(root,self,notice,buzz,reading=false){
+ // The mirrored feed opens with the viewer's own identity. Do not touch
+ // their journal outbox, invoke widget operations or install edit handlers.
+ const d=dayStore(self,changed,notice,reading?{storage:{getItem:()=>null,setItem(){}},moments:invalidate}:{native:dayNative,moments:invalidate});
  root.innerHTML='<section class="mo-scene"><div class="mo-wall"></div><div id="mo-scroll"><header id="mo-head"></header><div class="mo-center"><div class="mo-side"><div id="mo-compose"></div><div id="mo-side-month"></div></div><div id="mo-feed" role="region" aria-label="日常动态"></div></div></div><div class="mo-front" aria-hidden="true"></div></section><div id="day-layer" hidden></div>';
  const $=q=>root.querySelector(q),find=id=>$('#'+id),layer=find('day-layer'),feed=find('mo-feed'),scroll=find('mo-scroll');
  const who=mine=>mine?self:d.peer||{name:'伙伴',avatar:0};
@@ -94,6 +96,7 @@ export function mountDay(root,self,notice,buzz){
   if(alive&&checking&&!commenting){checking=false;invalidate()}
  }
  function head(){
+  scroll.dataset.dayFilter=selected;
   const partner=pair?portrait(d.peer?.avatar??0,24)+'<b>'+E(d.peer?.name||'伙伴')+'</b>':I('people',17)+'绑定伙伴';
   find('mo-head').innerHTML='<div class="mo-bar"><h1>Day to Day</h1>'+btn('pair',partner,'dy-pill')+
    round('calendar','calendar','心情日历')+round('settings','more','装饰、提醒与过往日记')+'</div>';
@@ -131,7 +134,7 @@ export function mountDay(root,self,notice,buzz){
   }
   head();
   if(mode==='pair')pairPanel();
-  if(d.status==='online'&&!ready){ready=true;load();sideCalendar(true)}
+  if(d.status==='online'&&!ready&&(!reading||pair)){ready=true;load();sideCalendar(true)}
   if(d.status!=='online')ready=false
  }
  function invalidate(){
@@ -145,7 +148,7 @@ export function mountDay(root,self,notice,buzz){
   },320)
  }
  function mirror(){
-  if(!dayNative||selected)return;
+  if(reading||!dayNative||selected)return;
   dayNative('posts',{owner:self.key,pair,posts:posts.slice(0,15).map(p=>({id:p.id,mine:p.mine,at:p.at,
     text:p.text.slice(0,160),mood:p.mood,media:p.media.map(m=>({mime:m.mime,duration:m.duration}))}))})
  }
@@ -710,10 +713,13 @@ export function mountDay(root,self,notice,buzz){
  const fit=()=>{root.style.setProperty('--dy-height',root.clientHeight+'px');sideCalendar()};
  const resize=window.ResizeObserver?new ResizeObserver(fit):null;
  resize?.observe(root);fit();
- root.addEventListener('input',remember);root.addEventListener('click',click);root.addEventListener('keydown',enter);
- window.addEventListener('duoDay',dayEvent);document.addEventListener('visibilitychange',visibility);
+ if(!reading){
+  root.addEventListener('input',remember);root.addEventListener('click',click);root.addEventListener('keydown',enter);
+  window.addEventListener('duoDay',dayEvent);document.addEventListener('visibilitychange',visibility);
+  dayNative?.('opened')
+ }
  decoration(self.key).then(v=>{if(alive&&v&&!decor){decor=v;wall()}}).catch(()=>{});
- dayNative?.('opened');head();d.start();
+ head();d.start();
  function stop(){
   document.removeEventListener("input",adjust);
   alive=false;hold?.destroy();hold=null;cancelCapture();off();resize?.disconnect();watcher.disconnect();
@@ -727,6 +733,9 @@ export function mountDay(root,self,notice,buzz){
    compose();if(target.startsWith('sky')&&draft.mood!==+target.slice(-1))$('[data-day=mood][data-i="'+target.slice(-1)+'"]').click()
   }else if(/^20\d\d-\d\d-\d\d$/.test(target))show(target);
   else show()
+ };
+ if(reading)stop.followDate=date=>{
+  if(ready&&pair&&selected!==date)show(date)
  };
  stop.back=()=>{if(mode)close();else if(commenting){commenting='';paint();if(checking){checking=false;invalidate()}}else if(selected)show();else return false;return true};
  return stop

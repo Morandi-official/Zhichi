@@ -226,7 +226,7 @@ export class Phone{
   if(this.s){this.s.mini=false;this.draw();return}
   const tier=selectedTier();
   const s=this.s={phase:incoming?'incoming':'prepare',id:incoming?.id||key().slice(0,16),name:peer.name,code:r.code,game:r.game,playing:['play','count'].includes(r.phase),
-   peer:incoming?.data||{},front:true,caller:!incoming,arrival,quality:2,tier,warming:true,since:performance.now(),candidates:[]};
+   peer:incoming?.data||{},independent:r.bond===1,front:true,caller:!incoming,arrival,quality:2,tier,warming:true,since:performance.now(),candidates:[]};
   s.timer=setTimeout(()=>this.expire(s),incoming?45000:40000);
   if(!incoming||arrival)this.request(s);
   else this.draw()
@@ -256,7 +256,7 @@ export class Phone{
    }
    // Only exchange this capability on invite/accept. An old client
    // granted access to video only, not automatic following.
-   const data={...info(s),pairView:1};
+   const data={...info(s),...(s.independent?{}:{pairView:1})};
    if(s.arrival&&!answering)data.arrival=1;
    if(!this.send(s,answering?'accept':'invite',data))throw Error('offline');
    if(answering)this.connect(s);

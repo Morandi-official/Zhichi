@@ -40,7 +40,7 @@ final class SandHost implements SandFrames.Listener {
     }
 
     private final MainActivity home;
-    private final RectF call = new RectF(), dock=new RectF();
+    private final RectF call = new RectF(), dock=new RectF(), bondBar=new RectF(), bondPrompt=new RectF();
     private WebView ui;
     private SandMenu panel;
     private boolean panelGesture;
@@ -263,7 +263,7 @@ final class SandHost implements SandFrames.Listener {
         if(!owns(id)||json==null||json.length()>400)return;
         try{
             JSONArray a=new JSONArray(json);
-            if(a.length()!=8&&a.length()!=12)return;
+            if(a.length()!=8&&a.length()!=12&&a.length()!=20)return;
             int w=ui.getWidth(), h=ui.getHeight();
             float[] b=new float[a.length()];
             for(int i=0;i<b.length;i++){
@@ -273,7 +273,11 @@ final class SandHost implements SandFrames.Listener {
             }
             if(b[2]<80||b[3]<128||b[0]+b[2]>w+3||b[1]+b[3]>h+3)return;
             call.set(b[4],b[5],b[4]+b[6],b[5]+b[7]);
-            if(b.length==12)dock.set(b[8],b[9],b[8]+b[10],b[9]+b[11]);else dock.setEmpty();
+            if(b.length>=12)dock.set(b[8],b[9],b[8]+b[10],b[9]+b[11]);else dock.setEmpty();
+            if(b.length==20){
+                bondBar.set(b[12],b[13],b[12]+b[14],b[13]+b[15]);
+                bondPrompt.set(b[16],b[17],b[16]+b[18],b[17]+b[19]);
+            }else{bondBar.setEmpty();bondPrompt.setEmpty();}
             int x=Math.round(b[0]),y=Math.round(b[1]),pw=Math.round(b[2]),ph=Math.round(b[3]);
             if(laidOut&&x==left&&y==top&&width==pw&&height==ph)return;
             left=x;top=y;width=pw;height=ph;laidOut=true;
@@ -401,7 +405,8 @@ final class SandHost implements SandFrames.Listener {
             if(releasing!=null)releasing.run();
             int[] p=new int[2];ui.getLocationInWindow(p);
             float x=e.getX()-p[0],y=e.getY()-p[1];
-            touching=x>=left&&x<left+width&&y>=top&&y<top+height&&!call.contains(x,y)&&!dock.contains(x,y);
+            touching=x>=left&&x<left+width&&y>=top&&y<top+height&&!call.contains(x,y)&&!dock.contains(x,y)
+                    &&!bondBar.contains(x,y)&&!bondPrompt.contains(x,y);
         }
         if(!touching)return false;
         if(blocked){touching=false;return !launch.pending();}
@@ -552,7 +557,7 @@ final class SandHost implements SandFrames.Listener {
         if(engine!=null&&engine.view().getParent()==parent)parent.removeView(engine.view());
         ui.removeCallbacks(recheck);ui.setBackgroundColor(0xff101127);
         if(engine!=null){engine.dispose();engine=null;}
-        token=null;ui=null;parent=null;volume=100;rendered=laidOut=held=touching=false;call.setEmpty();dock.setEmpty();
+        token=null;ui=null;parent=null;volume=100;rendered=laidOut=held=touching=false;call.setEmpty();dock.setEmpty();bondBar.setEmpty();bondPrompt.setEmpty();
     }
     void destroy(){stop();if(engine!=null){engine.dispose();engine=null;}}
 }

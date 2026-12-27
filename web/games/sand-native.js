@@ -77,7 +77,9 @@ export function mountNativeSand(board,fx,opt){
   // Expanded call controls and their scrim take the entire viewport. In
   // mini mode only the moving call card should intercept game gestures.
   const panel=call&&!call.hidden&&call.classList.contains('cw-mini')?shell:call;
-  const bounds=JSON.stringify([...normalized(arena),...normalized(panel),...(dock?normalized(dock):[])]);
+  const bar=document.getElementById('bondBar'),prompt=document.getElementById('bondPrompt');
+  const bounds=JSON.stringify([...normalized(arena),...normalized(panel),
+   ...(bar||prompt?[...normalized(dock),...normalized(bar),...normalized(prompt)]:dock?normalized(dock):[])]);
   if(bounds!==lastBounds){
    lastBounds=bounds;
    try{host.sandRect(token,bounds)}catch{failure()}
@@ -111,6 +113,7 @@ export function mountNativeSand(board,fx,opt){
   document.removeEventListener('visibilitychange',signal);
   window.removeEventListener('resize',queueLayout);
   window.removeEventListener('duoInsets',queueLayout);
+  window.removeEventListener('duoBondRect',queueLayout);
   if(window.duoSandEvent===event)delete window.duoSandEvent;
   if(window.duoSandFrame===frame)delete window.duoSandFrame;
   fx.mem.freeze=null;
@@ -190,6 +193,7 @@ export function mountNativeSand(board,fx,opt){
  if(shell)motion.observe(shell,{attributes:true,attributeFilter:['style']});
  window.addEventListener('resize',queueLayout);
  window.addEventListener('duoInsets',queueLayout);
+ window.addEventListener('duoBondRect',queueLayout);
  document.addEventListener('visibilitychange',signal);
  try{host.sandStart(token)}catch{failure();return}
  api.volume(opt.sound?.gameVolume?.()??1);layout();signal()

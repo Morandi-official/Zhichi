@@ -17,7 +17,7 @@ import java.util.zip.*;
  * Only the private :reader process uses the reader's own classes and resource table.
  * No package installer, downloaded code, hidden APIs or changes to host AndroidX.
  */
-public final class ReaderFactory extends AppComponentFactory {
+public class ReaderFactory extends AppComponentFactory {
     static final String DIGEST="2e20ddb6f384967dc84a7da3c9e43bb9afc35b972207d550c9afd0d065afe119";
     private static File product;
     private static boolean valid(File f) throws Exception {

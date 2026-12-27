@@ -10,3 +10,23 @@
 .mi-view .mi-pad canvas{display:block;width:100%;height:100%}
 .mi-view .device-store dialog[open]{position:fixed;inset:0;margin:auto;z-index:10;box-shadow:0 0 0 200vmax #09091e99}
 @media(prefers-reduced-motion:reduce){.mi-view .mi-pointer{transition:none;animation:none}}
+/* One watcher switch, anchored next to the Apps heading until connected. */
+.mi-idle{margin:auto;color:var(--paper-sub);font-size:15px;text-align:center;padding:16px}
+#pages .library .apps h2{position:relative;align-self:stretch}
+#bondBar{display:flex;align-items:center;position:absolute;right:0;top:50%;transform:translateY(-50%);height:38px;width:max-content;white-space:nowrap;flex:none;font-size:13px;font-weight:680;letter-spacing:0}
+#bondBar button{display:flex;align-items:center;justify-content:center;min-width:35px;min-height:36px;color:var(--paper-plum,#8d5153);gap:7px;border-radius:22px;touch-action:none}
+#bondBar #bondToggle{padding:0 10px}
+#bondBar button:disabled{opacity:1;cursor:default}
+#bondBar #bondToggle i{width:30px;background:#c4a19b;display:flex;align-items:center;height:18px;padding:2px;border-radius:20px}
+#bondBar #bondToggle i:before{content:'';width:14px;height:14px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002}
+#bondBar #bondInfo b{font:700 14px/17px serif;display:block;width:18px;height:18px;border-radius:50%;border:1.5px solid currentColor}
+#bondBar.bf-float{position:fixed;z-index:31;touch-action:none;top:max(6px,var(--cutout-top,0px));left:50%;right:auto;transform:translateX(-50%);padding:0 3px;box-shadow:0 2px 7px #19172b24,inset 0 0 0 1px #ffffff38;background:#271f30ea;border-radius:24px}
+#bondBar.bf-float button{font-size:12px;color:#fff9eb}
+#bondBar.bf-float #bondToggle i{justify-content:flex-end;background:#459e89}
+#bondBar.bf-float #bondToggle i.bf-dot{display:block;width:8px;height:8px;background:#91f0bc;padding:0;box-shadow:0 0 0 3px #9dffc420}
+#bondBar #bondToggle i.bf-dot:before{display:none}
+#bondPrompt{position:fixed;z-index:32;top:50%;left:50%;transform:translate(-50%,-50%);max-height:92%;width:min(370px,92%);overflow:auto;padding:24px;color:var(--paper-ink);background:var(--paper-base);border-radius:23px;box-shadow:0 18px 50px #27171230,0 0 0 150vmax #20162161}
+#bondPrompt p{margin:12px 0 18px;color:var(--paper-sub);font-size:14px;line-height:1.65}
+#bondPrompt>div{display:flex;gap:10px}
+#bondPrompt button{flex:1;min-height:44px;padding:0 9px;border-radius:18px;font-size:14px;font-weight:650;color:var(--paper-plum);background:var(--paper-raised)}
+#bondPrompt button:last-child{color:white;background:var(--paper-action)}

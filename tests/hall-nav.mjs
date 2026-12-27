@@ -16,7 +16,7 @@ for(const [page,selected] of Object.entries({home:'home',reader:'reader',lobby:'
 }
 assert.match(renderReader(),/<main id="reader"/);
 const home=ui.home(state);
-for(const key of ['friends','join','tree','cinema','cinema/xt','gameOrder','detail/drift']){
+for(const key of ['friends','join','tree','cinema','cinema/xt','cinema/hg','gameOrder','detail/drift']){
  assert(home.includes('data-action="'+key+'"'));
 }
 assert(!home.includes('id="code"'));
@@ -28,11 +28,11 @@ const room={phase:'lobby',game:'ice',seat:0,host:0,code:'123456',
  players:[{...state.self,online:true,ready:false},null]};
 Object.assign(state,{page:'lobby',room});
 let open=ui.lobby(state);
-assert(open.includes('先自己看')&&open.includes('等待好友')&&open.includes('aria-expanded="true"'));
+assert(open.includes('data-watch-caption>打开<')&&open.includes('等待好友')&&open.includes('aria-expanded="true"'));
 room.players[1]={name:'<b>好友</b>',avatar:1,ready:true,online:true};
 open=ui.lobby(state);
 assert(open.includes('&lt;b&gt;好友&lt;/b&gt;')&&open.includes('已准备')&&!open.includes('先自己看'));
-for(const key of ['copy','friends','quit','call','chooseNew','how','practice/ice','ready','cinema','cinema/xt','gameOrder','day','reader']){
+for(const key of ['copy','friends','quit','call','chooseNew','how','practice/ice','ready','cinema','cinema/xt','cinema/hg','gameOrder','day','reader']){
  assert.equal(open.split('data-action="'+key+'"').length,2,key);
 }
 room.players[0].ready=true;

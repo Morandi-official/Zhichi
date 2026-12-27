@@ -8,6 +8,7 @@ import {mountDay} from './day.js';
 import {renderReader,mountReader,leaveReader} from './reader.js';
 import {Together} from './together.js';
 import {Arrival} from './arrival.js';
+import {Bond,bondControls} from './bond.js';
 import {PairedPerformance} from './performance.js';
 import {storage,mountStorage} from './storage.js';
 import {Spectate} from './spectate.js';
@@ -192,6 +193,7 @@ function goto(page,keep=false){
  if(page==='storage')unmountPage=mountStorage(pages,notice);
  if(page==='day')unmountPage=mountDay(id('day'),self,notice,buzz);
  if(page==='studio')unmountPage=mountStudio(desk,notice);
+ bond.paint();
  resize()
 }
 function refreshPause(){
@@ -207,6 +209,7 @@ function refreshPause(){
  }
 }
 function signal(life,ping){
+ if(life==='offline')bond.pause(true);
  if(life==='offline'){arrival.cancel();party.stop();creating=false;live.end();together();phone.finish('通话已断开');cinema.clock.reset();if(!cinema.local&&(cinema.sid||cinema.offered))cinema.end('房间连接已断开，请重新邀请一起看')}
  s.net=life;s.ping=ping;
  if(life!=='online'){session?.fx.sand?.offline?.();diagnostics.ready=false;diagnostics.check()}
@@ -328,6 +331,7 @@ function frame(m){
  finally{if(['room','left','replace','spectate','call','cinema'].includes(m.t)&&m.op!=='data')diagnostics.check()}
 }
 function dispatchFrame(m){
+ if(m.t==='bond'){bond.event(m);return}
  if(m.t==='follow'){party.event(m);return}
  if(m.t==='cinema'&&m.app==='tree'){party.treeEvent(m);return}
  if(m.t==='call'&&m.op==='invite'&&arrival.invite(m))return;
@@ -349,6 +353,7 @@ function dispatchFrame(m){
  if((!cinema.local&&(m.t==='left'||m.t==='replace'))||(m.t==='room'&&m.phase!=='lobby'))cinema.end();
  if(m.t==='call'){phone.event(m);return}
  if(m.t==='hello'){
+   bond.hello(m);
    if(read('leave')){offlineLeave=true;link.send('join',{code:read('leave'),resume:true});return}
    if(s.code&&(!s.room?.solo||lobby)){attempting=true;link.send('join',{code:s.code,resume:true})}
    return
@@ -369,16 +374,22 @@ function dispatchFrame(m){
  if(m.t==='replace'){if(!s.room?.solo)goodbye();return notice('此房间已在另一处恢复')}
  if(m.t==='left'){
    if(offlineLeave){offlineLeave=false;store('leave',null);return}
+   if(s.room?.bond===1&&s.room.phase==='lobby'&&!session&&!phone.s){
+     party.stop();s.room=null;saveCode(null);attempting=false;
+     if(inHall())goto('home',true);else refreshRoomBadge();
+     return
+   }
    if(s.room&&!s.room.solo)goodbye();return
  }
  if(m.t==='emote'){if(!s.room||s.room.solo)return;emote((m.seat===s.room.seat?'我':s.room.players[m.seat]?.name)+' · '+ui.emotions[m.id]);return}
  if(m.t==='snap'){if(session&&!session.solo)session.snap(m);return}
  if((m.t==='pad'||m.t==='refresh')&&session&&!session.solo&&session.room.round===m.round){session.fx.mem.netInput?.(m);return}
  if(m.t!=='room')return;
+ if(m.bond===1)arrival.cancel();
  if(m.phase!=='lobby'){arrival.reset();party.roomEvent(m)}
  if(offlineLeave){link.send('leave');return}
  if(s.room?.solo){
-   if(!creating&&!lobby){link.send('leave');return}
+   if(!creating&&!lobby&&m.bond!==1){link.send('leave');return}
    if(m.phase!=='lobby'){
      // Ready and the local switch to practice may cross in flight.
      // Keep practice private and retire the stale online round.
@@ -391,7 +402,7 @@ function dispatchFrame(m){
    }
    const joined=lobby&&!lobby.players[1-lobby.seat]?.online&&m.players[1-m.seat]?.online;
    creating=attempting=false;lobby=m;arrival.room(m);party.roomEvent(m);saveCode(m.code);phone.sync();live.roomChanged();
-   if(joined&&!phone.s)notice('好友已加入，可开启视频同步');
+   if(joined&&!phone.s&&!m.bond)notice('好友已加入，可开启视频同步');
    return
  }
  const r=s.room;
@@ -407,6 +418,11 @@ function dispatchFrame(m){
    }
    s.dispatch=false;s.nextRoom=null;
    closeRunner();s.room=m;arrival.room(m);party.roomEvent(m);
+   if(m.bond===1){
+     if(wasMatch||inHall()&&(!r||s.page==='lobby'))goto('home',true);
+     else refreshRoomBadge();
+     return
+   }
    // A reconnect, new game selection or a peer joining must not replace
    // the reading surface. Calls and active games still have their own UI.
    if(s.page==='reader'){refreshRoomBadge();return}
@@ -471,6 +487,16 @@ const live=new Spectate(link,desk,phone,{
  }
 });
 const arrival=new Arrival(phone);
+const bond=new Bond({
+ link,read,store,notice,
+ canShow:()=>!hidden&&!membership.locked()&&!offlineLeave,
+ away:()=>!!(session||party.tree||cinema.active||cinema.sid||live.sid||live.offered),
+ onEnd:()=>{if(party.linked)party.stop()},
+ render:bondControls({call:()=>phone.open(),layout:()=>{
+  cinema.layout();window.dispatchEvent(new Event('duoBondRect'))
+ }})
+});
+window.addEventListener('duoAuthorized',()=>bond.sync());
 function enterRoom(kind,data,container){
  const auto=!!container?.querySelector('[data-arrival]')?.checked;
  if(!auto)arrival.cancel();
@@ -480,6 +506,7 @@ function enterRoom(kind,data,container){
  return sent
 }
 const party=new Together({
+ bond,
  state:s,link,phone,live,cinema,notice,room:sharedRoom,dialog:()=>dialog,session:()=>session,
  clearDialog,practice:k=>startPractice(k,0,false),
  home:()=>{scroll=0;goto('home');pages.firstChild.scrollTop=0},
@@ -496,7 +523,7 @@ const diagnostics=new PairedPerformance({
  permitted:()=>prefs.perf,vitals:active=>native?.pairedStats?.(!prefs.perf?0:active?2:1),
  enabled:()=>prefs.perf&&!hidden&&s.net==='online',quality:()=>prefs.quality,eco:()=>prefs.fps30
 });
-setInterval(()=>diagnostics.check(),1000);
+setInterval(()=>{diagnostics.check();bond.sync()},1000);
 setInterval(()=>together(live.active&&!hidden?live.game:activity(lobby?{...s,room:lobby}:s,hidden,cinema,phone.ready)),1000);
 const adjustMedia=listenLevels((k,value)=>{
  if(k==='call')phone.playback();
@@ -547,7 +574,7 @@ function handle(a,arg,source){
    prefs.gameOrder=gameOrder;goto(s.page,true);break
  }
  case 'tree':party.openTree();break;
- case 'cinema':clearDialog();party.watch(arg==='xt');break;
+ case 'cinema':clearDialog();party.watch(arg==='hg'?'hg':arg==='xt');break;
  case 'call':clearDialog();arrival.reset();phone.open();break;
  case 'home':
    if(session)return modal('leave');
@@ -686,6 +713,7 @@ function handle(a,arg,source){
 }
 function back(){
  if(membership.locked())return native?.exit?.();
+ if(bond.back())return;
  if(closeKeys){closeKeys();return}
  if(phone.s&&!phone.s.mini){phone.action('close');return}
  if(party.back())return;
@@ -743,12 +771,13 @@ document.addEventListener('pointerup',e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='GoBack'){e.preventDefault();back()}});
 function visibility(on){
  if(hidden===!!on)return;hidden=!!on;
- if(hidden){arrival.cancel();party.stop(true);closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
+ if(hidden){bond.pause();arrival.cancel();party.stop(!party.linked);closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();
  if(hidden)window.dispatchEvent(new Event('game-save-ready'));
  link.visibility(hidden,!!sharedRoom());diagnostics.check();
  if(!on){
+  bond.sync();
   resize();
   if(native&&!cinema.active){
    const landscape=!!session?.g?.landscape||dialog?.kind==='arrange'||dialog?.kind==='picture'&&!!games[s.detail]?.landscape;

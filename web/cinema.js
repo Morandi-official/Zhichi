@@ -1,10 +1,9 @@
-import {arrivalCheck} from './views.js';
 import {key,esc,native,now,icon as I} from './platform.js';
 import {BrowseViewport} from './browse-viewport.js';
 import {BrowseVideo} from './browse-video.js';
 import {PlaybackMeter,stalled} from './cinema-meter.js';
 import {CinemaDock} from './cinema-dock.js';
-import {Follower,project,publish,media,xtId,RoomTime} from './cinema-sync.js';
+import {Follower,project,publish,media,xtId,hgId,RoomTime} from './cinema-sync.js';
 const btn=(op,name,cls='')=>'<button data-bt="'+op+'" class="'+cls+'">'+name+'</button>';
 const box=(product,title,desc,actions,other='')=>'<section class="bt-box"><span class="bt-ticket">'+I('play',15,true)+' '+product+' · 一起看</span><h2>'+title+'</h2><p>'+desc+'</p><div class="bt-actions">'+actions+'</div>'+other+'</section>';
 const label={pair:'双端缓存 · 已同步',cache:'伙伴使用本机缓存',busy:'伙伴正在缓冲',sync:'伙伴已跟上',error:'伙伴暂时无法播放',open:'伙伴正在打开视频',live:'同看直播',back:'伙伴已退出播放'};
@@ -31,7 +30,7 @@ function pictureId(b){
 export class Cinema {
  constructor(link,room,phone,notice,action,quiet){
   Object.assign(this,{link,room,phone,notice,action,quiet});
-  this.xt=false;this.clock=new RoomTime();this.follow=new Follower();
+  this.hg=false;this.xt=false;this.clock=new RoomTime();this.follow=new Follower();
   this.el=document.createElement('div');this.el.id='cinema';this.el.hidden=true;
   document.body.append(this.el);
   this.el.onclick=e=>{
@@ -55,7 +54,15 @@ export class Cinema {
  send(op,d){return !this.local&&this.link.send('cinema',{sid:this.sid,op,d})}
  data(kind,d={}){return this.send('data',{...d,kind})}
  modal(content){this.el.className='bt-sheet';this.el.innerHTML=content;this.el.hidden=false}
- get product(){return this.xt?'XT':'BT'}
+ // Both independent players exchange public identifiers, never cookies or stream URLs.
+ get product(){return this.hg?'红果 TV':this.xt?'XT':'BT'}
+ choose(channel){
+  this.hg=channel==='hg';
+  this.xt=this.hg||channel===true||channel==='xt'
+ }
+ get channel(){return this.hg?'hg':this.xt?'xt':undefined}
+ accepts(id){return this.hg?hgId(id):this.xt?xtId(id):!xtId(id)&&!hgId(id)}
+
  // The paired session controller owns this switch. Neither public media
  // IDs nor native labels enter a counter or a telemetry result.
  set perfActive(on){
@@ -146,41 +153,25 @@ export class Cinema {
   return out
  }
  get terms(){
+  if(this.hg)return '<small class="bt-terms">红果 TV · 非官方开源客户端，随智齿组合更新。</small>';
   return '<small class="bt-terms">'+(this.xt?'XT 仅供个人学习与设备测试。请使用自己的账号，遵守平台条款。':'BT 仅供学习研究，原作者要求安装后 24 小时内卸载本版。')+'</small>'
  }
- prepared(){return this.xt?native?.xtReady?.()===true:native?.cinemaReady?.()===true}
- invite(){return this.link.send('cinema',{op:'invite',...(this.xt?{app:'xt'}:{})})}
+ prepared(){return this.hg?native?.hgReady?.()===true:this.xt?native?.xtReady?.()===true:native?.cinemaReady?.()===true}
+ invite(){return this.link.send('cinema',{op:'invite',...(this.channel?{app:this.channel}:{})})}
  firstVisit(guest=false){
   const app=this.product;
   this.modal(box(app,'先单独打开一次 '+app,
     (guest?'本次未加入。':'')+'请阅读 '+app+' 的使用须知，当前页面仅自己可见。'+(guest?'完成后请房主重新邀请。':'可从浮动菜单退出。'),
     btn('local','单独打开 '+app,'bt-main')+btn('close','返回'),this.terms))
  }
- intro(xt=false){
+ intro(channel=false){
   if(this.sid||this.offered)return;
-  this.xt=xt;
-  const app=this.product;
-  const r=this.room(),host=r&&r.seat===r.host,peer=r?.players[1-r.seat],online=peer?.online;
-  const close=btn('close','知道了');
-  let title=this.xt?'一起逛小红书':'一起逛 B 站',desc=this.xt?'一起翻笔记、看视频和红果短剧。通话时可以各自调节音量。':'跟随房主选片，两端同步播放。音量各自调节。',actions;
-  if(!supported()||this.xt&&!native?.xtReady){
-   this.modal(box(app,'请在 Android 客户端打开','请在智齿组合中打开一起看。',close));return
+  this.choose(channel);
+  if(!supported()||this.hg&&!native?.hgReady||this.xt&&!this.hg&&!native?.xtReady){
+   this.modal(box(this.product,'请在新版安卓客户端打开','此设备暂不支持 '+this.product+'。',btn('close','知道了')));return
   }
   if(!this.prepared())return this.firstVisit();
-  if(host&&!online)return this.command('local');
-  if(!r)actions=btn('create','创建房间','bt-main')+btn('join','加入房间');
-  else if(!online){
-   title='房主暂时离线';desc='你可以单独打开 '+app+'。等房主回来后再接受邀请。';
-   actions=btn('copy','复制房间码','bt-main')
-  }else if(!host){
-   title='等房主邀请你';desc='搭档发起邀请后，点「加入观影」就能看到对方在 '+app+' 里的操作。';
-   actions=btn('call',this.phone.ready?'查看通话':'视频同步','bt-main')
-  }else{
-   title='邀请'+esc(peer.name)+'一起看';
-   desc=this.xt?'对方将看到你浏览的公开页面和搜索结果。随时可以暂停共享。':'对方接受后可看到推荐、动态、收藏和搜索。可随时暂停共享。请在单独打开 BT 时登录。';
-   actions=btn('invite','邀请并共享 '+app,'bt-main')
-  }
-  this.modal(box(app,title,desc,actions,(r?'':arrivalCheck())+'<div class="bt-notes">'+btn('local','单独打开 '+app)+btn('close','返回')+'</div>'+this.terms))
+  this.command('local')
  }
  command(op){
   const r=this.room();
@@ -189,11 +180,11 @@ export class Cinema {
     if(!r||r.seat!==r.host||this.sid||!supported())return;
     this.offered=true;
     if(!this.invite()){this.offered=false;this.notice('房间连接已断开')}
-    else this.modal(box(this.product,'正在发送邀请','',btn('close','取消')));
+    else if(!r.bond)this.modal(box(this.product,'正在发送邀请','',btn('close','取消')));
     return;
    case 'accept':
     if(!this.sid||this.host||this.active)return;
-    this.agreed=true;this.link.send('cinema',{op:'accept',sid:this.sid,...(this.xt?{app:'xt'}:{})});return;
+    this.agreed=true;this.link.send('cinema',{op:'accept',sid:this.sid,...(this.channel?{app:this.channel}:{})});return;
    case 'local':
     if(this.sid||!supported())return;
     if(r?.players[r.seat]?.ready)this.link.send('ready',{on:false});
@@ -253,7 +244,7 @@ export class Cinema {
    this.privateState=state;this.canCall=!!peer?.call;
    this.renderTools();this.expand(false)
   }
-  this.status(this.pending?'等待确认 · 仅自己可见':share?'好友已加入 · 仅自己可见':'仅自己可见')
+  this.status(this.pending?'正在同步':'仅自己可见')
  }
  privateEvent(m){
   this.privatePulse(now());
@@ -272,7 +263,7 @@ export class Cinema {
    this.pending=null;this.privatePulse(now());return
   }
   if(m.op!=='start')return;
-  if(!this.surface||!this.prepared()||(m.app==='xt')!==this.xt){this.withdraw();this.privatePulse(now());return}
+  if(!this.surface||!this.prepared()||m.app!==this.channel){this.withdraw();this.privatePulse(now());return}
   // Bind the network session only after both seats consent. The local
   // Android session keeps its own ID, current activity and playback head.
   this.pending=null;this.sid=m.sid;this.bytes=ident(m.sid);
@@ -288,10 +279,11 @@ export class Cinema {
   if(m.op==='invite'){
    if(!/^[a-f0-9]{32}$/.test(m.sid))return;
    const host=room.seat===room.host;
-   if(!supported()||this.sid||host&&(!this.offered||this.xt!==(m.app==='xt'))){
+   if(!supported()||this.sid||host&&(!this.offered||this.channel!==m.app)){
     this.link.send('cinema',{sid:m.sid,op:'end'});return
    }
-   this.xt=m.app==='xt';
+   if(m.app!==undefined&&m.app!=='xt'&&m.app!=='hg')return;
+   this.choose(m.app);
    if(!this.prepared()){
     this.link.send('cinema',{sid:m.sid,op:'end'});
     this.offered=false;this.firstVisit(true);return
@@ -301,6 +293,7 @@ export class Cinema {
    const name=esc(room.players[1-room.seat].name);
    if(this.phone.ready)this.phone.action('close');
    if(following&&!host)return this.command('accept');
+   if(room.bond){if(!host)this.end('',true);return}
    this.modal(host?box(app,'等待'+name+'加入','对方同意后才会打开 '+app+'。邀请将在 45 秒后失效。',btn('end','撤回邀请')):
     box(app,name+' 邀你一起看','你会看到房主在 '+app+' 内的浏览和选片。播放视频时会使用你自己的网络和账号权限。',btn('accept','加入观影','bt-main')+btn('end','这次不了')));
    return
@@ -309,7 +302,7 @@ export class Cinema {
   if(m.op==='pipe'&&this.active&&this.agreed){this.openPipe(m.ticket,m.avc===1);return}
   if(m.op==='end'){this.end(this.active?'一起看已结束':'观影邀请已结束');return}
   if(m.op==='start'&&!this.active){
-   if(!this.agreed||this.xt!==(m.app==='xt'))return this.end('',true);
+   if(!this.agreed||this.channel!==m.app)return this.end('',true);
    this.begin();return
   }
   if(m.op==='data'&&this.active&&m.d)this.incoming(m.d)
@@ -339,22 +332,18 @@ export class Cinema {
   this.status(this.local?'仅自己可见':(host?'正在打开 ':'等待房主打开 ')+this.product);
   this.expand(false);
   if(guest){native?.edgeToEdge?.(true);native?.landscape?.(!globalThis.document?.documentElement?.classList?.contains?.('tablet'))}
-  this.call('begin',(this.xt?'xt:':'')+(this.local?'local':host?'host':'guest'));
+  this.call('begin',(this.channel?this.channel+':':'')+(this.local?'local':host?'host':'guest'));
   this.pulse=setInterval(()=>this.heartbeat(),500);
   this.heartbeat()
  }
  renderTools(){
-  const call=btn('call',I('people',18)+(this.phone.ready?'通话':'视频同步'));
-  let tools='';
-  if(this.local){
-   if(this.privateState==='share')tools=btn('share','共享当前页并邀请','bt-share');
-   else if(this.pending)tools=btn('cancel','撤回邀请');
-   if(this.canCall)tools+=call
-  }else tools=(this.host?btn('hide','暂停共享'):btn('retry',I('redo',17)+'重新同步'))+call;
+  // The global follow switch owns the stream. The dock only controls this app.
+  const linked=this.room()?.bond===1;
+  const tools=!linked&&this.phone.ready?btn('call',I('people',18)+'通话'):'';
   this.el.classList.toggle('bt-private',this.local||this.hide||this.protected);
   this.el.querySelector('.bt-tools').innerHTML=(this.local?'':'<small class="bt-meter" hidden></small>')+tools+
     btn('fold','贴边','bt-fold')+
-    btn('end',I('leave',16)+(this.local?'退出 '+this.product:'结束共享'),'bt-stop')+
+    (linked&&!this.host&&!this.local?'':btn('end',I('leave',16)+'退出 '+this.product,'bt-stop'))+
     '<button data-bt="shrink" aria-label="关闭菜单">'+I('x',17)+'</button>'
  }
  expand(value){
@@ -395,7 +384,9 @@ export class Cinema {
    const dock=this.dock.place(mini?phone:null);
    if(!this.surface)return;
    const rects=[];
-   for(const r of [dock,phone]){
+   const bond=document.getElementById('bondBar')?.getBoundingClientRect();
+   const prompt=document.getElementById('bondPrompt')?.getBoundingClientRect();
+   for(const r of [dock,phone,bond,prompt]){
     if(r?.width>0&&r.height>0)rects.push([r.left/innerWidth,r.top/innerHeight,r.right/innerWidth,r.bottom/innerHeight])
    }
    const payload=JSON.stringify(rects);
@@ -581,12 +572,12 @@ export class Cinema {
    }
    break;
   case 'unavailable':
-   this.status(this.xt?'此视频暂不可用，请单独打开 XT 检查登录':'暂时无法同步此视频');
+   this.status(this.hg?'这集暂时无法播放，等待对方切换':this.xt?'此视频暂不可用，请单独打开 XT 检查登录':'暂时无法同步此视频');
    if(this.host){this.sent=null;this.data('unavailable')}
    else this.report('error');
    break;
   case 'sample':
-   if(this.hide||this.local||!media(v)||xtId(v.id)!==this.xt)return;
+   if(this.hide||this.local||!media(v)||!this.accepts(v.id))return;
    this.sample(v,local);break
   }
  }
@@ -679,7 +670,7 @@ export class Cinema {
   if(d.kind==='media'){
    const t=now(),estimate=((this.link.ping||0)+(Number.isFinite(d.latency)?d.latency:0))*.5;
    const previous=this.follow.ref;
-   if(xtId(d.id)!==this.xt||!this.follow.receive(d,t,this.clock.at(t),estimate))return;
+   if(!this.accepts(d.id)||!this.follow.receive(d,t,this.clock.at(t),estimate))return;
    if(previous?.id!==d.id)this.playerMeter=this.driftWindow=null;
    if(this.mode!=='player'){this.video?.pause();this.clearImage()}else this.waitNote();
    this.mode='player';
