@@ -1,5 +1,6 @@
 import {optionalIce} from './ice.mjs';
 import fs from 'node:fs';
+import {Members} from './admin/members.mjs';
 import {listen} from './network.mjs';
 import {catalog} from '../web/catalog.js';
 import {probe} from './probe.mjs';
@@ -8,7 +9,13 @@ if(process.argv.includes('--probe')){
 }else{
 const cred=process.env.CREDENTIALS_DIRECTORY;
 const release=!!cred;
+// Production has a private systemd state directory. Refuse startup if
+// either the enrolment list or the encrypted recovery material is missing.
+// A TLS canary without durable state may run only on a loopback namespace.
+const state=process.env.STATE_DIRECTORY;
+if(release&&!state&&Object.values(process.getBuiltinModule('node:os').networkInterfaces()).flat().some(a=>!a.internal))throw Error('Missing private state');
 const server=listen(catalog,{
+ members:release&&state?new Members(fs.realpathSync(state)):null,
  adminOrigin:release?'https://games.example.invalid':null,
  ice:optionalIce(cred),
  port:release?443:4316,

@@ -23,6 +23,7 @@ export function listen(games,opts={}) {
      day.widget(req,res).catch(()=>res.destroy());return
    }
    if(reports&&req.url==='/v1/sand-exit'&&req.method==='POST'){
+     if(opts.members&&!opts.members.device(req.headers['x-zhichi-install'])){res.statusCode=403;res.end();return}
      reports.receive(req,res).catch(()=>res.destroy());return
    }
    if(req.url==='/v1/health'&&req.method==='GET'){
@@ -33,8 +34,9 @@ export function listen(games,opts={}) {
  const srv=local?http(request):https({minVersion:'TLSv1.2',handshakeTimeout:6500,...opts.tls},request);
  srv.headersTimeout=7500;srv.requestTimeout=9000;srv.keepAliveTimeout=4000;srv.maxConnections=110;
  const previews=new WebSocketServer({noServer:true,maxPayload:browseLimit,perMessageDeflate:false});
- const day=dayService(opts.dir,opts.day);
- const admin=!local&&opts.dir&&opts.adminOrigin?createAdmin({dir:opts.dir,hub,day,previews,origin:opts.adminOrigin}):null;
+ const day=dayService(opts.dir,{...opts.day,members:opts.members});
+ hub.refreshBindings=day.refreshBindings;
+ const admin=!local&&opts.dir&&opts.adminOrigin?createAdmin({dir:opts.dir,hub,day,previews,origin:opts.adminOrigin,openlist:opts.openlist}):null;
  const rates=new Map();
  // Only cinema JPEGs may exceed the older game and call packet size. The
  // hub enforces separate limits for controls, SDP/ICE and each media type.

@@ -456,7 +456,7 @@ function clearKeys(r){
 }
 export class Hub {
  constructor(games,options={}) {
-   this.games=games;this.ice=options.ice;this.roomOpened=options.roomOpened;
+   this.members=options.members;this.games=games;this.ice=options.ice;this.roomOpened=options.roomOpened;
    this.vault=new Vault(options.dir);
    this.gifts=new SandGifts(options.dir);
    this.diag=options.dir?new Diagnostics(options.dir):null;
@@ -472,7 +472,7 @@ export class Hub {
    const peer=newPeer(ws);
    this.clients.add(peer);
    ws.on('message',(b,isBinary)=>{
-     if(ws!==peer.ws)return;
+     if(ws!==peer.ws||peer.revoked)return;
      if(isBinary){
        if(b[0]===0x57&&peer.cinema)cinemaFrame(peer,b);
        else if(b.length>maxMedia)ws.close(1009);
@@ -489,6 +489,7 @@ export class Hub {
        ws.close(b.length>1400?1009:1008);return
      }
      if(!m||typeof m.t!=='string'||m.t.length>12)return;
+     if(this.members&&!peer.hello&&m.t!=='hello'){ws.close(4403);return}
      if(m.t==='call'){
        signal(peer,m,Date.now(),b.length,this.ice);
        if(peer.room&&(m.op==='end'||m.op==='fallback'||m.op==='accept'))syncVideo(peer.room);
@@ -538,6 +539,7 @@ export class Hub {
    ws.on('error',()=>ws.terminate());
    ws.on('close',()=>{
      this.clients.delete(peer);
+     if(peer.member&&!peer.revoked)try{this.members.touch(peer.member)}catch{}
      if(ws!==peer.ws)return;
      peer.ws=null;peer.goneAt=Date.now();
      if(peer.room){closeCinema(peer.room);this.connection(peer.room);this.save(peer.room)}
@@ -660,19 +662,80 @@ export class Hub {
    each(r.p,x=>x.ready=false);
    this.save(r);this.prepareSave(r);this.snapshot(r,true);this.info(r);
  }
+ // Only small slot summaries can be sent by the phone. Cloud saves are
+ // looked up using the authenticated key and never returned as opaque blobs.
+ memberSaves(p,slots){
+   const names={blade:'双刃战士',ice:'坏蛋冰淇淋',box:'僵尸危机 3',drift:'漂移竞速',air:'飞机大战',papa:'老爹汉堡店历险记',slime:'史莱姆实验室',rabbit:'兔子过河'};
+   const rows=[];
+   for(const [id,game] of Object.entries(names)){
+     const slot=slots?.[id];
+     if(Number.isInteger(slot?.count)&&slot.count>0&&slot.count<=(id==='papa'?3:1)&&
+        Number.isInteger(slot.size)&&slot.size>0&&slot.size<100000000){
+       rows.push({game,label:'本机 · '+slot.count+' 个存档 · '+(slot.size<1024?slot.size+' 字符':(slot.size/1024).toFixed(1)+' K 字符')})
+     }
+     const cloud=this.vault.load(p.key,id);
+     if(cloud)rows.push({game,label:'云端 · '+(cloud.label||'已存档'),at:cloud.at})
+   }
+   return rows
+ }
+ notifyUser(id,one){
+   if(!this.members||!id)return;
+   const grants=this.members.pending(id);
+   for(const p of one?[one]:this.clients)if(p.member===id&&p.installed&&!p.revoked&&p.ws?.readyState===1){
+     emit(p,{t:'member',ok:true,grants})
+   }
+ }
+ enroll(p,m){
+   let result;
+   try{result=this.members.auth(m)}catch{
+     // A transient storage failure must not revoke prior offline authorization.
+     p.revoked=true;p.ws.close(1013);return false
+   }
+   if(!result){p.revoked=true;emit(p,{t:'denied'});p.ws.close(4403);return false}
+   this.refreshBindings?.();
+   for(const prev of this.clients){
+     if(prev.member!==result.id||prev.authorized())continue;
+     prev.revoked=true;
+     if(prev.room)this.leave(prev,true);
+     emit(prev,{t:'denied'});prev.ws?.close(4403)
+   }
+   if(result.recover){
+     p.revoked=true;emit(p,{t:'recover',user:result.recover});p.ws.close(1000);return false
+   }
+   p.member=result.id;p.installed=!!m.device;
+   const {key,device}=m;
+   p.authorized=()=>this.members.check(key,device)===p.member;
+   return true
+ }
  message(p,m,now) {
    if(m.t==='hello'){
      if(p.hello)return;
      if(m.v!==2){error(p,'version','请安装智齿组合 1.5.9 或更新版本');return}
      if(typeof m.key!=='string'||!(/^[0-9a-f]{32}$/).test(m.key)){p.ws.close(1008);return}
+     if(this.members&&!this.enroll(p,m))return;
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.xt=p.cinema&&m.xt===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
      p.tree=p.cinema&&m.tree===1;p.follow=m.follow===1;
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;p.fastVideo=m.fastVideo===1;p.rtc60=p.call&&m.rtc60===1;
      p.stream=m.delta===1?new SnapWriter():null;
-     p.hello=true;emit(p,{t:'hello',v:2,returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1}:{})});return;
+     p.hello=true;emit(p,{t:'hello',v:2,returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1}:{})});
+     if(p.installed)this.notifyUser(p.member,p);
+     return;
    }
    if(!p.hello)return;
+   if(this.members&&p.installed){
+     if(m.t==='claim'){
+       if(this.members.claim(p.member,m.id))this.notifyUser(p.member,p);
+       return
+     }
+     if(m.t==='inventory'){
+       if(!p.inventoryAt||now-p.inventoryAt>=200){
+         p.inventoryAt=now;
+         if(this.members.inventory(p.member,m))this.members.touch(p.member,this.memberSaves(p,m.slots))
+       }
+       return
+     }
+   }
    if(m.t==='ping'){if(Number.isFinite(m.time))emit(p,{t:'pong',time:m.time,server:Date.now()});return}
    if(m.t==='leave'){this.leave(p);return}
    const r=p.room;

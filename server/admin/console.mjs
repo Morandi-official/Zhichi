@@ -1,6 +1,6 @@
 import {lookup} from './reports.mjs';
 import {promises as fs,readFileSync} from 'node:fs';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {join} from 'node:path';
 import {metrics} from './metrics.mjs';
 import {verifyAdmin} from './openlist.mjs';
@@ -108,6 +108,14 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
    for(const [sid,s] of sessions)if(s.expires<=now)sessions.delete(sid);
    const sid=/(?:^|;\s*)__Host-zhichi=([a-f0-9]{64})(?:;|$)/.exec(h.cookie||'')?.[1];
    const s=sessions.get(sid);
+   if(method==='GET'&&url==='/admin/friends.webp'){
+     if(!s)return fail(res,401,'请登录');
+     const path=join(dir,'admin-release','friends.webp'),stat=await fs.lstat(path);
+     if(!stat.isFile()||stat.size>1048576)return fail(res,404,'头像暂不可用');
+     const bytes=await fs.readFile(path);
+     if(createHash('sha256').update(bytes).digest('hex')!=='952cc5ebfd2005db7b4eb68d2c09cabf8d4aa965bca8d52021c8f52802e06489')return fail(res,404,'头像校验失败');
+     res.writeHead(200,{'Content-Type':'image/webp'});return res.end(bytes)
+   }
    if(method==='GET'&&url.startsWith('/admin/file/')){
      if(!s||!s.link||s.link.url!==url||s.link.until<=now)return fail(res,401,'下载已过期');
      const key=s.link.sha;s.link=null;
@@ -115,7 +123,7 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
      if(!apk||apk.sha256!==key)return fail(res,409,'版本已更新，请刷新');
      return download(dir,apk,res)
    }
-   if(!/^\/admin\/api\/(login|logout|status|report|issue|closeRoom|download)$/.test(url))return fail(res,404,'无此页面');
+   if(!/^\/admin\/api\/(login|logout|status|report|issue|closeRoom|download|users|grant|invite)$/.test(url))return fail(res,404,'无此页面');
    if(method!=='POST'||h.origin!==origin||h['x-zhichi-admin']!=='1'||
      !/^application\/json(?:\s*;|$)/i.test(h['content-type']||'')||
      (h['sec-fetch-site']&&h['sec-fetch-site']!=='same-origin'))return fail(res,403,'请从管理页面发起');
@@ -141,6 +149,13 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
      sessions.delete(sid);setCookie(res,'');await audit.add('退出','管理会话已结束');return reply(res,200,{})
    }
    if(!allow('panel',120,60000))return fail(res,429,'操作过于频繁');
+   if(['users','grant','invite'].includes(op)&&!hub.members)return fail(res,503,'此环境未设置用户管理');
+   if(op==='users'){
+     const users=hub.members.users();
+     for(const user of users)user.online=Array.from(hub.clients).some(p=>p.member===user.id&&p.hello&&
+       !p.revoked&&!p.hidden&&p.ws?.readyState===1);
+     return reply(res,200,{users})
+   }
    if(op==='status')return reply(res,200,await snapshot());
    if(op==='report'){
      if(typeof b.receipt!=='string'||!/^[0-9A-F]{8}$/.test(b.receipt))return fail(res,400,'请输入八位回执号');
@@ -157,6 +172,15 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
      return reply(res,200,{url:s.link.url})
    }
    if(b.confirm!==true)return fail(res,400,'需要确认操作');
+   if(op==='grant'||op==='invite'){
+     if(!allow('member-write',20,60000))return fail(res,429,'请稍后再试');
+     const result=op==='grant'?hub.members.grant(b):hub.members.invite(b);
+     if(!result.ok)return fail(res,400,result.error);
+     if(op==='grant')hub.notifyUser(b.user);
+     if(!result.duplicate)await audit.add(op==='grant'?'定向发放':'生成换机码',
+       '成员 '+b.user+(op==='grant'?' · 订单 '+result.id.slice(0,8):'')).catch(()=>{});
+     return reply(res,200,result)
+   }
    if(op==='closeRoom'){
      const r=[...hub.rooms.values()].find(room=>label(room)===b.id);
      if(!r)return fail(res,404,'房间已结束');

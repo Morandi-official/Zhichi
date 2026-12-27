@@ -116,7 +116,7 @@ function limit(rates,key,now,burst,ms){
  return 0
 }
 
-export function dayService(dir,{clock=Date.now}={}){
+export function dayService(dir,{clock=Date.now,members}={}){
  const sockets=new WebSocketServer({noServer:true,maxPayload:20*1024,perMessageDeflate:false});
  const invites=new Map(),codes=new Map(),rates=new Map(),clients=new Set();
  let data;
@@ -152,6 +152,10 @@ export function dayService(dir,{clock=Date.now}={}){
      if(c.id||typeof m.key!=='string'||!/^[a-f0-9]{32}$/.test(m.key)||
         typeof m.name!=='string'||m.name.length>80||
         !Number.isInteger(m.avatar)||m.avatar<0||m.avatar>19)return ack('身份信息无效');
+     if(members){
+       if(!members.check(m.key,m.device)){c.ws.close(4403);return}
+       c.authorized=()=>!!members.check(m.key,m.device)
+     }
      const id=auth(m.key),name=nameOf(m.name),avatar=m.avatar;
      if(slow(limit(rates,'login:'+id,now,12,1800)))return;
      data??=database(dir);
@@ -229,6 +233,7 @@ export function dayService(dir,{clock=Date.now}={}){
    ack()
  }
  const feed=feedEndpoint((m,ip,reject)=>{
+   if(members&&!members.check(m.key,m.device))reject('设备未获授权',403);
    const now=clock(),owner=auth(m.key);
    if(limit(rates,'feed-ip:'+ip,now,180,80)||limit(rates,'feed:'+owner,now,120,100)||
       (m.op==='upload'||m.op==='publish'||m.op==='comment')&&limit(rates,'write:'+owner,now,32,900))
@@ -240,7 +245,7 @@ export function dayService(dir,{clock=Date.now}={}){
    const link=data.partner.get(owner),pair=link?.pair||'',other=link?.owner||'';
    if(m.pair!==pair)reject('绑定已变更，请重新同步',409);
    data.feed.sweep(now);
-   const current=()=>(data.partner.get(owner)?.pair||'')===pair;
+   const current=()=>(!members||!!members.check(m.key,m.device))&&(data.partner.get(owner)?.pair||'')===pair;
    function notify(shared){
      for(const c of clients)if(c.id===owner||shared&&shared===pair&&c.id===other)
        send(c,{op:'moments',pair})
@@ -265,6 +270,7 @@ export function dayService(dir,{clock=Date.now}={}){
       !Array.isArray(m.patches)||m.patches.length>32||m.patches.some(p=>
        !object(p)||!dateOK(p.date)||!Number.isInteger(p.index)||p.index<0||p.index>15||
        !Number.isSafeInteger(p.at)||typeof p.done!=='boolean'))return reject(400);
+   if(members&&!members.check(m.key,m.device))return reject(403);
    const now=clock(),id=auth(m.key);
    if(limit(rates,'desk:'+id,now,18,1100))return reject(429);
    data??=database(dir);
@@ -329,5 +335,10 @@ export function dayService(dir,{clock=Date.now}={}){
    for(const c of clients)c.ws.terminate();
    sockets.close();data?.db.close()
  }
- return {sockets,open,reap,close,widget,feed}
+ function refreshBindings(){
+   for(const c of clients)if(c.authorized&&!c.authorized()){
+     clients.delete(c);c.ws.close(4403)
+   }
+ }
+ return {sockets,open,reap,close,widget,feed,refreshBindings}
 }

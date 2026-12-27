@@ -18,6 +18,7 @@
  const uptime = n => !Number.isFinite(n) ? '—' : (n>=86400 ? Math.floor(n/86400)+' 天 ' : '') +
    Math.floor(n%86400/3600)+' 小时 '+Math.floor(n%3600/60)+' 分钟';
  const pill = (t,on) => mk('span', t, on?'pill':'pill idle');
+ let readyTimer,expiryTimer;
  let signed = false, loading = false, mutating = false, generation = 0, timer;
  const dialog = $('confirm');
  function toast(text) {
@@ -44,13 +45,18 @@
      return body;
    } catch (e) {
      if (e instanceof TypeError || e.name==='AbortError') {
-       throw new Error(['issue','closeRoom'].includes(action)
+       throw new Error(['issue','closeRoom','grant','invite'].includes(action)
          ? '未收到操作结果。请先刷新并核对操作记录，避免重复操作。' : '连接中断，请稍后重试。');
      }
      throw e;
    } finally { clearTimeout(timeout); }
  }
  function clearModal(){
+   clearTimeout(readyTimer);clearTimeout(expiryTimer);
+   $('title').textContent='';
+   for(const id of ['content','recipient']){$(id).hidden=true;$(id).replaceChildren()}
+   $('approve').disabled=false;
+   $('rewards').className='';
    $('rewards').value='';
    $('rewards').hidden=true;
    $('approve').onclick=null;
@@ -67,7 +73,10 @@
    $('warning').textContent=message;
    $('login').reset();
    $('lookup').reset();
-   for(const id of ['result','totals','health','sessions','stats','events','codes','release','issued','checked']) $(id).replaceChildren();
+   selected.clear();
+   $('members').hidden=true;$('grantHistory').open=false;
+   $('toast').textContent='';
+   for(const id of ['pending','accountNote','profiles','access','ledger','result','totals','health','sessions','stats','events','codes','release','issued','checked']) $(id).replaceChildren();
  }
  function table(id, headings, rows, empty) {
    if(!rows.length) return $(id).replaceChildren(mk('p',empty,'blank'));
@@ -86,6 +95,203 @@
    const x=prev?.scrollLeft||0, y=prev?.scrollTop||0;
    $(id).replaceChildren(wrap);
    wrap.scrollTo(x,y);
+ }
+ const resources=['金币','选关券','消除','打乱','磁铁'];
+ const modes={native:'原生',recovery:'兼容'};
+ const counts=w=>[w?.coins,w?.tickets,w?.items?.[0],w?.items?.[1],w?.items?.[2]];
+ const stamp=ts=>Number.isFinite(ts)&&ts>0?when(ts):'暂无记录';
+ const selected=new Map();
+ function portrait(user){
+   const el=mk('span',Array.from(user.name||'智')[0],'member-portrait');
+   el.setAttribute('aria-hidden','true');
+   const n=user.avatar;
+   if(Number.isInteger(n)&&n>=0&&n<20){
+     // Same inset and permanent avatar slots as web/friends.js.
+     const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),img=document.createElementNS(ns,'image');
+     const x=Math.round((n%5+.5)*1402/5)-137,y=Math.round((Math.floor(n/5)+.5)*1122/4)-137;
+     svg.setAttribute('viewBox',[x,y,274,274].join(' '));
+     img.setAttribute('href','/admin/friends.webp');
+     img.setAttribute('width','1402');img.setAttribute('height','1122');
+     svg.append(img);el.append(svg);
+   }
+   return el;
+ }
+ function identity(u,target){
+   const el=mk('div',null,'member-head'),info=mk('div');
+   info.append(mk('h3',u.name||'未同步昵称'),mk('small','ID '+u.id));
+   el.append(portrait(u),info,target?mk('span',target,'mode'):pill(u.online?'在线':'离线',u.online));
+   return el;
+ }
+ function pairTime(name,ts){
+   const line=mk('span',name);
+   line.append(mk('time',stamp(ts)));
+   return line;
+ }
+ function memberCard(u){
+   const el=mk('article',null,'member paper'),times=mk('div',null,'times');
+   times.append(pairTime('最近上线',u.last),pairTime('同步',u.synced));
+   const balance=mk('div'),head=mk('div',null,'wallet-header'),tabs=mk('div',null,'switch');
+   tabs.setAttribute('role','group');tabs.setAttribute('aria-label','沙画存档');
+   const progress=mk('span'),wallet=mk('dl',null,'wallet'),at=mk('small');
+   const saves=mk('button','游戏存档'),grant=mk('button','发放奖励','main'),actions=mk('div',null,'member-actions');
+   const device=mk('div',null,'device');
+   device.append(mk('small',[u.device?'设备已绑定':'等待新版绑定设备',u.build?'ci.'+u.build:null].filter(Boolean).join(' · ')));
+   if(u.device){
+     const invite=mk('button','更换设备');
+     invite.onclick=()=>inviteDevice(u);device.append(invite);
+   }
+   function select(target){
+     selected.set(u.id,target);
+     const w=u[target];
+     Array.from(tabs.children).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===target)));
+     progress.textContent=Number.isInteger(w?.passed)?'已通关 '+number(w.passed)+' 关':'待同步';
+     wallet.replaceChildren(...counts(w).map((v,i)=>{
+       const item=mk('div');
+       item.append(mk('dt',resources[i]),mk('dd',target==='recovery'&&i===1?'—':number(v)));
+       return item;
+     }));
+     at.textContent=(w?.at?'沙画更新于 '+stamp(w.at):'暂未收到这份沙画存档')+(target==='recovery'?' · 不支持选关券':'');
+     grant.onclick=()=>sendGift(u,target);
+   }
+   for(const [id,label] of Object.entries(modes)){
+     const button=mk('button',label);
+     button.dataset.mode=id;
+     button.onclick=()=>select(id);
+     tabs.append(button);
+   }
+   head.append(tabs,progress);balance.append(head,wallet,at);
+   select(selected.get(u.id)||'native');
+   saves.onclick=()=>gameSaves(u);
+   actions.append(saves,grant);
+   el.append(identity(u),times,balance,actions,device);
+   return el;
+ }
+ function usersView(users){
+   $('members').hidden=false;
+   $('access').textContent='仅限授权用户 · '+users.length+' / 2';
+   $('profiles').replaceChildren(...(users.length?users.map(memberCard):[mk('p','暂未绑定用户。','blank')]));
+   $('accountNote').textContent='金额和道具以最后一次同步为准。原生与兼容存档分开发放，横线表示没有数据。';
+   const log=users.flatMap(u=>(u.grants||[]).map(g=>({u,g}))).sort((a,b)=>b.g.at-a.g.at);
+   const pending=log.filter(({g})=>!g.claimed).length;
+   $('pending').textContent=pending?'待领取 '+pending+' 笔':'';
+   table('ledger',['发放时间','接收用户','沙画奖励','状态'],log.map(({u,g})=>{
+     const who=mk('div',u.name||'未同步昵称'),time=mk('div',stamp(g.at));
+     who.append(mk('small','ID '+u.id));
+     time.append(mk('small','单号 '+g.id));
+     const desc=counts(g).map((n,i)=>n>0?resources[i]+' × '+number(n):'').filter(Boolean);
+     const reward=mk('div',modes[g.target]+' · '+desc.join('、'));
+     if(g.claimed)reward.append(mk('small',stamp(g.claimed)+' 已到账'));
+     return [time,who,reward,pill(g.claimed?'已到账':'待领取',!!g.claimed)];
+   }),'还没有定向发放记录');
+ }
+ function memberDialog(title,u,tag){
+   clearModal();
+   $('title').textContent=title;
+   $('recipient').hidden=false;
+   $('recipient').replaceChildren(identity(u,tag));
+   $('approve').hidden=true;
+   $('cancel').textContent='关闭';
+   $('toast').hidden=true;
+   dialog.showModal();
+ }
+ function gameSaves(u){
+   if(!signed||dialog.open||mutating)return;
+   memberDialog('游戏存档',u,'');
+   const list=mk('dl');
+   const add=(label,value,time)=>{
+     const row=mk('div'),text=mk('dd',value);
+     if(time)text.append(mk('small',stamp(time)));
+     row.append(mk('dt',label),text);list.append(row);
+   };
+   for(const save of u.saves||[])add(save.game,save.label||'已存档',save.at);
+   for(const [key,mode] of Object.entries(modes)){
+     const w=u[key];
+     if(Number.isInteger(w?.passed))add('沙画 · '+mode,'已通关 '+number(w.passed)+' 关',w.at);
+   }
+   $('description').textContent=list.children.length?'这里显示已同步的存档摘要。':'暂未收到存档摘要。';
+   $('content').hidden=false;$('content').append(list);
+ }
+ function inviteDevice(u){
+   if(!signed||dialog.open||mutating)return;
+   memberDialog('更换设备',u,'换机');
+   $('description').textContent='配对码 10 分钟内仅可使用一次。生成新码将作废旧码。配对成功后，旧设备再次联网将被拒绝。配对不会迁移本地游戏存档。';
+   confirmMember('invite',{user:u.id},'生成配对码');
+ }
+ function sendGift(u,target){
+   if(!signed||dialog.open||mutating)return;
+   memberDialog('发放沙画奖励',u,modes[target]);
+   const tip=$('description'),yes=$('approve'),no=$('cancel'),area=$('content');
+   const form=mk('form',null,'grant-fields');
+   form.method='dialog';form.autocomplete='off';
+   const fields=resources.map((name,i)=>{
+     if(target==='recovery'&&i===1)return null;
+     const label=mk('label',name),input=mk('input');
+     input.type='number';input.step='1';input.min='0';input.max=i===0?'99999':'99';
+     input.inputMode='numeric';input.placeholder='0';input.setAttribute('aria-label',name);
+     input.oninput=()=>{$('problem').textContent=''};
+     label.append(input);form.append(label);
+     return input;
+   });
+   area.hidden=false;area.replaceChildren(form);
+   tip.textContent='填入增加的数量，留空则不发放。每笔最多 99,999 金币，其他奖励每种最多 99 个。';
+   no.textContent='取消';yes.hidden=false;yes.className='main';yes.textContent='核对奖励';
+   yes.onclick=()=>form.requestSubmit();
+   form.onsubmit=e=>{
+     e.preventDefault();
+     const amounts=fields.map(f=>f?.value?f.valueAsNumber:0);
+     if(!amounts.some(n=>n>0)){ $('problem').textContent='请至少填写一项奖励。';return }
+     const list=mk('dl',null,'amount');
+     amounts.forEach((n,i)=>{
+       if(!n)return;
+       const row=mk('div');
+       row.append(mk('dt',resources[i]),mk('dd','+ '+number(n)));list.append(row);
+     });
+     area.replaceChildren(list);
+     $('title').textContent='确认发给这位用户？';
+     $('problem').textContent='';
+     tip.textContent='确认后不可撤回。对方使用新版联网，在对应存档可写时领取。';
+     const request=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+     confirmMember('grant',{user:u.id,target,coins:amounts[0],tickets:amounts[1],items:amounts.slice(2),request},'确认发放');
+     dialog.scrollTop=0;no.focus();
+   };
+ }
+ function confirmMember(action,values,label){
+   const yes=$('approve'),no=$('cancel');
+   yes.hidden=false;yes.className=action==='grant'?'main':'danger';
+   no.textContent='取消';yes.textContent=label;
+   // Do not allow the tap that advanced from the form to confirm the transfer.
+   yes.disabled=true;
+   readyTimer=setTimeout(()=>{yes.disabled=false},420);
+   yes.onclick=async()=>{
+     if(!signed||mutating||yes.disabled||!dialog.open)return;
+     mutating=yes.disabled=no.disabled=true;
+     yes.onclick=null;
+     try{
+       const result=await api(action,{...values,confirm:true});
+       if(!signed)return;
+       if(action==='grant'){
+         dialog.close();
+         toast('已提交发放，单号 '+result.id+'。可在发放记录中查看到账状态。');
+       }else{
+         showCodes([result.code]);
+         $('title').textContent='一次性配对码';
+         $('description').textContent='仅交给上方用户。在新设备输入，旧设备将无法再联网。有效期至 '+when(result.expires)+'。';
+         $('rewards').className='pair-code';$('rewards').rows=1;
+         $('approve').className='main';$('approve').textContent='复制配对码';
+         $('cancel').textContent='关闭';
+         expiryTimer=setTimeout(()=>{
+           $('rewards').value='';$('rewards').hidden=true;
+           yes.onclick=null;yes.hidden=true;$('title').textContent='配对码已过期';
+           $('description').textContent='如尚未配对，请重新生成。';
+         },600000);
+       }
+     }catch(e){
+       if(signed){
+         $('problem').textContent=e.message;
+         yes.hidden=true;no.textContent='返回并刷新';
+       }
+     }finally{mutating=yes.disabled=no.disabled=false}
+   };
  }
  function render(s) {
    const rooms=s.rooms||[], store=s.storage||{}, gifts=s.gifts||{}, apk=s.release;
@@ -134,6 +340,16 @@
      $('desk').hidden=false;
      render(s);
      current();
+     try{
+       const result=await api('users');
+       if(turn!==generation||dialog.open||!signed)return;
+       usersView(result.users);
+       current();
+     }catch(e){
+       if(turn!==generation||!signed||dialog.open)return;
+       $('profiles').replaceChildren(mk('p','暂时无法读取用户资料。请刷新重试。','blank'));
+       for(const id of ['access','pending','accountNote','ledger'])$(id).replaceChildren();
+     }
    }catch(e){
      if(turn!==generation)return;
      if(signed) $('checked').textContent='更新失败，保留上一次数据。请手动刷新。';

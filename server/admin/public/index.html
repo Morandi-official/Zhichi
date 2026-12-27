@@ -18,6 +18,7 @@
   <path d="M8 24q2 3 4 0M19 29q2 3 4 0" stroke="#582f2e"/>
  </symbol>
  <symbol id="dashboard" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v11h-7zM3 14h7v7H3zM14 18h7v3h-7z"/></symbol>
+ <symbol id="person" viewBox="0 0 24 24"><circle cx="10" cy="7" r="4"/><path d="M2 21a8 8 0 0 1 13-6.2m0 3.7 2.5 2.5L23 15"/></symbol>
  <symbol id="duo" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 5a3 3 0 0 1 0 6m2 4q4 1 4 6"/></symbol>
  <symbol id="line" viewBox="0 0 24 24"><path d="M1 12h5l4-9 5 18 3-9h5"/></symbol>
  <symbol id="ticket" viewBox="0 0 24 24"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4ZM14 5v3m0 3v2m0 3v3"/></symbol>
@@ -43,6 +44,7 @@
   <a href="#overview" class="brand"><svg aria-hidden="true" class="moon"><use href="#logo"/></svg>智齿组合</a>
   <nav aria-label="管理台">
    <a href="#overview"><svg><use href="#dashboard"/></svg>服务概览</a>
+   <a href="#members"><svg><use href="#person"/></svg>用户管理</a>
    <a href="#rooms"><svg><use href="#duo"/></svg>好友房间</a>
    <a href="#quality"><svg><use href="#line"/></svg>通话与同步</a>
    <a href="#gifts"><svg><use href="#ticket"/></svg>福利兑换</a>
@@ -59,6 +61,18 @@
   </header>
   <div id="totals" class="tiles"></div>
   <div id="health"></div>
+  <section id="members" aria-labelledby="memberTitle">
+   <div class="member-title">
+    <h2 id="memberTitle">用户管理</h2>
+    <span id="access"></span>
+   </div>
+   <div id="profiles"></div>
+   <p id="accountNote" role="status"></p>
+   <details id="grantHistory" class="paper">
+    <summary>发放记录<span id="pending"></span></summary>
+    <div id="ledger"></div>
+   </details>
+  </section>
   <section id="rooms" class="paper">
    <h2>好友房间 <span id="count"></span></h2>
    <div id="sessions"></div>
@@ -101,7 +115,9 @@
 </div>
 <dialog id="confirm" aria-labelledby="title">
  <h2 id="title"></h2>
+ <div id="recipient" hidden></div>
  <p id="description"></p>
+ <div id="content" hidden></div>
  <textarea id="rewards" readonly hidden aria-label="新兑换码" spellcheck="false"></textarea>
  <p id="problem" role="alert"></p>
  <div class="dialog-actions">
