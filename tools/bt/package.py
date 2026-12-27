@@ -262,6 +262,133 @@ def native_sources(catalog):
     return payload
 
 
+def reader_numeric_table(source):
+    """Prefer the original reader's dimensions and integers over host drawables.
+    IDs and qualifiers come from the already pinned reader APK, which stays intact.
+    """
+    TYPES = {7: 'dimen', 11: 'integer'}
+    API_MIN = 30
+    ANY_DPI = 0xfffe
+    NONE = 0xffffffff
+
+
+    def check(ok, message='Unsupported reader resource table'):
+        if not ok:
+            raise ValueError(message)
+
+
+    def word(buf, pos):
+        return unpack_from('<I', buf, pos)[0]
+
+
+    def children(data):
+        pos = unpack_from('<H', data, 2)[0]
+        while pos < len(data):
+            tag, header, size = unpack_from('<HHI', data, pos)
+            check(8 <= header <= size <= len(data) - pos)
+            yield tag, data[pos:pos + size]
+            pos += size
+
+
+    def chunk(header, data):
+        return header[:4] + pack('<I', len(header) + len(data)) + header[8:] + data
+
+
+    def string(pool, idx):
+        check(idx < word(pool, 8))
+        pos = word(pool, 20) + word(pool, 28 + 4 * idx)
+        if word(pool, 16) & 256:
+            # Only resource type names and keys are used. They are all ASCII.
+            check(pool[pos] < 128 and pool[pos] == pool[pos + 1])
+            return pool[pos + 2:pos + 2 + pool[pos]].decode('ascii')
+        n = unpack_from('<H', pool, pos)[0]
+        check(n < 32768)
+        return pool[pos + 2:pos + 2 + n * 2].decode('utf-16le')
+
+
+    def key_pool(names):
+        offsets = bytearray()
+        values = bytearray()
+        for name in names:
+            encoded = name.encode('ascii')
+            check(len(encoded) < 128)
+            offsets.extend(pack('<I', len(values)))
+            values.extend(bytes([len(encoded), len(encoded)]) + encoded + b'\0')
+        values.extend(b'\0' * (-len(values) % 4))
+        return chunk(pack('<HHIIIIII', 1, 28, 0, len(names), 0, 256, 28 + len(offsets), 0),
+                     offsets + values)
+
+
+    def extract(data):
+        check(unpack_from('<HHII', data) == (2, 12, len(data), 1))
+        (global_tag, _), (pkg_tag, pkg) = children(data)
+        check(global_tag == 1 and pkg_tag == 0x200 and word(pkg, 8) == 0x7f)
+        check(word(pkg, 268) == 288 and word(pkg, 284) == 0)
+        (type_tag, types), (key_tag, keys), *sections = children(pkg)
+        check(type_tag == key_tag == 1 and word(pkg, 276) == 288 + len(types))
+        for kind, name in TYPES.items():
+            check(string(types, kind - 1) == name)
+        specs = {}
+        configs = {k: {} for k in TYPES}
+        names = {}
+        for tag, raw in sections:
+            kind = raw[8]
+            if kind not in TYPES:
+                continue
+            count = word(raw, 12)
+            if tag == 0x202:  # ResTable_typeSpec
+                check(len(raw) == 16 + count * 4)
+                specs[kind] = raw
+                continue
+            # These two pinned types have dense 32-bit offset arrays and scalar entries.
+            check(tag == 0x201 and raw[9] == 0 and word(raw, 20) == 64)
+            start = word(raw, 16)
+            check(start == 84 + count * 4 and count == word(specs[kind], 12))
+            mode = bytearray(raw[20:84])
+            density, sdk = (unpack_from('<H', mode, p)[0] for p in (14, 24))
+            check(density == 0, 'New reader density qualifier needs review')
+            mode[14:16] = pack('<H', ANY_DPI)
+            mode[24:26] = pack('<H', max(sdk, API_MIN))
+            # v28 and default both become v30. Keep the best original value per ID.
+            values = configs[kind].setdefault(bytes(mode), {})
+            for slot in range(count):
+                offset = word(raw, 84 + slot * 4)
+                if offset == NONE:
+                    continue
+                at = start + offset
+                check(raw[at:at + 4] == b'\x08\x00\x00\x00')
+                value = raw[at + 8:at + 16]
+                check(len(value) == 8 and value[3] in (1, 4, 5, 6, 16),
+                      'Non-numeric reader resource needs review')
+                name = string(keys, word(raw, at + 4))
+                key_index = names.setdefault(name, len(names))
+                if slot not in values or sdk > values[slot][0]:
+                    values[slot] = sdk, pack('<HHI', 8, 0, key_index) + value
+        check(specs.keys() == TYPES.keys())
+        tables = bytearray()
+        for kind, modes in configs.items():
+            spec = specs[kind]
+            count = word(spec, 12)
+            # Maintain all existing configuration flags and add density/version.
+            masks = b''.join(pack('<I', word(spec, 16 + slot * 4) | 0x500) for slot in range(count))
+            tables.extend(spec[:10] + pack('<H', len(modes)) + spec[12:16] + masks)
+            for mode, selected in modes.items():
+                entries = bytearray()
+                offsets = bytearray()
+                for slot in range(count):
+                    offsets.extend(pack('<I', len(entries) if slot in selected else NONE))
+                    if slot in selected:
+                        entries.extend(selected[slot][1])
+                header = pack('<HHIBBHII', 0x201, 84, 0, kind, 0, 0, count, 84 + len(offsets))
+                tables.extend(chunk(header + mode, offsets + entries))
+        package = chunk(pkg[:288], types + key_pool(names) + tables)
+        # No strings, drawables, layouts or code in the global value pool.
+        return chunk(data[:12], key_pool([]) + package)
+
+    with ZipFile(source) as z:
+        return extract(z.read('resources.arsc'))
+
+
 def append_reader(tmp, source):
     check(APPLICATION_ID == PKG+'.unity', 'Native reader requires the combined package')
     data = source.read_bytes()
@@ -271,11 +398,14 @@ def append_reader(tmp, source):
         check(SEEDS_ENTRY not in out.NameToInfo, 'Duplicate reader catalogue')
         seeds = native_sources(out.read('assets/reader/catalog.json'))
         out.writestr(SEEDS_ENTRY, seeds, compress_type=ZIP_DEFLATED, compresslevel=6)
+        out.writestr("reader/values.arsc", reader_numeric_table(source), compress_type=ZIP_DEFLATED, compresslevel=6)
         out.writestr(READER_ENTRY, data, compress_type=ZIP_DEFLATED, compresslevel=6)
 
 
 def verify_reader(dest, tree):
     with ZipFile(dest) as out:
+        check(sha256(out.read("reader/values.arsc")).hexdigest() == "be74aaf431f8457cbe6797c1ac6783d4448c099867b1e1ddfadcd6a0f9bd0635",
+              "Unexpected numeric table for reader")
         check(out.namelist().count(SEEDS_ENTRY)==1 and
               out.read(SEEDS_ENTRY)==native_sources(out.read('assets/reader/catalog.json')),
               'Verified native catalogue missing or altered')

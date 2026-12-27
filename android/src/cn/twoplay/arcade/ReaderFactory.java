@@ -60,12 +60,36 @@ public class ReaderFactory extends AppComponentFactory {
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         return super.instantiateApplication(cl,product==null?name:"io.legado.app.App");
     }
+    // A host drawable can have the same ID as a reader dimension. An exact
+    // density match beats the reader's default value even with a later loader.
+    // Install the pinned reader's numeric values only in this private process.
+    private static ResourcesProvider numericTable(Application app) throws IOException {
+        File table=File.createTempFile("values-", ".arsc", product.getParentFile());
+        try {
+            try (ZipFile outer=new ZipFile(app.getApplicationInfo().sourceDir)) {
+                ZipEntry entry=outer.getEntry("reader/values.arsc");
+                if(entry==null || entry.getSize()<12 || entry.getSize()>16*1024*1024)
+                    throw new IOException("Reader value table missing");
+                try (InputStream input=outer.getInputStream(entry);
+                     FileOutputStream out=new FileOutputStream(table)) {
+                    byte[] block=new byte[32768];
+                    for(int n;(n=input.read(block))!=-1;) out.write(block,0,n);
+                }
+            }
+            try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(table,ParcelFileDescriptor.MODE_READ_ONLY)){
+                return ResourcesProvider.loadFromTable(fd,null);
+            }
+        } finally {
+            table.delete(); // the loader retains its own descriptor
+        }
+    }
     public static final class Bootstrap extends ContentProvider {
         @Override public boolean onCreate(){
             Application app=(Application)getContext().getApplicationContext();
             final ResourcesLoader assets=new ResourcesLoader();
             try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(product,ParcelFileDescriptor.MODE_READ_ONLY)){
                 assets.addProvider(ResourcesProvider.loadFromApk(fd));
+                assets.addProvider(numericTable(app));
             }catch(IOException e){throw new IllegalStateException("Reader assets unavailable",e);}
             app.getResources().addLoaders(assets);
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks(){
