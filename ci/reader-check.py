@@ -668,6 +668,8 @@ def test_car(landing):
         end=time.monotonic()+70
         while time.monotonic()<end:
             time.sleep(.8)
+            if accepted and not sh('pidof',APP+'.music',soft=True):
+                raise ProbeError('original-player-exited')
             if not (active(car) or active(loading)):
                 continue
             tree=probe['ui']()
@@ -717,6 +719,11 @@ def test_car(landing):
         print('PASS back to original shell from music',flush=True)
         return hall()
     except ProbeError:
+        trace=adb('logcat','-b','crash','-d','-v','raw',soft=True)
+        print('CHECK crash class',re.findall(r'\b[A-Za-z0-9_.$]+(?:Exception|Error)\b',trace)[:12],flush=True)
+        print('CHECK crash methods',re.findall(r'\bat ([A-Za-z0-9_.$<>]+)\(',trace)[:12],flush=True)
+        print('CHECK affected thread',re.findall(r'\bname: ([a-zA-Z0-9_. -]+) +>>>|Fatal signal [0-9]+ [(]([A-Z]+)[)]',trace)[:4],flush=True)
+        print('CHECK frames',re.findall(r'#[0-9]+ +pc +[0-9a-f]+ +[^\n ]*/(lib[A-Za-z0-9_.+-]+[.]so) *(?:\(([A-Za-z0-9_:$]+))?',trace)[:19],flush=True)
         probe['diagnostics']()
         raise
 
