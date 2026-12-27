@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /web/*.js
+            /web/**/*.js
             /server/
             /tests/station.mjs
             /tests/browse-call-soak.mjs
@@ -94,6 +94,7 @@ jobs:
           BODY
           sed -n '/^}finally{$/,$p' tests/station.mjs >>tests/temp-sessions.mjs
           node --check tests/temp-sessions.mjs
+          node --input-type=module -e "import './web/catalog.js'"
           export DUO_TEST_TLS="$RUNNER_TEMP/tls" BROWSE_CAMERA=60 BROWSE_STEADY=1 BROWSE_SECONDS=16200
           node --disable-proto=throw tests/temp-sessions.mjs &
           disk=$!
