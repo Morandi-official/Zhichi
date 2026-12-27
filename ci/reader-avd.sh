@@ -31,7 +31,7 @@ test ! -e "$base/android-user/avd/sand-avd.avd"
 source "$base/reader-boot.sh"
 test "$PWD" = "$RUNNER_TEMP"
 test "$ANDROID_SERIAL" = emulator-5554
-test "$version" = 158
+test "$version" = 160
 test "$(adb emu avd name | head -1 | tr -d '\r')" = sand-avd
 platform="$ANDROID_HOME/platforms/android-35/android.jar"
 if [[ ! -f "$platform" ]];then sdkmanager 'platforms;android-35' >/dev/null;fi
@@ -113,6 +113,26 @@ public final class ShelfFixture extends Instrumentation {
         if(!ok) throw new Mismatch(label);
     }
     private static String url(int n) {return ROOT + "/" + BOOKS[n];}
+    // Compare the packaged source identifiers with the disposable reader's
+    // own table. Never print the source list, book data or any account fields.
+    private static void verifySources(Context ctx,SQLiteDatabase db) throws Exception {
+        try(java.util.zip.ZipFile apk=new java.util.zip.ZipFile(ctx.getApplicationInfo().sourceDir)){
+            java.util.zip.ZipEntry entry=apk.getEntry("reader/sources.json");
+            require(entry!=null&&entry.getSize()>0&&entry.getSize()<=12L*1024*1024,"catalogue");
+            byte[] bytes=new byte[(int)entry.getSize()];
+            try(java.io.DataInputStream in=new java.io.DataInputStream(apk.getInputStream(entry))){
+                in.readFully(bytes);
+            }
+            org.json.JSONArray rows=new org.json.JSONArray(new String(bytes,StandardCharsets.UTF_8));
+            require(rows.length()==48,"catalogue-size");
+            for(int i=0;i<rows.length();i++){
+                String key=rows.getJSONObject(i).getString("bookSourceUrl");
+                require(DatabaseUtils.longForQuery(db,
+                    "SELECT count(*) FROM book_sources WHERE bookSourceUrl=? AND enabled=1",
+                    new String[]{key})==1,"native-source");
+            }
+        }
+    }
     private static String content(int book, int chapter) {
         StringBuilder text = new StringBuilder();
         for(int i=0;i<78;i++){
@@ -234,6 +254,7 @@ public final class ShelfFixture extends Instrumentation {
             require(path.isFile(),"no-db");
             try(SQLiteDatabase db=SQLiteDatabase.openDatabase(path.toString(),null,
                           first?SQLiteDatabase.OPEN_READWRITE:SQLiteDatabase.OPEN_READONLY)){
+                verifySources(ctx,db);
                 if(first)seed(ctx,db);
                 verify(db,!first);
             }
@@ -256,4 +277,4 @@ JAVA
       --v1-signing-enabled false --v4-signing-enabled false --out fixture.apk aligned.apk
   adb install --no-streaming fixture.apk >"$base/evidence/shelf-install.txt"
 )
-timeout 640 python3 -IB "$ci/reader-check.py"
+timeout 800 python3 -IB "$ci/reader-check.py"

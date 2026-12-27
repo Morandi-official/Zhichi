@@ -1,4 +1,4 @@
-name: Offline car integration and reader regression
+name: Offline car, transfer station and reader regression
 on:
   workflow_dispatch:
     inputs:
@@ -14,9 +14,9 @@ jobs:
       github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
       github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
       github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
-    name: Car UI lifecycle, TV and native shelf on a temporary offline device
+    name: Car frame timings, transfer entry, TV and bookshelves on an offline API 35 emulator
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     permissions:
       contents: read
     steps:
@@ -45,10 +45,12 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin e704194b7668a08ab06ab2163d74868c7120e71c
-          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 e704194b7668a08ab06ab2163d74868c7120e71c
-          git -C source checkout -q --detach e704194b7668a08ab06ab2163d74868c7120e71c
-          test "$(git -C source rev-parse HEAD)" = 'e704194b7668a08ab06ab2163d74868c7120e71c'
+          pinned='e08158839adc59fa04f09539215628ee11b4ac58'
+          [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]
+          git -C source fetch --quiet --no-tags --filter=blob:none origin "$pinned"
+          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 "$pinned"
+          git -C source checkout -q --detach "$pinned"
+          test "$(git -C source rev-parse HEAD)" = "$pinned"
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -63,9 +65,9 @@ jobs:
           umask 077
           cd source
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out158" 158 \
-            >"$RUNNER_TEMP/build158.log" 2>&1 || {
-              python3 -IB - "$RUNNER_TEMP/build158.log" <<'PYBUILD'
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out160" 160 \
+            >"$RUNNER_TEMP/build160.log" 2>&1 || {
+              python3 -IB - "$RUNNER_TEMP/build160.log" <<'PYBUILD'
           import sys,re
           s=open(sys.argv[1],errors="replace").read()
           for found in re.findall(r'File "[^"]*/([a-zA-Z_-]+[.]py)", line ([0-9]+)|([a-zA-Z]+(?:Error|Exception))[: ]|([A-Za-z0-9_]+[.]java) \(at line (\d+)\)',s)[-16:]:
@@ -79,8 +81,8 @@ jobs:
           PYBUILD
               exit 1
             }
-          mv "$RUNNER_TEMP/out158/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
-      - name: Verify both native modules on the offline AVD
+          mv "$RUNNER_TEMP/out160/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+      - name: Verify embedded modules on the offline AVD
         env:
           CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
         run: bash ci/reader-avd.sh

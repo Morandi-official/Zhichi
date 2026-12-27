@@ -69,7 +69,9 @@ def guard():
     check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
-    check('versionCode=158 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    package = sh('dumpsys', 'package', APP)
+    check('versionCode=160 ' in package and re.search(r'^\s*versionName=1\.9\.0\s*$', package, re.M),
+          'wrong-version')
     isolated()
 
 
@@ -183,7 +185,7 @@ def catalogue():
     check(isinstance(rows, list) and rows, 'no-sources')
     check(len({s['bookSourceUrl'] for s in rows}) == len(rows), 'duplicate-sources')
     recommended = [s['bookSourceName'] for s in rows if s.get('enabled') is True]
-    check(len(recommended) == len(rows) == 39, 'default-source-count')
+    check(len(recommended) == len(rows) == 48, 'default-source-count')
     return len(rows), recommended
 
 
@@ -429,6 +431,8 @@ def shelf_fixture(phase):
     check(match is not None, 'shelf-fixture-unavailable')
     check(match[1] == 'ok', 'shelf-fixture-' + match[1][:48])
     check('INSTRUMENTATION_CODE: -1' in result, 'shelf-fixture-failed')
+    if phase in ('seed', 'progress'):
+        print('PASS 48 enabled packaged sources in native reader database', phase, flush=True)
     sh('am', 'force-stop', APP)
     isolated()
 
@@ -662,7 +666,138 @@ def search_fixture_books():
     print('PASS reader back to shelf, app hall and airplane mode still enabled', flush=True)
 
 
-def test_car(landing,reopen=False):
+def open_profile_item(wanted):
+    """Only use the requested visible control inside our offline profile."""
+    for _ in range(6):
+        check(foreground(), 'profile-not-active')
+        rows=screen()
+        if rows:
+            match=next(((x,y) for label,x,y in rows if wanted in label and 80<y<1050),None)
+            if match:
+                check(foreground(),'profile-changed')
+                sh('input','tap',*map(str,match))
+                return
+            sh('input','swipe','275','939','275','555','420')
+        time.sleep(.5)
+    raise ProbeError('missing-profile-item')
+
+
+def station_profile(landing):
+    step('offline transfer form and separate original bookshelf')
+    isolated()
+    tap(landing,'我的',True)
+    open_profile_item('文件中转站')
+    rows=wait_for(lambda r: '文件中转站' in compact(r) and '登录OpenList' in compact(r)
+                  and '登录中转站' in compact(r))
+    check(not any(x in compact(rows) for x in ('需要在新版','请求超时','正在连接')), 'station-bridge')
+    # Inspect only the signed-out form. Never submit credentials or choose files.
+    check(foreground(),'station-not-in-host')
+    sh('input','keyevent','KEYCODE_BACK')
+    wait_for(lambda r: locate(r,'我的',True) and '登录OpenList' not in compact(r))
+    open_profile_item('原书架')
+    rows=wait_for(lambda r: locate(r,'大厅',True) and '我的书架' in compact(r) and '书源' in compact(r))
+    tap(rows,'大厅',True)
+    isolated()
+    print('PASS My, OpenList signed-out controls, Android back, existing original shelf and hall',flush=True)
+    return hall()
+
+
+def gfx_frames(raw,pid):
+    """Use the API 35 column names, not positions from older versions of HWUI."""
+    active=section=False
+    fields=[]
+    frames=[]
+    for line in raw.splitlines():
+        line=line.strip()
+        match=re.search(r'Graphics info for pid (\d+)\b',line)
+        if match:
+            active=match[1]==pid
+            section=False
+        if not active:
+            continue
+        if line=='---PROFILEDATA---':
+            section=not section
+            fields=[]
+            continue
+        if not section:continue
+        items=line.rstrip(',').split(',')
+        if 'IntendedVsync' in items and 'FrameCompleted' in items:
+            fields=items
+            continue
+        if not fields or len(items)!=len(fields):continue
+        try:
+            row=dict(zip(fields,map(int,items)))
+        except ValueError:
+            continue
+        start,end=row['IntendedVsync'],row['FrameCompleted']
+        if row.get('Flags')==0 and 0<start<end<start+30_000_000_000:
+            frames.append(row)
+    return frames
+
+
+def car_gfx(pid,required=True):
+    check(re.fullmatch(r'[1-9]\d*',pid) and sh('pidof',APP+'.music',soft=True)==pid,'car-pid')
+    # Query only the current disposable player. Package fallback is filtered
+    # back to the exact process ID, excluding the host, reader and TV windows.
+    for target in (pid,APP+'.music',APP):
+        result=gfx_frames(sh('dumpsys','gfxinfo',target,'framestats',soft=True),pid)
+        if result:return result
+    if required:raise ProbeError('player-frame-stats-unavailable')
+    return []
+
+
+def report_gfx(tag,frames):
+    def pct(values,p):
+        return round(sorted(values)[(len(values)*p-1)//100]/1e6,2) if values else 'n/a'
+    def elapsed(start,end):
+        return [r[end]-r[start] for r in frames
+                if 0<r.get(start,0)<=r.get(end,0)<=r['FrameCompleted']]
+    total=elapsed('IntendedVsync','FrameCompleted')
+    deadlines=[r for r in frames if r['IntendedVsync']<r.get('FrameDeadline',0)<r['IntendedVsync']+1_000_000_000]
+    print('CHECK car HWUI ms',tag,'n',len(total),'p50',pct(total,50),'p95',pct(total,95),
+          'max',pct(total,100),'missed',sum(r['FrameCompleted']>r['FrameDeadline'] for r in deadlines),
+          'deadlines',len(deadlines),'input-phase-p95',pct(elapsed('HandleInputStart','AnimationStart'),95),
+          'layout-p95',pct(elapsed('PerformTraversalsStart','DrawStart'),95),
+          'draw-p95',pct(elapsed('DrawStart','SyncQueued'),95),flush=True)
+
+
+def measure_car(probe,car,phase,prior_pid,cutoff):
+    # No audio, no search terms and no taps on the player's catalogue.
+    # Frame timings describe this translated AVD only, not touch-to-photon.
+    isolated()
+    pid=sh('pidof',APP+'.music')
+    opening=[r for r in car_gfx(pid) if pid!=prior_pid or r['IntendedVsync']>cutoff]
+    check(opening,'no-new-player-frames')
+    report_gfx(phase,opening)
+    active=probe['resumed']
+    if not active(car):raise ProbeError('car-window-lost')
+    areas=[]
+    for n in probe['ui']():
+        if n.get('package')!=APP or n.get('scrollable')!='true' or n.get('enabled')!='true':
+            continue
+        bounds=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n.get('bounds',''))
+        if not bounds:continue
+        x,y,u,v=map(int,bounds.groups())
+        left,top,right,bottom=max(x,220),max(y,95),min(u,1120),min(v,410)
+        if right-left>=260 and bottom-top>=170:
+            areas.append(((right-left)*(bottom-top),(left+right)//2,top+20,bottom-20))
+    if not areas:
+        print('CHECK car no visible offline scroll area',phase,flush=True)
+        return
+    _,x,top,bottom=max(areas)
+    latest=max(r['IntendedVsync'] for r in opening)
+    for a,b in ((bottom,top),(top,bottom)):
+        check(active(car) and sh('pidof',APP+'.music')==pid,'car-scroll-target')
+        sh('input','swipe',str(x),str(a),str(x),str(b),'520')
+        time.sleep(.4)
+    check(active(car),'car-scroll-window')
+    changed=[r for r in car_gfx(pid) if r['IntendedVsync']>latest]
+    if changed:report_gfx(phase+'-scroll',changed)
+    else:print('CHECK car offline panel did not redraw',phase,flush=True)
+    isolated()
+
+
+def test_car(landing,reopen=False,warm=False):
     check(os.getenv('CONFIRM_OFFLINE_CAR')=='true','no-car-opt-in')
     step('original car UI from signed-in fixture profile, offline')
     import runpy
@@ -670,23 +805,16 @@ def test_car(landing,reopen=False):
     car=APP+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
     loading=APP+'/com.netease.cloudmusic.iot.app.Loading'
     active=probe['resumed']
-    def open_car():
-        tap(landing,'我的',True)
-        for attempt in range(6):
-            time.sleep(.45)
-            rows=screen()
-            label=next((label for label,x,y in rows if '网易云' in label and y<1070),None)
-            if label:
-                tap(rows,label)
-                return
-            check(foreground(), 'profile-not-active')
-            sh('input','swipe','275','939','275','506','420')
-        raise ProbeError('missing-music-entrance')
+    phase='warm-reentry' if warm else 'second-cold' if reopen else 'first-open'
+    isolated()
     sh('logcat','-c')
     pid=sh('pidof', APP)
     opened=False
     try:
-        open_car()
+        tap(landing,'我的',True)
+        previous=sh('pidof',APP+'.music',soft=True)
+        cutoff=max((r['IntendedVsync'] for r in car_gfx(previous,False)),default=0) if previous else 0
+        open_profile_item('网易云')
         accepted=False
         end=time.monotonic()+70
         while time.monotonic()<end:
@@ -723,7 +851,27 @@ def test_car(landing,reopen=False):
                 print('PASS original car RN home alive with navigation controls',flush=True)
                 break
         check(opened,'native-car-unavailable')
+        measure_car(probe,car,phase,previous,cutoff)
         isolated()
+        if not reopen:
+            # First exercise Android back and an immediate second open in the
+            # same host process, without relaunching the app or clearing data.
+            for _ in range(3):
+                if foreground():break
+                check(active(APP+'/com.netease.cloudmusic.'),'unexpected-player-window')
+                sh('input','keyevent','KEYCODE_BACK')
+                time.sleep(1)
+            check(foreground() and sh('pidof',APP)==pid,'music-back-to-host')
+            rows=wait_for(lambda r:locate(r,'大厅',True))
+            tap(rows,'大厅',True)
+            print('PASS direct Android back from original car UI to live shell',flush=True)
+            rows=test_car(hall(),True,True)
+            print('PASS in-session car reentry without repeated privacy prompt',flush=True)
+            sh('am','force-stop',APP)
+            isolated()
+            rows=test_car(start(),True)
+            print('PASS second cold start, original player navigation and no repeated consent',flush=True)
+            return rows
         sh('input','keyevent','KEYCODE_HOME')
         time.sleep(2)
         check(not active(car),'background')
@@ -741,13 +889,7 @@ def test_car(landing,reopen=False):
         rows=wait_for(lambda r:locate(r,'大厅',True))
         tap(rows,'大厅',True)
         print('PASS back to original shell from music',flush=True)
-        rows=hall()
-        if not reopen:
-            sh('am','force-stop',APP)
-            isolated()
-            rows=test_car(start(),True)
-            print('PASS second cold start, original player navigation and no repeated consent',flush=True)
-        return rows
+        return hall()
     except ProbeError:
         trace=adb('logcat','-b','crash','-d','-v','raw',soft=True)
         print('CHECK crash class',re.findall(r'\b[A-Za-z0-9_.$]+(?:Exception|Error)\b',trace)[:12],flush=True)
@@ -768,7 +910,7 @@ def main():
     sh('am', 'force-stop', APP)
     step('four tabs and inline room actions')
     allow_car=os.getenv('CONFIRM_OFFLINE_CAR')=='true'
-    landing=start()
+    landing=station_profile(start())
     if allow_car:
         landing=test_car(landing)
     sh('logcat','-c')

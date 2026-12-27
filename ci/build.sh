@@ -9,6 +9,7 @@ if [[ $# != 3 || ! "$3" =~ ^[1-9][0-9]{1,3}$ || "$3" -lt 47 || "$3" -gt 9999 ]];
 fi
 echo "CHECK prepare"
 source_dir="$PWD"
+ci_dir="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 if (( $3 >= 153 )); then
   export DUO_HG_APK="$(realpath -e -- "$(dirname "$0")/hongguo/hongguo.module")"
   export DUO_HG_SHA256=c6259485c6559017c7ee1e86de2a0ba521a713384a696d5b2ff64e2c83a8762b
@@ -30,15 +31,18 @@ cd "$scratch"
 
 # Only the checked-out build inputs are copied. Keep the checkout pristine
 # and never bring its .git, CI credentials or historical outputs into scope.
-python3 -IB - "$source_dir" "$archive" "$code" <<'PY'
+python3 -IB - "$source_dir" "$archive" "$code" "$ci_dir" <<'PY'
 import ipaddress
 import platform
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
+sys.path.insert(0,sys.argv[4])
+from publish import approved, version_name
 source,archive,code=Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3])
 if sys.version_info[:2]!=(3,12) or platform.machine()!='x86_64' or sys.platform!='linux':
     raise SystemExit('Requires CPython 3.12, Linux x86_64')
@@ -74,10 +78,20 @@ for path in (Path('android/src/cn/twoplay/arcade/LocalSite.java'),Path('android/
     path.write_text(data)
 manifest=Path('android/AndroidManifest.xml')
 text,n=re.subn(r'android:versionCode="[0-9]+"',f'android:versionCode="{code}"',manifest.read_text())
-text,m=re.subn(r'android:versionName="([0-9]+\.[0-9]+\.[0-9]+)"',lambda q:f'android:versionName="{q[1]}-ci.{code}"',text)
-if (n,m)!=(1,1):
+pattern=r'android:versionName="([0-9]+\.[0-9]+\.[0-9]+)"'
+names=re.findall(pattern,text)
+if n!=1 or len(names)!=1:
     raise SystemExit('Unexpected manifest version')
+sha=subprocess.check_output(['git','-C',source,'rev-parse','--verify','HEAD'],text=True).strip() if (source/'.git').exists() else ''
+if approved(sha):
+    if subprocess.check_output(['git','-C',source,'status','--porcelain','--ignored']):
+        raise SystemExit('Refusing a modified release checkout')
+    if '__DUO_VERSION__' not in Path('web/views.js').read_text():
+        raise SystemExit('Settings must use the approved build version')
+version=version_name(names[0],code,sha)
+text=re.sub(pattern,f'android:versionName="{version}"',text)
 manifest.write_text(text)
+Path('build-version').write_text(version,encoding='ascii')
 # Only the authorised game sprites, separate from untrusted source and signing.
 if Path('android/src/cn/twoplay/arcade/SandMenu.java').is_file():
     import hashlib,zipfile
@@ -141,12 +155,16 @@ export DUO_ZIG="$PWD/private/ziglang/zig" ZIG_LIB_DIR="$PWD/private/ziglang/lib"
 export LC_ALL=C.UTF-8
 export PYTHONDONTWRITEBYTECODE=1
 host="$(<private/host.txt)"
+version="$(<build-version)"
 echo "CHECK bundle"
 private/esbuild web/app.js --bundle --minify --charset=utf8 --format=iife --platform=browser \
   --legal-comments=none --target=chrome73 --define:__PLAY_HOST__="\"wss://$host/v1/play\"" \
-  --define:__DUO_BUILD__="$code" --outfile=lab/assets/app.js
+  --define:__DUO_BUILD__="$code" --define:__DUO_VERSION__="\"$version\"" --outfile=lab/assets/app.js
 private/esbuild web/style.css --minify --charset=utf8 --target=chrome73 --outfile=lab/assets/style.css
 grep -qF "wss://$host/v1/play" lab/assets/app.js
+if grep -qF '__DUO_VERSION__' web/views.js; then
+    grep -qF "$version" lab/assets/app.js
+fi
 if grep -qE 'games\.example\.invalid|ws://127\.0\.0\.1|arcadeQA|PRIVATE KEY' lab/assets/app.js;then
     echo 'Unexpected test or private data in JS bundle' >&2
     exit 1
@@ -203,5 +221,6 @@ python3 -IB tests/sand-package.py "$apk"
 echo "CHECK version"
 aapt2 dump badging "$apk" >lab/badging.txt
 grep -qF "package: name='cn.twoplay.arcade.unity' versionCode='$code'" lab/badging.txt
+grep -qF "versionName='$version'" lab/badging.txt
 mv -- "$apk" "$dest/unsigned.apk"
 printf 'Built and validated unsigned Unity ARM64 APK, version code %s\n' "$code"

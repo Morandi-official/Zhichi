@@ -5,14 +5,33 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from verify import validate,check
 SIGNER='75b2690694cebc674c7cbc0e91b6f383db32b98d8d1836b0a95c6a4772954483'
 PACKAGE='cn.twoplay.arcade.unity'
-def inspect(apk,sdk,code):
+# Pin a single reviewed client commit, never a branch, version string or input flag.
+# The sentinel (or a missing SOURCE_SHA) can only produce test packages.
+APPROVED_SOURCE='e08158839adc59fa04f09539215628ee11b4ac58'
+STABLE_VERSION='1.9.0'
+
+def approved(sha):
+    return bool(sha==APPROVED_SOURCE and re.fullmatch('[0-9a-f]{40}',sha) and sha!='0'*40)
+
+def version_name(base,code,sha):
+    check(re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}',base) and 47<=code<=9999)
+    if approved(sha):
+        check(base==STABLE_VERSION)
+        return STABLE_VERSION
+    return f'{base}-ci.{code}'
+
+def inspect(apk,sdk,code,source_sha=None):
     check(47<=code<=9999 and apk.is_file() and not apk.is_symlink())
     subprocess.run([sdk/'zipalign','-c','-P','16','4',apk],check=True)
     badge=subprocess.check_output([sdk/'aapt2','dump','badging',apk],text=True)
     check(badge.startswith(f"package: name='{PACKAGE}' versionCode='{code}' "))
-    check(re.match(r"^package: .*?versionName='[0-9]+\.[0-9]+\.[0-9]+-ci\."+str(code)+r"'",badge))
+    if source_sha is None:
+        source_sha=os.environ.get('SOURCE_SHA','')
+    version=re.match(r"^package: .*?versionName='(([0-9]+\.[0-9]+\.[0-9]+)(?:-ci\.[0-9]+)?)'",badge)
+    check(version and version[1]==version_name(version[2],code,source_sha))
     check("launchable-activity: name='cn.twoplay.arcade.MainActivity'" in badge)
     print('Package, launcher, version and alignment OK',code)
+    return version[1]
 
 def verify_certificate(raw):
     # SDK 37 uses a scheme-qualified signer label; SDK 35 uses a signer number.

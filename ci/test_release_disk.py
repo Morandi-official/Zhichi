@@ -50,6 +50,19 @@ class TestDelivery(unittest.TestCase):
     def call(self):
         disk.deliver(self.apk, self.basis, self.work, self.name)
 
+    def test_private_stable_and_test_names(self):
+        name = "ZhiChi-1.9.0-160-" + disk.sha(self.apk)[:8] + ".apk"
+        self.assertRegex(name, "^" + disk.NAME + "$")
+        self.assertRegex(self.name, "^" + disk.NAME + "$")
+        for bad in ("../"+name, name.replace("1.9.0", "1.9.1"), name.replace("-160-", "-ci.160-"),
+                    name.replace("-160-", "-1-"), name.replace(".apk", ".apk.bak")):
+            with self.assertRaises(disk.DeliveryError):
+                disk.deliver(self.apk,self.basis,self.work,bad)
+        self.sent.assert_not_called()
+        self.api.assert_not_called()
+        self.sent.side_effect = ["present", "download-verified"]
+        disk.deliver(self.apk,self.basis,self.work,name)
+
     def test_delta_and_encryption(self):
         digest = disk.sha(self.apk)
         data = disk.delta(self.apk, self.basis, digest)

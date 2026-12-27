@@ -1,4 +1,4 @@
-"""Private test APK delivery. Call only after the controller verifies the signer.
+"""Private APK delivery. Call only after the controller verifies the signer.
 
 The controller owns its private work directory. The server already has the
 OpenList relay and the base APK. A GitHub draft holds only an encrypted delta.
@@ -31,7 +31,7 @@ DRAFT = "Temporary encrypted device transfer"
 REGION = "cn-shanghai"
 BASE_HASH = "39231b4384ef72251e3f19c3a35c1df16b4b69def018849cd149810fb3fd87b6"
 BASE_NAME = "ZhiChi-Test-1.8.4-ci.98-39231b43.apk"
-NAME = r"ZhiChi-Test-[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}-ci\.[0-9]{2,4}-[a-f0-9]{8}\.apk"
+NAME = r"ZhiChi-(?:Test-[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}-ci\.|1\.9\.0-)[0-9]{2,4}-[a-f0-9]{8}\.apk"
 PAIR = struct.Struct(">II")
 CHUNK = 98000
 
@@ -227,7 +227,7 @@ def prefix(stage, filename, source, prior):
 dst=folder/'{filename}'
 assert src.is_file() and not src.is_symlink() and not dst.is_symlink()
 assert not dst.exists()
-assert folder.stat().st_dev==Path('/opt/duo-arcade').stat().st_dev and shutil.disk_usage(folder).free>350000000
+assert folder.stat().st_dev==Path('/opt/duo-arcade').stat().st_dev and shutil.disk_usage(folder).free>1200000000
 with src.open('rb') as f:assert hashlib.file_digest(f,'sha256').hexdigest()=='{prior}'
 stage=Path('{stage}')
 """
@@ -461,10 +461,10 @@ def deliver(apk: Path, basis: Path, work: Path, filename: str):
               "ALIYUN_SWAS_ACCESS_KEY_SECRET", "ZHICHI_BUILD_TOKEN", "ZHICHI_INSTANCE_ID")),
               "Missing private delivery bindings")
         check(os.getenv("DEBUG", "").lower() != "sdk", "Disable SDK debug logging")
-        check(re.fullmatch(NAME, filename, re.ASCII), "Bad test filename")
+        check(re.fullmatch(NAME, filename, re.ASCII), "Bad APK filename")
         check(apk.is_file() and not apk.is_symlink(), "Missing APK")
         digest, size = sha(apk), apk.stat().st_size
-        check(filename.endswith("-" + digest[:8] + ".apk") and 0 < size < 260000000,
+        check(filename.endswith("-" + digest[:8] + ".apk") and 0 < size < 536870912,
               "APK identity mismatch")
         server = hashlib.sha256(os.environ["ZHICHI_INSTANCE_ID"].encode()).hexdigest()
         work.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -482,7 +482,7 @@ def deliver(apk: Path, basis: Path, work: Path, filename: str):
                 source = BASE_NAME if prior == BASE_HASH else basis.name
                 check(re.fullmatch(NAME, source, re.ASCII) and
                       source.endswith("-" + prior[:8] + ".apk") and source != filename,
-                      "Use ci.98 or a previously verified test APK with its exact OpenList name")
+                      "Use ci.98 or a previously verified APK with its exact OpenList name")
                 data = delta(apk, basis, digest)
                 transfer(data, source, prior, filename, size, digest, server, journal)
             verify(filename, size, digest)

@@ -1,5 +1,7 @@
 """No network, credentials, Android SDK or local data needed."""
 from pathlib import Path
+import json
+from zipfile import ZipFile
 import sys
 import tempfile
 import unittest
@@ -31,6 +33,58 @@ class PipelineTests(unittest.TestCase):
                           ('id',13),('run_attempt',2),('display_title','other'),('triggering_actor',dict(id=0))]:
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 ship.validate_run({**self.runinfo,key:other},self.rec)
+
+    def test_only_one_exact_commit_gets_a_stable_version(self):
+        pub = ship.publish
+        a, b = self.rec['sha'], '5'*40
+        with patch.object(pub, 'APPROVED_SOURCE', 'UNAPPROVED'):
+            self.assertFalse(pub.approved('UNAPPROVED'))
+            self.assertEqual(pub.version_name('1.9.0',137,a), '1.9.0-ci.137')
+        with patch.object(pub, 'APPROVED_SOURCE', a):
+            self.assertEqual(pub.version_name('1.9.0',137,a), '1.9.0')
+            for other in (b, a[:10], '', None, 'refs/heads/main'):
+                self.assertEqual(pub.version_name('1.9.0',137,other), '1.9.0-ci.137')
+            self.assertEqual(pub.version_name('1.8.4',137,b), '1.8.4-ci.137')
+            for base,code in [('1.8.4',137),('1.9.0-ci.137',137),('1.9.0',46),('1.9.0',10000)]:
+                with self.assertRaises(SystemExit):
+                    pub.version_name(base,code,a)
+
+    def test_signing_gate_and_local_package_label(self):
+        self.rec["probe"] = "sand"
+        pub = ship.publish
+        code, commit = self.rec['code'], self.rec['sha']
+        name = f'Zhichi-sand-{code}-{commit[:10]}.apk'
+        apk, archive = self.root/name, self.root/'fixture.zip'
+        with ZipFile(apk, 'w') as z:
+            z.writestr('assets/app.js', b'duo-profile appassets.androidplatform.net/ui/flash/blade.swf/so_doubleedged1')
+        digest = ship.sha(apk)
+        meta = dict(sha=commit, request_id=self.rec['request_id'], version_code=code, apk=name,
+                    certificate_sha256=pub.SIGNER, apk_sha256=digest)
+        with ZipFile(archive,'w') as z:
+            z.writestr(name+'.p7m',b'dummy')
+            z.writestr('build.json',json.dumps(meta))
+            z.writestr('SHA256SUMS',digest+'  '+name)
+        cert = '\n'.join(['Number of signers: 1','Signer #1 certificate SHA-256 digest: '+pub.SIGNER] +
+            [f'Verified using {s} scheme (APK Signature Scheme {s}): true' for s in ('v2','v3')])
+        def badge(version):
+            return (f"package: name='{pub.PACKAGE}' versionCode='{code}' versionName='{version}'\n"
+                    "launchable-activity: name='cn.twoplay.arcade.MainActivity'")
+        with patch.object(pub.subprocess,'run'), patch.object(pub.subprocess,'check_output') as aapt, \
+             patch.object(ship,'execute',return_value=cert.encode()) as tool:
+            for pin,version,label in [(commit,'1.9.0','1.9.0-137'), ('5'*40,'1.9.0-ci.137','Test-1.9.0-ci.137')]:
+                with patch.object(pub,'APPROVED_SOURCE',pin), patch.dict(pub.os.environ,{'SOURCE_SHA':commit}):
+                    for bad in ['1.9.0-ci.138','1.9.0-ci.137' if pin==commit else '1.9.0']:
+                        aapt.return_value=badge(bad)
+                        with self.assertRaises(SystemExit):
+                            pub.inspect(apk,self.root,code)
+                    aapt.return_value=badge(version)
+                    self.assertEqual(pub.inspect(apk,self.root,code),version)
+                    self.assertEqual(ship.package(self.rec,archive,self.root,self.root),
+                                     (apk,f'ZhiChi-{label}-{digest[:8]}.apk'))
+                    tool.return_value=cert.replace(pub.SIGNER,'0'*64).encode()
+                    with self.assertRaises(SystemExit):
+                        ship.package(self.rec,archive,self.root,self.root)
+                    tool.return_value=cert.encode()
 
     @patch.object(ship,'api')
     def test_one_skipped_device_blocks_delivery(self,api):

@@ -145,7 +145,8 @@ def locate(root,rec):
                 break
             time.sleep(4)
     need('run' in rec,'Request not found. Inspect Actions before retrying')
-    print('ci.'+str(rec['code']),BASE_URL+'/actions/runs/'+str(rec['run']),flush=True)
+    label = publish.STABLE_VERSION+' build ' if publish.approved(rec['sha']) else 'ci.'
+    print(label+str(rec['code']),BASE_URL+'/actions/runs/'+str(rec['run']),flush=True)
 
 
 def wait_for_actions(rec):
@@ -263,10 +264,8 @@ def package(rec, archive, root, sdk):
                 need(sha(temp)==checksum,'APK content mismatch')
                 os.link(temp,apk)
     need(not apk.is_symlink() and sha(apk)==checksum, 'Unexpected signed APK')
-    publish.inspect(apk,sdk,code)
+    version = publish.inspect(apk,sdk,code,rec['sha'])
     publish.verify_certificate(execute(sdk/'apksigner','verify','--verbose','--print-certs',apk).decode())
-    badge = execute(sdk/'aapt2','dump','badging',apk).decode()
-    version = re.search(r"^package: .*?versionName='([0-9]+\.[0-9]+\.[0-9]+-ci\.\d+)'",badge)[1]
     with ZipFile(apk) as z:
         need(len(set(z.namelist()))==len(z.namelist()) and z.testzip() is None, 'APK CRC mismatch')
         js = z.read('assets/app.js')
@@ -279,7 +278,8 @@ def package(rec, archive, root, sdk):
             need(all(z.getinfo('assets/christmas/'+a).file_size>100 for a in assets)
                  and b'christmas/index.html' in js and b'autoVideo' in js,'Incomplete winter build')
     write(root,m,'meta.json')
-    return apk, 'ZhiChi-Test-'+version+'-'+checksum[:8]+'.apk'
+    label = f'{version}-{code}' if publish.approved(rec['sha']) else 'Test-'+version
+    return apk, f'ZhiChi-{label}-{checksum[:8]}.apk'
 
 
 def evidence(rec, archive, root, part):
