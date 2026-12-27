@@ -9,9 +9,11 @@ import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
+import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableString;
+import android.text.TextWatcher;
 import android.text.style.BackgroundColorSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -75,7 +77,9 @@ final class ReaderShelf implements Runnable {
     private final int paper, ink, muted, accent, tint, mark;
     private Dialog dialog;
     private EditText input;
-    private TextView status, more;
+    private static final String HINT = "搜索书架上的本地书和已缓存正文，跳过私密分组。点结果可定位到原文。";
+    private TextView status, more, submit;
+    private String submitted;
     private final ArrayList<Hit> hits = new ArrayList<>();
     private Results results;
     private volatile Job active;
@@ -223,19 +227,25 @@ final class ReaderShelf implements Runnable {
             return false;
         }});
         box.addView(input,new LinearLayout.LayoutParams(0,WRAP,1));
-        TextView submit = action("搜索");
-        submit.setOnClickListener(new View.OnClickListener(){public void onClick(View v){search();}});
+        submit = action("搜索");
+        submit.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
+            if (active==null) {search();return;}
+            cancel();
+            more.setVisibility(View.GONE);
+            submit.setText("搜索");
+            status.setText("已停止 · 保留 "+hits.size()+" 处结果");
+        }});
         box.addView(submit);
         layout.addView(box,FILL,WRAP);
-        status = label("搜索书架上的本地书和已缓存正文，跳过私密分组。点结果可定位到原文。",14,muted);
+        status = label(HINT,14,muted);
         status.setPadding(0,dp(10),0,dp(10));
         layout.addView(status,FILL,WRAP);
-        ListView list = new ListView(a);
+        final ListView list = new ListView(a);
         results = new Results();
         list.setAdapter(results);
         list.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener(){
             public void onItemClick(android.widget.AdapterView<?> parent,View view,int i,long id){
-                if (i<hits.size()) navigate(hits.get(i));
+                if (i>=0 && i<hits.size()) navigate(hits.get(i));
             }
         });
         layout.addView(list,new LinearLayout.LayoutParams(FILL,0,1));
@@ -246,6 +256,19 @@ final class ReaderShelf implements Runnable {
             if(j!=null){more.setVisibility(View.GONE);j.resume();}
         }});
         layout.addView(more,FILL,WRAP);
+        // Editing must revoke the old query, including a worker awaiting the next page.
+        // IMEs can commit the same text again when the keyboard is dismissed.
+        input.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(Editable s){
+                if (dialog!=d || submitted==null || submitted.equals(s.toString().trim())) return;
+                submitted=null;
+                clearResults();
+                list.setSelection(0);
+                status.setText(HINT);
+            }
+        });
         d.setContentView(layout);
         Window window = d.getWindow();
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
@@ -258,7 +281,7 @@ final class ReaderShelf implements Runnable {
             return b;
         }});
         d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener(){public void onDismiss(android.content.DialogInterface ignored){
-            cancel(); hits.clear(); dialog=null; results=null; status=null; input=null; more=null;
+            cancel(); hits.clear(); submitted=null; dialog=null; results=null; status=null; input=null; more=null; submit=null;
         }});
         input.requestFocus();
         d.show();
@@ -267,12 +290,21 @@ final class ReaderShelf implements Runnable {
         Job j=active; active=null;
         if (j!=null) j.resume();
     }
+    private void clearResults() {
+        cancel();
+        hits.clear();
+        results.notifyDataSetChanged();
+        more.setVisibility(View.GONE);
+        submit.setText("搜索");
+    }
     private void search() {
         String q=input.getText().toString().trim();
-        cancel(); hits.clear(); results.notifyDataSetChanged(); more.setVisibility(View.GONE);
+        clearResults();
+        submitted=q;
         if (q.isEmpty()) {status.setText("请输入词语或句子");return;}
         a.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);
         status.setText("正在搜索书架…");
+        submit.setText("停止");
         Job j=new Job(q);
         active=j;
         WORKER.execute(j);
@@ -339,6 +371,20 @@ final class ReaderShelf implements Runnable {
             end=start+length;
         }
     }
+    // Keep Legado's exact UTF-16 offsets. For a rare phrase most chapters have
+    // no matches. Avoid trimming and copying their entire bodies into a new
+    // title + body string. A multi-line query may cross that boundary.
+    static String matchingText(String header,String body,String query) {
+        if (query.indexOf('\n')<0 && body.indexOf(query)<0 && (header==null || header.indexOf(query)<0))
+            return null;
+        int last=body.length();
+        while(last>0 && body.charAt(last-1)=='\n')last--;
+        if (header==null) return body.substring(0,last);
+        if (last==0) return header;
+        return new StringBuilder(header.length()+1+last).append(header).append('\n').append(body,0,last).toString();
+    }
+
+    private enum Stage { SCANNING, NEXT, DONE }
     private final class Job implements Runnable {
         final String query;
         private int books, read, missing, errors, found;
@@ -348,7 +394,7 @@ final class ReaderShelf implements Runnable {
         Job(String query){this.query=query;}
         synchronized void resume(){waiting=false;notifyAll();}
         boolean live(){return active==this;}
-        void post(String message,boolean page) {
+        void post(String message,Stage stage) {
             if (!live()) return;
             final List<Hit> add=new ArrayList<>(batch); batch.clear();
             last=SystemClock.uptimeMillis();
@@ -356,16 +402,20 @@ final class ReaderShelf implements Runnable {
                 if (!live()) return;
                 if (!add.isEmpty()) {hits.addAll(add);results.notifyDataSetChanged();}
                 status.setText(message);
-                more.setVisibility(page?View.VISIBLE:View.GONE);
+                more.setVisibility(stage==Stage.NEXT?View.VISIBLE:View.GONE);
+                if (stage==Stage.DONE) {active=null;submit.setText("搜索");}
             }});
         }
         String summary(){
             return "已搜 "+books+" 本 · "+read+" 章 · "+found+" 处"
                     +(missing>0?" · "+missing+" 本缓存不全":"")+(errors>0?" · "+errors+" 项无法读取":"");
         }
+        void progress() {
+            if(SystemClock.uptimeMillis()-last>=180) post("正在搜索 · "+summary(),Stage.SCANNING);
+        }
         synchronized void page() throws InterruptedException {
             waiting=true;
-            post(summary()+"，可继续查找或缩小范围",true);
+            post(summary()+"，可继续查找或缩小范围",Stage.NEXT);
             while(live() && waiting) wait();
         }
         @Override public void run(){
@@ -378,6 +428,7 @@ final class ReaderShelf implements Runnable {
                 for(String url:shelf) {
                     if(!live()) return;
                     books++;
+                    progress();
                     try {
                         Object b=n.byUrl.invoke(n.books,url);
                         if (b==null) continue;
@@ -392,21 +443,29 @@ final class ReaderShelf implements Runnable {
                         boolean partial=false;
                         for(Object ch:chapters) {
                             if(!live()) return;
-                            if(SystemClock.uptimeMillis()-last>=180) post("正在搜索 · "+summary(),false);
+                            progress();
                             if(cached!=null && !cached.contains(n.fileName.invoke(ch,"nb"))){partial=true;continue;}
                             try {
                                 String raw=(String)n.raw.invoke(null,b,ch);
                                 if (raw==null) {partial=true;continue;}
-                                String text=n.text(b,ch,raw,processor,settings);
+                                if(!live())return;
+                                String text=n.text(b,ch,raw,processor,settings,query);
                                 read++;
+                                if(text==null || !live())continue;
                                 int at=text.indexOf(query);
                                 if (at<0) continue;
                                 int index=(Integer)n.index.invoke(ch);
                                 String title=(String)n.title.invoke(ch);
                                 while(at>=0 && live()){
+                                    // Wait only when there really is another result. An exact
+                                    // multiple of 200 must finish without a phantom next page.
+                                    if(found>0 && found%200==0) {
+                                        page();
+                                        if(!live())return;
+                                    }
                                     batch.add(new Hit(url,name,title,index,text,at,query.length()));
                                     found++;
-                                    if(found%200==0) page();
+                                    if(found==1) post("正在搜索 · "+summary(),Stage.SCANNING);
                                     at=text.indexOf(query,at+query.length());
                                 }
                             } catch(ReflectiveOperationException|RuntimeException e){errors++;}
@@ -419,9 +478,9 @@ final class ReaderShelf implements Runnable {
                 else if (read==0) message=(errors>0?"部分内容无法读取。":"")
                         +"没有已缓存的正文。请导入本地书、先缓存章节，或打开书本使用书内搜索。";
                 else if (found==0) message="未找到 · "+message+(missing>0?"。可先缓存更多章节，或使用书内搜索。":"");
-                post(message,false);
+                post(message,Stage.DONE);
             } catch(Exception|LinkageError e){
-                post("书架搜索暂不可用，请打开书本使用书内搜索。",false);
+                post("书架搜索暂不可用，请打开书本使用书内搜索。",Stage.DONE);
             }
         }
     }
@@ -487,19 +546,17 @@ final class ReaderShelf implements Runnable {
             try(Cursor c=db.rawQuery(BOOKS,null)){while(c.moveToNext())urls.add(c.getString(0));}
             return urls;
         }
-        String text(Object b,Object c,String raw,Object processor,Object options) throws ReflectiveOperationException {
+        String text(Object b,Object c,String raw,Object processor,Object options,String query) throws ReflectiveOperationException {
             // Match Legado's SearchContentRepository including replacement rules,
             // paragraph indentation, special styles and title visibility.
             Object lines=rows.get(process.invoke(processor,b,c,raw,false,true,true,true));
             Object model=parse.invoke(null,parser,0,"",lines,adapt.getBoolean(options),empty,null,null,448);
             String visible=(String)body.get(model);
-            int last=visible.length();
-            while(last>0&&visible.charAt(last-1)=='\n')last--;
-            visible=visible.substring(0,last);
-            if(titleMode==2 && !(Boolean)volume.invoke(c) && !((List<?>)lines).isEmpty()) return visible;
+            if(titleMode==2 && !(Boolean)volume.invoke(c) && !((List<?>)lines).isEmpty())
+                return matchingText(null,visible,query);
             String header=(String)display.invoke(c,rules.get(processor),
                     useReplace.invoke(b,replace.getBoolean(options)),true,convert.getInt(options));
-            return visible.isEmpty()?header:header+"\n"+visible;
+            return matchingText(header,visible,query);
         }
     }
 }

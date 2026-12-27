@@ -15,7 +15,7 @@ import org.webrtc.RTCStatsReport;
 final class RtcMeter {
     private static final class Window {
         String stream;
-        double stamp,frames,bytes,cost,delays,emitted,packets,sendDelay,lost,nack,pli,freezes;
+        double stamp,frames,sent=Double.NaN,bytes,cost,delays,emitted,packets,sendDelay,lost,nack,pli,freezes;
     }
     private final Window transmit=new Window(),receive=new Window(),voice=new Window();
     private long lastTime,local,remote;
@@ -90,6 +90,14 @@ final class RtcMeter {
         double total=number(m,tx?"framesEncoded":"framesDecoded");
         double frames=delta(valid,total,prev.frames);
         double fps=Double.isNaN(frames)?number(m,"framesPerSecond"):frames*1000/dt;
+        // Sent frames can lag the encoder during congestion. Keep encode
+        // cost per encoded frame, but use delivery to the RTP sender for fps.
+        if (tx) {
+            double sent=number(m,"framesSent");
+            double n=delta(valid,sent,prev.sent);
+            if (n>=0 && n*1000<=dt*120) fps=n*1000/dt;
+            prev.sent=sent;
+        }
         double bytes=number(m,tx?"bytesSent":"bytesReceived");
         double cost=number(m,tx?"totalEncodeTime":"totalDecodeTime");
         int hw=hardware(m.get(tx?"encoderImplementation":"decoderImplementation"));

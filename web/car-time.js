@@ -9,6 +9,10 @@ const timesOk = s => int(s.duration) && s.duration > 0 && s.duration <= 86400000
   int(s.pos) && s.pos <= s.duration && typeof s.playing === 'boolean'
 const fresh = (stamp, now) => int(now) && int(stamp) && now - stamp <= 5000 && stamp - now <= 1000
 const position = (s, now) => Math.min(s.duration, s.pos + (s.playing ? Math.max(0, now - s.stamp) : 0))
+// A genuine pause, resume or scrub can supersede a pending correction.
+// Ordinary progress (including whole-second rounding) is not a transport event.
+export const transportChanged = (old, next) =>
+  old.playing !== next.playing || Math.abs(next.pos - position(old, next.stamp)) > 1000
 
 // The adapter must supply a verified public catalogue ID, never a file ID or URL.
 // Temporary buffering and scrubbing are not explicit pause gestures.
@@ -65,7 +69,7 @@ export class CarFollower {
     }
     if (!old || old.id !== next.id) {
       this._clear('pending')
-    } else if (old.playing !== next.playing || Math.abs(next.pos - position(old, next.stamp)) > 1000) {
+    } else if (transportChanged(old, next)) {
       // A new host gesture supersedes pending corrections, even during buffering.
       this.command = this.drift = null
     }
@@ -132,8 +136,8 @@ export class CarFollower {
     }
     if (!this.command || this.command.type !== type) this.command = {type, attempts:0, after:0}
     const cmd = this.command
-    if (cmd.attempts >= 3) return this._wait('control-limit')
     if (now < cmd.after) return this._wait('pending-ack')
+    if (cmd.attempts >= 3) return this._wait('control-limit')
     cmd.attempts++
     cmd.after = now + 1500
     this.releaseAt = now + 250

@@ -64,9 +64,9 @@ export function mountDay(root,self,notice,buzz,reading=false){
  const expanded=new Set(),threads=new Set(),replyDrafts=new Map();
  let loading=false;
  const media=new Map(),waiting=new Map(),requests=new Set();
- async function ask(op,args={},scope=pair){
+ async function ask(op,args={},scope=pair,ctrl=new AbortController()){
   if(!alive||pair!==scope)throw Error('绑定关系已改变，请重新打开');
-  const ctrl=new AbortController(),end=setTimeout(()=>ctrl.abort(),op==='upload'?60000:30000);
+  const end=setTimeout(()=>ctrl.abort(),op==='upload'?60000:30000);
   const era=generation;requests.add(ctrl);
   try{
    const res=await fetch(endpoint,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',
@@ -85,8 +85,9 @@ export function mountDay(root,self,notice,buzz,reading=false){
  function off(){
   clearTimeout(refreshTimer);generation++;loadTicket++;calTicket++;
   for(const c of requests)c.abort();
-  for(const u of media.values())URL.revokeObjectURL(u);
-  media.clear();waiting.clear();silence();
+  detachGallery();
+  for(const id of media.keys())dropMedia(id);
+  waiting.clear();silence();
  }
  function silence(){
   if(!playing)return;
@@ -180,7 +181,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
    more=r.more&&fresh.length>0&&(!next||posts.length>count);
    if(commenting&&!posts.some(p=>p.id===commenting))commenting='';
    const visible=new Set(posts.flatMap(p=>p.media.map(m=>m.id)));
-   for(const [id,url] of media)if(!visible.has(id)){URL.revokeObjectURL(url);media.delete(id)}
+   for(const id of media.keys())if(!visible.has(id))dropMedia(id);
    if(mode==='zoom'&&!posts.some(p=>p.id===find('mo-view')?.dataset.post))close();
    mirror();paint(next?count:0);
    if(anchor){
@@ -198,44 +199,108 @@ export function mountDay(root,self,notice,buzz,reading=false){
   if(!ready||!alive||mode||loading||commenting||playing||!more)return;
   if(rows.some(r=>r.isIntersecting&&r.target.isConnected))load(true)
  },{root:scroll,rootMargin:'0px 0px 140px'});
- function scheduleMedia(){
-  pager.disconnect();
-  const tail=feed.querySelector('[data-day=more]');if(tail)pager.observe(tail);
-  const imgs=[...feed.querySelectorAll('img[data-asset]')];
-  for(const el of imgs){
-   el.loading='lazy';
-   if(media.has(el.dataset.asset)){if(!el.hasAttribute('src'))el.src=media.get(el.dataset.asset)}
-   else watcher.observe(el)
+ // Keep only nearby images attached. A long scroll must not pin every
+ // decoded photo or leave an unbounded queue ahead of an explicit tap.
+ const nearby=new Map(),failed=new WeakSet(),readingMedia=new Map();
+ let mediaBytes=0,downloading=0;
+ const waitingSlots=[];
+ function dropMedia(id){
+  const cached=media.get(id);
+  if(!cached)return;
+  media.delete(id);mediaBytes-=cached.bytes;URL.revokeObjectURL(cached.url)
+ }
+ function touchMedia(id){
+  const cached=media.get(id);
+  media.delete(id);media.set(id,cached);
+  return cached.url
+ }
+ function inUse(id){
+  return nearby.has(id)||playing?.btn.dataset.id===id||mode==='zoom'&&find('mo-view')?.dataset.asset===id
+ }
+ function trimMedia(){
+  for(const id of media.keys()){
+   if(media.size<=32&&mediaBytes<=24*1024*1024)break;
+   // Never evict the open image or voice note, even on a large tablet.
+   if(!inUse(id))dropMedia(id)
   }
  }
- const watcher=new IntersectionObserver(changes=>{
-  for(const {isIntersecting,target} of changes)if(isIntersecting&&target.isConnected){
-   watcher.unobserve(target);
-   resource(target.dataset.asset).then(u=>{if(target.isConnected)target.src=u}).catch(()=>{target.alt='轻点重试'})
+ function detachGallery(){
+  pager.disconnect();watcher.disconnect();nearby.clear()
+ }
+ function scheduleMedia(previous){
+  pager.disconnect();
+  const tail=feed.querySelector('[data-day=more]');if(tail)pager.observe(tail);
+  let card=previous?previous.nextElementSibling:feed.firstElementChild;
+  for(;card;card=card.nextElementSibling){
+   for(const img of card.querySelectorAll('img[data-asset]'))watcher.observe(img)
   }
+ }
+ function previews(){
+  if(!alive)return;
+  for(const [id,img] of nearby){
+   if(!img.isConnected||img.hasAttribute('src')||waiting.has(id))continue;
+   if(media.has(id)){
+    if(failed.delete(img))img.alt='照片 '+(+img.parentElement.dataset.i+1);
+    img.src=touchMedia(id)
+   }
+   // Reserve one of the existing three slots for play / open image.
+   else if(downloading<2&&!failed.has(img))resource(id).catch(()=>{})
+  }
+  trimMedia()
+ }
+ const watcher=new IntersectionObserver(changes=>{
+  if(!alive)return;
+  for(const {isIntersecting,target} of changes){
+   const id=target.dataset.asset;
+   if(isIntersecting&&target.isConnected){
+    nearby.set(id,target)
+   }else if(nearby.get(id)===target){
+    nearby.delete(id);failed.delete(target);target.removeAttribute('src')
+   }
+  }
+  // The margin already gives a fast scroll a little headroom. Do not
+  // transfer the rest of an abandoned gallery while the next one waits.
+  for(const [id,ctrl] of readingMedia)if(!inUse(id))ctrl.abort();
+  previews()
  },{root:scroll,rootMargin:'150px'});
- let downloading=0;
- const waitingSlots=[];
  async function download(id){
-  const era=generation;
+  const era=generation,ctrl=new AbortController();
   if(downloading>=3)await new Promise(res=>waitingSlots.push(res));
   else downloading++;
   try{
    if(era!==generation||!alive)throw Error('已离开这次分享');
-   const r=await ask('media',{id});
+   if(!inUse(id))throw Error('已切换附件');
+   readingMedia.set(id,ctrl);
+   const {data,mime}=await ask('media',{id},pair,ctrl);
    if(era!==generation||!alive||!posts.some(p=>p.media.some(m=>m.id===id)))throw Error('附件已不可用');
-   return r
-  }finally{if(waitingSlots.length)waitingSlots.shift()();else downloading--}
- }
- async function resource(id){
-  if(!code(id))throw Error('附件不可用');
-  if(media.has(id))return media.get(id);
-  if(waiting.has(id))return waiting.get(id);
-  const task=download(id).then(({data,mime})=>{
    if(!['image/jpeg','audio/mp4'].includes(mime))throw Error('附件格式不可用');
-   const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type:mime}));
-   media.set(id,url);return url
-  }).finally(()=>{if(waiting.get(id)===task)waiting.delete(id)});
+   let bytes;
+   if(Uint8Array.fromBase64)bytes=Uint8Array.fromBase64(data);
+   else{
+    const raw=atob(data);
+    bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+   }
+   const url=URL.createObjectURL(new Blob([bytes],{type:mime}));
+   media.set(id,{url,bytes:bytes.length});mediaBytes+=bytes.length;
+   return url
+  }finally{
+   if(readingMedia.get(id)===ctrl)readingMedia.delete(id);
+   if(waitingSlots.length)waitingSlots.shift()();else downloading--
+  }
+ }
+ function resource(id){
+  if(!code(id))return Promise.reject(Error('附件不可用'));
+  if(media.has(id))return Promise.resolve(touchMedia(id));
+  if(waiting.has(id))return waiting.get(id);
+  const task=download(id).catch(e=>{
+   const img=nearby.get(id);
+   if(waiting.get(id)===task&&img){failed.add(img);img.alt='轻点重试'}
+   throw e
+  }).finally(()=>{
+   if(waiting.get(id)===task)waiting.delete(id);
+   previews()
+  });
   waiting.set(id,task);return task
  }
  function audioButton(asset,local=false){
@@ -271,9 +336,25 @@ export function mountDay(root,self,notice,buzz,reading=false){
   return '<div class="mo-photos count-'+photos.length+'">'+photos.map((a,i)=>btn('zoom',
     '<img alt="照片 '+(i+1)+'" data-asset="'+a.id+'" decoding="async">','','data-i="'+i+'" aria-label="查看照片 '+(i+1)+' / '+photos.length+'"')).join('')+'</div>'
  }
+ function replyBox(id){
+  return '<div class="dy-input"><input id="mo-reply" placeholder="说点什么…" aria-label="评论" value="'+E(replyDrafts.get(id)||'')+'" maxlength="400" enterkeyhint="send">'+btn('send',icon('paper',19),'dy-add','aria-label="发送评论"')+'</div>'
+ }
+ // Toggle one inline reply without replacing the rest of the feed.
+ function replyTo(button,id=''){
+  const old=find('mo-reply');
+  if(old){
+   old.closest('article').querySelector('[data-day=comment]').setAttribute('aria-expanded','false');
+   old.closest('.dy-input').remove()
+  }
+  commenting=id;
+  if(id){
+   button.setAttribute('aria-expanded','true');
+   button.closest('.mo-body').insertAdjacentHTML('beforeend',replyBox(id));
+   const input=find('mo-reply');input.focus();input.scrollIntoView({block:'center'})
+  }else if(checking&&!playing){checking=false;invalidate()}
+ }
  function paint(appendFrom=0){
-  if(!appendFrom)silence();
-  watcher.disconnect();
+  if(!appendFrom){silence();detachGallery()}
   const focused=$('#mo-reply')===document.activeElement;
   const cards=posts.slice(appendFrom).map(p=>{
    const author=who(p.mine);
@@ -282,7 +363,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
    const authorLink='<div class="mo-person"><strong>'+E(author.name)+'</strong>'+mood+
     '<time>'+when(p.at)+'</time>'+(p.shared?'':'<small>仅自己</small>')+
     (p.mine?btn('erase',icon('more',17),'mo-delete','aria-label="删除动态"'):'')+'</div>';
-   const input=p.id===commenting?'<div class="dy-input"><input id="mo-reply" placeholder="说点什么…" aria-label="评论" value="'+E(replyDrafts.get(p.id)||'')+'" maxlength="400" enterkeyhint="send">'+btn('send',icon('paper',19),'dy-add','aria-label="发送评论"')+'</div>':'';
+   const input=p.id===commenting?replyBox(p.id):'';
    return '<article class="mo-card" data-post="'+p.id+'" data-owner="'+(p.mine?'mine':'peer')+'">'+portrait(author.avatar,42)+'<div class="mo-body">'+authorLink+
     '<div class="mo-copy">'+bodyText(p)+'</div>'+gallery(photos)+(voice?audioButton(voice):'')+
     '<div class="mo-actions">'+btn('comment',icon('reply',18)+(p.comments.length||'评论'),'mo-comment','aria-label="评论动态" aria-expanded="'+(p.id===commenting)+'"')+'</div>'+
@@ -291,8 +372,9 @@ export function mountDay(root,self,notice,buzz,reading=false){
   const tail=more?btn('more','更早的动态','dy-more'):'';
   if(appendFrom){
    feed.querySelector('[data-day=more]')?.remove();
+   const previous=feed.lastElementChild;
    feed.insertAdjacentHTML('beforeend',cards+tail);
-   scheduleMedia();return
+   scheduleMedia(previous);return
   }
   feed.innerHTML=(cards||(selected?'<div class="mo-blank">这一天还没有动态</div>':
     '<section class="mo-empty"><div>'+face(0,true,55)+face(8,false,55)+'</div><h3>把喜欢的瞬间留在这里</h3><p>'+(pair?'发给 '+E(who(false).name)+' 一张照片，或者说句话。':'未绑定时，发出的动态仅自己可见。')+'</p>'+
@@ -322,11 +404,11 @@ export function mountDay(root,self,notice,buzz,reading=false){
   const ticket=++calTicket;
   modal('zoom',(i+1)+' / '+photos.length,'<div id="mo-view">正在加载照片…</div>'+
    (photos.length>1?'<div class="mo-viewbar">'+btn('prevImg','上一张')+btn('nextImg','下一张')+'</div>':''),'mo-lightbox');
-  const viewer=find('mo-view');viewer.dataset.post=post.id;viewer.dataset.index=i;
+  const viewer=find('mo-view');viewer.dataset.post=post.id;viewer.dataset.index=i;viewer.dataset.asset=photos[i].id;
   try{
    const url=await resource(photos[i].id);
    if(mode==='zoom'&&ticket===calTicket)viewer.innerHTML=btn('close','<img alt="查看照片" src="'+url+'">')
-  }catch(e){viewer.textContent='暂时无法打开这张照片';fail(e)}
+  }catch(e){if(ticket===calTicket&&viewer.isConnected){viewer.textContent='暂时无法打开这张照片';fail(e)}}
  }
  let hold;
  function resetCapture(){
@@ -661,7 +743,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
   }catch(e){fail(e)}
  }
  function show(date=''){
-  loadTicket++;loading=false;checking=false;silence();selected=date;posts=[];more=false;commenting='';scroll.scrollTop=0;feed.innerHTML='';head();
+  loadTicket++;loading=false;checking=false;silence();detachGallery();selected=date;posts=[];more=false;commenting='';scroll.scrollTop=0;feed.innerHTML='';head();
   if(ready)load();else d.retry()
  }
  async function act(el){
@@ -718,10 +800,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
    case 'comment':{
     if(commentLock)return;
     if(!post)return;
-    commenting=commenting===pid?'':pid;paint();
-    if(commenting){const input=find('mo-reply');input.focus();input.scrollIntoView({block:'center'})}
-    else if(checking){checking=false;load(false,true)}
-    return
+    return replyTo(el,commenting===pid?'':pid)
    }
    case 'send':{
     const text=find('mo-reply').value.trim();if(!text||commentLock)return;
@@ -800,9 +879,9 @@ export function mountDay(root,self,notice,buzz,reading=false){
  head();d.start();
  function stop(){
   document.removeEventListener("input",adjust);
-  alive=false;hold?.destroy();hold=null;cancelCapture();off();resize?.disconnect();watcher.disconnect();
+  alive=false;hold?.destroy();hold=null;cancelCapture();off();resize?.disconnect();
   window.removeEventListener('duoDay',dayEvent);document.removeEventListener('visibilitychange',visibility);
-  pager.disconnect();root.removeEventListener('input',remember);root.removeEventListener('click',click);root.removeEventListener('keydown',enter);d.stop()
+  root.removeEventListener('input',remember);root.removeEventListener('click',click);root.removeEventListener('keydown',enter);d.stop()
  }
  stop.open=target=>{
   if(posting||mode==='compose')return;
@@ -815,6 +894,6 @@ export function mountDay(root,self,notice,buzz,reading=false){
  if(reading)stop.followDate=date=>{
   if(ready&&pair&&selected!==date)show(date)
  };
- stop.back=()=>{if(mode)close();else if(commenting){commenting='';paint();if(checking){checking=false;invalidate()}}else if(selected)show();else return false;return true};
+ stop.back=()=>{if(mode)close();else if(commenting)replyTo();else if(selected)show();else return false;return true};
  return stop
 }

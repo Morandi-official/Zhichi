@@ -65,9 +65,10 @@ final class RtcEngine {
     private boolean caller,remoteSet,negotiating,connected,voice;
     private boolean muted,hot,busy,stats,video=true,front=true;
     private double volume=1;
-    private int requested,qualityEpoch,slow,unhealthy,disconnects;
-    private long limitedUntil,changedAt;
+    private int requested,qualityEpoch,disconnects;
+    private final RtcPace pace=new RtcPace();
     private String lastPlan="";
+    private int appliedFps;
     private boolean probing;
 
     RtcEngine(Activity activity,EglBase.Context egl,VideoSink local,VideoSink remote,Listener listener) {
@@ -211,9 +212,14 @@ final class RtcEngine {
                 public void started(boolean facing,int height,int fps,int high){
                     if (closing.get()) return;
                     post(()->{
-                        changedAt=SystemClock.elapsedRealtime();
+                        // A late notification from a superseded lens cannot
+                        // reset the new sender's control window.
+                        if (!video || camera.height()!=height || camera.fps()!=fps || front!=facing) return;
+                        pace.reset(SystemClock.elapsedRealtime());
+                        lastPlan="";
                         applyRate();
                         emit("camera",object("video",true,"front",facing,"height",height,"fps",fps));
+                        appliedFps=fps;
                     });
                 }
             });
@@ -368,7 +374,6 @@ final class RtcEngine {
             }
             if (speaker!=null && volume!=previousVolume) speaker.setVolume(volume);
             if (enabled!=video || wasFront!=front || requested!=old || wasHot!=hot){
-                limitedUntil=0;slow=unhealthy=0;
                 capture();
             } else applyRate();
         });
@@ -376,6 +381,7 @@ final class RtcEngine {
 
     private void capture(){
         qualityEpoch++;
+        appliedFps=0;
         lastPlan="";
         outgoing.setEnabled(video);
         if (!video){
@@ -384,20 +390,19 @@ final class RtcEngine {
             return;
         }
         if (!allowed(Manifest.permission.CAMERA)){fail("permission");return;}
-        boolean reduced=SystemClock.elapsedRealtime()<limitedUntil;
+        pace.reset(SystemClock.elapsedRealtime());
         int h=requested==0?1080:requested;
-        if (reduced||hot) h=Math.min(h,720);
-        int fps=h>=720&&!hot&&!reduced?60:30;
-        changedAt=SystemClock.elapsedRealtime();
+        if (hot) h=Math.min(h,720);
+        int fps=h>=720&&!hot?60:30;
         camera.start(front,h,fps);
         applyRate();
     }
 
     private void applyRate(){
         if (!video || !remoteSet || camera==null || camera.height()==0 || sender==null) return;
-        int height=Math.min(camera.height(),requested==0?1080:requested);
+        int height=pace.height(Math.min(camera.height(),requested==0?1080:requested));
         if (hot) height=Math.min(height,540);
-        int fps=camera.fps();
+        int fps=pace.fps(camera.fps());
         int budget=height>=1080?(fps>30?6200000:3600000):
                 height>=720?(fps>30?3200000:1900000):height>=540?1150000:580000;
         if (busy) budget=budget*4/5;
@@ -410,7 +415,13 @@ final class RtcEngine {
         enc.maxFramerate=fps;
         enc.maxBitrateBps=budget;
         enc.scaleResolutionDownBy=Math.max(1.0,camera.height()/(double)height);
-        if (sender.setParameters(parameters)) lastPlan=plan;
+        if (sender.setParameters(parameters)) {
+            lastPlan=plan;
+            // Budget the other encoder for the applied RTP cadence. Camera
+            // acquisition can intentionally continue at a higher rate.
+            if (appliedFps>0 && fps!=appliedFps) emit("senderRate",object("fps",fps));
+            appliedFps=fps;
+        }
     }
 
     private void poll(){
@@ -427,12 +438,15 @@ final class RtcEngine {
                 JSONObject m=meter.sample(report,now,camera.frames(),received.get(),stats);
                 if (!voice&&meter.voiceArrived){voice=true;emit("voice",object());}
                 if (meter.voicePressure) emit("pressure",object());
+                // Disabling uploads must not disable local load control.
+                // No statistics, timers or identifiers leave this process.
+                if (!stats && video && (meter.reason==1 || meter.reason==2)) emit("limited",object());
                 if (m!=null){
                     m.put("cPath",1).put("cHot",hot?1:0).put("cLoad",busy?1:0);
                     if (video && camera.height()>0) {
                         int ceiling=camera.fastHeight();
                         m.put("cCap60",ceiling).put("cLens60",ceiling>=1080?3:ceiling>=720?2:1);
-                        m.put("cWantFps",camera.fps()).put("cCamFps",camera.fps());
+                        m.put("cWantFps",appliedFps>0?appliedFps:camera.fps()).put("cCamFps",camera.fps());
                         m.put("cCamH",camera.height()).put("cCamW",camera.width());
                     }
                     emit("stats",m);
@@ -443,24 +457,13 @@ final class RtcEngine {
     }
 
     private void adapt(long now) {
-        if (!video || hot || camera.height()==0 || now-changedAt<4000) return;
-        // Let WebRTC's bandwidth controller adapt resolution before touching
-        // the capture session. A short burst of network loss does not justify
-        // a camera restart. Reduce only on sustained measured shortfall.
-        if (camera.fps()>=58){
-            boolean starved=meter.sourceFps<43 || meter.txFps<41;
-            boolean compute=meter.reason==1 || meter.implementation==RtcMeter.SOFTWARE;
-            if (starved && (compute || meter.reason!=2 || meter.txFps<25)) slow++;
-            else slow=0;
-            if (slow>=4) {
-                long coolDown=unhealthy++==0?45000:180000;
-                slow=0;
-                limitedUntil=now+coolDown;
-                capture();
-            }
-        } else if (limitedUntil!=0 && now>=limitedUntil && !busy && meter.reason==0 && meter.txFps>=28) {
-            limitedUntil=0;
-            capture();
-        }
+        if (!video || hot || camera.height()==0 || !remoteSet) return;
+        // Keep the camera and its first-frame watchdog intact. Core WebRTC
+        // still handles bandwidth adaptation and frame pacing.
+        pace.sample(now,camera.height(),camera.fps(),meter.sourceFps,meter.txFps,
+                meter.reason,meter.implementation==RtcMeter.SOFTWARE,busy||meter.voicePressure);
+        // No binder work for an unchanged plan. Retry a rejected parameter
+        // update at the next measurement rather than leaving a stale ceiling.
+        applyRate();
     }
 }

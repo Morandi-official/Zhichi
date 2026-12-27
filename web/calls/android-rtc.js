@@ -89,11 +89,23 @@ export class AndroidRtc{
  }
  describe(){
   const a=this.stats;
-  if(!a)return 'Android 原生通话';
-  const path=side=>[side==='cTx'?'发送':'接收',a[side+'W']&&a[side+'H']?Math.min(a[side+'W'],a[side+'H'])+'p':'',
-   a[side+'Hw']===2?'硬件':a[side+'Hw']===3?'软件':'',
-   a[side+'Fps']!=null?Math.round(a[side+'Fps'])+' 帧/秒':''].filter(Boolean).join(' ');
-  return [path('cTx'),path('cRx'),a.cRtt!=null?'往返 '+Math.round(a.cRtt)+' ms':''].filter(Boolean).join(' · ')
+  if(!a||!this.phone.perfActive||!this.s.connected)return 'Android 原生通话';
+  if(performance.now()-this.at>=4000)return '正在更新通话数据…';
+  const path=side=>{
+   const w=a[side+'W'],h=a[side+'H'],fps=a[side+'Fps'];
+   if(fps==null&&!(w&&h))return '';
+   return [side==='cTx'?'发送':'接收',w&&h?Math.min(w,h)+'p':'',
+    a[side+'Hw']===2?'硬件':a[side+'Hw']===3?'软件':'',
+    fps!=null?Math.round(fps)+' 帧/秒':''].filter(Boolean).join(' ')
+  };
+  const rates=[this.s.camera&&path('cTx'),this.s.peer.video&&path('cRx')];
+  // A delivered remote frame and a presented one are different measurements.
+  const route=[this.s.camera&&a.cSrcFps!=null?'采集 '+Math.round(a.cSrcFps)+' 帧':'',
+    this.s.picture&&this.s.peer.video&&a.cViewFps!=null?'显示 '+Math.round(a.cViewFps)+' 帧':'',
+    a.cIce===2?'中继':a.cIce===1?'直连':'',
+    a.cRtt!=null?'往返 '+Math.round(a.cRtt)+' ms':'',
+    this.s.camera&&(a.cLimit===1?'编码受限':a.cLimit===2?'带宽受限':'')];
+  return [rates,route].map(line=>line.filter(Boolean).join(' · ')).filter(Boolean).join('\n')||'Android 原生通话'
  }
  event(op,data){
   const {phone,s}=this;
@@ -115,6 +127,12 @@ export class AndroidRtc{
    case 'picture':this.seen=true;s.picture=!!s.peer.video;phone.draw();return;
    case 'blocked':
     s.camera=false;native.cameraActive?.(false);this.configure();phone.announce(s);phone.draw();return;
+   case 'limited':
+    if(s.connected&&s.camera)s.rtcBusyUntil=performance.now()+2100;
+    return;
+   case 'senderRate':
+    if(!s.camera||!s.connected||![30,60].includes(data.fps))return;
+    s.sendFps=data.fps;native.cameraBudget?.(data.fps);return;
    case 'camera':
     if(typeof data.fps==='number'){
      s.sendFps=data.fps;
