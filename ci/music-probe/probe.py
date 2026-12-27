@@ -142,6 +142,10 @@ def exercise():
             require(False, 'sign-in prompt')
         if any(n.get('package') == 'com.android.permissioncontroller' for n in tree):
             require(False,'permission prompt')
+        if not nodes:
+            denied=('isn’t responding',"isn't responding",'not responding','keeps stopping','close app','permission','not optimized','wait','update','screen','display','notifications','access','restart','stopped','allow','错误','无响应','等待','退出')
+            hints=' '.join(n.get('text','').lower() for n in tree)
+            print('CHECK other window',len(tree),[w for w in denied if w in hints],flush=True)
         nav = ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM','每日推荐','排行榜','本地音乐','收藏')
         hits = [word for word in nav if word in labels]
         print('MusicProbe original nodes:',len(nodes),'known nav:',','.join(hits) or 'none',flush=True)
@@ -179,6 +183,7 @@ def main():
         offline()
         exercise()
     finally:
+        offline()
         diagnostics()
         sh('am','force-stop',APP,optional=True)
         sh('rm','-f',XML,optional=True)

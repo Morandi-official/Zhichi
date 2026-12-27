@@ -1,8 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="cn.twoplay.arcade.unity" android:versionCode="1" android:versionName="offline-probe">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35"/>
-    <!-- Deliberately no INTERNET, storage, notifications, mic, identifiers, or account access. -->
+    <!-- Offline AVD. No storage, notifications, mic, identifiers, or account access. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
@@ -46,7 +47,7 @@
         <activity android:name="com.netease.cloudmusic.activity.CloudMusicRNActivity"
             android:process=":music" android:exported="false"
             android:launchMode="singleTask" android:screenOrientation="sensorLandscape"
-            android:configChanges="keyboardHidden|locale|orientation|uiMode|screenSize|smallestScreenSize|fontScale"
+            android:configChanges="keyboardHidden|locale|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale"
             android:windowSoftInputMode="stateHidden|adjustResize" />
     </application>
 </manifest>

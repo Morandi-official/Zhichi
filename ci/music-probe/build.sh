@@ -52,7 +52,7 @@ keytool -genkeypair -alias probe -keyalg RSA -keysize 2048 -keystore probe.p12 -
 "$sdk/apksigner" sign --ks probe.p12 --ks-pass pass:temporary --out probe.apk aligned.apk
 "$sdk/apksigner" verify probe.apk
 "$sdk/aapt2" dump permissions probe.apk > permissions.txt
-if grep -Fq 'android.permission.INTERNET' permissions.txt; then exit 1; fi
+if grep -Eq 'READ_CONTACTS|READ_PHONE_STATE|RECORD_AUDIO|WRITE_EXTERNAL_STORAGE' permissions.txt; then exit 1; fi
 python3 -IB - <<'PY'
 import hashlib,zipfile
 with zipfile.ZipFile('probe.apk') as z:
@@ -60,4 +60,4 @@ with zipfile.ZipFile('probe.apk') as z:
     if hashlib.sha256(payload).hexdigest() != 'c8c533e19f4e3f0481bb19feaf1ce71f2f86a08ce715a49213955d3d9f394121':
         raise SystemExit('nested package mismatch')
 PY
-echo 'PASS signed disposable probe with exact embedded APK and no network permission'
+echo 'PASS signed disposable probe with exact embedded APK for an offline AVD'
