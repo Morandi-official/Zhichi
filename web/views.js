@@ -39,9 +39,9 @@ function top(s,title,back,action){
 }
 function nav(s){
  const a=s.room&&!s.room.solo;
- return '<nav aria-label="主导航">'+[['home','game','大厅'],['friends','people',a?'房间':'好友房间'],['day','sunrise','日常'],['me','me','我的']].map(([k,ic,name])=>{
-   const current=s.page===k||k==='me'&&s.page==='my'||k==='friends'&&s.page==='lobby';
-   return button(k,(k==='me'?portrait(s.self.avatar,24):I(ic,24))+'<span>'+name+'</span>',(current?'current ':'')+(a&&k==='friends'?'present':''),current?'aria-current="page"':'')
+ return '<nav aria-label="主导航">'+[['home','game','大厅'],['reader','book','阅读'],['day','sunrise','日常'],['me','me','我的']].map(([k,ic,name])=>{
+   const current=s.page===k||k==='me'&&s.page==='my'||k==='home'&&s.page==='lobby';
+   return button(k,(k==='me'?portrait(s.self.avatar,24):I(ic,24))+'<span>'+name+'</span>',(current?'current ':'')+(a&&k==='home'?'present':''),current?'aria-current="page"':'')
  }).join('')+'</nav>'
 }
 export const featureChoices=()=>['tree',...Object.keys(highlights).filter(k=>games[k])];
@@ -57,7 +57,7 @@ function spotlight(s){
  }
  return '<section class="spot spot-'+k+'" id="spot" aria-label="今日推荐">'+card+'<div class="pips">'+pips+'</div></section>'
 }
-// A miniature outdoor theatre shared by the hall and room. The left edge of
+// A miniature outdoor theatre in the hall. The left edge of
 // the scene dissolves into the title area as the screen gets narrower.
 const theatre=`<svg class="cinema-scene" aria-hidden="true" viewBox="0 0 260 128" fill="none" xmlns="http://www.w3.org/2000/svg">
  <defs>
@@ -128,22 +128,31 @@ const balloon=`<svg class="cinema-scene" aria-hidden="true" viewBox="0 0 260 128
  <path d="M138 31q5-1 8 5 0-6 6-8m-22 16q3-1 6 2 0-4 4-5m92 57q4-1 6 2 0-4 4-5" stroke="#923356" stroke-width="2" stroke-linecap="round"/>
  <g fill="#fff2b9"><path d="m162 11 1 5 5 1-5 1-1 5-1-5-5-1 5-1zm83 36 1 4 4 1-4 1-1 4-1-4-4-1 4-1z"/><circle cx="245" cy="21" r="2"/><circle cx="150" cy="74" r="1.5"/></g>
 </svg>`;
-function cinemaEntry(s,location){
- const r=s.room,room=location==='room';
- const alone=room&&r.seat===r.host&&!r.players[1-r.seat]?.online;
- const entry=(xt,art,name)=>button(xt?'cinema/xt':'cinema',art+'<span class="cinema-caption"><b><em>'+(xt?'XT':'BT')+'</em>'+name+'</b><small>'+(alone?'先自己看':'一起看')+I('right',13)+'</small></span>','cinema-pick'+(xt?' xt-pick':''));
- const star=room?'':button('tree','<span class="cinema-caption"><b>星愿圣诞</b><small>一起赏星'+I('right',13)+'</small></span>','cinema-pick star-pick','aria-label="打开星愿圣诞"');
- return '<div class="cinema-entry cinema-'+location+'">'+star+entry(false,theatre,'B 站')+entry(true,balloon,'小红书')+'</div>'
+export function watchCaption(s){
+ const r=s.room;
+ return r&&r.seat===r.host&&!r.players[1-r.seat]?.online?'先自己看':'一起看'
+}
+function cinemaEntry(s){
+ const entry=(xt,art,name)=>button(xt?'cinema/xt':'cinema',art+'<span class="cinema-caption"><b><em>'+(xt?'XT':'BT')+'</em>'+name+'</b><small><span data-watch-caption>'+watchCaption(s)+'</span>'+I('right',13)+'</small></span>','cinema-pick'+(xt?' xt-pick':''));
+ const star=button('tree','<span class="cinema-caption"><b>星愿圣诞</b><small>一起赏星'+I('right',13)+'</small></span>','cinema-pick star-pick','aria-label="打开星愿圣诞"');
+ return '<div class="cinema-entry cinema-home">'+star+entry(false,theatre,'B 站')+entry(true,balloon,'小红书')+'</div>'
 }
 export const arrivalCheck=()=>'<label class="arrival-check"><input type="checkbox" data-arrival checked>两人到齐时视频通话，同步房主的智齿画面</label>';
 const winter=()=>button('tree','<span><small>今日　✦　特别放映</small><strong>星愿圣诞</strong><i>轻触圣诞树，飞入银河 '+I('right',15)+'</i></span>','spotbtn winter','aria-label="星愿圣诞"');
-const phoneKey=(s,small=false)=>button('call',sign('video')+'<span>'+(s.inCall?'通话中':'视频同步')+'</span>',small?'button mini':'cw-entry');
+const phoneKey=s=>button('call',sign('video')+'<span>'+(s.inCall?'通话中':'视频同步')+'</span>','cw-entry');
+function roomActions(s){
+ if(!s.room)return button('friends',I('plus',17)+'建房','button mini new-room','aria-haspopup="dialog"')+
+  button('join',I('join',17)+'加入房间','button mini','aria-haspopup="dialog"');
+ const open=s.page==='lobby',code=E(s.room.code);
+ return '<div class="room-code">'+button('copy','<strong>'+code+'</strong>'+I('copy',16),'copycode','aria-label="复制房间码 '+code+'"')+
+  button('friends','房间'+I('right',16),'button mini room-toggle','aria-expanded="'+open+'"')+'</div>'
+}
 export function home(s){
  const filtered=filter(s);
- const actions=s.room?(s.room.players[1-s.room.seat]?.online?phoneKey(s,true):''):button('join',I('join',18)+'加入房间','button mini');
- const title=top(s,'智齿组合',null,actions);
+ const title=top(s,'智齿组合',null,roomActions(s));
+ const panel=s.page==='lobby'&&s.room?roomPanel(s):'';
  const tabs='<div class="tabs">'+categories.map(([a,b])=>button('cat/'+a,b,s.cat===a?'on':'','aria-pressed="'+(s.cat===a)+'"')).join('')+'</div>';
- return '<main class="scroll library">'+title+'<section class="apps"><h2>应用</h2>'+cinemaEntry(s,'home')+'</section>'+spotlight(s)+'<div class="collection"><h2>游戏</h2><button class="order-edit" data-action="gameOrder" aria-label="游戏排序"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13V3M1 6l3-3 3 3M12 3v10m-3-3 3 3 3-3"/></svg>排序</button><div class="signal" data-net>'+linkText(s)+'</div></div>'+tabs+
+ return '<main class="scroll library'+(panel?' with-room':'')+'">'+title+panel+'<section class="apps"><h2>应用</h2>'+cinemaEntry(s)+'</section>'+spotlight(s)+'<div class="collection"><h2>游戏</h2><button class="order-edit" data-action="gameOrder" aria-label="游戏排序"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13V3M1 6l3-3 3 3M12 3v10m-3-3 3 3 3-3"/></svg>排序</button><div class="signal" data-net>'+linkText(s)+'</div></div>'+tabs+
  (filtered.length?'<div class="grid">'+filtered.map(k=>{
    const g=games[k],summary=g.duration.replace(/^原版 · |^约 /,'');
    return '<article>'+button('detail/'+k,img(k)+'<span class="cardmode '+(g.coop?'co':'vs')+'">'+kind(g)+'</span><div class="meta"><h3>'+g.name+'</h3><small>'+g.genre+'<em></em>'+summary+'</small></div>','tile')+fav(s,k)+'</article>'
@@ -183,30 +192,27 @@ export const tabsHtml=(s)=>nav(s);
 export function day(s){
  return '<main id="day" class="scroll" aria-label="日常"></main>'+nav(s)
 }
-export function friends(s){
- const first=games[s.focus]||games[filter({...s,cat:'all'})[0]];
- return '<main class="scroll friend-page">'+top(s,'好友房间',null,'<span class="signal" data-net>'+linkText(s)+'</span>')+
- '<div class="illustrated"><span class="doodles">'+I('star',25,true)+I('plus',19)+I('star',16,true)+'</span>'+portrait(0,82)+portrait(1,82)+'</div><h2 class="center">一起看视频、玩游戏、聊天</h2><div class="panel"><h3>加入好友的房间</h3>'+joinField()+'</div>'+
- '<div class="panel"><h3>邀请好友</h3><p class="muted">建房后，将房间码分享给对方。</p>'+arrivalCheck()+button('create/'+first.id,sign('video')+' 创建双人房','button full primary')+'<div class="friend-picks">'+button('chooseNew',I('game',20)+'选游戏','button')+button('cinema',I('play',18,true)+'BT 一起看','button cinema-entry')+button('cinema/xt','XT 一起看','button')+'</div></div></main>'+nav(s)
-}
+// Older clients refer to these routes in shared browsing snapshots.
+export const friends=home,lobby=home;
 export function joinField(){
  return '<form id="enter"><label for="code" class="hidden">房间码</label><input class="field code" maxlength="56" type="text" id="code" placeholder="输入 6 位房间码" inputmode="numeric" autocomplete="off">'+arrivalCheck()+'<button type="submit" class="button primary full">加入房间 '+I('arrow',18)+'</button></form>'
 }
-export function lobby(s){
+export function roomPanel(s){
  const r=s.room,g=games[r.game],me=r.players[r.seat],together=r.players.every(x=>x?.online);
  const cards=r.players.map((p,i)=>'<div class="player '+(p?'':'absent')+'">'+
- (p?portrait(p.avatar,75):'<div class="circle">'+I('people',32)+'</div>')+'<b>'+(p?E(p.name)+(i===r.seat?' · 我':''):'等待好友')+'</b><small class="'+(p?.ready?'ready':'')+'">'+
- (p?(!p.online?'重连中':p.ready?'已准备':i===r.host?'房主':'已加入'):'分享房间码邀请')+'</small></div>').join('');
- return '<main class="scroll duo-room">'+top(s,'双人房',null,'<span class="signal" data-net>'+linkText(s)+'</span>'+button('quit','退出房间','link leave-room'))+
- '<div class="room-code">'+button('copy','<span>房间码</span><strong>'+r.code+'</strong>'+I('copy',20),'copycode','aria-label="复制房间码 '+r.code+'"')+'</div>'+
- '<div class="lineup">'+cards+'<span class="pair">'+I(g.single?'cast':g.coop?'heart':'swords',22,true)+'</span></div>'+
- (together?'<div class="pair-actions">'+phoneKey(s)+'</div>':'<div class="pair-actions" hidden><div class="cw-entry" hidden></div></div>')+cinemaEntry(s,'room')+
- '<div class="panel roomcard">'+button('chooseNew',img(g.id,'thumb')+'<div><b>'+g.name+'</b><small>'+g.genre+' · '+g.duration+'</small></div><span>换游戏 '+I('right',16)+'</span>','change')+
- (g.save&&r.save?'<div class="checkpoint">'+I('save',18)+'<div><b>'+E(r.save)+'</b><small>'+(r.restore?'继续房主进度':'新开一局会替换此进度')+'</small></div>'+(r.seat===r.host?button('saveMode',r.restore?'新开':'继续','link'):'')+'</div>':'')+
- '<div class="glance">'+E(g.hint)+button('how','玩法','link')+'</div></div>'+
- '<div class="muted center statusline">'+(g.single?'同步时，搭档自动观战':!together?'可先单人游玩，好友加入后一起准备':me?.ready?'已准备，等待好友':'同步时由房主开始，单人游玩自动观战')+'</div><div class="rowacts">'+
- button('practice/'+g.id,I('play',17,true)+'单人游玩',g.single?'button primary':'button')+
- (g.single?'':button('ready',I('check',20)+(me?.ready?'取消准备':'准备好了'),'button primary'))+'</div></main>'+nav(s);
+  (p?portrait(p.avatar,36):'<div class="circle">'+I('people',19)+'</div>')+
+  '<div><b>'+(p?E(p.name):'等待好友')+'</b><small class="'+(p?.ready?'ready':'')+'">'+
+  (p?(i===r.seat?'我 · ':'')+(!p.online?'重连中':p.ready?'已准备':i===r.host?'房主':'已加入'):'分享房间码')+'</small></div></div>').join('');
+ const hint=me?.ready?'已准备，等待好友':!together?'点上方房间码复制，发给好友即可邀请':g.single?'开始游玩后，可邀请好友观战':'两人都准备好后自动开始';
+ return '<section class="duo-room" aria-label="双人房">'+
+  '<div class="room-head"><div class="lineup">'+cards+'</div>'+button('quit','退出房间','link leave-room')+'</div>'+
+  '<div class="roomcard"><div class="room-game">'+button('chooseNew',img(g.id,'thumb')+'<div><b>'+g.name+'</b></div><span>换游戏'+I('right',15)+'</span>','change')+
+  button('how','玩法','link')+'</div>'+
+  (g.save&&r.save?'<div class="checkpoint">'+I('save',18)+'<div><b>'+E(r.save)+'</b><small>'+(r.restore?'继续房主进度':'新开一局会替换此进度')+'</small></div>'+(r.seat===r.host?button('saveMode',r.restore?'新开':'继续','link'):'')+'</div>':'')+'</div>'+
+  '<div class="rowacts"><div class="pair-actions"'+(together?'':' hidden')+'>'+phoneKey(s)+'</div>'+
+  button('practice/'+g.id,I('play',16,true)+'单人游玩',g.single?'button primary':'button')+
+  (g.single?'':button('ready',I('check',18)+(me?.ready?'取消准备':'准备好了'),'button primary'))+'</div>'+
+  '<div class="muted center statusline" aria-live="polite">'+hint+'</div></section>'
 }
 function spanTime(n){
  if(n<60)return n+'秒';
@@ -308,7 +314,14 @@ export function dialog(s,kind,arg,calling=false){
    actionIcon('close','x','关闭画面',21,'imgclose')+
    '<div class="photonav">'+actionIcon('photo/-1','back','上一张',19)+'<span>'+(n+1)+' / 3</span>'+actionIcon('photo/1','arrow','下一张',19)+'</div></div>'
  }
- case 'join':title='加入好友房间';body=joinField();break;
+ case 'friends':{
+   const first=games[s.focus]||games[filter({...s,cat:'all'})[0]];
+   title='创建双人房';
+   body='<p class="muted">建房后把房间码发给好友，就能一起看视频、玩游戏或聊天。</p>'+
+    arrivalCheck()+submit('create/'+first.id,I('people',19)+'创建房间');
+   break
+ }
+ case 'join':title='加入房间';body=joinField();break;
  case 'gameOrder':{
    title='游戏排序';cls='game-order';
    const rows=gameOrder(arg??s.prefs?.gameOrder,order);

@@ -5,6 +5,7 @@ import {memberAccess} from './member.js';
 import {dayNative,installation} from './profile-store.js';
 import {dayStore} from './day-store.js';
 import {mountDay} from './day.js';
+import {renderReader,mountReader,leaveReader} from './reader.js';
 import {Together} from './together.js';
 import {Arrival} from './arrival.js';
 import {PairedPerformance} from './performance.js';
@@ -166,18 +167,28 @@ function resize(){
 window.addEventListener('resize',resize);
 window.addEventListener('duoInsets',resize);
 if(window.ResizeObserver)new ResizeObserver(resize).observe(pages);
-let unmountPage;
+// 'lobby' is the hall with the room controls expanded. Keep its wire
+// name so older clients can still follow a call and return from a match.
+const inHall=()=>s.page==='home'||s.page==='lobby';
+let unmountPage,reader;
 function goto(page,keep=false){
+ if(page==='friends'){
+   goto(s.room?'lobby':'home');
+   if(!s.room)modal('friends');
+   return
+ }
+ if(s.page==='reader'){leaveReader();reader=null}
  if(unmountPage){unmountPage();unmountPage=null}
- if(s.page==='home'&&pages.firstChild)scroll=pages.firstChild.scrollTop||0;
+ if(inHall()&&pages.firstChild)scroll=pages.firstChild.scrollTop||0;
  clearDialog();s.page=page;
  pages.classList.toggle('playing',page==='play');
  const g=games[s.room?.game];
  orient(g,page==='play');
  native?.gameRefresh?.((page==='play'||party.tree)&&!prefs.fps30);
- pages.innerHTML=page==='storage'?storage(s):ui[page](s);
- if(page==='home'&&(keep||scroll))pages.firstChild.scrollTop=scroll;
- if(page!=='play')desk.scene('menu');
+ pages.innerHTML=page==='storage'?storage(s):page==='reader'?renderReader()+ui.tabsHtml(s):ui[page](s);
+ if(inHall()&&(keep||page==='home'))pages.firstChild.scrollTop=scroll;
+ if(page!=='play')desk.scene(page==='reader'?'silent':'menu');
+ if(page==='reader')reader=mountReader();
  if(page==='storage')unmountPage=mountStorage(pages,notice);
  if(page==='day')unmountPage=mountDay(id('day'),self,notice,buzz);
  if(page==='studio')unmountPage=mountStudio(desk,notice);
@@ -278,7 +289,11 @@ function goodbye(){
  live.end();lobby=null;creating=false;
  together();
  phone.finish();
- s.nextRoom=null;s.dispatch=false;closeRunner();s.room=null;saveCode(null);clearDialog();goto('home')
+ s.nextRoom=null;s.dispatch=false;closeRunner();s.room=null;saveCode(null);clearDialog();
+ if(s.page==='reader')refreshRoomBadge();else goto('home')
+}
+function refreshRoomBadge(){
+ pages.querySelector('nav [data-action="home"]')?.classList.toggle('present',!!s.room)
 }
 // If a peer gets ready between pointerdown and pointerup, replacing the
 // button would swallow the tap. Keep both the button and scroller mounted.
@@ -286,14 +301,15 @@ function refreshSeats(previous,current){
  if(s.page!=='lobby'||previous?.phase!=='lobby'||
     ['code','seat','game','round','host','save','restore'].some(k=>previous[k]!==current[k]))return false;
  const view=document.createElement('template');
- view.innerHTML=ui.lobby(s);
- for(const sel of ['.lineup','.statusline','.pair-actions','.cinema-entry']){
+ view.innerHTML=ui.roomPanel(s);
+ for(const sel of ['.lineup','.statusline','.pair-actions']){
    const old=pages.querySelector(sel),fresh=view.content.querySelector(sel);
    if(!old||!fresh)return false;
    if(old.hidden!==fresh.hidden||old.innerHTML!==fresh.innerHTML)old.replaceWith(fresh)
  }
  const action='[data-action="ready"]';
  const label=pages.querySelector(action)?.lastChild,updated=view.content.querySelector(action)?.lastChild;
+ if(!label&&!updated)return true; // Spectator rooms have no Ready button.
  if(!label||label.nodeType!==3||!updated)return false;
  if(label.nodeValue!==updated.nodeValue)label.nodeValue=updated.nodeValue;
  return true
@@ -391,6 +407,11 @@ function dispatchFrame(m){
    }
    s.dispatch=false;s.nextRoom=null;
    closeRunner();s.room=m;arrival.room(m);party.roomEvent(m);
+   // A reconnect, new game selection or a peer joining must not replace
+   // the reading surface. Calls and active games still have their own UI.
+   if(s.page==='reader'){refreshRoomBadge();return}
+   if(inHall()&&ui.watchCaption({room:r})!==ui.watchCaption(s))
+     pages.querySelectorAll('[data-watch-caption]').forEach(el=>el.textContent=ui.watchCaption(s));
    if(refreshSeats(r,m))return;
    if(wasMatch&&m.players.some(x=>!x))notice('伙伴已离开，房间仍可使用');
    if(!r||wasMatch||s.page==='lobby'||m.game!==r.game||m.round!==r.round||r.phase!=='lobby'||m.players[m.seat]?.ready!==r.players[m.seat]?.ready)goto('lobby');
@@ -518,25 +539,33 @@ function handle(a,arg,source){
  const r=s.room;
  if(!['close','avatar','toggle'].includes(a))desk.play('tap');
  switch(a){
- case 'gameOrder':if(s.page==='home')modal('gameOrder');break;
+ case 'gameOrder':if(inHall())modal('gameOrder');break;
  case 'saveOrder':{
    if(dialog?.kind!=='gameOrder'||!dialog.order)return;
    const gameOrder=dialog.order;
    if(!store('prefs',{...prefs,gameOrder}))return notice('设备空间不足，未能保存');
-   prefs.gameOrder=gameOrder;goto('home',true);break
+   prefs.gameOrder=gameOrder;goto(s.page,true);break
  }
  case 'tree':party.openTree();break;
  case 'cinema':clearDialog();party.watch(arg==='xt');break;
  case 'call':clearDialog();arrival.reset();phone.open();break;
- case 'home':if(session)return modal('leave');goto('home');break;
- case 'friends':if(r)goto('lobby');else goto('friends');break;
+ case 'home':
+   if(session)return modal('leave');
+   if(inHall()&&(!r||s.page==='lobby'))pages.firstChild.scrollTop=0;
+   else goto(r&&s.page!=='detail'?'lobby':'home');
+   break;
+ case 'friends':
+   if(!r)modal('friends');
+   else goto(s.page==='lobby'?'home':'lobby');
+   break;
+ case 'reader':if(s.page!=='reader')goto('reader');break;
  case 'day':if(s.page!=='day')goto('day');break;
  case 'storage':goto('storage');break;
  case 'sandReport':if(s.page==='detail'&&s.detail==='sand')native?.sandReport?.();break;
  case 'studio':goto('studio');break;
  case 'me':goto('my');break;
- case 'focus':s.focus=arg;goto('home',true);break;
- case 'cat':s.cat=arg;goto('home',true);break;
+ case 'focus':s.focus=arg;goto(s.page,true);break;
+ case 'cat':s.cat=arg;goto(s.page,true);break;
  case 'favorite':
    s.fav=s.fav.includes(arg)?s.fav.filter(k=>k!==arg):[arg,...s.fav];
    buzz(10);store('favorites',s.fav);goto(s.page,true);break;
@@ -544,7 +573,7 @@ function handle(a,arg,source){
  case 'table':if(s.nextRoom){s.dispatch=true;frame(s.nextRoom)}break;
  case 'chooseNew':
    if(session&&r.phase==='end'){transmit('choose',{game:r.game});closeRunner();r.phase='lobby';r.outcome=null}
-   s.cat='all';goto('home');pages.firstChild.scrollTop=0;break;
+   s.cat='all';goto('home');pages.querySelector('.collection').scrollIntoView({block:'start'});break;
  case 'choose':if(party.sharing){party.play(games[arg]);break}if(transmit('choose',{game:arg}))goto('lobby');break;
  case 'create':enterRoom('create',{game:arg},source?.parentElement);break;
  case 'picture':if(s.page==='detail'){modal('picture',arg);if(native&&games[s.detail].landscape&&!tablet())native.landscape(true)}break;
@@ -661,6 +690,7 @@ function back(){
  if(cinema.back())return;
  if(dialog)return closeDialog();
  if(session){if(session.finished)modal('end');else if(session.g.back?.(session.fx))return;else modal('menu');return}
+ if(s.page==='reader'&&reader?.back?.())return;
  if(s.page==='day'&&unmountPage?.back?.())return;
  if(s.page==='storage'){
   const cancel=pages.querySelector('.device-store dialog[open] [data-store=cancel]');
@@ -668,8 +698,8 @@ function back(){
   return goto('my')
  }
  if(s.page==='studio')return goto('my');
- if(s.page!=='home')return goto('home');
- if(s.room)return goto('lobby');
+ if(s.page!=='home')return goto(s.room&&s.page!=='lobby'&&s.page!=='detail'?'lobby':'home');
+ if(s.room)return modal('leave');
  if(native)modal('exit')
 }
 document.addEventListener('click',e=>{
@@ -701,9 +731,9 @@ document.addEventListener('pointerup',e=>{
  if(swipe&&swipe.el.id==='lightbox'&&dialog?.kind==='picture'&&Math.abs(e.clientX-swipe.x)>42&&Math.abs(e.clientY-swipe.y)<77){
    handle('photo',e.clientX<swipe.x?1:-1)
  }
- if(swipe&&Math.abs(e.clientX-swipe.x)>50&&Math.abs(e.clientY-swipe.y)<38&&s.page==='home'){
+ if(swipe&&Math.abs(e.clientX-swipe.x)>50&&Math.abs(e.clientY-swipe.y)<38&&inHall()){
   const list=ui.featureChoices(),pos=list.indexOf(s.focus);
-  s.focus=list[(pos+(e.clientX<swipe.x?1:-1)+list.length)%list.length];goto('home',true)
+  s.focus=list[(pos+(e.clientX<swipe.x?1:-1)+list.length)%list.length];goto(s.page,true)
  }
  swipe=null
 },{passive:true});

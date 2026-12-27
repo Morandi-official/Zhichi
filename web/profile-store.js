@@ -36,7 +36,7 @@ export function project(k,v){
  case 'level-game':case 'level-video':case 'level-call':return Number.isInteger(v)&&v>=0&&v<=100?v:undefined
  }
 }
-export let dayNative=null;
+export let dayNative=null,readerNative=null;
 function boot(){
  if(typeof window==='undefined')return;
  try{
@@ -75,6 +75,12 @@ function boot(){
      this.offline=true;this.hasBackup=true;this.restorePending=repair;return true
     },
     deny(){api.installation(token,'deny','');this.offline=false}
+   }
+  }
+  if(typeof window.Duo?.readerAction==='function'){
+   const call=window.Duo;
+   readerNative=(op,value='')=>{
+    try{return call.readerAction(token,op,String(value))===true}catch{return false}
    }
   }
   if(typeof window.Duo?.dayAction==='function'){

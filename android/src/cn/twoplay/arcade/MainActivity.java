@@ -94,6 +94,9 @@ public final class MainActivity extends Activity {
     private final SandReport sandReport=new SandReport(this);
     private final CallMedia calls = new CallMedia(this);
     private final RtcRoom rtcRoom = new RtcRoom(this,calls);
+    private final ReaderFetch readerFetch=new ReaderFetch(this,this::readerEvent);
+    private final ReaderVoice readerVoice=new ReaderVoice(this,this::readerEvent);
+    private final ReaderFiles readerFiles=new ReaderFiles(this,this::readerEvent);
     private final DayMedia dayMedia=new DayMedia(this);
     private final DayVoice dayVoice=new DayVoice(this);
     private final java.util.concurrent.atomic.AtomicReference<String> dayTarget=new java.util.concurrent.atomic.AtomicReference<>("");
@@ -375,6 +378,10 @@ public final class MainActivity extends Activity {
         if(trusted(game))game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoDay',{detail:JSON.parse("+
             JSONObject.quote(json)+")}))",null);
     }
+    private void readerEvent(JSONObject message){
+        if(trusted(game))game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoReader',{detail:JSON.parse("+
+                JSONObject.quote(message.toString())+")}))",null);
+    }
     private void daySetting(String op,JSONObject args){
         try{
             if("configure".equals(op)){
@@ -408,7 +415,7 @@ public final class MainActivity extends Activity {
     }
     boolean choosingPhotos(){return photos.prompting();}
     @Override protected void onActivityResult(int code,int result,Intent data) {
-        if(!dayMedia.result(code,result,data)&&!dayVoice.result(code,result,data)&&!photos.result(code,result,data))super.onActivityResult(code,result,data);
+        if(!readerFiles.result(code,result,data)&&!dayMedia.result(code,result,data)&&!dayVoice.result(code,result,data)&&!photos.result(code,result,data))super.onActivityResult(code,result,data);
     }
     boolean atHome() {return foreground;}
     boolean captureFocus(){return hasWindowFocus()||cinema.visible()||sand.keyFocus();}
@@ -564,6 +571,7 @@ public final class MainActivity extends Activity {
         sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
     }
     @Override protected void onPause() {
+        readerVoice.stop();
         dayMedia.pause();dayVoice.pause();
         storageOwner=null;
         // The non-interactive :sand window does not cover this view. Keep
@@ -583,6 +591,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        readerFetch.destroy();readerVoice.stop();readerFiles.destroy();
         dayMedia.destroy();dayVoice.destroy();
         photos.cancel();
         sand.destroy();vitals.close();clearBrowse();clearSandFrames();
@@ -630,6 +639,20 @@ public final class MainActivity extends Activity {
         private long reportedAt;
         private final ProfileStore profile;
         NativeActions(WebView view,ProfileStore store){owner=view;profile=store;}
+        @JavascriptInterface public boolean readerAction(String token,String op,String value){
+            if(owner!=game||!profile.allows(token)||op==null||value==null||value.length()>("speak".equals(op)?240000:"fetch".equals(op)?8192:512)||op.length()>20)return false;
+            if(!"quiet".equals(op)&&!"fetch".equals(op)&&!"cancel".equals(op)&&SystemClock.uptimeMillis()-dayTouch>2200)return false;
+            runOnUiThread(()->{
+                if(!trusted(owner)||!foreground||sand.active())return;
+                if("pick".equals(op))readerFiles.pick();
+                else if("fetch".equals(op)){
+                    try{readerFetch.request(new JSONObject(value));}catch(Exception ignored){}
+                }else if("cancel".equals(op))readerFetch.cancel();
+                else if("speak".equals(op))readerVoice.speak(value);
+                else if("quiet".equals(op))readerVoice.stop();
+            });
+            return true;
+        }
         @JavascriptInterface public String dayAction(String token,String op,String raw){
             if(owner!=game||!profile.allows(token)||op==null||raw==null||raw.length()>320000)return "false";
             try{

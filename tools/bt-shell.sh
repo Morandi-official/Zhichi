@@ -49,6 +49,21 @@ unzip -p "$rtc_aar" classes.jar >"$rtc_jar"
 unzip -p "$rtc_aar" "jni/${rtc_so#lib/}" >"$scratch/$rtc_so"
 [[ "$(sha256sum <"$rtc_jar")" == '07448a43dc6631a29698f26f8a337af94c4fe24edc5986465624daa42b048686  -' ]]
 [[ "$(sha256sum <"$scratch/$rtc_so")" == '46f77ec9d0e624d38f88e9a7ff49e68aed9b5ebceb700876cc28944620e6efc5  -' ]]
+# Keep the catalog inert. It is parsed as data on demand, never evaluated or
+# bundled into the lobby script. Include upstream license notices in the package.
+python3 -I - "$assets" <<'PACK'
+import json,sys
+from pathlib import Path
+root=Path(sys.argv[1])/'reader'
+root.mkdir(exist_ok=True)
+if root.is_symlink(): raise SystemExit('Unexpected reading path')
+for name in ('catalog','notices'):
+    raw=Path('web/reader-'+name+'.js').read_text()
+    if not raw.startswith('export default '): raise SystemExit('Invalid source pack')
+    data=json.loads(raw[15:])
+    if not data: raise SystemExit('Empty source pack')
+    (root/(name+'.json')).write_text(json.dumps(data,ensure_ascii=False,separators=(',',':')))
+PACK
 aapt2 compile --dir android/res -o "$scratch/res.zip"
 aapt2 link -I "$platform" --manifest android/AndroidManifest.xml --emit-ids "$scratch/original.ids" \
     -o "$scratch/original.apk" "$scratch/res.zip"

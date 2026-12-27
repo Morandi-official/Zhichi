@@ -19,6 +19,7 @@ import {profileStore} from "./profile-store.js";
 export const {read,store}=profileStore(()=>localStorage);
 export function key(){return Array.from(crypto.getRandomValues(new Uint8Array(16))).map(n=>n.toString(16).padStart(2,'0')).join('')}
 const glyphs={
+ book:'M12 6C9 4 5 4 2 4.5v14C5 18 9 18 12 20c3-2 7-2 10-1.5v-14C19 4 15 4 12 6Zm0 0v14',
  calendar:'M6 3v4M18 3v4M3 10h18M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM8 14h1m3 0h1m3 0h1M8 17h1m3 0h1',
  sunrise:'M2 18h20M6 21h12M6 15a6 6 0 0 1 12 0M12 3v2M3.7 6.7l1.5 1.5m15.1-1.5-1.5 1.5M2 13h1m18 0h1',
  lock:'M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zM12 14v3',
