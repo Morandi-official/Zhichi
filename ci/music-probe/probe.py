@@ -61,6 +61,9 @@ def phases():
 
 def diagnostics():
     print('MusicProbe stages:', ','.join(phases()) or 'none', flush=True)
+    frames=adb('logcat','-d','-v','raw','MusicProbe:I','*:S',optional=True)
+    for f in list(dict.fromkeys(re.findall(r'UI-stall ([a-zA-Z0-9_$.:< >]+)',frames)))[:4]:
+        print('CHECK stall frames',f,flush=True)
     # Only exception class names, known conditions, and code frame *identifiers*.
     logs = adb('logcat','-b','crash','-d','-v','raw',optional=True)
     hist=sh('dumpsys','activity','exit-info',APP,optional=True)
