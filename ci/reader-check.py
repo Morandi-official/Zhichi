@@ -67,7 +67,7 @@ def guard():
     check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
-    check('versionCode=148 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    check('versionCode=149 ' in sh('dumpsys', 'package', APP), 'wrong-version')
     isolated()
 
 
@@ -228,7 +228,8 @@ def next_chapter():
 
 def native(reopen):
     step("native reader shelf")
-    deadline=time.monotonic()+92
+    last=None
+    deadline=time.monotonic()+100
     while time.monotonic()<deadline:
         time.sleep(2)
         path = '/data/local/tmp/reader-ui.xml'
@@ -240,6 +241,13 @@ def native(reopen):
         texts={label(n) for n in nodes if n.get('package')==APP}
         activity=sh('dumpsys','activity','activities')
         is_main=any('io.legado.app.ui.main.MainActivity' in s and 'ResumedActivity' in s for s in activity.splitlines())
+        target=next((a for a in ('cn.twoplay.arcade.MainActivity','io.legado.app.ui.main.MainActivity','io.legado.app.ui.welcome.WelcomeActivity','io.legado.app.ui.about.CrashReportActivity') if any(a in row and 'ResumedActivity' in row for row in activity.splitlines())), 'other')
+        state=(target,len(nodes),sorted(texts.intersection({'agree & continue','next','done','finish','允许','书架','bookshelf','my','me','profile','explore','rss','crash report','restart app','我的','大厅','welcome','skip','ok','grant','allow'})))
+        if last!=state:print('CHECK reader activity, nodes, known labels',*state,flush=True);last=state
+        if target.endswith('CrashReportActivity'):
+            errors=sh('logcat','-d','-s','AndroidRuntime:E',soft=True)
+            print('ERROR classes', re.findall(r'(?:Caused by: )([a-zA-Z.]+(?:Exception|Error))',errors)[-6:],flush=True)
+            raise ProbeError('native-crash-report')
         if is_main and len(nodes)>5 and texts.intersection({'bookshelf','书架','my','我的','books','discover','发现','library','shelf'}):
             print('PASS integrated Legado main activity and accessible bookshelf',flush=True)
             return
