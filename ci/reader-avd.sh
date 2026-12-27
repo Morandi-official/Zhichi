@@ -31,7 +31,7 @@ test ! -e "$base/android-user/avd/sand-avd.avd"
 source "$base/reader-boot.sh"
 test "$PWD" = "$RUNNER_TEMP"
 test "$ANDROID_SERIAL" = emulator-5554
-test "$version" = 157
+test "$version" = 158
 test "$(adb emu avd name | head -1 | tr -d '\r')" = sand-avd
 platform="$ANDROID_HOME/platforms/android-35/android.jar"
 if [[ ! -f "$platform" ]];then sdkmanager 'platforms;android-35' >/dev/null;fi

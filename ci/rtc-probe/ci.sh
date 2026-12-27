@@ -13,7 +13,7 @@ unzip -p "$aar" classes.jar >rtc.jar
 unzip -p "$aar" "jni/${native#lib/}" >"$native"
 echo '07448a43dc6631a29698f26f8a337af94c4fe24edc5986465624daa42b048686  rtc.jar' | sha256sum -c -
 echo "ef2dc44b37e826464022965daf9c8bf1c4d25efa7d9f0b8d692c6c90fc9ea80b  $native" | sha256sum -c -
-java_files=("$src"/Rtc{Camera,Engine,Meter,Window}.java "$src"/PlaybackLevel.java)
+java_files=("$src"/Rtc{Camera,Engine,Meter,Pace,Window}.java "$src"/PlaybackLevel.java)
 echo 'Building standalone WebRTC test on Android 15'
 javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$ANDROID_JAR:$(dirname "$(command -v d8)")/core-lambda-stubs.jar" \
     -classpath rtc.jar -d classes "${java_files[@]}" "$fixture/RtcProbe.java"

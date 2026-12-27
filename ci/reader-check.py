@@ -69,7 +69,7 @@ def guard():
     check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
-    check('versionCode=157 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    check('versionCode=158 ' in sh('dumpsys', 'package', APP), 'wrong-version')
     isolated()
 
 
@@ -597,6 +597,28 @@ def search_fixture_books():
                       all(label in b for label in (*SHELF_TITLES, 'amberdock', 'silverpier'))
                       and any('mooncord' in s and QUERY in s for s, _, _ in r))
     print('PASS both independent books and correct chapter labels in results', flush=True)
+
+    step('shelf query edit invalidates hits and restarts a fresh search')
+    # Move to the end explicitly. The centre of an EditText is not a
+    # reliable cursor position across Android font and display settings.
+    for key, query in (('KEYCODE_X', QUERY + 'x'), ('KEYCODE_DEL', QUERY)):
+        shelf_tap(rows, '#input')
+        sh('input', 'keyevent', 'KEYCODE_MOVE_END')
+        sh('input', 'keyevent', key)
+        rows = shelf_wait(lambda r, b: SHEET in b and shelf_find(r, '#input')
+                          and shelf_find(r, query) and shelf_find(r, '搜索')
+                          and '搜索书架上的本地书' in b and '已搜' not in b
+                          and not any(s in b for s in ('未找到', '继续搜索', 'amberdock',
+                                                       'silverpier', 'mooncord', 'sunwire')))
+        shelf_tap(rows, '搜索')
+        if query != QUERY:
+            rows = shelf_wait(lambda r, b: '未找到' in b and '已搜2本·6章·0处' in b
+                              and shelf_find(r, query) and not any(s in b for s in SHELF_TITLES))
+        else:
+            rows = shelf_wait(lambda r, b: '已搜2本·6章·2处' in b and
+                              all(s in b for s in (*SHELF_TITLES, 'amberdock', 'silverpier'))
+                              and any('mooncord' in s and QUERY in s for s, _, _ in r))
+    print('PASS editing clears stale hits before submit and restores both matches after rescan', flush=True)
 
     step('click a matching paragraph in chapter three')
     snippet = next(s for s, _, _ in rows if 'mooncord' in s and QUERY in s)
