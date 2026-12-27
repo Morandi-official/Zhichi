@@ -92,6 +92,9 @@ grep -Fqx "Physical size: ${panel_w}x${panel_h}" <(tr -d '\r' <evidence/panel.tx
 adb shell getprop ro.product.cpu.abilist >evidence/abi.txt
 adb shell settings put global stay_on_while_plugged_in 7
 adb shell settings put secure show_ime_with_hard_keyboard 0
+# Boot-time Android services may restore connectivity after initial provisioning.
+# Wait until the initial SIM and Wi-Fi policy have both settled.
+sleep 32
 adb shell settings put global wifi_wakeup_enabled 0
 adb shell settings put global wifi_scan_always_enabled 0
 adb shell cmd connectivity airplane-mode enable
@@ -99,15 +102,24 @@ adb shell svc wifi disable
 adb shell svc data disable
 sleep 3
 # Check both address families before installing the app and synthetic profile.
-for attempt in {1..30};do
+stable=0
+for attempt in {1..55};do
   adb shell ip -4 route show table all >evidence/routes
   adb shell ip -6 route show table all >>evidence/routes
-  if ! grep -Eq '^default .*dev (wlan|rmnet|eth)' evidence/routes;then break;fi
+  if ! grep -Eq '^default .*dev (wlan|rmnet|eth)' evidence/routes;then
+    stable=$((stable+1))
+    if (( stable>=8 ));then break;fi
+    sleep 1
+    continue
+  fi
+  stable=0
+  adb shell cmd connectivity airplane-mode enable
   adb shell svc wifi disable
   adb shell svc data disable
   sleep 1
 done
 if grep -Eq '^default .*dev (wlan|rmnet|eth)' evidence/routes;then exit 1;fi
+test "$stable" -ge 8
 test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
 echo 'PASS isolated API 35 AVD before install'
 timeout 170 python3 -IB "$GITHUB_WORKSPACE/ci/music-probe/probe.py" "$RUNNER_TEMP/music-test/probe.apk"
