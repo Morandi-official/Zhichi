@@ -27,10 +27,12 @@ public final class ProfileStore {
     private static final List<String> KEYS=Arrays.asList("self","life","favorites","prefs",
             "level-call","level-video","level-game","cinemaDock","callQuality","tracks","last_track");
     private final SharedPreferences preferences,installation;
+    private final Context app;
     private String capability;
     private boolean opened;
 
     ProfileStore(Context app){
+        this.app=app;
         installation=app.getSharedPreferences("duo_install_v2",Context.MODE_PRIVATE);
         preferences=app.getSharedPreferences("lobby_profile_v1",Context.MODE_PRIVATE);
     }
@@ -99,12 +101,15 @@ public final class ProfileStore {
                     if(!secret.matches("[0-9a-f]{64}"))return "";
                     String backup=installation.getString("owner",null);
                     return new JSONObject().put("device",secret).put("offline",installation.getBoolean("offline",false))
+                        .put("restorePending",installation.getBoolean("restorePending",false))
                         .put("owner",owner(backup)==null?"":backup).toString();
                 }
                 if("deny".equals(op))return installation.edit().putBoolean("offline",false).commit()?"ok":"";
-                if(!"allow".equals(op)||secret.length()!=64||owner(record)==null)return "";
+                boolean repair="repair".equals(op);
+                if((!repair&&!"allow".equals(op))||secret.length()!=64||owner(record)==null)return "";
                 if(!preferences.edit().putString("self",record).commit())return "";
-                return installation.edit().putString("owner",record).putBoolean("offline",true).commit()?"ok":"";
+                return installation.edit().putString("owner",record).putBoolean("offline",true)
+                    .putBoolean("restorePending",repair).commit()?"ok":"";
             }catch(JSONException|RuntimeException invalid){return "";}
         }
     }
@@ -115,6 +120,17 @@ public final class ProfileStore {
         return 512;
     }
 
+    @JavascriptInterface public synchronized String sandArchive(String token,String op,String body){
+        if(!allows(token))return SandArchive.error("denied");
+        synchronized(ProfileStore.class){
+            try{
+                String authorized=owner(installation.getString("owner",null));
+                if(!installation.getBoolean("offline",false)||authorized==null||
+                        !authorized.equals(owner(preferences.getString("self",null))))return SandArchive.error("denied");
+                return SandArchive.run(app,op,body);
+            }catch(RuntimeException ignored){return SandArchive.error("denied");}
+        }
+    }
     private static String owner(String row){
         if(row==null||row.length()<2||row.length()>limit("self")||
                 (row.charAt(0)!='0'&&row.charAt(0)!='1'))return null;

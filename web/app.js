@@ -45,7 +45,7 @@ if(!self||window.DuoProfile&&!installation&&typeof window.DuoProfile.installatio
  page.querySelector('button').onclick=()=>location.reload();
  window.duoBack=()=>native?.exit?.()
 }else{
-const legacyPasses=prior!==firstInstall&&reservePasses(read,store,passRecipient);
+const legacyPasses=prior!==firstInstall&&!installation?.restorePending&&reservePasses(read,store,passRecipient);
 const prefs=read('prefs',{music:true,sfx:true,haptic:true,reduce:matchMedia('(prefers-reduced-motion:reduce)').matches,fps30:false,quality:'auto'});
 const sandPasses=accountPasses(self,legacyPasses,read,store);
 prefs.perf=prefs.perf!==false;
@@ -210,7 +210,9 @@ function emote(text){
 function closeRunner(){
  closeKeys?.();
  if(session?.solo&&(live.sid||live.offered||!live.el.hidden))live.end(true);
+ const played=session?.g?.id;
  clearTimeout(delayedEnd);session?.close();session=null;turn=false;
+ if(played)window.dispatchEvent(new Event('game-save-ready'));
 }
 function activate(room){
  const g=games[room.game];
@@ -417,7 +419,7 @@ function phoneRoom(){
  const r=sharedRoom();
  return r&&(live.active||session?.solo)?{...r,phase:'play',game:live.game||session.g.id}:r
 }
-const membership=memberAccess({link,self,notice,unknown:!prior||prior===firstInstall&&!installation?.offline});
+const membership=memberAccess({link,self,notice,store,playing:()=>session?.g?.id||null,unknown:!prior||prior===firstInstall&&!installation?.offline});
 const phone=new Phone(link,phoneRoom,notice,on=>{
  if(on==='ring'){desk.play('bell');buzz(32);return}
  party.call(on);
@@ -711,6 +713,7 @@ function visibility(on){
  if(hidden){arrival.cancel();party.stop(true);closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();
+ if(hidden)window.dispatchEvent(new Event('game-save-ready'));
  link.visibility(hidden,!!sharedRoom());diagnostics.check();
  if(!on){
   resize();

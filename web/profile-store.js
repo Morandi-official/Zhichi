@@ -12,7 +12,7 @@ const prefKeys=['gameOrder','music','sfx','haptic','reduce','fps30','quality','p
 const identity=v=>object(v)&&typeof v.key==='string'&&/^[0-9a-f]{32}$/.test(v.key)&&
  typeof v.name==='string'&&v.name.length<=80&&v.name.trim().length>0&&
  Number.isInteger(v.avatar)&&v.avatar>=0&&v.avatar<20;
-function project(k,v){
+export function project(k,v){
  switch(k){
  case 'self':return identity(v)?pick(v,['key','name','avatar']):undefined;
  case 'life':{
@@ -58,15 +58,21 @@ function boot(){
      const prior=records.self;
      let good=false;
      try{good=identity(JSON.parse(prior.slice(1)))}catch{}
-     if(!good)records.self=data.owner;
+     if(!good){records.self=data.owner;try{api.save(token,'self',data.owner)}catch{}}
    }
    installation={device:data.device,offline:data.offline===true,hasBackup:!!data.owner,
-    allow(user){
+    restorePending:data.restorePending===true,
+    archive:typeof api.sandArchive==='function'?((op,body='')=>{
+     const reply=JSON.parse(api.sandArchive(token,op,body));
+     if(!reply||typeof reply.ok!=='boolean')throw Error('archive');
+     return reply
+    }):null,
+    allow(user,repair=false){
      if(!identity(user))return false;
      const row=JSON.stringify(project('self',user));
-     if(api.installation(token,'allow','1'+row)!=='ok')return false;
+     if(api.installation(token,repair?'repair':'allow','1'+row)!=='ok')return false;
      try{localStorage.setItem('duo_self',row);api.save(token,'self','0'+row)}catch{}
-     this.offline=true;this.hasBackup=true;return true
+     this.offline=true;this.hasBackup=true;this.restorePending=repair;return true
     },
     deny(){api.installation(token,'deny','');this.offline=false}
    }

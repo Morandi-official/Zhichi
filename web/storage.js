@@ -1,4 +1,5 @@
 import {icon as I,esc as E,native} from './platform.js'
+import {cloudStatus} from './cloud-saves.js'
 import {catalog} from './catalog.js'
 import {flashSaveGame} from './save-keys.js'
 
@@ -101,18 +102,29 @@ function list({rows,locked,error}){
  return '<div class="ds-local"><section class="ds-card">'+section('本机游戏记录',error?'无法读取':rows.length+' 项 · 约 '+size(sum(rows)))+
  (body||'<div class="ds-empty">'+I('save',24)+(error?'无法读取本机记录，请刷新重试':'暂无可清理的游戏记录')+'</div>')+
  (!error?'<div class="ds-item ds-lock"><div><b>'+I('lock',15)+' 其他本地记录</b><small>资料、设置、收藏与成就等</small></div><span>'+size(locked)+'</span><small>只读</small></div>':'')+
- '</section><p class="ds-note">本地记录按文本大小估算。删除仅影响这台设备，服务器上的联机存档会保留。BT 视频请在 BT 内管理。</p>'+
+ '</section><p class="ds-note">本地记录按文本大小估算。删除只影响本机。云端已备份的存档会保留，换机时自动恢复。BT 视频请在 BT 内管理。</p>'+
  '<p class="ds-note ds-warn">'+I('help',16)+'<span>请勿在系统中清除应用数据，否则可能丢失身份和存档入口。</span></p></div>'
 }
 export function storage(s){
  return '<main class="scroll device-store"><header><button class="round" data-action="me" aria-label="返回我的">'+I('back')+'</button><h1>存储空间</h1>'+
- command('refresh',I('redo',20),'class="round" aria-label="刷新占用"')+'</header><div class="ds-grid"></div>'+
+ command('refresh',I('redo',20),'class="round" aria-label="刷新占用"')+'</header>'+
+ (cloudStatus()?'<section class="ds-card ds-cloud"><div><b>'+I('save',18)+' 游戏云存档</b><p role="status"></p><small></small></div>'+command('backup','立即备份')+'</section>':'')+
+ '<div class="ds-grid"></div>'+
  '<dialog aria-labelledby="ds-title" aria-describedby="ds-info"></dialog></main>'
 }
 export function mountStorage(root,notice){
  const page=root.matches?.('.device-store')?root:root.querySelector('.device-store')
  const panel=page.querySelector('.ds-grid'),dialog=page.querySelector('dialog')
  let local,data,pending=null
+ function cloud(){
+  const status=cloudStatus(),box=page.querySelector('.ds-cloud')
+  if(!status||!box)return
+  box.querySelector('p').textContent=status.text
+  box.querySelector('small').textContent=status.at?'上次备份 '+new Date(status.at).toLocaleString('zh-CN',{hour12:false}):'退出游戏后自动同步，换机前请确认备份完成'
+  box.querySelector('button').disabled=status.busy
+ }
+ cloud()
+ window.addEventListener('cloud-status',cloud)
  function update(){
   pending=null
   local=scan();data=stats()
@@ -158,6 +170,7 @@ export function mountStorage(root,notice){
    else if(key==='confirm'&&pending)confirm()
    return
   }
+  if(key==='backup'){window.dispatchEvent(new Event('cloud-save-now'));return}
   if(key==='refresh'){update();notice('存储信息已刷新')}
   if(key==='system'){
    if(!data){update();notice('请刷新存储信息后再试');return}
@@ -177,5 +190,5 @@ export function mountStorage(root,notice){
  }
  update()
  page.addEventListener('click',click)
- return ()=>{page.removeEventListener('click',click);pending=null;if(dialog.open)dialog.close()}
+ return ()=>{window.removeEventListener('cloud-status',cloud);page.removeEventListener('click',click);pending=null;if(dialog.open)dialog.close()}
 }

@@ -109,6 +109,7 @@ public final class SandPlayerService extends Service implements LocalGame.Host {
     private void initialize(){
         if(dead||window==null)return;
         try{
+            if(!SandArchive.beginPlayer(this)){fail(21);return;}
             window.prepareStorage();
             player=new LocalPlayer(window,this);
             deadline=SystemClock.uptimeMillis()+5000;

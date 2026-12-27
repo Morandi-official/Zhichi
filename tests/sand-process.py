@@ -467,6 +467,7 @@ cls(unity+'UnityPlayer','''
   if(failDestroy)throw new LinkageError("unload");
  }
 ''',extends='extends ViewGroup',imports=imp)
+cls(pkg+'SandArchive','static boolean beginPlayer(android.content.Context app){return true;}')
 cls(unity+'LocalGame','''
  public void hudReady(int level){} public void hudReady(int level,int panel){}
  public interface Host{void hud(int level,int percent,int score,int combo,int flags,int fine,int panel,int reward,int until,int clear);void menu(int tab,int passed,int mask);void haptic();void note(String text);void request(int id,int cost,String title,String text);}

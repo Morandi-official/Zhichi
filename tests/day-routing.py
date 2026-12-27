@@ -79,6 +79,13 @@ public final class FeedRouting {
         if(!policy.contains(" "+FEED)||policy.contains("https://*"))throw new AssertionError("connect-src");
         for(String verb:new String[]{"POST","OPTIONS"}){
             check(FEED,verb,false,false,0);
+            String saves=FEED.replace("day/feed","saves");
+            if(!policy.contains(" "+saves))throw new AssertionError("connect-src saves");
+            check(saves,verb,false,false,0);
+            check(saves,verb,true,false,403);
+            check(saves,verb,false,true,403);
+            check(saves+"?x",verb,false,false,403);
+            check(saves,"GET",false,false,403);
             check(FEED,verb,true,false,403);
             check(FEED,verb,false,true,403);
             for(String url:new String[]{

@@ -25,7 +25,11 @@ export function accountPasses(self,legacy,read,store,request=globalThis.fetch){
  return async (deliver,signal)=>{
   const current=()=>!signal?.aborted&&self.key===owner;
   if(!current())return false;
-  const send=()=>{if(total||legacy)deliver(total+(legacy?2:0))};
+  const send=()=>{
+   const own=read(campaign);
+   const eligible=own?.owner===owner?own.granted===true:legacy;
+   if(total||eligible)deliver(total+(eligible?2:0))
+  };
   // The native activity can drop a callback while it is hidden, even if
   // this amount was cached successfully. Reassert the ceiling on resume.
   send();

@@ -15,6 +15,7 @@ import java.util.Map;
 /** No proxying. The embedded site gets an HTTPS origin without a listening server. */
 final class LocalSite {
     private static final String HOST = "appassets.androidplatform.net";
+    private static final String SAVES = "https://games.example.invalid/v1/saves";
     private static final String DAY_FEED = "https://games.example.invalid/v1/day/feed";
     static final String SAND_EXIT = "https://games.example.invalid/v1/sand-exit";
     static final String START = "https://" + HOST + "/ui/index.html";
@@ -30,7 +31,7 @@ final class LocalSite {
             + "script-src 'self'; style-src 'self' 'unsafe-inline'; "
             + "font-src 'self' data:; img-src 'self' data: blob:; "
             + "media-src 'self' data: blob:; "
-            + "connect-src https://" + HOST + "/ui/ wss://games.example.invalid/v1/play wss://games.example.invalid/v1/browse wss://games.example.invalid/v1/day " + DAY_FEED;
+            + "connect-src https://" + HOST + "/ui/ wss://games.example.invalid/v1/play wss://games.example.invalid/v1/browse wss://games.example.invalid/v1/day " + DAY_FEED + " " + SAVES;
     // The local emulator needs WebAssembly. All its fetches
     // stay inside the packed flash directory, including external level XML.
     private static final String FLASH_CSP = "default-src 'none'; base-uri 'none'; "
@@ -149,7 +150,7 @@ final class LocalSite {
     // callers use redirect:'error' since WebView may skip redirect callbacks.
     static WebResourceResponse open(AssetManager assets, WebResourceRequest request) {
         Uri uri = request.getUrl();
-        if (uri != null && DAY_FEED.equals(uri.toString()) &&
+        if (uri != null && (DAY_FEED.equals(uri.toString()) || SAVES.equals(uri.toString())) &&
                 !request.isForMainFrame() && !request.isRedirect() &&
                 ("POST".equals(request.getMethod()) || "OPTIONS".equals(request.getMethod())))
             return null;

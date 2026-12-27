@@ -232,7 +232,7 @@ export function my(s){
  '<div class="medals">'+badges.map(([a,b,c],j)=>button('badge/'+j,'<i>'+I(c,26)+'</i>'+a,d.badges.includes(j)?'lit':'')).join('')+'</div></details>'+
  '<div class="rowtitle"><h3>一起走过</h3></div><p class="record-hint">一起玩、观影或通话，每分钟收获 4 颗星光。</p>'+
  (b.recent.length?'<div class="panel history">'+b.recent.map(memory).join('')+'</div>':'<p class="empty small">和伙伴一起度过的时光，会留在这里</p>')+
- '<p class="note">'+I('save',17)+'资料、徽章和房主身份保存在这台设备上。清除应用数据或卸载会丢失存档入口。</p></main>'+nav(s)
+ '<p class="note">'+I('save',17)+'换机前请在「存储空间」确认游戏存档已备份。新机使用换机码恢复。</p></main>'+nav(s)
 }
 export function play(s){
  const g=games[s.room.game],wide=g.landscape;
