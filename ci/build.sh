@@ -11,7 +11,7 @@ echo "CHECK prepare"
 source_dir="$PWD"
 if (( $3 >= 153 )); then
   export DUO_HG_APK="$(realpath -e -- "$(dirname "$0")/hongguo/hongguo.module")"
-  export DUO_HG_SHA256=e25ece7ffb08988cbfaabb36306442029c38a43d26f18f6508ba1f98b34d24dc
+  export DUO_HG_SHA256=c6259485c6559017c7ee1e86de2a0ba521a713384a696d5b2ff64e2c83a8762b
   echo "$DUO_HG_SHA256  $DUO_HG_APK" | sha256sum -c - >/dev/null
 fi
 archive="$(realpath -e -- "$1")"

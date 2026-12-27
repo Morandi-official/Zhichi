@@ -397,6 +397,13 @@ def hongguo(rows,reopen):
             sh('input','tap',*map(str,hits['exit']))
             break
     check(saw_confirmation,'no-exit-dialog')
+    time.sleep(1.5)
+    if hg_foreground():
+        hits,n,wide=hg_tree()
+        print('CHECK post-tap visible',tuple(sorted(hits)),n,wide,flush=True)
+        if 'exit' in hits:raise ProbeError('exit-button-first-tap-not-triggered')
+    if not foreground():
+        print('CHECK after exit tasks, HG, hall, app alive',hg_foreground(),foreground(),current==sh('pidof',APP),flush=True)
     rows=hall()
     check(current==sh('pidof',APP),'return-restarted')
     check(not re.search(r'FATAL EXCEPTION|Fatal signal',sh('logcat','-d','-s','AndroidRuntime:E','libc:F','*:S',soft=True)),'native-fatal')
