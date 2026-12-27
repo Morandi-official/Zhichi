@@ -71,18 +71,25 @@ sign transfer/aligned.apk cloud-fixture.apk
 launch(){
  local name="$1" run="$2"
  source "$base/cloud-boot.sh"
+ # Let first boot provisioning finish before disabling radios. Android setup
+ # can otherwise enable Wi-Fi again while the runner waits for idle.
+ source "$base/cloud-idle.sh"
+ adb shell settings put global wifi_wakeup_enabled 0
+ adb shell settings put global wifi_scan_always_enabled 0
  adb shell cmd connectivity airplane-mode enable
  adb shell svc wifi disable
  adb shell svc data disable
  test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+ sleep 3
  for attempt in {1..30};do
   if ! adb shell ip route show table all |grep -E '^default .*dev (wlan|rmnet|eth)' >/dev/null;then break;fi
+  adb shell svc wifi disable
+  adb shell svc data disable
   sleep 1
  done
  adb shell ip route show table all >"evidence/routes-$run"
  if grep -Eq '^default .*dev (wlan|rmnet|eth)' "evidence/routes-$run";then exit 1;fi
  test "$(adb emu avd name | head -n 1 |tr -d '\r')" = "$name"
- source "$base/cloud-idle.sh"
  echo "Boot provisioning samples before install $(wc -l <evidence/provisioning.txt)"
  echo "PASS isolated AVD $run"
 }

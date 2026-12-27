@@ -99,6 +99,7 @@ def sand(n):
     p.OUT.mkdir()
     p.adb('shell','input','keyevent','KEYCODE_WAKEUP')
     p.adb('shell','wm','dismiss-keyguard')
+    isolated()
     p.launcher()
     time.sleep(4)
     host=p.adb('shell','pidof',pkg).strip()
@@ -120,7 +121,17 @@ marker='{"qa_fixture":true,"levels_unlocked":[1,1,1,1,0,0,0,0,0,0,0,0]}'
 assert phase in ('source','target','return')
 assert sh('getprop','ro.build.version.sdk').strip()=='35'
 assert sh('settings','get','global','airplane_mode_on').strip()=='1'
-assert not re.search(r'^default .*dev (?:wlan|rmnet|eth)',sh('ip','route','show','table','all'),re.M)
+def isolated():
+    for attempt in range(15):
+        assert sh('settings','get','global','airplane_mode_on').strip()=='1'
+        routes=set(re.findall(r'^default .*dev (wlan|rmnet|eth)',sh('ip','route','show','table','all'),re.M))
+        if not routes:return
+        if attempt==0:print('Restoring offline AVD after provisioning',sorted(routes),flush=True)
+        sh('svc','wifi','disable')
+        sh('svc','data','disable')
+        time.sleep(1)
+    raise RuntimeError('Emulator still has an external default route')
+isolated()
 assert Path.cwd()==root
 assert __debug__
 
