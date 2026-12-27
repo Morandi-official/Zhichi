@@ -36,9 +36,9 @@ jobs:
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
           git -C source fetch --quiet --no-tags --filter=blob:none origin \
-            78d985543ef256bf84bdcdbca2df88fb08b388ec \
-            6c6ff434570c27e4c02d7839a05c488f6d49dc28
-          git -C source merge-base --is-ancestor 6c6ff434570c27e4c02d7839a05c488f6d49dc28 78d985543ef256bf84bdcdbca2df88fb08b388ec
+            8082abac2b90d8b777c2108f3d4dc9ea94b02737 \
+            b0d5efad44ac716a248ccdbccb4f906388a520c6
+          git -C source merge-base --is-ancestor b0d5efad44ac716a248ccdbccb4f906388a520c6 8082abac2b90d8b777c2108f3d4dc9ea94b02737
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -61,11 +61,11 @@ jobs:
               > "$RUNNER_TEMP/build$2.log" 2>&1 || { grep '^CHECK ' "$RUNNER_TEMP/build$2.log" | tail -1; exit 1; }
             echo "Built version code $2"
           }
-          compile 6c6ff434570c27e4c02d7839a05c488f6d49dc28 139
-          git checkout -q --detach 78d985543ef256bf84bdcdbca2df88fb08b388ec
-          test "$(git rev-parse HEAD)" = 78d985543ef256bf84bdcdbca2df88fb08b388ec
+          compile b0d5efad44ac716a248ccdbccb4f906388a520c6 140
+          git checkout -q --detach 8082abac2b90d8b777c2108f3d4dc9ea94b02737
+          test "$(git rev-parse HEAD)" = 8082abac2b90d8b777c2108f3d4dc9ea94b02737
       - name: Verify all packaged assets match the device build and exercise two clients
         run: |
           set -euo pipefail
           env -i PATH="$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            bash ci/paired-media.sh source "$RUNNER_TEMP/out139/unsigned.apk"
+            bash ci/paired-media.sh source "$RUNNER_TEMP/out140/unsigned.apk"
