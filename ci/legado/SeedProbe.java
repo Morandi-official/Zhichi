@@ -21,6 +21,8 @@ import java.util.*;
 final class SeedProbe {
     private static final String TAG="ReaderSeedProbe";
     private static final String CUSTOM="https://fixture.invalid/user-only";
+    private static final String ANCHOR="https://fixture.invalid/rank-anchor";
+    private static final String LOW="SyntheticRankAnchor";
     private static final String SOURCES="book_sources";
     private static final String PREFS="upgrade_qa_only";
     private static final String[] FIELDS={"bookSourceUrl","bookSourceName","enabled","bookSourceComment","customOrder"};
@@ -34,10 +36,11 @@ final class SeedProbe {
     private static void check(boolean b,String code){if(!b)throw new Check(code);}
     static void run(Context ctx,String op){
         try{
-            boolean old="baseline".equals(op),write=old||"post".equals(op);
-            check(old||write||"restart".equals(op)||"reinstall".equals(op),"phase");
+            boolean plant="baseline".equals(op),write=plant||"post".equals(op),manager="manager".equals(op);
+            boolean old=plant||"oldcold".equals(op)||"oldmanager".equals(op);
+            check(manager||old||write||"restart".equals(op)||"reinstall".equals(op),"phase");
             int code=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0).versionCode;
-            check(code==(old?150:151),"version");
+            check(code==(old?150:152),"version");
             File dbFile=ctx.getDatabasePath("legado.db");
             check(dbFile.isFile(),"missing-db");
             String body;
@@ -56,7 +59,7 @@ final class SeedProbe {
                 if(write)db.beginTransaction();
                 try{
                     String progress=bookProgress(db);
-                    if(old){
+                    if(plant){
                         check(!p.contains("progress"),"not-clean");
                         Map<String,Entry> before=read(db);
                         int chosen=0;
@@ -70,6 +73,7 @@ final class SeedProbe {
                         check(chosen==3,"native-conflicts");
                         check(edits.putStringSet("preexisting",conflicts).putInt("initial",before.size()).commit(),"baseline");
                         plant(db,CUSTOM,PRIVATE);
+                        plant(db,ANCHOR,LOW);
                         plant(db,p.getString("key0",null),OVERLAP);
                     }
                     check(progress.equals(p.getString("progress",null)),"progress-reset");
@@ -77,12 +81,33 @@ final class SeedProbe {
                     String same=p.getString("key0",null);
                     String edited=p.getString("key1",null);
                     String deleted=p.getString("key2",null);
-                    expectEntry(map,CUSTOM,PRIVATE,"user");
-                    expectEntry(map,same,OVERLAP,"same-url");
+                    verifyContents(map,CUSTOM,PRIVATE,"user");
+                    verifyContents(map,same,OVERLAP,"same-url");
+                    verifyContents(map,ANCHOR,LOW,"anchor");
+                    int one=map.get(CUSTOM).rank,two=map.get(same).rank,low=map.get(ANCHOR).rank;
+                    Log.i(TAG,"ORDER "+op+" user="+one+" overlap="+two+" anchor="+low+
+                        " seed="+(map.containsKey(edited)?map.get(edited).rank:-1));
+                    if(plant){
+                        check(one==177&&two==177&&low==5,"initial-orders");
+                    }else if(old){
+                        // Unmodified 150: measure whether its own cold start or opening
+                        // the native manager independently de-duplicates equal orders.
+                        check(low<one&&low<two,"old-relative-order");
+                        int previousMax=Integer.MIN_VALUE;
+                        for(Entry row:map.values())previousMax=Math.max(previousMax,row.rank);
+                        if("oldmanager".equals(op))check(p.edit().putInt("baseMax",previousMax).putInt("base1",one)
+                            .putInt("base2",two).putInt("base3",low).commit(),"pre-upgrade-orders");
+                    }else{
+                        // Compare the actual immediately pre-upgrade snapshot, not the
+                        // input before 150's own sorting logic had an opportunity to run.
+                        check(one==p.getInt("base1",-999),"user-order");
+                        check(two==p.getInt("base2",-999),"same-url-order");
+                        check(low==p.getInt("base3",-999),"anchor-order");
+                    }
                     existing=p.getStringSet("preexisting",Collections.emptySet()).size();
                     int base=p.getInt("initial",-1);
                     if(old){
-                        check(map.size()==base+2,"plant-count");
+                        check(map.size()==base+3,"plant-count");
                         check(!map.containsKey(edited)&&!map.containsKey(deleted),"unexpected-seeds-before");
                     }else{
                         boolean mutated=!write;
@@ -90,8 +115,10 @@ final class SeedProbe {
                         // Prove this cold launch evaluated a second real batch, not
                         // just that nothing happened to the user's edited data.
                         try(Cursor c=db.rawQuery("select count(*) from zhichi_reader_seeds where id like 'batch:%'",null)){
-                            check(c.moveToFirst()&&c.getInt(0)==("reinstall".equals(op)?2:1),"missing-batch");
+                            check(c.moveToFirst()&&c.getInt(0)==(manager||"reinstall".equals(op)?2:1),"missing-batch");
                         }
+                        int previousOrder=p.getInt("baseMax",Integer.MAX_VALUE);
+                        int compared=0;
                         Set<String> conflicts=p.getStringSet("preexisting",Collections.emptySet());
                         for(int i=0;i<list.length();i++){
                             JSONObject r=list.getJSONObject(i);
@@ -100,16 +127,22 @@ final class SeedProbe {
                             if(mutated&&deleted.equals(u)){check(e==null,"recreated-deleted");continue;}
                             check(e!=null,"missing-source");
                             if(u.equals(same)||conflicts.contains(u))continue;
-                            if(mutated&&edited.equals(u)){expectEntry(map,edited,EDITED,"edit");continue;}
+                            if(mutated&&edited.equals(u)){verifyContents(map,edited,EDITED,"edit");check(map.get(edited).rank==877,"edit-order");continue;}
+                            check(e.rank>previousOrder,"new-source-not-appended");
+                            previousOrder=e.rank;
+                            compared++;
                             check(r.getString("n").equals(e.name),"source-title");
                             check(!r.has("e")||r.getBoolean("e")==e.enabled,"source-switch");
                         }
-                        check(map.size()==base+list.length()-existing+1-(mutated?1:0),"unexpected-count");
+                        check(compared==list.length()-existing-1-(mutated?2:0),"order-coverage");
+                        Log.i(TAG,"APPEND "+op+" verified="+compared+" max="+previousOrder);
+                        check(map.size()==base+list.length()-existing+2-(mutated?1:0),"unexpected-count");
                         if(!mutated){
                             check(db.update(SOURCES,fields(EDITED),FILTER,new String[]{edited})==1,"edit");
                             check(db.delete(SOURCES,FILTER,new String[]{deleted})==1,"delete");
                             Map<String,Entry> changed=read(db);
-                            expectEntry(changed,edited,EDITED,"write-edit");
+                            verifyContents(changed,edited,EDITED,"write-edit");
+                            check(changed.get(edited).rank==877,"write-edit-order");
                             check(!changed.containsKey(deleted),"write-delete");
                         }
                     }
@@ -141,13 +174,12 @@ final class SeedProbe {
             name=c.getString(1);enabled=c.getInt(2)!=0;comment=c.getString(3);rank=c.getInt(4);
         }
     }
-    private static void expectEntry(Map<String,Entry> map,String url,String name,String prefix){
+    private static void verifyContents(Map<String,Entry> map,String url,String name,String prefix){
         Entry e=map.get(url);
         check(e!=null,prefix+"-missing");
         check(name.equals(e.name),prefix+"-name");
         check(!e.enabled,prefix+"-enabled");
         check(("note-"+name).equals(e.comment),prefix+"-note");
-        check(e.rank==177,prefix+"-order");
     }
     private static Map<String,Entry> read(SQLiteDatabase db){
         Map<String,Entry> all=new HashMap<>();
@@ -159,7 +191,7 @@ final class SeedProbe {
     private static ContentValues fields(String n){
         ContentValues v=new ContentValues();
         v.put("bookSourceName",n);v.put("bookSourceComment","note-"+n);
-        v.put("enabled",0);v.put("customOrder",177);
+        v.put("enabled",0);v.put("customOrder",LOW.equals(n)?5:EDITED.equals(n)?877:177);
         return v;
     }
     private static void plant(SQLiteDatabase db,String url,String title){

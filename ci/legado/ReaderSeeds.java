@@ -120,7 +120,7 @@ final class ReaderSeeds {
         private final Object room,dao;
         private final SQLiteDatabase db;
         private final Class<?> entity;
-        private final Method transaction,insert,getUrl,getName;
+        private final Method transaction,insert,getUrl,getName,setOrder;
 
         Store(ClassLoader loader) throws Exception {
             // AppDatabaseKt.appDb -> RoomDatabase.openHelper.writableDatabase.
@@ -134,6 +134,7 @@ final class ReaderSeeds {
             entity=loader.loadClass("io.legado.app.data.entities.BookSource");
             getUrl=entity.getMethod("getBookSourceUrl");
             getName=entity.getMethod("getBookSourceName");
+            setOrder=entity.getMethod("setCustomOrder",int.class);
             dao=room.getClass().getMethod("F").invoke(room);
             insert=loader.loadClass("zt.r1").getMethod("f",Array.newInstance(entity,0).getClass());
         }
@@ -168,10 +169,17 @@ final class ReaderSeeds {
             db.execSQL("CREATE TABLE IF NOT EXISTS "+SEEN+"(id TEXT NOT NULL PRIMARY KEY) WITHOUT ROWID");
             if(applied(batch))return;
             Set<String> existing=new HashSet<>();
-            try(Cursor c=db.rawQuery("SELECT bookSourceUrl FROM book_sources",null)){
+            // The upstream manager can normalize duplicate customOrder values.
+            // Append new sources after user rows, never reorder the user's list.
+            Set<Integer> occupied=new HashSet<>();
+            int high=-1;
+            try(Cursor c=db.rawQuery("SELECT bookSourceUrl,customOrder FROM book_sources",null)){
                 while(c.moveToNext()){
                     String id=key(c.getString(0));
                     if(distinct.contains(id))existing.add(id);
+                    int rank=c.getInt(1);
+                    occupied.add(rank);
+                    if(rank>high)high=rank;
                 }
             }
             // Claim each URL once, even if it already belonged to the user.
@@ -181,7 +189,20 @@ final class ReaderSeeds {
                 for(int i=0;i<ids.size();i++){
                     String id=ids.get(i);
                     claim.bindString(1,id);
-                    if(claim.executeUpdateDelete()==1&&!existing.contains(id))add.add(rules.get(i));
+                    if(claim.executeUpdateDelete()!=1||existing.contains(id))continue;
+                    // SourceHelp.adjustSortNumber() renumbers every source
+                    // outside +/-99999 or on duplicate positions. Use an empty
+                    // slot if the user already occupies the upper boundary.
+                    do {
+                        if(high>=99999)high=-99999;
+                        else high++;
+                        if(occupied.size()>=199999)throw new IllegalStateException();
+                    } while(occupied.contains(high));
+                    occupied.add(high);
+                    Object row=rules.get(i);
+                    try{setOrder.invoke(row,high);}
+                    catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
+                    add.add(row);
                 }
                 if(!add.isEmpty()){
                     // The original DAO uses REPLACE. Only call it with

@@ -188,10 +188,15 @@ def stage(op):
     until=time.monotonic()+27
     while time.monotonic()<until:
         raw=adb('logcat','-d','-s','ReaderSeedProbe:I')
+        ranks=re.search(r'ORDER '+op+r' user=(-?\d+) overlap=(-?\d+) anchor=(-?\d+) seed=(-?\d+)',raw)
+        if ranks:
+            print("Fixture source order",op,*(int(n) for n in ranks.groups()),flush=True)
         fail=re.search(r'FAIL ([A-Za-z0-9_-]{1,52})',raw)
         if fail:raise AssertionError(op+' '+fail.group(1))
         ok=re.search(r'PASS '+op+r' catalog=(\d+) existing=(\d+) progress=nonzero',raw)
         if ok:
+            ordered=re.search(r'APPEND '+op+r' verified=(\d+) max=(-?\d+)',raw)
+            if ordered:print("PASS strict append order",op,*(int(n) for n in ordered.groups()),flush=True)
             assert not adb('pidof',app+':reader','||','true').strip(),'probe invoked production process'
             print('PASS',op,'seed count',int(ok[1]),'native intersections',int(ok[2]),'nonzero reading progress and shelf',flush=True)
             return
@@ -213,6 +218,17 @@ def management(nodes):
             return
     raise AssertionError('native source manager visible rows not verified')
 
+def old_control(manager):
+    isolate()
+    assert re.search(r'versionCode=150\b',adb('dumpsys','package',app))
+    adb('am','start','-W','-n',app+'/cn.twoplay.arcade.Launcher')
+    nodes=await_shelf()
+    assert at_shelf(nodes),'missing pre-upgrade book during unchanged 150 controls'
+    if manager:
+        management(nodes)
+        time.sleep(2)
+    stage('oldmanager' if manager else 'oldcold')
+
 def launch_update(name=None):
     isolate()
     if name:
@@ -220,7 +236,7 @@ def launch_update(name=None):
         assert 'Success' in out
         print('PASS in-place install',name,flush=True)
     verify_isolated()
-    assert re.search(r'versionCode=151\b',adb('dumpsys','package',app))
+    assert re.search(r'versionCode=152\b',adb('dumpsys','package',app))
     adb('am','start','-W','-n',app+'/cn.twoplay.arcade.Launcher')
     until=time.monotonic()+50
     while time.monotonic()<until:
@@ -240,6 +256,8 @@ def launch_update(name=None):
     raise AssertionError('old local book missing after in-place update')
 
 stage('baseline')  # 150 native reader, synthetic custom source and one colliding URL
+old_control(False)  # unchanged 150 cold start, check real order normalization separately
+old_control(True)   # unchanged 150 manager, snapshot the actual immediate pre-upgrade state
 launch_update('update.apk')
 stage('post')      # inspect the complete catalogue, then edit one source and delete another
 launch_update()
@@ -249,5 +267,7 @@ stage('reinstall') # same URLs and payload, different bytes to force a new catal
 # Enter source management only after all database comparisons. Opening the
 # upstream list can normalize sorting as part of its separate UI behaviour.
 management(launch_update())
+time.sleep(2)
+stage('manager')  # assert all content and report manager-specific sort order
 isolate()
-print('PASS actual 150 to 151 offline reader-host upgrade, custom source, URL conflict, edit, deletion, native book and reading progress',flush=True)
+print('PASS actual 150 to 152 offline reader-host upgrade, custom source, URL conflict, edit, deletion, native book and reading progress',flush=True)

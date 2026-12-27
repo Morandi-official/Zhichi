@@ -40,7 +40,7 @@ SOURCES
  curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o reader/legado.apk https://github.com/HapeLee/legado-with-MD3/releases/download/3.26.34/legado-3.26.34-comic-arm64-v8a.apk
  echo '2e20ddb6f384967dc84a7da3c9e43bb9afc35b972207d550c9afd0d065afe119  reader/legado.apk'|sha256sum -c
  "$sdk/aapt2" compile --dir "$src/res" -o res.zip
- for code in 150 151;do
+ for code in 150 152;do
     mkdir "c$code" "d$code" "m$code"
     if [[ "$code" == 150 ]];then
        files=("$src/old/ReaderFactory.java" "$src/old/ReaderBootstrap.java")
@@ -60,14 +60,14 @@ SOURCES
  # Same-version update with only one trailing LF in the seed asset.
  # This changes the batch fingerprint without changing the catalogue.
  printf '\n' >>reader/sources.json
- zip -q -X -0 base151.apk reader/sources.json
- "$sdk/zipalign" -P 16 4 base151.apk delta-unsigned.apk
+ zip -q -X -0 base152.apk reader/sources.json
+ "$sdk/zipalign" -P 16 4 base152.apk delta-unsigned.apk
  python3 -IB - <<'DELTA'
 import zipfile
 def seeds(name):
     with zipfile.ZipFile(name) as z:
         return z.read("reader/sources.json")
-assert seeds("unsigned151.apk")+b'\n'==seeds("delta-unsigned.apk")
+assert seeds("unsigned152.apk")+b'\n'==seeds("delta-unsigned.apk")
 DELTA
  mv unsigned150.apk unsigned.apk
 )
@@ -114,7 +114,7 @@ if grep -Eq '^default .*dev (wlan|rmnet|eth)' evidence/routes;then exit 1;fi
 test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
 echo 'PASS isolated API 35 AVD before install'
 # Same ephemeral signing key on both versions, no release secrets.
-"$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26    --v1-signing-enabled false --v4-signing-enabled false --out update.apk unsigned151.apk
+"$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26    --v1-signing-enabled false --v4-signing-enabled false --out update.apk unsigned152.apk
 "$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26 --v1-signing-enabled false --v4-signing-enabled false --out delta.apk delta-unsigned.apk
 for item in smoke update delta;do
    "$sdk/apksigner" verify --print-certs "$item.apk" > "evidence/$item.sign"
