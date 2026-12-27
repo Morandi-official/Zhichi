@@ -91,7 +91,7 @@ public final class MusicProbe extends Activity {
 
     public static final class Factory extends AppComponentFactory {
         @Override public ClassLoader instantiateClassLoader(ClassLoader parent, ApplicationInfo info) {
-            if (!(info.packageName + ":music").equals(Application.getProcessName())) return parent;
+            if (!(info.packageName + ".music").equals(Application.getProcessName())) return parent;
             if (!emulator()) throw new IllegalStateException("test emulator required");
             Log.i(TAG, "factory");
             try {

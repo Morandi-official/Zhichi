@@ -113,7 +113,7 @@ def exercise():
             print('MusicProbe observed:', ','.join(current), flush=True)
             prev = current
         if 'resumed' not in current or not ((resumed(MAIN) or resumed(APP+'/com.netease.cloudmusic.activity.CloudMusicRNActivity')) or resumed(APP+'/com.netease.cloudmusic.iot.app.Loading')):
-            if time.monotonic()-start > 8 and not sh('pidof',APP+':music',optional=True):
+            if time.monotonic()-start > 8 and not sh('pidof',APP+'.music',optional=True):
                 require(False, 'module process exited')
             continue
         tree = ui()
@@ -155,7 +155,7 @@ def exercise():
         if len(hits) >= 2 and len(nodes) >= 5:
             offline()
             time.sleep(3)
-            require((resumed(MAIN) or resumed(APP+'/com.netease.cloudmusic.activity.CloudMusicRNActivity')) and bool(sh('pidof',APP+':music',optional=True)), 'main did not persist')
+            require((resumed(MAIN) or resumed(APP+'/com.netease.cloudmusic.activity.CloudMusicRNActivity')) and bool(sh('pidof',APP+'.music',optional=True)), 'main did not persist')
             require(current == STAGES, 'incomplete lifecycle')
             require(APP not in adb('logcat','-b','crash','-d','-v','raw',optional=True),'crash during launch')
             print('PASS original car MainActivity stable, offline home controls visible',flush=True)
