@@ -74,6 +74,7 @@ def diagnostics():
     logs+='\n'+'\n'.join(line for line in records.splitlines() if 'com.netease' in line or 'Exception' in line or 'dlopen failed' in line or 'Caused by' in line)
 
     names = re.findall(r'\b([a-zA-Z0-9_.$]+(?:Error|Exception))\b', logs)
+    print('CHECK native methods',list(dict.fromkeys(re.findall(r'No implementation found for [\w.$/]+ ([a-zA-Z0-9_.$]+)',logs)))[:5],flush=True)
     print('MusicProbe crash classes:', ','.join(dict.fromkeys(names))[:400] or 'native', flush=True)
     frames = re.findall(r'\bat ((?:com\.netease\.|com\.tencent\.|org\.xjy\.|androidx\.|cn\.twoplay\.)[\w.$<>]+)\(',logs)
     print('MusicProbe crash frames:', ','.join(dict.fromkeys(frames))[:600] or 'none', flush=True)
@@ -149,6 +150,8 @@ def exercise():
             denied=('isn’t responding',"isn't responding",'not responding','keeps stopping','close app','permission','not optimized','wait','update','screen','display','notifications','access','restart','stopped','allow','错误','无响应','等待','退出')
             hints=' '.join(n.get('text','').lower() for n in tree)
             print('CHECK other window',len(tree),[w for w in denied if w in hints],flush=True)
+            if 'keeps stopping' in hints or 'not responding' in hints or "isn't responding" in hints:
+                require(False,'stalled or crashed')
         nav = ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM','每日推荐','排行榜','本地音乐','收藏')
         hits = [word for word in nav if word in labels]
         print('MusicProbe original nodes:',len(nodes),'known nav:',','.join(hits) or 'none',flush=True)

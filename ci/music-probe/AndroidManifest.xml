@@ -18,6 +18,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <meta-data android:name="com.netease.cloudmusic.iotsdk.version" android:value="0.4.5.20251120122607" />
+        <service android:name="com.netease.cloudmusic.service.AutomotiveService" android:process="cn.twoplay.arcade.unity.music" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <provider android:name="cn.twoplay.arcade.MusicProbe$Bootstrap"
             android:process="cn.twoplay.arcade.unity.music" android:exported="false" android:initOrder="2000"
             android:authorities="cn.twoplay.arcade.unity.music.bootstrap"/>
