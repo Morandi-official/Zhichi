@@ -21,8 +21,9 @@ mkdir classes dex stubs
 # Only a compile-time type declaration. The actual parent is resolved by
 # the dedicated component loader from the unmodified original package.
 echo 'package com.netease.cloudmusic; public class CloudMusicApplication extends android.app.Application {}' >CloudMusicApplication.java
-javac -source 8 -target 8 -bootclasspath "$jar" -d stubs CloudMusicApplication.java
-javac -proc:none -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -cp stubs -d classes "$src/MusicProbe.java" "$src/CarEntry.java"
+echo 'package com.netease.cloudmusic.activity; public class CloudMusicRNActivity extends android.app.Activity {}' >CloudMusicRNActivity.java
+javac -source 8 -target 8 -bootclasspath "$jar" -d stubs CloudMusicApplication.java CloudMusicRNActivity.java
+javac -proc:none -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -cp stubs -d classes "$src/MusicProbe.java" "$src/CarEntry.java" "$src/CarHome.java"
 "$sdk/d8" --min-api 30 --lib "$jar" --output dex classes/cn/twoplay/arcade/*.class
 "$sdk/aapt2" link -I "$jar" --manifest "$src/AndroidManifest.xml" -o shell.apk
 python3 -IB - "$1" <<'PY'

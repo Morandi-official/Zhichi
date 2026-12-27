@@ -101,6 +101,12 @@ public final class MusicProbe extends Activity {
                 return cl;
             } catch (Exception e) { throw new IllegalStateException("module unavailable", e); }
         }
+        @Override public Activity instantiateActivity(ClassLoader cl,String name,Intent intent)
+                throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+            if(product!=null && "com.netease.cloudmusic.activity.CloudMusicRNActivity".equals(name))
+                return super.instantiateActivity(cl, "cn.twoplay.arcade.CarHome", intent);
+            return super.instantiateActivity(cl,name,intent);
+        }
         @Override public Application instantiateApplication(ClassLoader cl, String name)
                 throws InstantiationException, IllegalAccessException, ClassNotFoundException {
             if (product == null) return super.instantiateApplication(cl, name);
@@ -138,7 +144,7 @@ public final class MusicProbe extends Activity {
             app.setTheme(0x7f12000c);
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                 @Override public void onActivityPreCreated(Activity a, Bundle state) {
-                    boolean rn="com.netease.cloudmusic.activity.CloudMusicRNActivity".equals(a.getClass().getName());
+                    boolean rn="cn.twoplay.arcade.CarHome".equals(a.getClass().getName());
                     if (!rn&&!MAIN.equals(a.getClass().getName())&&!a.getClass().getName().startsWith("com.netease.cloudmusic.iot.app.Loading")) throw new IllegalStateException("unexpected activity");
                     a.getResources().addLoaders(assets);
                     a.setTheme(rn ? 0x7f120129 : 0x7f120011);
