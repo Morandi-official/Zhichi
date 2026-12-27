@@ -60,7 +60,7 @@ jobs:
           git init -q test-server
           git -C test-server remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C test-server sparse-checkout set --no-cone '/server/' '/tests/saves-loopback.cjs' '/web/*.js'
-          server='df0a9592066256b2ec35f0461ed9651729d3f00c'
+          server='1a65186b88dd7c9f2ce171b52a07ebfed0d9ccf2'
           git -C test-server fetch --quiet --no-tags --filter=blob:none origin "$server"
           git -C test-server checkout -q --detach "$server"
           test "$(git -C test-server rev-parse HEAD)" = "$server"
@@ -78,5 +78,5 @@ jobs:
           echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check
       - name: Compile with a one-run loopback TLS certificate
         run: bash ci/handoff-avd.sh build
-      - name: Check binding without restarting or clearing storage
+      - name: Check binding and file transfer with the system picker
         run: bash ci/handoff-avd.sh test

@@ -130,6 +130,129 @@ class Transfer:
         self.wait(hall)
         self.api['isolated']()
 
+    def documents(self, saving):
+        # Use only the two system picker packages on the clean offline emulator.
+        # Never print the dump, filenames from the system or EditText values.
+        path = '/data/local/tmp/qa-picker.xml'
+        menu = False
+        selected = False
+        for attempt in range(13):
+            time.sleep(.7)
+            if self.api['foreground']():
+                continue
+            try:
+                self.sh('uiautomator', 'dump', path, soft=True)
+                raw = self.api['adb']('exec-out', 'cat', path, soft=True)
+            finally:
+                self.sh('rm', '-f', path, soft=True)
+            try:
+                tree = ET.fromstring(raw)
+            except (ValueError, ET.ParseError):
+                continue
+            controls = {}
+            for node in tree.iter('node'):
+                if node.get('package') not in ('com.android.documentsui','com.google.android.documentsui'):
+                    continue
+                if node.get('enabled') != 'true':
+                    continue
+                v = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds',''))
+                if not v:
+                    continue
+                x,y,u,w = map(int,v.groups())
+                if not (0 <= x < u <= 540 and 0 <= y < w <= 1200):
+                    continue
+                for label in ('text','content-desc'):
+                    name = node.get(label,'').lower()
+                    if name:
+                        controls[name] = ((x+u)//2,(y+w)//2)
+            target = 'save' if saving else 'parcel.txt'
+            if target in controls and (not saving or 'parcel.txt' in controls):
+                self.sh('input','tap',*map(str,controls[target]))
+                return
+            if menu and 'downloads' in controls and not selected:
+                selected=True
+                self.sh('input','tap',*map(str,controls['downloads']))
+            elif not menu and attempt >= 1:
+                for opt in ('show roots','show navigation drawer','open navigation drawer','show locations'):
+                    if opt in controls:
+                        menu=True
+                        self.sh('input','tap',*map(str,controls[opt]))
+                        break
+        raise RuntimeError('picker timeout')
+
+    def station(self):
+        import hashlib
+        self.api['isolated']()
+        locate = self.api['locate']
+        def click(token):
+            rows = self.wait(lambda r,s: any(token in k for k,x,y in r))
+            key = next(k for k,x,y in rows if token in k)
+            self.api['tap'](rows,key)
+        def enter(point,value):
+            _require(self.api['foreground']() and re.fullmatch('[a-z0-9]+',value))
+            self.sh('input','tap',*map(str, point))
+            time.sleep(.75)
+            self.sh('input','text',value)
+            time.sleep(.6)
+            if re.search(r'\bmInputShown=true\b', self.sh('dumpsys','input_method')):
+                self.sh('input','keyevent','KEYCODE_BACK')
+                time.sleep(.65)
+        def remove():
+            click('删除')
+            click('确认删除')
+            self.wait(lambda r,s:'还没有待取内容' in s)
+        self.step('station-login')
+        rows=self.wait(lambda r,s: locate(r,'我的',True))
+        self.api['tap'](rows,'我的',True)
+        self.api['open_profile_item']('文件中转站')
+        fields=lambda r: [(x,y) for k,x,y in r if k=='#edit']
+        rows=self.wait(lambda r,s: len(fields(r))==2 and '登录中转站' in s)
+        enter(fields(rows)[0],'offline')
+        rows=self.wait(lambda r,s: len(fields(r))==2 and 'offline' in s)
+        enter(fields(rows)[1],os.environ['QA_OPENLIST'])
+        click('登录中转站')
+        self.step('station-text')
+        rows=self.wait(lambda r,s: '还没有待取内容' in s and (fields(r) or locate(r,'中转文字')))
+        enter((fields(rows) or [locate(rows,'中转文字')])[0],'letters161')
+        click('发送文字')
+        self.step('station-preview')
+        rows=self.wait(lambda r,s: any('文字·' in ''.join(k.split()) for k,x,y in r))
+        self.api['tap'](rows,next(k for k,x,y in rows if '文字·' in ''.join(k.split())))
+        self.wait(lambda r,s: 'letters161' in s and '删除' in s)
+        self.step('station-remove-text')
+        remove()
+        print('PASS Android staged sign-in, text send, preview and removal',flush=True)
+        self.step('station-document')
+        sample=Path('parcel.txt')
+        data=(b'ChromiumOpenList\n'*126000)+b'Android\n'
+        sample.write_bytes(data)
+        target='/sdcard/Download/parcel.txt'
+        self.api['adb']('push',str(sample),target)
+        self.sh('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+target)
+        time.sleep(1.5)
+        click('选文件发送')
+        self.documents(False)
+        self.step('station-upload')
+        click('parcel.txt')
+        self.sh('mv',target,'/sdcard/Download/earlier.txt')
+        self.step('station-save-picker')
+        click('另存为')
+        self.documents(True)
+        self.step('station-download')
+        digest=hashlib.sha256(data).hexdigest()
+        for attempt in range(65):
+            if self.api['foreground']() and self.sh('sha256sum',target,soft=True).startswith(digest):
+                break
+            time.sleep(.5)
+        else:
+            raise RuntimeError('missing receipt')
+        self.step('station-remove-file')
+        click('parcel.txt')
+        remove()
+        self.alive()
+        self.api['isolated']()
+        print('PASS actual Android documents provider, multi-chunk file, byte match, confirmed delete, same process',flush=True)
+
     def run(self, value):
         self.api['guard']()
         _require(re.fullmatch('[a-zA-Z0-9]{12}', value))
@@ -165,6 +288,7 @@ def main(api=None):
                 api = _reader()
         driver = Transfer(api)
         driver.run(os.environ['QA_GRANT'])
+        driver.station()
     except (Exception, SystemExit):
         # Never show exception strings, shell arguments or captured app content.
         raise SystemExit('FAIL transfer ' + (driver.stage if driver else 'reader')) from None

@@ -24,6 +24,8 @@ def run():
             routed=True
             print('PASS app and synthetic account service on isolated TLS loopback',flush=True)
             os.environ['QA_GRANT']=ready['code']
+            check(bool(re.fullmatch('[a-f0-9]{16}',ready['pass'])),'fixture password')
+            os.environ['QA_OPENLIST']=ready['pass']
             runpy.run_path(str(ci/'transfer-ui.py'))['main'](reader)
             for _ in range(25):
                 server.stdin.write('status\n')
@@ -33,9 +35,12 @@ def run():
                 time.sleep(.4)
             check(row['retired'] and row['claims']==1 and row['arrivals']>=2 and row['saves']>0,'unverified session')
             print('PASS old device retired, one recovery, new device authenticated twice and cloud save request verified',flush=True)
+            check(row['puts']==row['removed']==2 and row['gets']==2 and row['remaining']==0,'incomplete file test')
+            print('PASS exact station paths, two uploads and two receipts with no leftover items',flush=True)
             reader['isolated']()
         finally:
             os.environ.pop('QA_GRANT',None)
+            os.environ.pop('QA_OPENLIST',None)
             if routed:adb('reverse','--remove','tcp:29443',soft=True)
             if server.poll() is None:
                 server.stdin.write('stop\n')
