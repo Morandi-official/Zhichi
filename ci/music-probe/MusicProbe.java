@@ -116,11 +116,11 @@ public final class MusicProbe extends Activity {
             if (!APPLICATION.equals(app.getClass().getName())) throw new IllegalStateException("wrong app");
             Log.i(TAG, "attached");
             // Profiling only the disposable fixture's UI thread. Never log arguments.
-            new Thread(() -> {
+            new Thread(new Runnable(){public void run(){
                 Handler handler = new Handler(Looper.getMainLooper());
                 for (int poll = 0; poll < 40; poll++) {
                     java.util.concurrent.CountDownLatch ack = new java.util.concurrent.CountDownLatch(1);
-                    handler.post(ack::countDown);
+                    handler.post(new Runnable(){public void run(){ack.countDown();}});
                     try {
                         if (!ack.await(2000, java.util.concurrent.TimeUnit.MILLISECONDS)) {
                             StringBuilder frames = new StringBuilder();
@@ -133,7 +133,7 @@ public final class MusicProbe extends Activity {
                         Thread.sleep(700);
                     } catch (InterruptedException e) {return;}
                 }
-            }).start();
+            }}).start();
             final ResourcesLoader assets = ((CarEntry)app).art;
             app.setTheme(0x7f12000c);
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
