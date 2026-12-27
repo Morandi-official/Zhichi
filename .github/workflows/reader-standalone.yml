@@ -38,10 +38,10 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin 00f1eae7079746815055d825add0e2baaee3f206
-          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 00f1eae7079746815055d825add0e2baaee3f206
-          git -C source checkout -q --detach 00f1eae7079746815055d825add0e2baaee3f206
-          test "$(git -C source rev-parse HEAD)" = '00f1eae7079746815055d825add0e2baaee3f206'
+          git -C source fetch --quiet --no-tags --filter=blob:none origin 7b1d8185b49b581286bc4a462e48f5672efa2790
+          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 7b1d8185b49b581286bc4a462e48f5672efa2790
+          git -C source checkout -q --detach 7b1d8185b49b581286bc4a462e48f5672efa2790
+          test "$(git -C source rev-parse HEAD)" = '7b1d8185b49b581286bc4a462e48f5672efa2790'
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -56,9 +56,9 @@ jobs:
           umask 077
           cd source
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out153" 153 \
-            >"$RUNNER_TEMP/build153.log" 2>&1 || {
-              python3 -IB - "$RUNNER_TEMP/build153.log" <<'PYBUILD'
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out154" 154 \
+            >"$RUNNER_TEMP/build154.log" 2>&1 || {
+              python3 -IB - "$RUNNER_TEMP/build154.log" <<'PYBUILD'
           import sys,re
           s=open(sys.argv[1],errors="replace").read()
           for f,line in re.findall(r'File "[^"]*/(package.py|pack.py|player.py|build.py|app-build.mjs)", line (\d+)',s)[-5:]:
@@ -68,6 +68,6 @@ jobs:
           PYBUILD
               exit 1
             }
-          mv "$RUNNER_TEMP/out153/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+          mv "$RUNNER_TEMP/out154/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Verify both native modules on the offline AVD
         run: bash ci/reader-avd.sh
