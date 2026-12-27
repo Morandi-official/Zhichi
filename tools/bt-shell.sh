@@ -103,7 +103,7 @@ if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
   echo "c8c533e19f4e3f0481bb19feaf1ce71f2f86a08ce715a49213955d3d9f394121  $car" | sha256sum -c - --status
   if [[ ! -x "$sdk_signer" ]]; then
     for candidate in /usr/local/lib/android/sdk/build-tools/{35,36,37}.[0-9].[0-9]/apksigner; do
-      if [[ -x "$candidate" ]];then sdk_signer="$candidate";fi
+      if [[ -x "$candidate" ]];then sdk_signer="$candidate";break;fi
     done
   fi
   if [[ ! -x "$sdk_signer" ]];then sdk_signer="$(command -v apksigner)";fi
