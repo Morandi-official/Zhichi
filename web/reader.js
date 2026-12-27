@@ -202,7 +202,8 @@ export function mountReader(){
    '<article><small></small><h2></h2><div class="rd-text"></div></article><div class="rd-turn">'+button('prev','上一章')+'<small>'+(i+1)+' / '+book.toc.length+'</small>'+button('next','下一章')+'</div>');
   view.querySelector('article small').textContent=book.name;
   view.querySelector('article h2').textContent=book.toc[i];
-  view.querySelector('.rd-text').textContent=content.replace(/^\s+|\s+$/g,'');
+  const body=content.trim(),end=body.indexOf('\n');
+  view.querySelector('.rd-text').textContent=end>0&&body.slice(0,end).trim()===book.toc[i]?body.slice(end+1).replace(/^[\r\n]+/,''):body;
   view.querySelector('[data-read=prev]').disabled=!i;
   view.querySelector('[data-read=next]').disabled=i===book.toc.length-1;
   prefs();position();schedule()

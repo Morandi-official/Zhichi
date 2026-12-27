@@ -16,6 +16,8 @@ class Base {
 }
 class MainActivity extends Base {
     MainActivity sand=this,calls=this,cinema=this,dayVoice=this,dayMedia=this;
+    final Voice readerVoice=new Voice();
+    static class Voice { int stopped; void stop(){stopped++;} }
     void dayEvent(String json){}
     static class DayReminders { static void rearm(MainActivity a){} }
     void pause(){}
@@ -61,6 +63,7 @@ checks="""
         assert visible&&!foreground&&ended==2;
         prompt=false;onResume();watch=true;onPause();onStop();
         assert visible&&!foreground&&ended==2;
+        assert readerVoice.stopped==pauses;
         assert pauses==4&&stops==3&&starts==3&&resumes==4;
         System.out.println("Window handoff, real background, visible return, permissions and TV lifecycle passed");
     }
