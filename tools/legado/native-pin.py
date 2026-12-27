@@ -1,5 +1,5 @@
-"""Offline consistency check for the actual reader payload, activity adapter and old source list."""
-import argparse, hashlib, io, json, re, zipfile
+"""Check the embedded car, TV and reader modules against the reviewed versions."""
+import argparse, hashlib, io, json, re, struct, zipfile
 from pathlib import Path
 
 PIN="2e20ddb6f384967dc84a7da3c9e43bb9afc35b972207d550c9afd0d065afe119"
@@ -9,7 +9,29 @@ def check(ok, text):
     if not ok:raise SystemExit(text)
 def verify(apk):
     with zipfile.ZipFile(apk) as z:
-        check([n for n in z.namelist() if n.endswith('.apk')]==['reader/legado.apk','reader/hongguo.apk'],'unreviewed inner APK')
+        check([n for n in z.namelist() if n.endswith('.apk')]==['music/car62.apk','reader/legado.apk','reader/hongguo.apk'],'unreviewed inner APK')
+        music=z.read('music/car62.apk')
+        check(hashlib.sha256(music).hexdigest()=='c8c533e19f4e3f0481bb19feaf1ce71f2f86a08ce715a49213955d3d9f394121','car module hash')
+        with zipfile.ZipFile(io.BytesIO(music)) as vendor:
+            libs=[p for p in vendor.namelist() if p.startswith('lib/arm64-v8a/') and p.endswith('.so')]
+            check(len(set(libs))==len(libs)==107,'original libraries')
+            live = small = 0
+            for name in libs:
+                if Path(name).name.startswith(('libpatcher.', 'libkoom-', 'libxcrash', 'libkwai-', 'libxhook_lib.')):continue
+                data=vendor.read(name)
+                check(z.read(name)==data,'modified native library')
+                check(data[:6]==b'\x7fELF\x02\x01' and struct.unpack_from('<H',data,18)[0]==183, 'expected arm64 library')
+                phoff=struct.unpack_from('<Q',data,32)[0]
+                stride,count=struct.unpack_from('<HH',data,54)
+                headers=(phoff+i*stride for i in range(count))
+                aligns=[struct.unpack_from('<Q',data,k+48)[0] for k in headers if struct.unpack_from('<I',data,k)[0]==1]
+                check(bool(aligns), 'ELF load segments')
+                live+=1
+                small+=int(min(aligns)<16384)
+            print(f'Player libraries with load alignment below 16 KB: {small}/{live}')
+        check(len(z.read('music/values.arsc'))==86568, 'player dimensions')
+        check(all(b'Lcn/twoplay/arcade/'+s+b';' in z.read('classes.dex') for s in (b'CarEntry',b'CarSession',b'CarHome',b'CarModule')), 'car component')
+        print('PASS pinned private player and matching native libraries')
         tv=z.read('reader/hongguo.apk')
         check(hashlib.sha256(tv).hexdigest()==HG_PIN,'unreviewed Hongguo module')
         check(z.read('reader/hongguo.apk.sha256')==HG_PIN.encode(),'wrong TV asset checksum')
