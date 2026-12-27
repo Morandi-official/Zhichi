@@ -1,0 +1,10 @@
+import {validate} from '../server/diagnostics.mjs';
+import assert from 'node:assert/strict';
+const t=Date.now(),p={hello:true,seat:0,ws:{readyState:1}};
+const r=p.room={phase:'lobby',p:[p,{hello:true,ws:{readyState:1}}],cinema:{active:true,sid:'c',app:'bt'},host:0,call:{active:true,id:'d'}};
+const submit=(data,call='d')=>validate(p,{build:133,v:1,kind:'browse',call,ref:'c',data:{span:5000,bMode:3,...data}},t);
+assert(submit({bAppVol:100,bSysVol:0,bLift:2}));
+for(const v of [{bSysVol:20.1},{bAppVol:-1},{bSysVol:120},{bLift:3},{bLift:1,bMode:1},{bAppVol:0,bMode:2}])assert(!submit(v));
+assert(!submit({bAppVol:80},null));r.cinema.app='xt';assert(!submit({bLift:2}));
+assert(submit({bSrcFps:30,bSource:1}));
+console.log('BT volume validation passed');
