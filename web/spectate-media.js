@@ -63,7 +63,7 @@ export class BoardCaster{
  // A slow readback must not turn into a loop blocking the call or input.
  still(surface,time){
   const up=this.up,net=up.net,prefix='data:image/jpeg;base64,';
-  this.nextStill=time+340;
+  this.nextStill=time+(this.net.calling?.()?540:340);
   const start=performance.now();
   if(start-time>175||net.pending()>14000)return;
   try{
@@ -108,7 +108,7 @@ export class BoardCaster{
    this.recovered=time-this.prevDraw<60?Math.min(8,this.recovered+1):0;
    this.prevDraw=time;
    const queued=this.net.pending();
-   const fresh=this.net.game==='sand'&&this.recovered===8&&queued<6000&&
+   const fresh=this.recovered===8&&queued<6000&&
     !this.net.calling?.()&&(time<this.up.slowJpegUntil||
      this.up.capturing&&time-this.up.jpegAt>350);
    if(time>=this.retryAt&&queued<24000&&(!this.net.pressured?.()||fresh)){
@@ -118,8 +118,10 @@ export class BoardCaster{
   const up=this.up;
   up.net.perf?.paint(time);
   if(!up.dueNow(time,!!up.vp))return;
-  const still=this.net.game==='sand'&&up.failed&&!up.vp&&time>=this.noStillUntil&&
-   (time<up.slowJpegUntil||up.capturing&&time-up.jpegAt>350);
+  // WebView may never schedule an idle toBlob callback under continuous
+  // drawing. A pending socket or healthy hardware encoder always wins.
+  const starved=!up.vp&&(time<up.slowJpegUntil||up.capturing&&time-up.jpegAt>350);
+  const still=starved&&time>=this.noStillUntil;
   if(still?time<this.nextStill:!up.vp&&up.capturing)return;
   if(!up.width){
    [up.width,up.height]=sizeOf(src,this.vp,false,this.portrait);
@@ -129,7 +131,11 @@ export class BoardCaster{
   if(q>24000||this.net.pressured?.())up.busyUntil=Math.max(up.busyUntil,time+4000);
   if(q>(still?14000:32000)||up.vp&&!up.canEncode(time))return;
   const busy=still||time<up.busyUntil;
-  const [w,h]=sizeOf(src,!!up.vp,busy,this.portrait);
+  let [w,h]=sizeOf(src,!!up.vp,busy,this.portrait);
+  if(still&&w*h>205000){
+   const scale=Math.sqrt(204800/(w*h));
+   w=Math.max(160,2*Math.floor(w*scale/2));h=Math.max(120,2*Math.floor(h*scale/2))
+  }
   if(w!==up.width||h!==up.height){
    // Keep the audio path, sequence numbers and stream ID across resizes.
    const restart=!!up.vp;
@@ -143,7 +149,7 @@ export class BoardCaster{
   // stage. Large downscales and letterboxing still use the small canvas.
   const direct=up.vp&&this.net.game==='sand'&&src.height<=h*1.15&&
    Math.abs(src.width/src.height-w/h)<.006;
-  if((src.width!==w||src.height!==h)&&!direct){
+  if(still||(src.width!==w||src.height!==h)&&!direct){
    const c=this.scaled??=document.createElement('canvas');
    if(c.width!==w||c.height!==h){c.width=w;c.height=h}
    const ctx=this.ctx??=c.getContext('2d',{alpha:false});

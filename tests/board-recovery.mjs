@@ -190,3 +190,27 @@ console.log('Repeated codec failures stop probing and never override JPEG-only c
  cast.close();
  console.log('Sand viewer: leave a stale pressure flag only after a sustained draw recovery')
 }
+
+// Cover callback starvation on both negotiated JPEG and codec fallback.
+// Browser toBlob work can stay queued indefinitely when a game is painting.
+for(const game of ['air','drift']){
+ const {cast,tick,frames,queue,session}=board(game);
+ session.canvas=game==='air'?canvas(720,1000):canvas(1280,720);
+ tick();cast.refresh(0);tick();
+ const stale=jpeg.shift();assert(stale);
+ const before=frames.length;
+ let shots=0;
+ const still=()=>{shots++;return 'data:image/jpeg;base64,/9j/2Q=='};
+ cast.scaled.toDataURL=still;
+ tick(200);assert.equal(shots,0);
+ queue(21000);tick(200);assert.equal(shots,0);
+ queue(0);tick(15);
+ assert.equal(shots,1);
+ assert(cast.scaled.width*cast.scaled.height<=205000);
+ assert.equal(frames.length,before+1);
+ assert.equal(frames.at(-1)[0],1);
+ tick(45);assert.equal(shots,1);
+ await stale(new Blob(['old']));assert.equal(frames.length,before+1);
+ cast.close()
+}
+console.log('Single game fallback: bounded fresh frame without waiting for idle time');
