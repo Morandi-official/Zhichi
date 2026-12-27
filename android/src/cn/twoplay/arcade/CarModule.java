@@ -76,6 +76,17 @@ public final class CarModule {
         @Override public boolean onCreate() {
             Application app=(Application)getContext().getApplicationContext();
             if (!APPLICATION.equals(app.getClass().getName())) throw new IllegalStateException("Wrong host");
+            // Android permits only one androidx.startup provider per package.
+            // The car process has a separate copy of the original AndroidX.
+            try {
+                ClassLoader loader=getClass().getClassLoader();
+                Class<?> init=loader.loadClass("androidx.startup.AppInitializer");
+                Object registry=init.getMethod("getInstance", Context.class).invoke(null, app);
+                init.getMethod("initializeComponent", Class.class).invoke(registry,
+                    loader.loadClass("androidx.lifecycle.ProcessLifecycleInitializer"));
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Unable to initialize player lifecycle",e);
+            }
             CarSession.install(app);
             final ResourcesLoader assets = ((CarEntry)app).art;
             app.setTheme(0x7f12000c);
