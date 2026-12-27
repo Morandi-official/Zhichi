@@ -1,0 +1,65 @@
+{
+  "141": {
+    "repo": "luanmuc/legado-book-sources",
+    "commit": "0473f6d7cdb12efe7509ee0c97d45456444e39b5",
+    "license": "MIT",
+    "files": {
+      "books.json": "3b8601656582afa87c14f41eff9e099c75e02f937fbb535dd71e043237f9ee2e",
+      "LICENSE": "34cdb207963b75e541d6815c924f46a3505727e2d3d6f64af6c75b6344ce8465"
+    }
+  },
+  "109": {
+    "repo": "shidahuilang/shuyuan-bak",
+    "commit": "aee8e77c15775d008e110c25b4bd7ac331c51a13",
+    "license": "GPL-3.0",
+    "files": {
+      "good.json": "0f64d6b80b9501673c01d26a5856a5314f0d68ba18634586c75c4203a097cc9a",
+      "LICENSE": "dd53353a2d9445269b450690f267d6425d0a5173c9bcd6864315781fddb97dcd",
+      "shuyuans_data.json": "2dc327c7d284c71f2e51265573117f009b1cf93046ad6db7eea88506feb01842"
+    }
+  },
+  "291": {
+    "repo": "Lcfyn/legado-sources",
+    "commit": "041cbe201341e9077bd53f2c96bbb609e3141302",
+    "license": "MIT",
+    "files": {
+      "bookSources/legado/fiction-part1.json": "13eb5d69759512323eada4311630081f307e54257969374cd95789060ab7b774",
+      "LICENSE": "ba16fe71766e1652230ce67e7f795b128502c64ab6024fb60485d5d1e28ecb10",
+      "bookSources/legado/fiction-part2.json": "40deacb5d01ae13e9f9e69e4ee44cffaebd3f3b61d18dade729ff79f618b920c"
+    }
+  },
+  "150": {
+    "repo": "yolo52/Yuedu",
+    "commit": "9e9eb4ec08ffa5ac8986e2f07cae36c09f854d0a",
+    "license": "GPL-3.0",
+    "files": {
+      "shuyuan.json": "879fbadc50b890ab79167b00c8448570f6597f10014f03caaac8027fe9acd878",
+      "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    }
+  },
+  "180": {
+    "repo": "someok/booksources",
+    "commit": "1fbebca7730fa818c7405e756ede83d24ea7166c",
+    "license": "MIT",
+    "files": {
+      "docs/data.json": "3ac77a51fad4b215bfc65fe3de5e106b1220724b586b5b082d47ec8ebb458d5e",
+      "LICENSE": "0017c127c7ce01d2f02737d242569dcf610d3ce292abfe1f894022ef5907ec3e"
+    }
+  },
+  "57": {
+    "repo": "tickmao/Novel",
+    "commit": "fc85da532ffd5d65887e91d602ff312af72de853",
+    "license": "MIT",
+    "files": {
+      "sources/legado/main/working.json": "cec813554f3309cda89a1ce9d59b6aa4e03757eeec2fa9b68f9ae392b0406d36"
+    }
+  },
+  "203": {
+    "repo": "feyakit/idj-booksource",
+    "commit": "af7cf7c5319ec744b5a82d438724e7fff179d0c5",
+    "license": "MIT",
+    "files": {
+      "data/report.json": "53aa0aeefa444263571f6f987a43bd747e1aea1ed536b8ff54b6541d1f020f9b"
+    }
+  }
+}
