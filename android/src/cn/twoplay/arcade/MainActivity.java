@@ -90,6 +90,8 @@ public final class MainActivity extends Activity {
     private CarSession music;
     private volatile WebView musicPage;
     private volatile long musicTouch=-5000;
+    private volatile boolean musicLaunchOnly;
+    private long musicDown=-1;
     private boolean musicAway;
     private boolean inCall, mediaReady;
     private SessionVitals vitals;
@@ -101,6 +103,7 @@ public final class MainActivity extends Activity {
     private final RtcRoom rtcRoom = new RtcRoom(this,calls);
     private final ReaderFetch readerFetch=new ReaderFetch(this,this::readerEvent);
     private final ReaderVoice readerVoice=new ReaderVoice(this,this::readerEvent);
+    private final Station station=new Station(this,this::stationEvent);
     private final ReaderFiles readerFiles=new ReaderFiles(this,this::readerEvent);
     private final DayMedia dayMedia=new DayMedia(this);
     private final java.util.concurrent.atomic.AtomicReference<String> dayTarget=new java.util.concurrent.atomic.AtomicReference<>("");
@@ -237,7 +240,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);sand.focus(focused);
-        if (!focused) {musicTouch=-5000;storageOwner=null;dayMedia.cancelHold();}
+        if (!focused) {musicTouch=-5000;musicDown=-1;storageOwner=null;dayMedia.cancelHold();}
         if (focused) { immersive(); calls.resume(); resumeCallAudio(); }
     }
 
@@ -311,7 +314,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
                 if (game!=v)return;
-                musicTouch=-5000;music.dispose();
+                musicTouch=-5000;musicDown=-1;music.dispose();
                 musicPage=LocalSite.isStart(url)?v:null;
                 clearBrowse();clearSandFrames();
                 photos.cancel();
@@ -350,7 +353,7 @@ public final class MainActivity extends Activity {
     private void failed(final WebView broken) {
         if (game==broken){sand.stop();cinema.close();}
         if (game!=broken)return;
-        musicTouch=-5000;musicPage=null;music.dispose();
+        musicTouch=-5000;musicDown=-1;musicPage=null;music.dispose();
         photos.cancel();
         storageOwner=null;
         endCall();
@@ -385,6 +388,10 @@ public final class MainActivity extends Activity {
     void dayEvent(String json){
         if(trusted(game))game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoDay',{detail:JSON.parse("+
             JSONObject.quote(json)+")}))",null);
+    }
+    private void stationEvent(JSONObject message){
+        if(trusted(game))game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoStation',{detail:JSON.parse("+
+                JSONObject.quote(message.toString())+")}))",null);
     }
     private void readerEvent(JSONObject message){
         if(trusted(game))game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoReader',{detail:JSON.parse("+
@@ -423,7 +430,7 @@ public final class MainActivity extends Activity {
     }
     boolean choosingPhotos(){return photos.prompting();}
     @Override protected void onActivityResult(int code,int result,Intent data) {
-        if(!readerFiles.result(code,result,data)&&!dayMedia.result(code,result,data)&&!photos.result(code,result,data))super.onActivityResult(code,result,data);
+        if(!station.result(code,result,data)&&!readerFiles.result(code,result,data)&&!dayMedia.result(code,result,data)&&!photos.result(code,result,data))super.onActivityResult(code,result,data);
     }
     boolean atHome() {return foreground;}
     boolean captureFocus(){return hasWindowFocus()||cinema.visible()||sand.keyFocus();}
@@ -456,6 +463,28 @@ public final class MainActivity extends Activity {
             storageOwner=game;
         } else storageOwner=null;
     }
+    // A floating video call can cover another part of the screen. In that case
+    // permit only the local player launch. Any direct obstruction, even just at
+    // DOWN or MOVE, invalidates the whole tap, as does switching fingers.
+    private void musicInteraction(MotionEvent event,int action,int obscured) {
+        int flags=event.getFlags();
+        if(action==MotionEvent.ACTION_DOWN){
+            musicTouch=-5000;
+            musicLaunchOnly=false;
+            musicDown=event.getDownTime();
+        }
+        if(action==MotionEvent.ACTION_CANCEL||event.getPointerCount()!=1||
+                (flags&MotionEvent.FLAG_WINDOW_IS_OBSCURED)!=0||
+                musicDown!=event.getDownTime()||!foreground||!hasWindowFocus()){
+            musicTouch=-5000;musicDown=-1;return;
+        }
+        if((flags&obscured)!=0)musicLaunchOnly=true;
+        if(action!=MotionEvent.ACTION_UP)return;
+        musicDown=-1;
+        if(musicPage==game&&trusted(game)&&game.getParent()==stage&&
+                !cinema.active()&&!sand.active()&&!playingFast)
+            musicTouch=SystemClock.uptimeMillis();
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         int action=event.getActionMasked();
         int obscured=MotionEvent.FLAG_WINDOW_IS_OBSCURED;
@@ -463,10 +492,7 @@ public final class MainActivity extends Activity {
         if((event.getFlags()&obscured)!=0 || action==MotionEvent.ACTION_CANCEL)storageOwner=null;
         else if(action==MotionEvent.ACTION_UP)storageInteraction();
         boolean userTap=action==MotionEvent.ACTION_UP && (event.getFlags()&obscured)==0;
-        if(action==MotionEvent.ACTION_CANCEL||(event.getFlags()&obscured)!=0)musicTouch=-5000;
-        else if(userTap&&foreground&&hasWindowFocus()&&musicPage==game&&trusted(game)&&
-                game.getParent()==stage&&!cinema.active()&&!sand.active()&&!playingFast)
-            musicTouch=SystemClock.uptimeMillis();
+        musicInteraction(event,action,obscured);
         if(action==MotionEvent.ACTION_DOWN||userTap)dayTouch=(event.getFlags()&obscured)==0?SystemClock.uptimeMillis():-5000;
         if(action==MotionEvent.ACTION_CANCEL||(event.getFlags()&obscured)!=0)dayMedia.cancelHold();
         else if(action==MotionEvent.ACTION_DOWN)dayMedia.press(DayVoice.TOUCH);
@@ -625,7 +651,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         musicPage=null;music.dispose();
-        readerFetch.destroy();readerVoice.stop();readerFiles.destroy();
+        readerFetch.destroy();readerVoice.stop();readerFiles.destroy();station.close();
         dayMedia.destroy();
         photos.cancel();
         sand.destroy();vitals.close();clearBrowse();clearSandFrames();
@@ -673,19 +699,48 @@ public final class MainActivity extends Activity {
         private long reportedAt;
         private final ProfileStore profile;
         NativeActions(WebView view,ProfileStore store){owner=view;profile=store;}
+        @JavascriptInterface public boolean stationAction(String token,String raw){
+            if(owner!=game||!foreground||!profile.memberAllows(token)||raw==null||raw.length()>2200000)return false;
+            boolean gesture=SystemClock.uptimeMillis()-dayTouch<2200;
+            return owner.post(()->{
+                if(trusted(owner)&&owner.getParent()==stage&&!sand.active()&&!cinema.active()&&profile.memberAllows(token))
+                    station.action(raw,gesture);
+            });
+        }
+        // Main-frame navigations initiated by JS are intentionally blocked.
+        // Only a committed member may request a fresh copy of the bundled
+        // document. ProfileStore.attach issues its new one-shot capability.
+        private String reopeningToken;
+        private long reopeningAt;
+        @JavascriptInterface public boolean reopenProfile(String token){
+            if(owner!=game||!foreground||!profile.memberAllows(token))return false;
+            return owner.post(()->{
+                if(!trusted(owner)||!foreground||owner.getParent()!=stage||sand.active()||
+                        cinema.active()||!profile.memberAllows(token))return;
+                long now=SystemClock.uptimeMillis();
+                if(token.equals(reopeningToken)&&now-reopeningAt<3000)return;
+                reopeningToken=token;reopeningAt=now;
+                owner.loadUrl(LocalSite.START);
+            });
+        }
         // Only this top document was given the installation capability.
         // A tap in the car process or a remote room event cannot arm this gate.
+        private boolean musicLaunchGesture(long tap){
+            long age=SystemClock.uptimeMillis()-tap;
+            return foreground&&tap==musicTouch&&age>=0&&age<=2200;
+        }
         private boolean musicGesture(){
-            long age=SystemClock.uptimeMillis()-musicTouch;
-            return foreground&&age>=0&&age<=2200;
+            long tap=musicTouch;
+            return !musicLaunchOnly&&musicLaunchGesture(tap);
         }
         @JavascriptInterface public boolean musicAction(String token,String op,String value){
             if(owner!=game||owner!=musicPage||!profile.memberAllows(token)||!"".equals(value))return false;
             if("available".equals(op))return music.available();
-            if(!"open".equals(op)||!musicGesture()||!music.available())return false;
+            long tap=musicTouch;
+            if(!"open".equals(op)||!musicLaunchGesture(tap)||!music.available())return false;
             runOnUiThread(()->{
                 if(owner!=musicPage||!trusted(owner))return;
-                if(!musicGesture()||!hasWindowFocus()||!profile.memberAllows(token)||sand.active()||
+                if(!musicLaunchGesture(tap)||!hasWindowFocus()||!profile.memberAllows(token)||sand.active()||
                         cinema.active()||calls.prompting()||game.getParent()!=stage||music.switching()){
                     musicEvent("failed");return;
                 }

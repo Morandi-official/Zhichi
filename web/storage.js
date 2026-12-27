@@ -21,7 +21,10 @@ const size=n=>{
 }
 const sum=rows=>rows.reduce((n,r)=>n+r.bytes,0)
 function classify(key){
- if(['duo_sand_save','duo_sand_world','duo_sand_unity','duo_sand_unity_classic'].includes(key))return {kind:'flash',game:'sand'}
+ // The Unity save is in Android PlayerPrefs. This separate receipt journal
+ // must stay paired with it, even while a redemption is being settled.
+ if(key==='duo_sand_unity')return {kind:'ledger',game:'sand'}
+ if(['duo_sand_save','duo_sand_world','duo_sand_unity_classic'].includes(key))return {kind:'flash',game:'sand'}
  const m=/^duo_(slot|seat)_([a-z]+)$/.exec(key)
  if(m&&(Object.hasOwn(catalog,m[2])||Object.hasOwn(archived,m[2])))return {kind:m[1],game:m[2]}
  const game=flashSaveGame(key)
@@ -94,6 +97,8 @@ function summary(data,{rows,locked,error}){
 function list({rows,locked,error}){
  const body=rows.map((r,i)=>{
   const {game,name,old,kind,bytes,label}=r
+  if(kind==='ledger')return '<div class="ds-item ds-lock"><div><b>'+I('lock',15)+' '+E(name)+
+   '</b><small>Unity 兑换账本 · 随进度备份</small></div><span>'+size(bytes)+'</span><small>只读</small></div>'
   r.type=kind==='flash'&&game==='papa'?'存档位 '+r.key.slice(-1):names[kind]
   const title=E(name)+(old?' <em>已下架</em>':'')
   return '<div class="ds-item"><div><b>'+title+'</b><small>'+r.type+(label?' · '+E(label):'')+'</small></div><span>'+size(bytes)+'</span>'+
@@ -151,7 +156,7 @@ export function mountStorage(root,notice){
     if(Number.isSafeInteger(n)&&n>=0)message=n?'已清理 '+size(n)+' 缓存':'本次未清理，请刷新后重试'
    }else if(item){
     const info=classify(item.key)
-    if(info?.game!==item.game||info.kind!==item.kind||localStorage.getItem(item.key)!==item.raw){
+    if(info?.game!==item.game||info.kind==='ledger'||info.kind!==item.kind||localStorage.getItem(item.key)!==item.raw){
      message='记录已变化，请重新确认'
     }else{
      localStorage.removeItem(item.key)
@@ -185,7 +190,7 @@ export function mountStorage(root,notice){
   }
   if(/^item-\d+$/.test(key)){
    const item=local.rows[Number(key.slice(5))]
-   if(item)ask(item)
+   if(item&&item.kind!=='ledger')ask(item)
   }
  }
  update()

@@ -30,6 +30,7 @@ public final class CarSession {
     private static final long TOLERANCE_MS=1500;
     private final Activity host;
     private final String pkg;
+    private volatile boolean privatePlayer;
     private MediaBrowser browser;
     private MediaController player;
     private boolean shared,controlled;
@@ -43,10 +44,16 @@ public final class CarSession {
     }
     boolean available(){
         if(Build.VERSION.SDK_INT<30||!host.getPackageName().equals(pkg))return false;
+        // The two activities are in our installed APK. Replacing that APK
+        // restarts us. Avoid repeating synchronous package queries on the
+        // UI thread after the WebView bridge already validated both entries.
+        if(privatePlayer)return true;
         try{
             PackageManager pm=host.getPackageManager();
-            return own(pm.getActivityInfo(new ComponentName(pkg,MAIN),0))&&
-                    own(pm.getActivityInfo(new ComponentName(pkg,RN),0));
+            if(!own(pm.getActivityInfo(new ComponentName(pkg,MAIN),0))||
+                    !own(pm.getActivityInfo(new ComponentName(pkg,RN),0)))return false;
+            privatePlayer=true;
+            return true;
         }catch(PackageManager.NameNotFoundException|RuntimeException missing){return false;}
     }
     private boolean allowed(){
@@ -162,7 +169,7 @@ public final class CarSession {
             ui.postDelayed(pending,12000);
             host.startActivity(i);
             return true;
-        }catch(RuntimeException unavailable){finishWindow(null);return false;}
+        }catch(RuntimeException unavailable){privatePlayer=false;finishWindow(null);return false;}
     }
     void home(){if(pending!=null)finishWindow(present?"returned":"failed");}
     void dispose(){finishWindow(null);close();}

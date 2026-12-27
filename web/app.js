@@ -9,6 +9,7 @@ import {renderReader,mountReader,leaveReader} from './reader.js';
 import {Together} from './together.js';
 import {Bond,bondControls} from './bond.js';
 import {PairedPerformance} from './performance.js';
+import {stationView,mountStation} from './station.js';
 import {storage,mountStorage} from './storage.js';
 import {Spectate} from './spectate.js';
 import {Cinema} from './cinema.js';
@@ -123,7 +124,7 @@ function launchMusic(button,fromPair=false){
  if(!caption)return;
  openingMusic={button,held:menuHeld,label:caption,text:caption.textContent,timer:setTimeout(finishMusicLaunch,2600)};
  button.disabled=true;button.setAttribute('aria-busy','true');caption.textContent='正在打开…';
- if(!musicNative?.('available')||!musicNative('open')){
+ if(!musicNative?.('open')){
    finishMusicLaunch();notice('网易云音乐暂时无法打开');return
  }
  if(toast.textContent==='网易云音乐暂时无法打开'){
@@ -221,10 +222,11 @@ function goto(page,keep=false){
  const g=games[s.room?.game];
  orient(g,page==='play');
  native?.gameRefresh?.((page==='play'||party.tree)&&!prefs.fps30);
- pages.innerHTML=page==='storage'?storage(s):page==='reader'?renderReader()+ui.tabsHtml(s):ui[page](s);
+ pages.innerHTML=page==='station'?stationView():page==='storage'?storage(s):page==='reader'?renderReader()+ui.tabsHtml(s):ui[page](s);
  if(inHall()&&(keep||page==='home'))pages.firstChild.scrollTop=scroll;
  if(page!=='play')desk.scene(page==='reader'||menuHeld?'silent':'menu');
  if(page==='reader')reader=mountReader();
+ if(page==='station')unmountPage=mountStation(pages,notice);
  if(page==='storage')unmountPage=mountStorage(pages,notice);
  if(page==='day')unmountPage=mountDay(id('day'),self,notice,buzz);
  if(page==='studio')unmountPage=mountStudio(desk,notice,resumeMenu);
@@ -631,6 +633,7 @@ function handle(a,arg,source){
    break;
  case 'priorShelf':if(s.page!=='reader')goto('reader');break;
  case 'day':if(s.page!=='day')goto('day');break;
+ case 'station':goto('station');break;
  case 'storage':goto('storage');break;
  case 'sandReport':if(s.page==='detail'&&s.detail==='sand')native?.sandReport?.();break;
  case 'studio':goto('studio');break;
@@ -766,6 +769,7 @@ function back(){
  if(session){if(session.finished)modal('end');else if(session.g.back?.(session.fx))return;else modal('menu');return}
  if(s.page==='reader'&&reader?.back?.())return;
  if(s.page==='day'&&unmountPage?.back?.())return;
+ if(s.page==='station'){if(!unmountPage?.back?.())goto('my');return}
  if(s.page==='storage'){
   const cancel=pages.querySelector('.device-store dialog[open] [data-store=cancel]');
   if(cancel){cancel.click();return}
