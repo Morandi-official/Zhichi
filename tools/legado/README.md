@@ -1,5 +1,7 @@
 # 更新智齿内置阅读
 
+原生界面、旧版书架与上游发布文件的更新方法见[原生阅读说明](native.md)。
+
 在 [GitHub Actions 的 Legado 更新检查](https://github.com/Morandi-official/Zhichi/actions/workflows/legado-upstream.yml) 点 **Run workflow**，保留 `latest` 检查最新正式版，或指定上游已发布的版本号。任务汇总会列出当前版本、候选版本、上游对比链接和受影响文件。操作不会签名、发版或修改书架。
 
 ## 哪些内容随版本更新
