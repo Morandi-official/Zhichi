@@ -1,4 +1,4 @@
-"""Read-only UI inspection after a single click in this CI fixture's launcher."""
+"""Offline launcher and consent check on a clean emulator."""
 import os
 import re
 import subprocess
@@ -63,8 +63,13 @@ def diagnostics():
     print('MusicProbe stages:', ','.join(phases()) or 'none', flush=True)
     # Only exception class names, known conditions, and code frame *identifiers*.
     logs = adb('logcat','-b','crash','-d','-v','raw',optional=True)
-    if APP not in logs:
-        return
+    hist=sh('dumpsys','activity','exit-info',APP,optional=True)
+    print('MusicProbe exits:',re.findall(r'reason=(\d+\s*\([A-Z_ ]+\))',hist)[:5],flush=True)
+    records=adb('logcat','-d','-v','raw',optional=True)
+    print('MusicProbe observed activities:', list(dict.fromkeys(re.findall(r'com[.]netease[.]cloudmusic[.][a-zA-Z0-9_.$]+Activity',records)))[:9],flush=True)
+    print('MusicProbe hints:',list(dict.fromkeys(re.findall(r'android[.]permission[.][A-Z_]+|com[.]netease[.]cloudmusic[.][a-zA-Z0-9_.$]+Service|UnsatisfiedLinkError|dlopen failed|SecurityException|NoClassDefFoundError|ActivityNotFoundException|Fatal signal|SIGSEGV|FATAL EXCEPTION|Permission Denial|signature mismatch',records)))[:24],flush=True)
+    logs+='\n'+'\n'.join(line for line in records.splitlines() if 'com.netease' in line or 'Exception' in line or 'dlopen failed' in line or 'Caused by' in line)
+
     names = re.findall(r'\b([a-zA-Z0-9_.$]+(?:Error|Exception))\b', logs)
     print('MusicProbe crash classes:', ','.join(dict.fromkeys(names))[:400] or 'native', flush=True)
     frames = re.findall(r'\bat ((?:com\.netease\.|com\.tencent\.|org\.xjy\.|androidx\.|cn\.twoplay\.)[\w.$<>]+)\(',logs)
@@ -174,8 +179,8 @@ def main():
         offline()
         exercise()
     finally:
-        sh('am','force-stop',APP,optional=True)
         diagnostics()
+        sh('am','force-stop',APP,optional=True)
         sh('rm','-f',XML,optional=True)
 
 
