@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Only a disposable GitHub-hosted emulator and a throwaway local signature.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Emulator check failed near line $LINENO"' ERR
 umask 077
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 [[ "$GITHUB_REPOSITORY" == Morandi-official/Zhichi && "$GITHUB_REF" == refs/heads/main ]]
@@ -21,7 +22,12 @@ mkdir -p "$ANDROID_AVD_HOME" "$base/evidence"
 install_image() {
     image="system-images;android-$1;google_apis;x86_64"
     echo "Preparing Android $1"
-    sdkmanager --install "emulator" "platform-tools" "$image" >"$base/image.log" 2>&1
+    for attempt in 1 2 3;do
+      if sdkmanager --install "emulator" "platform-tools" "$image" >"$base/image.log" 2>&1;then break;fi
+      grep -iE "error|warning" "$base/image.log" |tail -4|cut -c1-130 || true
+      if ((attempt==3));then exit 1;fi
+      sleep 3
+    done
     local dst="$ANDROID_AVD_HOME/sand-avd.avd"
     avdmanager create avd --force --name sand-avd --package "$image" --path "$dst" --device pixel_6 \
       > "$base/evidence/avd.log" 2>&1 <<<no
@@ -29,7 +35,7 @@ install_image() {
     # A wm size override leaves the compositor and virtual GPU at 1080x2400.
     # Change the virtual panel itself, including the 2120:3000 portrait tablet ratio.
     case "${AVD_SCREEN:-}" in
-      normal) panel_w=1280; panel_h=720; panel_dpi=190 ;;
+      normal) panel_w=540; panel_h=1200; panel_dpi=228 ;;
       compact)
         if [[ "${SAND_FULLSCREEN:-}" == 1 || "${HOLIDAY_PROBE:-}" == 1 ]]; then
           panel_w=530; panel_h=750; panel_dpi=160
@@ -59,6 +65,7 @@ renderer=swangle
 emulator -avd sand-avd -no-window -no-boot-anim -no-audio -no-snapshot -no-metrics \
     -gpu "$renderer" -accel on -cores 4 -memory 4096 -port 5554 > "$AVD_LOG" 2>&1 &
 epid=$!
+echo "Starting isolated emulator"
 trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
 for _ in {1..60}; do
     kill -0 "$epid"
