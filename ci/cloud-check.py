@@ -198,7 +198,7 @@ def transfer(step,archive=None):
                         raise RuntimeError('instrumentation timeout')
                     code=re.findall(rb'transfer=([A-Za-z0-9_-]+)',out)
                     if proc.returncode or code!=[b'ok'] or b'INSTRUMENTATION_CODE: -1' not in out:
-                        raise RuntimeError('cloud-'+step+' '+str(code)[:100])
+                        raise RuntimeError('cloud-'+step+' '+str(code)[:260])
         finally:adb('reverse','--remove','tcp:31943')
     restart()
     return report

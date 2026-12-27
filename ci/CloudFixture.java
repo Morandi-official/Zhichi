@@ -112,6 +112,67 @@ public final class CloudFixture extends Instrumentation {
         for(byte b:bytes)s.append(digits[(b&255)>>>4]).append(digits[b&15]);
         return s.toString();
     }
+    // Only for this isolated offline fixture. Report the schema of the
+    // synthetic wallet, never its contents or private preference names.
+    private String kind(Object o){
+        if(o instanceof JSONObject)return "O";
+        if(o instanceof org.json.JSONArray)return "A";
+        if(o instanceof Integer)return "I";
+        if(o instanceof Long)return "L";
+        if(o instanceof String)return "S";
+        if(o instanceof Double)return "D";
+        if(o==null)return "M";
+        return "X";
+    }
+    private String inspect(Context c,JSONObject result){
+        StringBuilder s=new StringBuilder(result.optBoolean("empty")?"empty":result.optString("error","unknown"));
+        try{
+            java.io.File root=new java.io.File(c.getDataDir(),"shared_prefs");
+            String expected=PKG+".v2.playerprefs";
+            java.io.File name=new java.io.File(root,expected+".xml");
+            s.append("-file").append(name.length());
+            Class<?> archive=c.getClassLoader().loadClass("cn.twoplay.arcade.SandArchive");
+            Method read=archive.getDeclaredMethod("read",java.io.File.class);
+            read.setAccessible(true);
+            try{read.invoke(null,name);}
+            catch(java.lang.reflect.InvocationTargetException fail){
+                Throwable cause=fail.getCause();
+                s.append("-").append(cause.getClass().getSimpleName());
+                for(StackTraceElement e:cause.getStackTrace())if(e.getClassName().contains("SandArchive")){
+                    s.append("-").append(e.getMethodName()).append(e.getLineNumber());break;
+                }
+            }
+            String data=null;
+            for(java.io.File f:root.listFiles()){
+                String n=f.getName();
+                if(!n.endsWith(".xml")||f.length()>6291456)continue;
+                boolean same=n.equals(expected+".xml");
+                Map<String,?> m=c.getSharedPreferences(n.substring(0,n.length()-4),0).getAll();
+                if(same)s.append("-keys").append(m.size());
+                if(!m.containsKey("UserData"))continue;
+                s.append(same?"-main":"-other").append(kind(m.get("UserData")));
+                if(m.get("UserData") instanceof String)data=(String)m.get("UserData");
+            }
+            if(data==null)return s.toString();
+            s.append("-len").append(data.length());
+            JSONObject obj=new JSONObject(data);
+            s.append("-sand").append(kind(obj.opt("sand")));
+            JSONObject g=obj.optJSONObject("sand");
+            if(g==null)return s.toString();
+            s.append("-shape");
+            for(String k:new String[]{"gold","curLevelId","props","playedLevelIds","ownCollects","guideRecord","adRecord","localRecord"}){
+                Object v=g.opt(k);s.append(kind(v));
+                if(v instanceof org.json.JSONArray){
+                    org.json.JSONArray a=(org.json.JSONArray)v;s.append(a.length()).append(kind(a.opt(0)));
+                }
+                if(v instanceof JSONObject&&((JSONObject)v).has("zhichiWalletV2"))
+                    s.append("W").append(kind(((JSONObject)v).opt("zhichiWalletV2")));
+            }
+            if(g.optJSONObject("props")!=null)for(String k:new String[]{"remove","refresh","magnet"})
+                s.append(kind(g.getJSONObject("props").opt(k)));
+        }catch(Throwable t){s.append("-inspect-").append(t.getClass().getSimpleName());}
+        return s.toString();
+    }
     private String digest(JSONObject save) throws Exception {
         require(save.getBoolean("ok")&&!save.getBoolean("empty"),"present");
         byte[] b=Base64.decode(save.getString("data"),Base64.NO_WRAP);
@@ -213,6 +274,10 @@ public final class CloudFixture extends Instrumentation {
                 require(test.edit().putString("owner",owner(row)).commit(),"target-marker");
             }
             JSONObject current=call("read","");
+            if(!current.optBoolean("ok")||current.optBoolean("empty")){
+                stage=inspect(c,current);
+                throw new IllegalStateException();
+            }
             String sha=digest(current);
             if(restoring)require(sha.equals(request.getString("sha256")),"restored-bytes");
             String slot=blade(c,restoring?request.getString("blade"):null);
