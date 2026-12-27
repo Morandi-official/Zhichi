@@ -497,7 +497,7 @@ def shelf_wait(predicate, seconds=35):
         # Log only fixed fixture controls and aggregate counts.
         flags = (BOOK_CHIP, SHEET, '#input', '搜索', '未找到', *SHELF_TITLES,
                  'amberdock', 'silverpier', QUERY, 'mooncord', 'sunwire',
-                 '正在搜索书架', '没有可搜索', '已缓存的正文', '暂时无法定位', '搜索暂不可用', 'bookshelf', 'booksource', 'explore', 'latest', 'settings', 'cancel', '书架', 'search', 'rss', 'menu','lost','download','empty','permission','allow','tip','edit','bookgroup','author','delete','shelf')
+                 '正在搜索书架', '没有可搜索', '已缓存的正文', '暂时无法定位', '搜索暂不可用', 'bookshelf', 'booksource', 'explore', 'latest', 'settings', 'cancel', '书架', 'search', 'rss', 'menu','lost','download','empty','permission','allow','tip','edit','bookgroup','author','delete','shelf','ok','confirm','crash','report','exit','newversion','save','cloud','note','read','remove','update','restart','close','retry','upload','share','network','error','login','sync','ignore','select','internet','permission','agree','group','remind','books','backup','always','yes','no','configuration','automatic','next','enable','show','open','battery','switch','progress','page')
         counts = re.search(r'已搜(\d+)本·(\d+)章·(\d+)处', blob)
         state = (len(rows), tuple(i for i, s in enumerate(flags) if s in blob),
                  counts.groups() if counts else ())
@@ -517,6 +517,11 @@ def shelf_wait(predicate, seconds=35):
             return rows
         time.sleep(.6)
     if not shelf_foreground():
+        dump=sh('dumpsys','activity','activities')
+        print('CHECK active',re.findall(r'(?:io[.]legado[.]|cn[.]twoplay[.])[a-z0-9A-Z_.$]*Activity',str([x for x in dump.splitlines() if 'ResumedActivity' in x]))[:3],flush=True)
+        logs=adb('logcat','-d','-v','raw',soft=True)
+        print('CHECK exception names',list(dict.fromkeys(re.findall(r'\b[\w.$]+(?:Exception|Error)\b',logs)))[-18:],flush=True)
+        print('CHECK code locations',list(dict.fromkeys(re.findall(r'\bat ([a-zA-Z_$][\w.$<>]+)\((?:[^)]{1,80}?:)?([0-9]+)\)',logs)))[-40:],flush=True)
         print('CHECK reader foreground lost, in hall:',foreground(),'reader alive:',bool(sh('pidof',APP+':reader',soft=True)),flush=True)
     check(shelf_foreground(), 'reader-not-foreground')
     raise ProbeError('reader-expected-ui-missing')
@@ -585,7 +590,13 @@ def search_fixture_books():
     shelf_wait(at_fixture_paragraph, 55)
     print('PASS native body reached the matching paragraph, not a chapter heading or search snippet', flush=True)
     step('native search return, persistent chapter and nonzero offset')
-    leave_paragraph()
+    try:
+        leave_paragraph()
+    except ProbeError:
+        print('CHECK verifying database progress even if return failed',flush=True)
+        shelf_fixture('progress')
+        print('PASS progress after foreground lost', flush=True)
+        raise
     shelf_fixture('progress')
     print('PASS native progress near the match and no change to the other book', flush=True)
 
