@@ -9,6 +9,7 @@ from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
 import re
+import json
 import os
 from struct import pack, unpack_from, pack_into
 from subprocess import check_output
@@ -235,17 +236,50 @@ def add_reader_components(manifest, app):
                                       a+'resource':'@xml/reader_file_paths'})
 
 
+SEEDS_ENTRY = 'reader/sources.json'
+
+
+def native_sources(catalog):
+    """Compile only re-tested rules. Preserve the legacy reader's URL index for its saved books."""
+    raw = (Path(__file__).resolve().parents[2]/'web/reader-verified.js').read_text('utf-8')
+    check(raw.startswith('export default '), 'Unexpected verification list')
+    listing = json.loads(raw[15:])
+    check(sha256(catalog).hexdigest() == listing['catalogSha256'], 'Source rules changed, recheck them first')
+    rules = json.loads(catalog)
+    indexes = listing['passed']
+    check(indexes and len(indexes)==len(set(indexes)), 'Missing or duplicate verification IDs')
+    result = []
+    urls = set()
+    for i in indexes:
+        check(type(i) is int and 1 <= i <= len(rules), 'Unknown verification ID')
+        row = rules[i-1]
+        url = row['bookSourceUrl'].lower().rstrip('/')
+        check(url.startswith('https://') and url not in urls, 'Invalid or duplicated native source')
+        urls.add(url)
+        result.append(dict(row, enabled=True, customOrder=len(result)))
+    payload = json.dumps(result, ensure_ascii=False, separators=(',',':')).encode('utf-8')
+    check(len(payload)<=1024*1024, 'Native source batch too large')
+    return payload
+
+
 def append_reader(tmp, source):
     check(APPLICATION_ID == PKG+'.unity', 'Native reader requires the combined package')
     data = source.read_bytes()
     check(sha256(data).hexdigest() == READER_HASH, 'Unexpected Legado comic-arm64-v8a 3.26.34 input')
     with ZipFile(tmp/'combined.apk', 'a') as out:
         check(READER_ENTRY not in out.NameToInfo, 'Duplicate reader archive')
+        check(SEEDS_ENTRY not in out.NameToInfo, 'Duplicate reader catalogue')
+        seeds = native_sources(out.read('assets/reader/catalog.json'))
+        out.writestr(SEEDS_ENTRY, seeds, compress_type=ZIP_DEFLATED, compresslevel=6)
         out.writestr(READER_ENTRY, data, compress_type=ZIP_DEFLATED, compresslevel=6)
 
 
 def verify_reader(dest, tree):
     with ZipFile(dest) as out:
+        check(out.namelist().count(SEEDS_ENTRY)==1 and
+              out.read(SEEDS_ENTRY)==native_sources(out.read('assets/reader/catalog.json')),
+              'Verified native catalogue missing or altered')
+        check(b'Lcn/twoplay/arcade/ReaderSeeds;' in out.read('classes.dex'), 'Native seed loader missing')
         check(out.getinfo(READER_ENTRY).compress_type == ZIP_DEFLATED)
         check(sha256(out.read(READER_ENTRY)).hexdigest()==READER_HASH, 'Reader archive corrupted')
         check(not any(n.startswith('assets/') and n.lower().endswith('.apk') for n in out.namelist()),
