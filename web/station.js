@@ -2,7 +2,38 @@ import {icon as I,esc as E} from './platform.js'
 import {stationNative} from './profile-store.js'
 import {cleanHTML} from './station-rich.js'
 
-let sequence=0
+let sequence=0,transfer
+// Android owns the URI and byte stream. Only the active operation survives
+// page navigation, never the editor, session credentials or old page nodes.
+function startFile(op,args){
+ if(transfer)return
+ const seq=++sequence,job=transfer={seq,op,store:args.store,percent:-1}
+ let timer
+ function finish(result){
+  clearTimeout(timer);removeEventListener('duoStation',receive)
+  job.result=result;job.update?.()
+ }
+ function arm(){
+  clearTimeout(timer)
+  timer=setTimeout(()=>{
+   job.stop()
+   finish({message:op==='download'?'长时间没有进度，目标位置可能有不完整文件，请检查后重试':'长时间没有进度，请先刷新确认是否已发送'})
+  },1800000)
+ }
+ function receive({detail:r}){
+  if(r?.seq!==seq)return
+  if(!Number.isFinite(r.progress))return finish(r)
+  job.percent=r.progress
+  job.committing=r.progress>=(op==='upload'?99:100)
+  arm();job.update?.()
+ }
+ job.stop=()=>{
+  if(job.committing||job.stopping||job.result)return
+  if(stationNative?.({seq:++sequence,op:'stop',target:seq})){job.stopping=true;job.update?.()}
+ }
+ addEventListener('duoStation',receive);arm()
+ if(!stationNative?.({...args,seq,op}))finish({message:'此操作需要在新版智齿中完成'})
+}
 const size=n=>n<1024?n+' B':n<1048576?Math.ceil(n/1024)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB'
 const time=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 const left=t=>t<60000?'即将清理':t<3600000?Math.ceil(t/60000)+' 分钟后清理':t<86400000?Math.ceil(t/3600000)+' 小时后清理':Math.ceil(t/86400000)+' 天后清理'
@@ -57,25 +88,24 @@ async function copy(pre){
  try{if(document.execCommand('copy'))return;await navigator.clipboard.writeText(pre.innerText)}
  finally{sel.removeAllRanges()}
 }
-export function mountStation(pages,notice){
+export function mountStation(pages,notice,inCall=()=>false){
  const page=pages.querySelector('.z-station'),find=q=>page.querySelector(q),body=find('.st-body'),msg=find('.st-state'),dialog=find('dialog')
- const pending=new Map(),cache=new Map(),errors=new Set(),loading=new Set()
+ const pending=new Map(),cache=new Map(),errors=new Set(),loading=new Set(),again=new Set()
  let mounts=[],open=true,busy=0,epoch=0,shift=0,active,shown=[],lastRefresh=0
  const now=()=>Date.now()+shift
- function ask(op,args={},progress){
+ function ask(op,args={}){
   return new Promise((resolve,reject)=>{
    const seq=++sequence
    if(!stationNative?.({...args,seq,op})){reject(Error('此操作需要在新版智齿中完成'));return}
-   if(progress)busy=seq
-   const timeout=setTimeout(()=>{pending.delete(seq);reject(Error('请求超时，请刷新后查看'))},progress?1800000:60000)
-   pending.set(seq,{resolve,reject,timeout,progress})
+   const timeout=setTimeout(()=>{pending.delete(seq);reject(Error('请求超时，请刷新后查看'))},60000)
+   pending.set(seq,{resolve,reject,timeout,epoch})
   })
  }
  function reply({detail:r}){
   const job=pending.get(r?.seq)
   if(!job)return
-  if(Number.isFinite(r.progress)){job.progress?.(r.progress);return}
   clearTimeout(job.timeout);pending.delete(r.seq)
+  if(job.epoch!==epoch)return
   if(r.now)shift=r.now-Date.now()
   if(r.ok)job.resolve(r)
   else{
@@ -85,7 +115,8 @@ export function mountStation(pages,notice){
  }
  function login(message=''){
   if(!open)return
-  epoch++;mounts=[];shown=[];active=null;busy=0;errors.clear();loading.clear();cache.clear()
+  epoch++;mounts=[];shown=[];active=null;busy=0;errors.clear();loading.clear();again.clear();cache.clear()
+  if(transfer){transfer.update=null;if(transfer.result)transfer=null}
   dialog.close();dialog.replaceChildren()
   msg.textContent=message;body.innerHTML=loginView
   find('form').onsubmit=async e=>{
@@ -101,13 +132,14 @@ export function mountStation(pages,notice){
  }
  function ready(stores){
   if(!open)return
-  if(!stores?.length)return login()
+  if(!stores?.length)return login(transfer?.result?.message)
   msg.textContent='';mounts=stores;body.innerHTML=signedIn(mounts)
   const ed=find('.st-edit')
   ed.onpaste=paste;ed.ondrop=e=>e.preventDefault()
   ed.oninput=()=>{find('[data-st=text]').disabled=busy!==0||!ed.innerText.trim()}
   ed.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();find('[data-st=text]').click()}}
   ed.oninput();refresh()
+  if(transfer)observeFile()
  }
  function draw(){
   if(!open||!mounts.length)return
@@ -126,13 +158,20 @@ export function mountStation(pages,notice){
   lastRefresh=Date.now()
   const token=epoch
   await Promise.all(mounts.filter(m=>!only||only===m.id).map(async({id:store})=>{
-   if(loading.has(store))return
+   // An initial list can predate a successful upload or deletion.
+   if(loading.has(store)){again.add(store);return}
    loading.add(store);draw()
    try{
     const r=await ask('list',{store})
-    if(token===epoch){cache.set(store,r.rows);errors.delete(store)}
+    if(token===epoch&&!again.has(store)){cache.set(store,r.rows);errors.delete(store)}
    }catch{if(token===epoch)errors.add(store)}
-   finally{if(token===epoch){loading.delete(store);draw()}}
+   finally{
+    if(token===epoch){
+     loading.delete(store)
+     if(again.delete(store))await refresh(store)
+     else draw()
+    }
+   }
   }))
  }
  function show(item){
@@ -154,53 +193,81 @@ export function mountStation(pages,notice){
   }).catch(e=>{pre.textContent=e.message})
  }
  dialog.onclose=()=>{if(!dialog.open){active=null;dialog.replaceChildren()}}
+ function lock(id){
+  busy=id
+  body.querySelectorAll('button,select').forEach(n=>n.disabled=!!busy)
+  const ed=find('.st-edit')
+  ed.contentEditable=busy?'false':'true';ed.oninput()
+ }
+ function observeFile(){
+  const job=transfer,status=find('.st-status'),sending=job.op==='upload'
+  lock(job.seq)
+  status.innerHTML='<span></span>'+button('stop','取消传输')
+  const state=status.querySelector('span'),stop=status.querySelector('button')
+  job.update=()=>{
+   if(!open||transfer!==job)return
+   const r=job.result
+   if(!r){
+    stop.disabled=!!(job.stopping||job.committing)
+    stop.hidden=!!job.committing
+    state.textContent=job.committing?(sending?'正在写入网盘…':'正在完成保存…'):job.stopping?'正在取消…':job.percent<0?'等待选择文件…':'正在传输 '+job.percent+'%'
+    return
+   }
+   transfer=null;job.update=null
+   if(r.signedOut)return login(r.message)
+   status.replaceChildren();lock(0)
+   if(r.ok)notice(sending?'已发送到中转站':'文件已保存')
+   else status.textContent=r.message||'传输中断，请稍后重试'
+   if(sending)refresh(job.store)
+  }
+  job.update()
+  status.scrollIntoView({block:'nearest'})
+ }
  async function perform(op){
   const ed=find('.st-edit'),status=find('.st-status')
-  const file=op==='upload'||op==='download'
-  const item=active
+  const item=op==='download'||op==='remove'?active:null
   const b=item?{store:item.store,id:item.id,name:item.name,size:item.size,confirm:op==='remove'}:{store:find('#st-store').value,ttl:+find('#st-ttl').value}
   if(op==='text'){
    b.rich=!!ed.querySelector('*');b.text=b.rich?cleanHTML(ed.innerHTML).innerHTML:ed.innerText
    if(new TextEncoder().encode(b.text).length>1048576)throw Error('文字最多 1 MB，请分段发送')
   }
   if(dialog.open)dialog.close()
-  busy=-1
-  body.querySelectorAll('button,select').forEach(n=>n.disabled=true)
-  ed.contentEditable='false'
-  status.innerHTML='<span></span>'+(file?button('stop','取消传输'):'')
-  const state=status.querySelector('span')
-  state.textContent=file?'等待选择文件…':'正在处理…'
+  if(op==='upload'||op==='download'){
+   startFile(op,b);observeFile();return
+  }
+  lock(-1);status.textContent='正在处理…'
   const token=epoch
   try{
-   await ask(op,b,file?v=>{state.textContent=v>=99?'正在完成传输…':'正在传输 '+v+'%'}:null)
+   await ask(op,b)
+   if(token!==epoch)return
    if(op==='text')ed.replaceChildren()
    if(op==='logout')return
    if(op==='remove')cache.set(b.store,(cache.get(b.store)||[]).filter(x=>x.id!==item.id))
-   notice(op==='download'?'文件已保存':op==='remove'?'已删除':'已发送到中转站')
-   if(op!=='download')await refresh(b.store)
+   notice(op==='remove'?'已删除':'已发送到中转站')
+   await refresh(b.store)
   }finally{
-   if(op==='logout')login()
-   else if(token===epoch){
-    busy=0;status.replaceChildren();ed.contentEditable='true'
-    body.querySelectorAll('button,select').forEach(n=>n.disabled=false);ed.oninput()
-   }
+   if(op==='logout'&&token===epoch)login()
+   else if(token===epoch){status.replaceChildren();lock(0)}
   }
  }
  page.onclick=async e=>{
   const hit=e.target.closest('[data-st]'),op=hit?.dataset.st
   if(!hit||hit.disabled)return
   try{
-   if(op==='stop'&&busy>0){
-    stationNative({seq:++sequence,op:'stop',target:busy});hit.disabled=true;hit.textContent='正在取消…';return
-   }
+   if(op==='stop'&&busy>0)return transfer?.stop()
    if(busy)return
    if(op==='row')show(shown[+hit.dataset.row])
    else if(op==='close')dialog.close()
    else if(op==='refresh')await refresh()
    else if(op==='remove')dialog.innerHTML=`<h2>删除这条内容？</h2><p>${E(active.name)} 将从中转站删除，其他设备也无法再取件。</p><div class="st-tools">${button('close','取消')}${button('confirm','确认删除','st-primary')}</div>`
    else if(op==='copy'){await copy(find('.st-preview'));dialog.close();notice('已复制')}
+   else if((op==='upload'||op==='download')&&inCall()){
+    dialog.innerHTML=`<h2>继续选择文件？</h2><p>打开系统文件选择器会结束当前智齿视频通话，即使取消选择也会挂断。</p><div class="st-tools">${button('close','保持通话')}${button('pick-'+op,'继续选择','st-primary')}</div>`
+    if(!dialog.open)dialog.showModal()
+   }
+   else if(op==='pick-upload'||op==='pick-download')await perform(op.slice(5))
    else if(['upload','text','download','confirm','logout'].includes(op))await perform(op==='confirm'?'remove':op)
-  }catch(e){notice(op==='copy'?'复制失败，请长按文字选取':e.message)}
+  }catch(e){if(open)notice(op==='copy'?'复制失败，请长按文字选取':e.message)}
  }
  addEventListener('duoStation',reply)
  ask('status').then(r=>ready(r.mounts)).catch(e=>login(e.message))
@@ -211,6 +278,7 @@ export function mountStation(pages,notice){
  },4000)
  const close=()=>{
   open=false;epoch++;clearInterval(timer);removeEventListener('duoStation',reply)
+  if(transfer)transfer.update=null
   dialog.close();body.replaceChildren()
   for(const job of pending.values())clearTimeout(job.timeout)
   pending.clear()

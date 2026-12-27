@@ -25,6 +25,9 @@ final class Station {
     private volatile JSONArray mounts;
     private volatile boolean closed;
     private volatile int aborted;
+    private int transfer;
+    private boolean committing;
+    private HttpsURLConnection wire;
     private JSONObject picking;
     Station(Activity activity, Consumer<JSONObject> reply){app=activity;event=reply;}
     private static class Notice extends IOException {Notice(String s){super(s);}}
@@ -37,6 +40,7 @@ final class Station {
         app.runOnUiThread(()->{if(!closed)event.accept(out);});
     }
     private void error(int seq,String msg){
+        release(seq);
         JSONObject out=pair("message",msg);
         try{out.put("signedOut",ticket.isEmpty());}catch(JSONException ignored){}
         emit(seq,out);
@@ -44,6 +48,27 @@ final class Station {
     void close(){closed=true;ticket="";picking=null;jobs.shutdownNow();}
     private void alive(int seq)throws Notice{
         if(closed||seq==aborted||Thread.currentThread().isInterrupted())throw new Notice("传输已取消");
+    }
+    private synchronized boolean reserve(int seq){
+        if(transfer!=0||seq<=0)return false;
+        transfer=seq;committing=false;aborted=0;return true;
+    }
+    private synchronized void release(int seq){
+        if(transfer==seq){transfer=0;wire=null;}
+    }
+    // Cancel an in-flight chunk or read promptly. Once the actual save has
+    // started we must report its outcome, never suggest it can be undone.
+    private void stop(int seq){
+        HttpsURLConnection c;
+        synchronized(this){
+            if(seq<=0||seq!=transfer||committing)return;
+            aborted=seq;c=wire;
+        }
+        if(c!=null)c.disconnect();
+    }
+    private synchronized void commit(int seq,int percent)throws Notice{
+        alive(seq);committing=true;
+        emit(seq,pair("progress",percent));
     }
     void action(String raw,boolean gesture){
         jobs.execute(()->{
@@ -54,7 +79,7 @@ final class Station {
                 switch(op){
                     case "status":
                         emit(seq,pair("ok",true).put("mounts",ticket.isEmpty()?null:mounts));return;
-                    case "stop":aborted=b.optInt("target");return;
+                    case "stop":stop(b.optInt("target"));return;
                     case "upload":case "download":
                         app.runOnUiThread(()->{
                             if(closed)return;
@@ -64,6 +89,7 @@ final class Station {
                             i.addCategory(Intent.CATEGORY_OPENABLE).setType(sending?"*/*":"application/octet-stream");
                             if(!sending)i.putExtra(Intent.EXTRA_TITLE,b.optString("name").replace('/','_').replace('\\','_'));
                             i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,false);
+                            if(!reserve(seq)){error(seq,"另有文件正在传输，请稍后重试");return;}
                             picking=b;
                             try{app.startActivityForResult(i,sending?PICK:SAVE);}
                             catch(Exception e){picking=null;error(seq,"无法打开系统文件选择器");}
@@ -82,14 +108,16 @@ final class Station {
         Uri u=data==null?null:data.getData();
         if(result!=Activity.RESULT_OK||u==null)error(b.optInt("seq"),"已取消选择");
         else if((code==PICK)=="upload".equals(b.optString("op")))jobs.execute(()->run(b,u));
+        else error(b.optInt("seq"),"文件选择已失效，请重试");
         return true;
     }
     private void run(JSONObject b,Uri doc){
         int seq=b.optInt("seq");
         String op=b.optString("op");
+        boolean upload=op.equals("upload");
         try{
-            boolean upload=op.equals("upload");
             if(doc!=null){
+                alive(seq);
                 int flag=upload?Intent.FLAG_GRANT_READ_URI_PERMISSION:Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
                 if(!"content".equals(doc.getScheme())||doc.getAuthority()==null||
                     app.checkUriPermission(doc,Process.myPid(),Process.myUid(),flag)!=PackageManager.PERMISSION_GRANTED)
@@ -98,10 +126,17 @@ final class Station {
                 if(info!=null&&info.applicationInfo.uid==Process.myUid())throw new Notice("请使用系统文件选择器");
             }
             JSONObject out=upload?upload(seq,b,doc):request(seq,b,doc,null,0,0);
+            release(seq);
+            if("logout".equals(op))ticket="";
             emit(seq,out);
-        }catch(Notice e){error(seq,e.getMessage());}
-        catch(Exception e){error(seq,seq==aborted?"传输已取消":doc!=null?"传输中断，请检查文件和网络后重试":"未能连接中转站，请检查网络后重试");}
-        finally{if("logout".equals(op))ticket="";}
+        }catch(Exception e){
+            if("logout".equals(op))ticket="";
+            String message=seq==aborted?"传输已取消":e instanceof Notice?e.getMessage():
+                    upload&&committing?"尚未确认写入结果，请刷新后再决定是否重试":
+                    doc!=null?"传输中断，请检查文件和网络后重试":"未能连接中转站，请检查网络后重试";
+            if(doc!=null&&!upload)message+="。目标位置可能有不完整文件，请检查后再重试";
+            error(seq,message);
+        }
     }
     private JSONObject upload(int seq,JSONObject b,Uri file)throws Exception{
         ContentResolver resolver=app.getContentResolver();
@@ -123,11 +158,11 @@ final class Station {
                 long next=request(seq,pair("batch",batch),null,buf,n,offset).getLong("written");
                 if(next!=offset+n)throw new IOException();
                 offset=next;
-                int pct=(int)(99*offset/size);
+                int pct=Math.min(98,(int)(99*offset/size));
                 if(pct!=previous){emit(seq,pair("progress",pct));previous=pct;}
             }
             if(stream.read()!=-1)throw new IOException();
-            alive(seq);
+            commit(seq,99);
             JSONObject out=request(seq,pair("op","finish").put("batch",batch),null,null,0,0);
             done=true;return out;
         }finally{
@@ -142,6 +177,9 @@ final class Station {
         if(!device.matches("[0-9a-f]{64}"))throw new Notice("请先完成智齿设备绑定");
         HttpsURLConnection c=(HttpsURLConnection)new URL(new URL(LocalSite.SAND_EXIT),path).openConnection();
         try{
+            synchronized(this){
+                if(seq==transfer&&!committing&&!op.equals("cancel")){alive(seq);wire=c;}
+            }
             c.setConnectTimeout(8000);c.setReadTimeout(op.equals("finish")?610000:45000);
             c.setRequestMethod("POST");c.setDoOutput(true);c.setUseCaches(false);c.setInstanceFollowRedirects(false);
             c.setRequestProperty("X-Zhichi-Install",device);
@@ -166,15 +204,17 @@ final class Station {
                     if(!"application/octet-stream".equals(c.getContentType())||size<=0||
                             !Long.toString(size).equals(c.getHeaderField("Content-Length")))throw new IOException();
                     long written=0;int previous=-1;
+                    alive(seq);
                     try(OutputStream out=app.getContentResolver().openOutputStream(save,"wt")){
                         while((n=in.read(buf))!=-1){
                             alive(seq);
                             if((written+=n)>size)throw new IOException();
                             out.write(buf,0,n);
-                            int pct=(int)(written*100/size);
+                            int pct=Math.min(99,(int)(written*100/size));
                             if(previous!=pct){emit(seq,pair("progress",pct));previous=pct;}
                         }
                         if(written!=size)throw new IOException();
+                        commit(seq,100);
                     }
                     return pair("ok",true);
                 }
@@ -193,6 +233,9 @@ final class Station {
                 result.remove("session");
                 return result;
             }
-        }finally{c.disconnect();}
+        }finally{
+            synchronized(this){if(wire==c)wire=null;}
+            c.disconnect();
+        }
     }
 }

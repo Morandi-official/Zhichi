@@ -226,7 +226,7 @@ function goto(page,keep=false){
  if(inHall()&&(keep||page==='home'))pages.firstChild.scrollTop=scroll;
  if(page!=='play')desk.scene(page==='reader'||menuHeld?'silent':'menu');
  if(page==='reader')reader=mountReader();
- if(page==='station')unmountPage=mountStation(pages,notice);
+ if(page==='station')unmountPage=mountStation(pages,notice,()=>!!phone.s);
  if(page==='storage')unmountPage=mountStorage(pages,notice);
  if(page==='day')unmountPage=mountDay(id('day'),self,notice,buzz);
  if(page==='studio')unmountPage=mountStudio(desk,notice,resumeMenu);
