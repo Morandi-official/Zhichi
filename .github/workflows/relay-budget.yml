@@ -1,0 +1,55 @@
+name: Browse and call relay under shared uplink pressure
+on:
+  workflow_dispatch:
+    inputs:
+      paired:
+        description: Reviewed paired commit (full Git SHA)
+        required: true
+        default: '450585397729cfc65cb96ece1304f6a8b45aafbf'
+        type: string
+permissions: {}
+jobs:
+  relay:
+    if: >-
+      github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
+      github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [steady, radio, stall]
+    steps:
+      - name: Validate paired source identifier
+        env:
+          PAIRED: ${{ inputs.paired }}
+        run: '[[ "$PAIRED" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.paired }}
+          sparse-checkout: |
+            server
+            tests
+            web
+      - name: Install pinned dependencies without lifecycle scripts
+        env:
+          PAIRED: ${{ inputs.paired }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PAIRED"
+          node --version
+          npm ci --no-fund --no-audit --ignore-scripts --omit=optional
+      - name: Exercise a synthetic pair over loopback only
+        env:
+          CASE: ${{ matrix.scenario }}
+        run: |
+          case "$CASE" in
+            radio)  args=(BROWSE_RADIO=1 BROWSE_SECONDS=120);;
+            steady) args=(BROWSE_STEADY=1 BROWSE_SECONDS=90);;
+            stall)  args=(BROWSE_SECONDS=30);;
+            *) exit 1;;
+          esac
+          env -i PATH="$PATH" BROWSE_CAMERA=60 "${args[@]}" timeout 200 node tests/browse-call-soak.mjs
