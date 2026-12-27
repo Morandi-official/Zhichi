@@ -1,4 +1,4 @@
-name: Native Hongguo TV and Legado via the Android hall
+name: Native bookshelf search, chapter resume and TV regression
 on: workflow_dispatch
 permissions: {}
 jobs:
@@ -7,7 +7,7 @@ jobs:
       github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
       github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
       github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
-    name: Offline native TV, task resume, hall, bookshelf and relaunch
+    name: Offline reader shelf, paragraph position and activity handoff
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -38,10 +38,10 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          git -C source fetch --quiet --no-tags --filter=blob:none origin 7b1d8185b49b581286bc4a462e48f5672efa2790
-          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 7b1d8185b49b581286bc4a462e48f5672efa2790
-          git -C source checkout -q --detach 7b1d8185b49b581286bc4a462e48f5672efa2790
-          test "$(git -C source rev-parse HEAD)" = '7b1d8185b49b581286bc4a462e48f5672efa2790'
+          git -C source fetch --quiet --no-tags --filter=blob:none origin 35b9dd0348b0ddd4398ee99876e8155a8f48a819
+          git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 35b9dd0348b0ddd4398ee99876e8155a8f48a819
+          git -C source checkout -q --detach 35b9dd0348b0ddd4398ee99876e8155a8f48a819
+          test "$(git -C source rev-parse HEAD)" = '35b9dd0348b0ddd4398ee99876e8155a8f48a819'
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -56,9 +56,9 @@ jobs:
           umask 077
           cd source
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out154" 154 \
-            >"$RUNNER_TEMP/build154.log" 2>&1 || {
-              python3 -IB - "$RUNNER_TEMP/build154.log" <<'PYBUILD'
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out155" 155 \
+            >"$RUNNER_TEMP/build155.log" 2>&1 || {
+              python3 -IB - "$RUNNER_TEMP/build155.log" <<'PYBUILD'
           import sys,re
           s=open(sys.argv[1],errors="replace").read()
           for f,line in re.findall(r'File "[^"]*/(package.py|pack.py|player.py|build.py|app-build.mjs)", line (\d+)',s)[-5:]:
@@ -68,6 +68,6 @@ jobs:
           PYBUILD
               exit 1
             }
-          mv "$RUNNER_TEMP/out154/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+          mv "$RUNNER_TEMP/out155/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Verify both native modules on the offline AVD
         run: bash ci/reader-avd.sh

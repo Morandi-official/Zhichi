@@ -1,5 +1,5 @@
 """Offline smoke test of the shipped Android UI on a disposable API 35 AVD.
-Use accessibility and a built-in sample only. Never export any Android
+Use accessibility and two synthetic offline books only. Never export any Android
 screenshots, source contents, profiles, window trees or logcat.
 """
 from hashlib import sha256
@@ -69,7 +69,7 @@ def guard():
     check(sh('getprop', 'ro.kernel.qemu') == '1' or sh('getprop', 'ro.boot.qemu') == '1', 'emulator-only')
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
-    check('versionCode=154 ' in sh('dumpsys', 'package', APP), 'wrong-version')
+    check('versionCode=155 ' in sh('dumpsys', 'package', APP), 'wrong-version')
     isolated()
 
 
@@ -410,6 +410,205 @@ def hongguo(rows,reopen):
     isolated()
     return rows
 
+BOOK_CHIP = '搜正文'
+SHEET = '书架全文搜索'
+QUERY = 'blueorchid'
+SHELF_TITLES = ('dunerose', 'cloudelm')
+READER_MAIN = 'io.legado.app.ui.main.MainActivity'
+
+
+def shelf_fixture(phase):
+    """Instrument only a cold, synthetic installation, not a user's database."""
+    check(phase in ('seed', 'progress'), 'fixture-phase')
+    guard()
+    sh('am', 'force-stop', APP)
+    check(not sh('pidof', APP + ':reader', soft=True), 'reader-busy')
+    result = sh('am', 'instrument', '-w', '-e', 'phase', phase,
+                'cn.twoplay.shelfprobe/.ShelfFixture', timeout=55)
+    match = re.search(r'\bshelfcheck=([a-zA-Z0-9-]+)', result)
+    check(match is not None, 'shelf-fixture-unavailable')
+    check(match[1] == 'ok', 'shelf-fixture-' + match[1][:48])
+    check('INSTRUMENTATION_CODE: -1' in result, 'shelf-fixture-failed')
+    sh('am', 'force-stop', APP)
+    isolated()
+
+
+def shelf_foreground():
+    activity = sh('dumpsys', 'activity', 'activities')
+    return any(READER_MAIN in s and 'ResumedActivity' in s for s in activity.splitlines())
+
+
+def clean_label(n):
+    return ''.join(n.split()).casefold()
+
+
+def shelf_nodes():
+    if not shelf_foreground():
+        return []
+    path = '/data/local/tmp/reader-ui.xml'
+    if 'dumped' not in sh('uiautomator', 'dump', path, soft=True).lower():
+        return []
+    try:
+        tree = ET.fromstring(adb('exec-out', 'cat', path, soft=True))
+    except (ValueError, ET.ParseError):
+        return []
+    cells = []
+    for node in tree.iter('node'):
+        if node.get('package') != APP or node.get('enabled') != 'true':
+            continue
+        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        if bounds is None:
+            continue
+        x, y, u, v = map(int, bounds.groups())
+        if not (0 <= x < u <= 540 and 0 <= y < v <= 1200):
+            continue
+        center = ((x+u)//2, (y+v)//2)
+        if node.get('class') == 'android.widget.EditText':
+            cells.append(('#input', *center))
+        for attr in ('text', 'content-desc'):
+            text = clean_label(node.get(attr, ''))
+            if text:
+                cells.append((text, *center))
+    return cells
+
+
+def shelf_text(rows):
+    return ' '.join(label for label, _, _ in rows)
+
+
+def shelf_find(rows, text, exact=True):
+    target = clean_label(text)
+    return next(((x, y) for s, x, y in rows if s == target or not exact and target in s), None)
+
+
+def shelf_tap(rows, text, exact=True):
+    point = shelf_find(rows, text, exact)
+    check(point and shelf_foreground(), 'shelf-control-unavailable')
+    sh('input', 'tap', *map(str, point))
+    time.sleep(.55)
+
+
+def shelf_wait(predicate, seconds=35):
+    end = time.monotonic() + seconds
+    last = None
+    while time.monotonic() < end:
+        rows = shelf_nodes()
+        blob = shelf_text(rows)
+        # Log only fixed fixture controls and aggregate counts.
+        flags = (BOOK_CHIP, SHEET, '#input', '搜索', '未找到', *SHELF_TITLES,
+                 'amberdock', 'silverpier', QUERY, 'mooncord', 'sunwire',
+                 '正在搜索书架', '没有可搜索', '已缓存的正文', '暂时无法定位', '搜索暂不可用')
+        counts = re.search(r'已搜(\d+)本·(\d+)章·(\d+)处', blob)
+        state = (len(rows), tuple(i for i, s in enumerate(flags) if s in blob),
+                 counts.groups() if counts else ())
+        if state != last:
+            print('CHECK shelf nodes, flags, search counts', *state, flush=True)
+            last = state
+        if not rows:
+            time.sleep(.6)
+            continue
+        for text, failure in [('暂时无法定位', 'reader-navigation'),
+                              ('搜索暂不可用', 'native-reader-api'),
+                              ('没有可搜索的书', 'shelf-filter'),
+                              ('没有已缓存的正文', 'native-cache')]:
+            if text in blob:
+                raise ProbeError(failure)
+        if predicate(rows, blob):
+            return rows
+        time.sleep(.6)
+    check(shelf_foreground(), 'reader-not-foreground')
+    raise ProbeError('reader-expected-ui-missing')
+
+
+def at_fixture_shelf(rows, blob):
+    return shelf_find(rows, BOOK_CHIP) and SHEET not in blob and all(t in blob for t in SHELF_TITLES)
+
+
+def shelf_open(rows):
+    shelf_tap(rows, BOOK_CHIP)
+    return shelf_wait(lambda r, b: SHEET in b and shelf_find(r, '#input')
+                      and shelf_find(r, '关闭') and shelf_find(r, '搜索'))
+
+
+def shelf_query(rows, query):
+    check(query in (QUERY, 'mistysunrise'), 'fixture-query')
+    shelf_tap(rows, '#input')
+    sh('input', 'text', query)
+    rows = shelf_wait(lambda r, b: shelf_find(r, query) and SHEET in b and shelf_find(r, '搜索'))
+    shelf_tap(rows, '搜索')
+
+
+def at_fixture_paragraph(rows, text):
+    # Distinguish the native reader's actual text from a snippet in the dialog.
+    return (not shelf_find(rows, BOOK_CHIP) and SHEET not in text and not shelf_find(rows, '#input')
+            and 'mooncord' in text and QUERY in text and 'sunwire' not in text)
+
+
+def leave_paragraph():
+    # Let the native reader commit its page position on navigation away.
+    time.sleep(1.6)
+    for _ in range(3):
+        check(shelf_foreground(), 'reader-back-not-foreground')
+        sh('input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(1.2)
+        rows = shelf_nodes()
+        if at_fixture_shelf(rows, shelf_text(rows)):
+            time.sleep(1.6)
+            return rows
+        if not rows:
+            return shelf_wait(at_fixture_shelf, 20)
+    raise ProbeError('reader-back-no-shelf')
+
+
+def search_fixture_books():
+    step('two offline synthetic books on native shelf')
+    rows = shelf_wait(at_fixture_shelf)
+    step('native search no matches and close')
+    shelf_query(shelf_open(rows), 'mistysunrise')
+    rows = shelf_wait(lambda r, b: '未找到' in b and '已搜2本·6章·0处' in b)
+    shelf_tap(rows, '关闭')
+    rows = shelf_wait(at_fixture_shelf)
+    print('PASS offline no-match search across six chapters, sheet closes and reopens', flush=True)
+
+    step('native search two books and two matching paragraphs')
+    shelf_query(shelf_open(rows), QUERY)
+    rows = shelf_wait(lambda r, b: '已搜2本·6章·2处' in b and
+                      all(label in b for label in (*SHELF_TITLES, 'amberdock', 'silverpier'))
+                      and any('mooncord' in s and QUERY in s for s, _, _ in r))
+    print('PASS both independent books and correct chapter labels in results', flush=True)
+
+    step('click a matching paragraph in chapter three')
+    snippet = next(s for s, _, _ in rows if 'mooncord' in s and QUERY in s)
+    shelf_tap(rows, snippet)
+    shelf_wait(at_fixture_paragraph, 55)
+    print('PASS native body reached the matching paragraph, not a chapter heading or search snippet', flush=True)
+    step('native search return, persistent chapter and nonzero offset')
+    leave_paragraph()
+    shelf_fixture('progress')
+    print('PASS native progress near the match and no change to the other book', flush=True)
+
+    step('open the saved position from the bookshelf after cold restart')
+    sh('logcat', '-c')
+    tap(start(), '阅读', True)
+    seeded()
+    rows = shelf_wait(lambda r, b: at_fixture_shelf(r, b) or at_fixture_paragraph(r, b), 55)
+    if at_fixture_paragraph(rows, shelf_text(rows)):
+        rows = leave_paragraph()
+    shelf_tap(rows, 'cloudelm', False)
+    shelf_wait(at_fixture_paragraph, 55)
+    print('PASS reopening from the original shelf resumed the matched paragraph', flush=True)
+    step('reader back to original shelf and app hall')
+    leave_paragraph()
+    for _ in range(4):
+        sh('input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(.55)
+        if foreground():
+            break
+    hall()
+    isolated()
+    print('PASS reader back to shelf, app hall and airplane mode still enabled', flush=True)
+
+
 def main():
     guard()
     count, recommended = catalogue()
@@ -438,6 +637,8 @@ def main():
         if foreground():break
     hall()
     print('PASS Android back to the hall',flush=True)
+    step('seed two synthetic books with six chapters in the cold AVD')
+    shelf_fixture('seed')
     step('open native a second time')
     sh('am','force-stop',APP)
     sh('logcat','-c')
@@ -446,6 +647,7 @@ def main():
     seeded()
     isolated()
     print('PASS second launch, without reinstall or network',flush=True)
+    search_fixture_books()
     print('PASS offline single APK Hongguo TV and Legado regression',flush=True)
 
 if __name__=='__main__':
