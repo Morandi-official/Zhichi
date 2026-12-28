@@ -62,6 +62,8 @@ old=sources('previous.apk',48)
 cur=sources('smoke.apk',48)
 extra=[url for url in cur if url not in old]
 assert not extra and old==cur
+with ZipFile('previous.apk') as previous, ZipFile('smoke.apk') as current:
+    assert previous.read('reader/sources.json')==current.read('reader/sources.json')
 shelf=Path('shelf-smoke')
 (shelf/'assets').mkdir()
 (shelf/'assets'/'expected.json').write_text(json.dumps({'old':old,'extra':extra,'code':int(os.environ['UPGRADE_VERSION'])}))

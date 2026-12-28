@@ -155,7 +155,7 @@ final class UpgradeGate {
                 Integer.toString(ceiling))==2+(migrated?Math.max(0,extra.length()-1):0));
         stage="batches";
         need(scalar(db,"SELECT count(*) FROM zhichi_reader_seeds WHERE id LIKE 'batch:%'")==
-                (migrated||old.length()==48?2:1));
+                (migrated&&extra.length()>0?2:1));
     }
 
     static void run(ShelfFixture test,String phase) throws Exception {
