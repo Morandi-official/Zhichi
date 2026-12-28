@@ -357,6 +357,14 @@
    table('stats',['使用场景','构建号','样本','通话 FPS','同步 FPS','RTT','硬件占比','最近记录'],
      (s.metrics||[]).map(m=>[activities[m.activity]??m.activity,number(m.build),number(m.n),
        number(m.callFps),number(m.syncFps),number(m.rtt,' ms'),number(m.hw,'%'),when(m.last)]),'暂无双人性能样本');
+   const tenths=x=>Number.isFinite(x)?number(x/10):'—';
+   const failures=['','未能打开','进程未响应','进程退出','等待首页超时'];
+   table('carStats',['采样时间','构建号','页面','启动','播放器首帧','加载首帧','交互 FPS','全程 FPS','触控 P95','最长触控','触控样本','帧耗时 P95','最长帧','屏幕 Hz','采样时长'],
+    (s.car||[]).map(m=>[when(m.at),number(m.build),failures[m.failure]||
+      ((['','加载','过渡','播放'][m.screen]||'未知')+(['',' · 竖',' · 横'][m.orient]||'')),
+      m.cold===1?'冷':m.cold===0?'热':'—',number(m.start),number(m.loader),tenths(m.active10),
+      tenths(m.fps10),number(m.touch95),number(m.touchMax),number(m.samples),number(m.frame95),
+      number(m.frameMax),tenths(m.hz10),number(Math.round(m.span/100)/10,' 秒')]),'暂无网易云性能记录');
    $('issued').textContent=gifts.enabled?'已兑换 '+number(gifts.used)+' / '+number(gifts.total)+' 份':'兑换服务未开启';
    $('issue').hidden=!gifts.enabled;
    table('codes',['编号','金币','状态'],(gifts.items||[]).map(g=>

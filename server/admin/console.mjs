@@ -2,7 +2,7 @@ import {lookup} from './reports.mjs';
 import {promises as fs,readFileSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
 import {join} from 'node:path';
-import {metrics} from './metrics.mjs';
+import {metrics,carMetrics} from './metrics.mjs';
 import {verifyAdmin} from './openlist.mjs';
 import {issue} from './gifts.mjs';
 import {release,download} from './release.mjs';
@@ -84,7 +84,7 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
  }
  async function snapshot(){
    const g=hub.gifts;
-   const [disk,rows,apk,events,enabled]=await Promise.all([fs.statfs(dir),metrics(dir).catch(()=>[]),release(dir),audit.recent(),g.ready]);
+   const [disk,rows,apk,events,enabled,car]=await Promise.all([fs.statfs(dir),metrics(dir).catch(()=>[]),release(dir),audit.recent(),g.ready,carMetrics(dir).catch(()=>[])]);
    const unit=disk.bsize/1048576;
    const rooms=[...hub.rooms.values()].map(r=>({
      id:label(r),game:names[r.cinema?.app]||names[r.spectate?.game]||names[r.game]||'好友房间',
@@ -93,7 +93,7 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
    }));
    return {now:Date.now(),uptime:Math.floor(process.uptime()),rss:Math.round(process.memoryUsage().rss/1048576),
      storage:{free:Math.floor(disk.bavail*unit),total:Math.floor(disk.blocks*unit)},peers:hub.clients.size,
-     day:day.sockets.clients.size,previews:previews.clients.size,rooms,metrics:rows,release:apk,audit:events,
+     day:day.sockets.clients.size,previews:previews.clients.size,rooms,metrics:rows,car,release:apk,audit:events,
      gifts:{enabled,total:g.byId.size,used:g.used.size,items:enabled?[...g.byId.values()].slice(-100).reverse().map(({id,coins})=>({id,coins,used:g.used.has(id)})):[]}}
  }
  async function route(req,res){

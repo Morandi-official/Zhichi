@@ -1,4 +1,5 @@
 import {realpathSync} from 'node:fs';
+import {carPerformance} from './car-performance.mjs';
 import {station} from './station.mjs';
 import {Saves} from './admin/saves.mjs';
 import {createAdmin} from './admin/console.mjs';
@@ -15,11 +16,16 @@ export function listen(games,opts={}) {
  const hub=new Hub(games,{...opts,roomOpened:wake});
  const reports=opts.dir?sandReports(opts.dir):null;
  const saves=!local&&opts.members&&opts.dir?new Saves(realpathSync(opts.dir),opts.members):null;
+ const car=saves?carPerformance(opts.dir,opts.members):null;
  const files=saves?station({members:opts.members,dir:opts.dir,base:opts.openlist,config:opts.station}):null;
  const health=JSON.stringify({service:'duo',protocol:2,games:Object.keys(games)});
  function request(req,res){
    res.setHeader('Cache-Control','no-store');
    res.setHeader('X-Content-Type-Options','nosniff');
+   if(req.url==='/v1/car-performance'){
+     if(!car){res.statusCode=403;res.end();return}
+     car.receive(req,res).catch(()=>res.destroy());return
+   }
    if(['/v1/station','/v1/station/login','/v1/station/part'].includes(req.url)){
      if(!files){res.statusCode=403;res.end();return}
      files.receive(req,res).catch(()=>res.destroy());return
@@ -104,7 +110,7 @@ export function listen(games,opts={}) {
    timer=setTimeout(run,Math.max(1,Math.floor(dt-debt-(performance.now()-now))));
  }
  const reaper=setInterval(()=>{
-   hub.reap();day.reap();files?.reap();
+   hub.reap();day.reap();files?.reap();car?.reap();
    for(const [ip,rate] of rates)if(Date.now()-rate.time>120000)rates.delete(ip);
  },2000);
  srv.listen(opts.port??0,local?'127.0.0.1':'0.0.0.0',()=>{opts.ready?.(srv.address().port)});

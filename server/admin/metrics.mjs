@@ -1,5 +1,6 @@
 // Read the server's Diagnostics JSONL tail, never the directory contents or a
 // request-supplied filename. The allowlist mirrors server/diagnostics.mjs.
+import {validCar} from '../car-performance.mjs';
 import {constants} from 'node:fs';
 import {open,lstat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
@@ -45,7 +46,8 @@ function record(groups,row,day,now){
   }
 }
 
-async function scan(dir,now){
+async function scan(dir,now,car=false){
+  const samples=[];
   const root=await lstat(dir).catch(e=>{if(!missing(e))throw e});
   if(!root?.isDirectory())return [];
   const groups=new Map(),buf=Buffer.alloc(BYTES);
@@ -72,12 +74,17 @@ async function scan(dir,now){
         if(end-prev>1&&end-prev<=4096){
           let row;
           try{row=JSON.parse(data.toString('utf8',prev+1,end))}catch{}
-          record(groups,row,day,now);
+          if(car){
+            if(Number.isSafeInteger(row?.at)&&row.at>=day-120000&&row.at<day+DAY&&row.at<=now&&
+               Number.isInteger(row.build)&&row.build>=162&&row.build<=9999&&validCar(row.metrics))
+               samples.push({at:row.at,build:row.build,...row.metrics})
+          }else record(groups,row,day,now);
         }
         end=prev;
       }
     }finally{await f.close()}
   }
+  if(car)return samples.sort((a,b)=>b.at-a.at).slice(0,32);
   return [...groups.values()].sort((a,b)=>b.last-a.last)
     .map(({activity,build,last,n,callFps,syncFps,rtt,hw})=>({
       activity,build,last,n,callFps:mean(callFps),syncFps:mean(syncFps),rtt:mean(rtt),hw:mean(hw)
@@ -85,13 +92,15 @@ async function scan(dir,now){
 }
 
 // Coalesce polls, keep a bounded cache and never retain raw rows or pair IDs.
-export async function metrics(dir){
-  const key=resolve(dir,'performance'),now=Date.now();
+export const metrics=dir=>snapshot(dir,false);
+export const carMetrics=dir=>snapshot(dir,true);
+async function snapshot(dir,car){
+  const key=resolve(dir,'performance',car?'car':'.'),now=Date.now();
   let entry=cache.get(key);
   if(!entry||now<entry.at||now-entry.at>=TTL){
     cache.delete(key);
     if(cache.size>=4)cache.delete(cache.keys().next().value);
-    entry={at:now,result:scan(key,now)};
+    entry={at:now,result:scan(key,now,car)};
     cache.set(key,entry);
   }
   try{return (await entry.result).map(g=>({...g}))}

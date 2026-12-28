@@ -229,3 +229,5 @@ dialog p{font-size:15px;margin-top:13px;overflow-wrap:anywhere}
  #profiles .member{padding:14px}
  .wallet{grid-template-columns:1.55fr 1fr 1fr 1fr 1fr}
 }
+
+#quality details{margin-top:18px}#quality summary{cursor:pointer;font-weight:650;padding-block:8px}#carStats .list{max-height:24rem;overflow:auto}
