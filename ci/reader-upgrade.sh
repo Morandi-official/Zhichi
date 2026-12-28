@@ -27,11 +27,9 @@ for item in ('PROFILE_UPGRADE_ONLY=1 AVD_SCREEN=normal', 'source "$base/reader-b
              'airplane-mode enable', 'PASS isolated API 35 AVD before install'):
     assert start.count(item)==1
 assert '\nadb install' not in start
-# Adapt the one hard-coded version gate in the parent harness, never skip it.
-import re
-assert sys.argv[3] in ('160','162')
-start,n=re.subn(r'^test "\$version" = 16[01]$', 'test "$version" = '+sys.argv[3], start, flags=re.M)
-assert n==1
+# Require the reviewed runtime gate to match the pinned upgrade build.
+assert sys.argv[3].isdecimal()
+assert start.splitlines().count('test "$version" = '+sys.argv[3])==1
 with Path(sys.argv[2]).open('x') as f:f.write(start)
 BOOT
 source "$base/upgrade-boot.sh"
