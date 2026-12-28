@@ -28,7 +28,23 @@ const station={owner:3,mounts:['local','mobile','quark'].map((id,i)=>({
  id,label:'QA'+i,folder:'/test/'+id,tag:rnd(6)
 }))};
 const token=rnd(),pass=rnd(8),files=new Map();
-let gets=0,puts=0,removed=0;
+const folders=new Set(['/','/vault','/test',...station.mounts.map(s=>s.folder)]);
+const parcel=Buffer.from('ChromiumOpenList\n'.repeat(126000)+'Android\n');
+const report=Buffer.from('aurora-pocket\n');
+const local='/test/local/OT1-'+station.mounts[0].tag+'-';
+const drive={preview:0,upload:0,rename:0,mkdir:0,download:0,move:0,share:0,keep:0};
+let gets=0,puts=0,removed=0,started=false;
+function entry(path,data){
+ assert(!files.has(path)&&!folders.has(path));
+ files.set(path,{name:path.split('/').pop(),size:data.length,sign:rnd(),is_dir:false,data})
+}
+entry('/vault/note.txt',report);
+function status(){
+ const stored=path=>files.get(path)?.data.equals(parcel)===true;
+ return {puts,gets,removed,remaining:[...files.keys()].filter(k=>k.startsWith('/test/')).length,
+  drive,valid:started&&folders.has('/vault/archive')&&stored('/vault/archive/atlas.txt')&&
+   stored('/vault/atlas.txt')&&files.get('/vault/note.txt')?.data.equals(report)===true&&files.size===3}
+}
 const disk=createServer(async(req,res)=>{
  const u=new URL(req.url,'http://127.0.0.1');
  const reply=(data,code=200)=>res.end(JSON.stringify({code,data}));
@@ -44,27 +60,66 @@ const disk=createServer(async(req,res)=>{
   const name=decodeURIComponent(u.pathname.slice(2));
   const file=files.get(name);
   assert(file&&u.searchParams.get('sign')===file.sign&&!req.headers.authorization);
-  gets++;return res.end(file.data)
+  if(name.startsWith(local))gets++;
+  else if(name==='/vault/note.txt')drive.preview++;
+  else if(name==='/vault/atlas.txt')drive.download++;
+  else assert.equal(name,'/vault/archive/atlas.txt');
+  res.setHeader('Content-Length',file.size);
+  return res.end(file.data)
  }
  assert.equal(req.headers.authorization,token);
  if(u.pathname==='/api/me')return reply({id:3,role:2,base_path:'/',disabled:false});
  if(u.pathname==='/api/fs/put'){
   const path=decodeURIComponent(req.headers['file-path']);
-  assert(path.startsWith('/test/local/OT1-'+station.mounts[0].tag+'-'));
   assert.equal(+req.headers['content-length'],raw.length);
   assert(raw.length>0&&!files.has(path));
-  files.set(path,{name:path.split('/').pop(),size:raw.length,sign:rnd(),is_dir:false,data:raw});
-  puts++;
+  if(path.startsWith(local)){
+   if(started){
+    assert(raw.equals(parcel)&&path.endsWith('-f-'+Buffer.from('atlas.txt').toString('base64url')+'.bin'));
+    drive.share++
+   }
+   puts++
+  }else{
+   assert(started&&raw.equals(parcel));
+   if(path==='/vault/parcel.txt')drive.upload++;
+   else{assert.equal(path,'/vault/atlas.txt');drive.keep++}
+  }
+  entry(path,raw);
   return reply(null)
  }
  const b=JSON.parse(raw);
  if(u.pathname==='/api/fs/list'){
-  const content=[...files.values()].filter(f=>files.has(b.path+'/'+f.name)).map(({data,...entry})=>entry);
-  return reply({content,total:content.length})
+  assert(folders.has(b.path));
+  if(!started&&b.path==='/vault'){
+   assert(puts===2&&gets===2&&removed===2&&files.size===1);
+   started=true
+  }
+  const child=p=>p!=='/'&&(p.slice(0,p.lastIndexOf('/'))||'/')===b.path;
+  const content=[...[...folders].filter(child).map(p=>({name:p.split('/').pop(),is_dir:true,size:0})),
+   ...[...files].filter(([p])=>child(p)).map(([, {data,...row}])=>row)];
+  const page=b.page||1,n=b.per_page||100;
+  return reply({content:content.slice((page-1)*n,page*n).map(row=>({...row,modified:'2025-01-02T03:04:05Z'})),total:content.length})
+ }
+ if(u.pathname==='/api/fs/mkdir'){
+  assert.equal(b.path,'/vault/archive');
+  assert(!folders.has(b.path));
+  folders.add(b.path);drive.mkdir++;return reply(null)
+ }
+ if(u.pathname==='/api/fs/rename'){
+  assert.equal(b.path,'/vault/parcel.txt');assert.equal(b.name,'atlas.txt');
+  entry('/vault/atlas.txt',files.get(b.path).data);
+  assert(files.delete(b.path));drive.rename++;return reply(null)
+ }
+ if(u.pathname==='/api/fs/move'){
+  assert.equal(b.src_dir,'/vault');assert.equal(b.dst_dir,'/vault/archive');
+  assert.deepEqual(b.names,['atlas.txt']);
+  entry('/vault/archive/atlas.txt',files.get('/vault/atlas.txt').data);
+  assert(files.delete('/vault/atlas.txt'));drive.move++;return reply(null)
  }
  assert.equal(u.pathname,'/api/fs/remove');
  assert.equal(b.names.length,1);
- assert(files.delete(b.dir+'/'+b.names[0]));
+ const path=b.dir+'/'+b.names[0];
+ assert(path.startsWith(local)&&files.delete(path));
  removed++;
  reply(null)
 });
@@ -125,7 +180,7 @@ reply({port:svc.srv.address().port,pass,code:grant.code});
 for await(const op of stream){
  if(op==='stop')break;
  if(op==='metrics')reply(await carCounts());
- if(op==='status')reply({puts,gets,removed,remaining:files.size,saves,arrivals,claims,retired:!members.device(old)})
+ if(op==='status')reply({...status(),saves,arrivals,claims,retired:!members.device(old)})
 }
 const done=once(svc.srv,'close');
 svc.close();svc.srv.closeAllConnections();await done;

@@ -70,7 +70,7 @@ def guard():
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
     package = sh('dumpsys', 'package', APP)
-    check('versionCode=163 ' in package and re.search(r'^\s*versionName=1\.9\.1-ci\.163\s*$', package, re.M),
+    check('versionCode=164 ' in package and re.search(r'^\s*versionName=1\.9\.1-ci\.164\s*$', package, re.M),
           'wrong-version')
     isolated()
 
@@ -731,9 +731,9 @@ def station_profile(landing):
     step('offline transfer form and separate original bookshelf')
     isolated()
     tap(landing,'我的',True)
-    open_profile_item('文件中转站')
-    rows=wait_for(lambda r: '文件中转站' in compact(r) and '登录OpenList' in compact(r)
-                  and '登录中转站' in compact(r))
+    open_profile_item('网盘与中转')
+    rows=wait_for(lambda r: '网盘与中转' in compact(r) and '登录OpenList' in compact(r)
+                  and locate(r,'登录'))
     check(not any(x in compact(rows) for x in ('需要在新版','请求超时','正在连接')), 'station-bridge')
     # Inspect only the signed-out form. Never submit credentials or choose files.
     check(foreground(),'station-not-in-host')

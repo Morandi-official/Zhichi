@@ -79,6 +79,8 @@ class Transfer:
                 continue
             if node.get('class') == 'android.widget.EditText':
                 rows.append(('#edit', *point))
+                if node.get('focused')=='true':
+                    rows.append(('#focused-edit', *point))
             for key in ('text', 'content-desc'):
                 value = node.get(key, '').strip()
                 if value:
@@ -130,9 +132,10 @@ class Transfer:
         self.wait(hall)
         self.api['isolated']()
 
-    def documents(self, saving):
+    def documents(self, saving, filename='parcel.txt'):
         # Use only the two system picker packages on the clean offline emulator.
         # Never print the dump, filenames from the system or EditText values.
+        _require(filename in ('parcel.txt','atlas.txt'))
         path = '/data/local/tmp/qa-picker.xml'
         menu = False
         selected = False
@@ -165,8 +168,8 @@ class Transfer:
                     name = node.get(label,'').lower()
                     if name:
                         controls[name] = ((x+u)//2,(y+w)//2)
-            target = 'save' if saving else 'parcel.txt'
-            if target in controls and (not saving or 'parcel.txt' in controls):
+            target = 'save' if saving else filename
+            if target in controls and (not saving or filename in controls):
                 self.sh('input','tap',*map(str,controls[target]))
                 return
             if menu and 'downloads' in controls and not selected:
@@ -204,13 +207,13 @@ class Transfer:
         self.step('station-login')
         rows=self.wait(lambda r,s: locate(r,'我的',True))
         self.api['tap'](rows,'我的',True)
-        self.api['open_profile_item']('文件中转站')
+        self.api['open_profile_item']('网盘与中转')
         fields=lambda r: [(x,y) for k,x,y in r if k=='#edit']
-        rows=self.wait(lambda r,s: len(fields(r))==2 and '登录中转站' in s)
+        rows=self.wait(lambda r,s: len(fields(r))==2 and locate(r,'登录'))
         enter(fields(rows)[0],'offline')
         rows=self.wait(lambda r,s: len(fields(r))==2 and 'offline' in s)
         enter(fields(rows)[1],os.environ['QA_OPENLIST'])
-        click('登录中转站')
+        self.api['tap'](self.wait(lambda r,s: locate(r,'登录')), '登录')
         self.step('station-text')
         rows=self.wait(lambda r,s: '还没有待取内容' in s and (fields(r) or locate(r,'中转文字')))
         enter((fields(rows) or [locate(rows,'中转文字')])[0],'letters161')
@@ -252,6 +255,113 @@ class Transfer:
         self.alive()
         self.api['isolated']()
         print('PASS actual Android documents provider, multi-chunk file, byte match, confirmed delete, same process',flush=True)
+
+        self.drive(digest)
+
+    def drive(self, digest):
+        # All fixture names are synthetic. Match the visible control, not
+        # the top-level heading, an action menu or the "more" button.
+        self.api['isolated']()
+        locate=self.api['locate']
+        def click(label, entry=False):
+            def key(rows):
+                if locate(rows,label):return label
+                if entry:
+                    return next((k for k,_,_ in rows if k.startswith(label)
+                                 and '更多操作' not in k),None)
+            rows=self.wait(lambda r,s:key(r) is not None)
+            self.api['tap'](rows,key(rows))
+        def name(value,rename=False):
+            _require(value in ('atlas.txt','archive'))
+            rows=self.wait(lambda r,s:locate(r,'#focused-edit') or
+                           (locate(r,'#edit') and locate(r,'保存' if rename else '创建')))
+            if not locate(rows,'#focused-edit'):
+                _require(sum(k=='#edit' for k,x,y in rows)==1)
+                self.api['tap'](rows,'#edit')
+            _require(self.api['foreground']())
+            if rename:
+                # The UI preselects the stem only. Replace the entire
+                # synthetic name explicitly, including its .txt suffix.
+                self.sh('input','keyevent','KEYCODE_MOVE_END',*(['KEYCODE_DEL']*len('parcel.txt')))
+            self.sh('input','text',value)
+            time.sleep(.55)
+            if re.search(r'\bmInputShown=true\b',self.sh('dumpsys','input_method')):
+                self.sh('input','keyevent','KEYCODE_BACK')
+                time.sleep(.55)
+            self.wait(lambda r,s:value in s)
+            click('保存' if rename else '创建')
+        self.step('drive-vault')
+        click('网盘')
+        click('vault',True)
+        self.step('drive-preview')
+        click('note.txt',True)
+        click('预览')
+        self.wait(lambda r,s:'aurora-pocket' in s and locate(r,'返回'))
+        click('返回')
+        click('关闭')
+        self.step('drive-mkdir')
+        click('新建文件夹')
+        name('archive')
+        self.wait(lambda r,s:'archive' in s and 'note.txt' in s)
+        print('PASS private disk root, subfolder listing, preview and create folder',flush=True)
+        self.step('drive-upload')
+        # Reuse the native station receipt, previously verified byte for byte.
+        click('上传')
+        self.documents(False)
+        self.step('drive-rename')
+        click('parcel.txt',True)
+        click('重命名')
+        name('atlas.txt',True)
+        self.wait(lambda r,s:'atlas.txt' in s and 'parcel.txt' not in s and 'note.txt' in s)
+        self.step('drive-download')
+        target='/sdcard/Download/atlas.txt'
+        _require(not self.sh('ls',target,soft=True))
+        click('atlas.txt',True)
+        click('下载')
+        self.documents(True,'atlas.txt')
+        for _ in range(65):
+            self.alive()
+            if self.api['foreground']() and self.sh('sha256sum',target,soft=True).startswith(digest):
+                break
+            time.sleep(.5)
+        else:
+            raise RuntimeError('drive receipt mismatch')
+        print('PASS disk upload, full rename and native DocumentsUI download with identical bytes',flush=True)
+        self.step('drive-move')
+        click('atlas.txt',True)
+        click('移动')
+        click('archive',True)
+        click('移动到这里')
+        self.wait(lambda r,s:'archive' in s and 'note.txt' in s and 'atlas.txt' not in s)
+        click('archive',True)
+        self.wait(lambda r,s:'atlas.txt' in s and 'note.txt' not in s and locate(r,'vault'))
+        self.step('drive-to-station')
+        click('atlas.txt',True)
+        click('转到中转站')
+        click('确认中转')
+        click('中转站')
+        click('atlas.txt',True)
+        self.step('station-to-drive')
+        click('存到网盘')
+        # Folder picker starts in /vault/archive. Choose the parent
+        # breadcrumb to avoid overwriting the still-existing original.
+        click('vault')
+        self.wait(lambda r,s:'archive' in s and locate(r,'保存到这里'))
+        click('保存到这里')
+        self.step('station-remove-copy')
+        self.wait(lambda r,s:'待取内容' in s and 'atlas.txt' in s)
+        click('atlas.txt',True)
+        click('删除')
+        click('确认删除')
+        self.wait(lambda r,s:'还没有待取内容' in s)
+        self.step('drive-both-copies')
+        click('网盘')
+        self.wait(lambda r,s:'atlas.txt' in s and locate(r,'vault'))
+        click('vault')
+        self.wait(lambda r,s:all(x in s for x in ('archive','note.txt','atlas.txt')))
+        self.alive()
+        self.api['isolated']()
+        print('PASS move to subfolder, transfer and keep to parent, delete only staged copy, both disk files remain',flush=True)
 
     def run(self, value):
         self.api['guard']()

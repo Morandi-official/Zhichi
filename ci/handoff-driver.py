@@ -35,8 +35,11 @@ def run():
                 time.sleep(.4)
             check(row['retired'] and row['claims']==1 and row['arrivals']>=2 and row['saves']>0,'unverified session')
             print('PASS old device retired, one recovery, new device authenticated twice and cloud save request verified',flush=True)
-            check(row['puts']==row['removed']==2 and row['gets']==2 and row['remaining']==0,'incomplete file test')
-            print('PASS exact station paths, two uploads and two receipts with no leftover items',flush=True)
+            check(row['puts']==row['removed']==3 and row['gets']==3 and row['remaining']==0,'incomplete file test')
+            print('PASS original text and file transfers plus round trip, three verified reads and no pending transfers',flush=True)
+            check(row.get('valid') and row['drive']==dict.fromkeys(
+                ('preview','upload','rename','mkdir','download','move','share','keep'),1),'incomplete drive test')
+            print('PASS exact folder operations, native document bytes and two independent stored copies',flush=True)
             def counters():
                 server.stdin.write('metrics\n')
                 server.stdin.flush()

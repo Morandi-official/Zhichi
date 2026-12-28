@@ -38,7 +38,7 @@ with (ci/'ephemeral-build.sh').open('x') as f:f.write(s)
 RECIPE
   cd source
   env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$base" \
-     JAVA_HOME="$JAVA_HOME_21_X64" bash "$ci/ephemeral-build.sh" "$base/inputs.tar.gz" "$base/test" 163 \
+     JAVA_HOME="$JAVA_HOME_21_X64" bash "$ci/ephemeral-build.sh" "$base/inputs.tar.gz" "$base/test" 164 \
      >"$base/qa-build.log" 2>&1 || { grep -E '^CHECK [a-zA-Z ]+$' "$base/qa-build.log"|tail -3; exit 1; }
   mv "$base/test/unsigned.apk" "$base/unsigned.apk"
   python3 -IB - "$base" <<'END'
@@ -60,7 +60,7 @@ s=Path(sys.argv[1]).read_text()
 marker='adb install --no-streaming smoke.apk >evidence/install.txt 2>&1'
 assert s.count(marker)==1
 s=s.split(marker,1)[0]+marker+'\n'
-for flag in ('source "$base/reader-boot.sh"', 'test "$version" = 163', 'airplane-mode enable','PASS isolated API 35 AVD before install'):
+for flag in ('source "$base/reader-boot.sh"', 'test "$version" = 164', 'airplane-mode enable','PASS isolated API 35 AVD before install'):
  assert s.count(flag)==1
 Path(sys.argv[2]).write_text(s)
 BOOT
