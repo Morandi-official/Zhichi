@@ -41,9 +41,9 @@ def guard(code):
     check(sh('getprop','ro.build.version.sdk')=='35' and 'Physical size: 540x1200' in sh('wm','size'),'wrong-device')
     offline()
     package=sh('dumpsys','package',APP)
-    name={159:'1.8.4-ci.159',165:'1.9.1-ci.165'}[code]
+    name={159:'1.8.4-ci.159',166:'1.9.1-ci.166'}[code]
     check('versionCode='+str(code)+' ' in package and 'versionName='+name in package.split(),'wrong-app-build')
-    if code==165:reader['guard']()
+    if code==166:reader['guard']()
     uids=dict(re.findall(r'package:(\S+)\s+uid:(\d+)',sh('pm','list','packages','-U','cn.twoplay')))
     check(all(p in uids for p in (APP,FLOAT,PAD)) and len({uids[p] for p in (APP,FLOAT,PAD)})==3,'distinct-UIDs')
     print('PASS isolated API 35, code',code,'distinct UIDs',flush=True)
@@ -304,7 +304,7 @@ def exercise(code,first):
     for phase in ('plain',aux):
         n=len(opens[code,phase])
         print('CHECK opens',code,phase,n,'of',2,flush=True)
-        if code==165 or phase=='plain':check(n==2,'missed-car-open')
+        if code==166 or phase=='plain':check(n==2,'missed-car-open')
         for k in ('-open','-scroll'):
             frames=summaries[code,phase+k]
             if frames:summarize(code,phase+k,frames)
@@ -344,14 +344,14 @@ def badge_reader():
 
 def main():
     compare=os.getenv('COMPARE_159')=='true'
-    guard(159 if compare else 165)
+    guard(159 if compare else 166)
     mask=calibrate()
     if compare:
         exercise(159,True)
-        note('same AVD, same scratch signer, offline update 159 to 165')
+        note('same AVD, same scratch signer, offline update 159 to 166')
         check('Success' in adb('install','-r','--no-streaming','smoke.apk',timeout=160),'upgrade')
         offline()
-    exercise(165,not compare)
+    exercise(166,not compare)
     if BADGE:badge_reader()
     print('PASS isolated', 'corner badge' if BADGE else 'picture in picture', 'calibration mask',mask,
           'No WeChat, call media, account, music playback or physical-device latency measurement.',flush=True)

@@ -2,7 +2,7 @@
 # No production signing, user device, account, playback, camera or microphone.
 set -euo pipefail
 umask 077
-[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(160|165)$ ]]
+[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(160|166)$ ]]
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
 [[ "$GITHUB_REPOSITORY" == Morandi-official/Zhichi && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$GITHUB_REPOSITORY_ID" == 1505056345 && "$GITHUB_ACTOR_ID" == 204281968 ]]

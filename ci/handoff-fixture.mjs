@@ -221,14 +221,14 @@ async function watch(){
   }
  });
  await waitUntil(()=>peer.readyState===1);
- peer.send(JSON.stringify({t:'hello',v:2,follow:1,bond:1,build:165,flash:1,call:1,cinema:1,...buddy}));
+ peer.send(JSON.stringify({t:'hello',v:2,follow:1,bond:1,build:166,flash:1,call:1,cinema:1,...buddy}));
  await waitUntil(()=>ready);
  peer.send(JSON.stringify({t:'bond',op:'ready',on:true}));
  peer.send(JSON.stringify({t:'bond',op:'watch'}));
  heartbeat=setInterval(()=>{if(peer?.readyState===1)peer.send(JSON.stringify({t:'ping',time:1}))},1800)
 }
 if(enabled){
- assert(members.auth({...buddy,build:165,repair:true})?.id);
+ assert(members.auth({...buddy,build:166,repair:true})?.id);
  await bindPair()
 }
 
