@@ -88,6 +88,7 @@ public final class MainActivity extends Activity {
     private volatile boolean foreground;
     private boolean paused, edgeToEdge;
     private CarSession music;
+    private CarUpload musicLog;
     private volatile WebView musicPage;
     private volatile long musicTouch=-5000;
     private volatile boolean musicLaunchOnly;
@@ -128,6 +129,11 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         music=new CarSession(this,getPackageName());
+        musicLog=new CarUpload(this,count->runOnUiThread(()->{
+            if(musicLog.enabled()&&trusted(game))game.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('duoCarPerf',{detail:"+count+"}))",null);
+        }));
+        music.performance(musicLog::enabled,musicLog::sample);
         vitals = new SessionVitals(getApplication());
         if (getRequestedOrientation()!=lobbyOrientation()) setRequestedOrientation(lobbyOrientation());
         // Only known read/compose destinations. No content or edits via launcher intents.
@@ -650,7 +656,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
-        musicPage=null;music.dispose();
+        musicLog.close();musicPage=null;music.dispose();
         readerFetch.destroy();readerVoice.stop();readerFiles.destroy();station.close();
         dayMedia.destroy();
         photos.cancel();
@@ -699,6 +705,15 @@ public final class MainActivity extends Activity {
         private long reportedAt;
         private final ProfileStore profile;
         NativeActions(WebView view,ProfileStore store){owner=view;profile=store;}
+        @JavascriptInterface public void carDiagnostics(String token,boolean value){
+            if(owner!=game||!profile.memberAllows(token))return;
+            if(!value)musicLog.allow(false);
+            runOnUiThread(()->{
+                if(!trusted(owner)||owner!=game||!profile.memberAllows(token))return;
+                musicLog.allow(value);
+                if(!value)music.performanceOff();
+            });
+        }
         @JavascriptInterface public boolean stationAction(String token,String raw){
             if(owner!=game||!foreground||!profile.memberAllows(token)||raw==null||raw.length()>2200000)return false;
             boolean gesture=SystemClock.uptimeMillis()-dayTouch<2200;
@@ -1008,13 +1023,15 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void landscape(final boolean on){
             appOrientation(on&&!tabletDisplay() ? 1 : 0);
         }
-        // Mode 0 follows the tablet user rotation preference. Drift retains mode 1.
+        // Mode 0 restores the lobby. Mode 3 allows either orientation in
+        // the tree and guest cinema without overriding the system rotation lock.
         @JavascriptInterface public void appOrientation(final int mode){
             runOnUiThread(new Runnable(){
                 @Override public void run(){
                     if(!trusted(owner))return;
                     int target=mode==1?ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
-                        mode==2?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:lobbyOrientation();
+                        mode==2?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
+                        mode==3?ActivityInfo.SCREEN_ORIENTATION_USER:lobbyOrientation();
                     if(getRequestedOrientation()!=target)setRequestedOrientation(target);
                 }
             });

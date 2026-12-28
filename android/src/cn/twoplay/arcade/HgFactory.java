@@ -8,6 +8,12 @@ import android.content.res.loader.ResourcesLoader;
 import android.content.res.loader.ResourcesProvider;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import dalvik.system.DelegateLastClassLoader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -118,6 +124,45 @@ public final class HgFactory extends ReaderFactory {
             a.getResources().addLoaders(resources);
             try{a.setTheme((int)theme.invoke(a));}
             catch(ReflectiveOperationException e){throw new IllegalStateException("Missing Hongguo theme",e);}
+        }
+        @Override public void onActivityPostCreated(Activity a,Bundle b){
+            // The original catalogue replaces its column on every tab change
+            // and rotation. Watch that host only, never the shared WebView.
+            ViewGroup content=a.findViewById(android.R.id.content);
+            if(content==null||!(content.getChildAt(0) instanceof FrameLayout))return;
+            FrameLayout shell=(FrameLayout)content.getChildAt(0);
+            if(!(shell.getChildAt(0) instanceof FrameLayout))return;
+            FrameLayout root=(FrameLayout)shell.getChildAt(0);
+            root.getViewTreeObserver().addOnGlobalLayoutListener(()->fitNavigation(root));
+        }
+        private static void fitNavigation(FrameLayout root){
+            // The TV header squeezes its trailing tools to zero on a phone.
+            // Give the original buttons a scrolling parent. Keep their IDs,
+            // handlers, selected state and D-pad chain intact.
+            int width=root.getWidth();
+            if(width<=0||width>=900*root.getResources().getDisplayMetrics().density)return;
+            for(int i=0;i<root.getChildCount();i++){
+                if(!(root.getChildAt(i) instanceof LinearLayout))continue;
+                LinearLayout column=(LinearLayout)root.getChildAt(i);
+                if(column.getOrientation()!=LinearLayout.VERTICAL||
+                        !(column.getChildAt(0) instanceof LinearLayout))continue;
+                LinearLayout bar=(LinearLayout)column.getChildAt(0);
+                if(bar.getOrientation()!=LinearLayout.HORIZONTAL||bar.getChildCount()<7||
+                        !(bar.getChildAt(1) instanceof TextView)||!(bar.getChildAt(2) instanceof TextView)||
+                        !"首页".contentEquals(((TextView)bar.getChildAt(1)).getText())||
+                        !"搜索".contentEquals(((TextView)bar.getChildAt(2)).getText()))continue;
+                HorizontalScrollView rail=new HorizontalScrollView(root.getContext());
+                rail.setFillViewport(true);
+                rail.setHorizontalFadingEdgeEnabled(true);
+                View focus=bar.findFocus();
+                ViewGroup.LayoutParams params=bar.getLayoutParams();
+                column.removeViewAt(0);
+                rail.addView(bar,new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+                column.addView(rail,0,params);
+                if(focus!=null)focus.requestFocus();
+                return;
+            }
         }
         public void onActivityCreated(Activity a,Bundle b){}
         public void onActivityStarted(Activity a){}

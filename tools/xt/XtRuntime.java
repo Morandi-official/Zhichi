@@ -63,21 +63,14 @@ public final class XtRuntime implements Application.ActivityLifecycleCallbacks {
         public Screen() { instance.init(); }
         @Override protected void attachBaseContext(Context base) {
             super.attachBaseContext(base);
-            DisplayMetrics m=base.getResources().getDisplayMetrics();
             Configuration config=new Configuration();
             config.fontScale=1f;
-            if (!BtWindow.tablet(base)) {
-                config.densityDpi=Math.max(1,Math.round(m.widthPixels*160f/960f));
-                config.screenWidthDp=960;
-                config.screenHeightDp=Math.round(m.heightPixels*960f/Math.max(1,m.widthPixels));
-            }
-            // Tablets keep live system bounds. A fixed width/height override
-            // would freeze the initial aspect ratio across rotations.
+            // Keep live system bounds on every display. A fixed width
+            // and height would freeze the first aspect ratio after rotation.
             applyOverrideConfiguration(config);
         }
         @Override public void onConfigurationChanged(Configuration next) {
             super.onConfigurationChanged(next);
-            if (!BtWindow.tablet(this)) return;
             // Match XT's own onCreate/onResume metrics without replaying
             // either callback (notices, volume, login, playback state).
             DisplayMetrics m=getResources().getDisplayMetrics();

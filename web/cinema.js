@@ -331,7 +331,12 @@ export class Cinema {
   this.viewport=guest?new BrowseViewport(this):null;
   this.status(this.local?'仅自己可见':(host?'正在打开 ':'等待房主打开 ')+this.product);
   this.expand(false);
-  if(guest){native?.edgeToEdge?.(true);native?.landscape?.(!globalThis.document?.documentElement?.classList?.contains?.('tablet'))}
+  if(guest){
+   native?.edgeToEdge?.(true);
+   // Each device follows its own sensors and rotation lock. The shared
+   // picture can change aspect ratio independently of the receiving screen.
+   native?.appOrientation?.(3)
+  }
   this.call('begin',(this.channel?this.channel+':':'')+(this.local?'local':host?'host':'guest'));
   this.pulse=setInterval(()=>this.heartbeat(),500);
   this.heartbeat()

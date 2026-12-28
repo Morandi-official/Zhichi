@@ -2,7 +2,7 @@ import {editOrder} from './game-order.js';
 import {playbackGain} from './gain.js';
 import {btLevels,btLimitHint} from './bt-levels.js';
 import {memberAccess} from './member.js';
-import {dayNative,readerNative,installation,musicNative,musicSession} from './profile-store.js';
+import {dayNative,readerNative,installation,musicNative,musicSession,carDiagnostics} from './profile-store.js';
 import {dayStore} from './day-store.js';
 import {mountDay} from './day.js';
 import {renderReader,mountReader,leaveReader} from './reader.js';
@@ -124,6 +124,7 @@ function launchMusic(button,fromPair=false){
  if(!caption)return;
  openingMusic={button,held:menuHeld,label:caption,text:caption.textContent,timer:setTimeout(finishMusicLaunch,2600)};
  button.disabled=true;button.setAttribute('aria-busy','true');caption.textContent='正在打开…';
+ carDiagnostics?.(prefs.perf);
  if(!musicNative?.('open')){
    finishMusicLaunch();notice('网易云音乐暂时无法打开');return
  }
@@ -141,7 +142,7 @@ function tablet(){
 }
 function orient(g,active){
  const follow=tablet()&&g?.id!=='drift';
- const mode=active&&!follow?(g?.landscape?1:2):0;
+ const mode=party.tree?3:active&&!follow?(g?.landscape?1:2):0;
  if(native?.appOrientation)native.appOrientation(mode);else native?.landscape(mode===1)
 }
 function resize(){
@@ -547,8 +548,13 @@ const party=new Together({
  refreshScene:on=>{
   if(on&&phone.ready)phone.action('close');
   if(on)clearDialog();
-  native?.appOrientation?.(0);native?.gameRefresh?.(on&&!prefs.fps30);resize()
+  native?.appOrientation?.(on?3:0);native?.gameRefresh?.(on&&!prefs.fps30);resize()
  }
+});
+if(carDiagnostics)window.addEventListener('duoCarPerf',event=>{
+ if(!prefs.perf||!Number.isSafeInteger(event.detail))return;
+ s.carHint=event.detail<0?'最近一次上传未确认':'本次启动已确认 '+event.detail+' 份';
+ const label=id('carPerfHint');if(label)label.textContent=s.carHint
 });
 if(musicNative)window.addEventListener('duoMusic',event=>{
  const state=event.detail?.state;
@@ -714,10 +720,13 @@ function handle(a,arg,source){
    if(arg==='music'&&menuHeld&&s.page!=='play'){prefs.music=true;resumeMenu()}
    else prefs[arg]=!prefs[arg];
    if(arg==='perf'){
+      carDiagnostics?.(prefs.perf);
+      s.carHint=prefs.perf?'等待使用网易云':'已关闭';
+      const label=id('carPerfHint');if(label)label.textContent=s.carHint;
       diagnostics.check();
       if(!prefs.perf)id('localVitals')?.remove();
       document.querySelector('[data-action="toggle/perf"]')?.setAttribute('aria-checked',String(prefs.perf));
-      notice(prefs.perf?'双人同步时自动上传性能统计':'已停止上传本机性能统计')
+      notice(prefs.perf?'已开启双人同步与网易云性能统计':'已停止上传本机性能统计')
    }
    if(arg==='fps30')native?.gameRefresh?.(s.page==='play'&&!prefs.fps30);setMusic();document.querySelector('[data-action="toggle/'+arg+'"]')?.classList.toggle('on',prefs[arg]);if(arg==='haptic')buzz(15);if(arg==='sfx')desk.play('bell');break;
  case 'join':case 'settings':case 'how':case 'badge':case 'practice':case 'menu':case 'emotes':
@@ -825,7 +834,7 @@ function visibility(on){
   resize();
   if(native&&!cinema.active){
    const landscape=!!session?.g?.landscape||dialog?.kind==='arrange'||dialog?.kind==='picture'&&!!games[s.detail]?.landscape;
-   if(native.appOrientation)native.appOrientation(tablet()&&session?.g?.id!=='drift'?0:landscape?1:session?2:0);
+   if(native.appOrientation)native.appOrientation(party.tree?3:tablet()&&session?.g?.id!=='drift'?0:landscape?1:session?2:0);
    else native.landscape(landscape)
   }
  }

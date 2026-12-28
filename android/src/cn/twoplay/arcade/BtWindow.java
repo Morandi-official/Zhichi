@@ -1,7 +1,6 @@
 package cn.twoplay.arcade;
 
 import android.app.Activity;
-import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.os.Build;
 import android.view.View;
@@ -10,16 +9,10 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
-/** Window policy for BT and XT only. Never change a device-wide setting. */
+/** Window policy for BT, XT and Hongguo. Never change a device-wide setting. */
 @SuppressWarnings("deprecation")
 final class BtWindow {
     private BtWindow() {}
-
-    static boolean tablet(Context c) {
-        // Both TV runtimes internally pretend that their width is 960dp.
-        // Neither screenWidthDp nor the current pixel width identifies a tablet.
-        return c.getResources().getConfiguration().smallestScreenWidthDp >= 600;
-    }
 
     static void orient(Activity a) {
         if (a.isFinishing() || a.isDestroyed()) return;
@@ -27,13 +20,8 @@ final class BtWindow {
         // BT 0.9.45 calls setRequestedOrientation *after* super.onCreate.
         // Recheck after its onCreate and before the first window is displayed.
         // Also cover package managers that resolved manifest values at install.
-        if (tablet(a)) {
-            if (current != ActivityInfo.SCREEN_ORIENTATION_USER)
-                a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER);
-        } else if (current == ActivityInfo.SCREEN_ORIENTATION_USER) {
-            // Preserve the pinned BT build's local landscape choice on phones.
-            a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        }
+        if (current != ActivityInfo.SCREEN_ORIENTATION_USER)
+            a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER);
     }
 
     static void immersive(Activity a) {
@@ -57,7 +45,7 @@ final class BtWindow {
                 // Keep the IME usable for search and sign-in.
                 bars.hide(WindowInsets.Type.statusBars()|WindowInsets.Type.navigationBars());
             }
-        } else if (tablet(a)) {
+        } else {
             View root=w.getDecorView();
             root.setSystemUiVisibility(root.getSystemUiVisibility()
                     |View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN

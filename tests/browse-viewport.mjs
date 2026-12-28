@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {framing,BrowseViewport} from '../web/browse-viewport.js';
 
-for(const [w,h] of [[3000,2120],[2847,2120],[1280,912],[1728,1221],[1920,1080],[2560,960]]){
- for(const [vw,vh] of [[2048,946],[844,390],[2400,1080],[3000,2120],[390,844]]){
+for(const [w,h] of [[2120,3000],[1080,2400],[3000,2120],[2847,2120],[1280,912],[1728,1221],[1920,1080],[2560,960]]){
+ for(const [vw,vh] of [[2048,946],[844,390],[2400,1080],[3000,2120],[2120,3000],[390,844]]){
   const f=framing(w,h,vw,vh);
   const close=(a,b)=>Math.abs(a-b)<1e-5;
   assert(close(f.barY,0)||close(f.barX,0));
@@ -42,4 +42,14 @@ tap(800,20);tap(930,20);assert(view.zoomed);
 view.reset();assert(!view.zoomed&&!classes.has('cw-browse-side'));
 view.source(1728,1221);
 assert.equal(css.get('--bt-pan'),'50% 50%');
+view.toggle(40,170);assert(view.zoomed);
+view.source(1360,962);assert(view.zoomed); // quality step only
+view.source(962,1360);assert(!view.zoomed); // host turned
+view.toggle(300,150);assert(view.zoomed);
+innerWidth=390;innerHeight=844;view.resize();
+assert(!view.zoomed&&!classes.has('bt-fill')&&!classes.has('cw-browse-side'));
+assert.equal(css.get('--bt-pan'),'50% 50%');
+assert.equal(view.box.barX,0);assert(view.box.barY>0);
+view.toggle();assert(view.zoomed);
+view.source(1728,1221);assert(!view.zoomed);
 console.log('Phone and tablet: full-height fit, edge-to-edge zoom, pan, camera margin and private reset OK');

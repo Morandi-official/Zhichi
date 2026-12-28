@@ -1,4 +1,4 @@
-"""Offline sw600dp window, touch and capture tests against the actual Java methods."""
+"""Offline phone and tablet window, touch and capture tests against the actual Java methods."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
@@ -16,7 +16,7 @@ def section(code, left, right):
     start = code.index(left)
     return code[start:code.index(right, start)]
 
-for qualifier, expected in [('', 6), ('-sw600dp', 2)]:
+for qualifier, expected in [('', 2), ('-sw600dp', 2)]:
     cfg = ET.parse(root/'android/res'/('values'+qualifier)/'bt_orientation.xml')
     assert cfg.find("integer[@name='duo_cinema_orientation']").text == str(expected)
 
@@ -39,7 +39,7 @@ class CheckTablet {
         boolean isDestroyed(){return dead;}
     }
     static class BtWindow {
-""" + section(window,'    static boolean tablet(', '    static void immersive(') + """
+""" + section(window,'    static void orient(', '    static void immersive(') + """
         static int immersions;
         static void immersive(Activity a){immersions++;}
     }
@@ -74,23 +74,19 @@ class CheckTablet {
     record Web(Object getParent,int getLeft,int getTop,int getWidth,int getHeight){}
     record Event(float getX,float getY){}
     public static void main(String[] args){
+        for(int sw:new int[]{320,393,599,600,800}){
         Activity a=new Activity();
         a.orientation=6;
-        a.smallestScreenWidthDp=599;
+        a.smallestScreenWidthDp=sw;
         BtWindow.orient(a);
-        assert a.calls==0 && a.orientation==6;
-        a.orientation=0; // BT's own fixed landscape setting on phones.
-        BtWindow.orient(a);
-        assert a.calls==0 && a.orientation==0;
-        a.smallestScreenWidthDp=600;
-        BtWindow.orient(a); BtWindow.orient(a);
         assert a.calls==1 && a.orientation==2;
-        a.orientation=6; // BT requests landscape again during onCreate.
-        BtWindow.orient(a); assert a.orientation==2;
+        a.orientation=0; // BT requests fixed landscape in onCreate.
+        BtWindow.orient(a); BtWindow.orient(a);
+        assert a.calls==2 && a.orientation==2;
         a.dead=true;a.orientation=6;
         BtWindow.orient(a); assert a.calls==2;
         Glass g=new Glass();
-        g.screen.smallestScreenWidthDp=800;
+        g.screen.smallestScreenWidthDp=sw;
         g.browse.source=g.screen;
         g.browse.target=90;
         g.onSizeChanged(3000,2120,0,0);
@@ -109,6 +105,8 @@ class CheckTablet {
         g.front=null;
         g.onSizeChanged(3000,2120,2120,3000);
         assert g.requests==3 && g.browse.refresh==2;
+        }
+        Glass g=new Glass();
         float[][] rect={{.82f,.88f,.95f,.98f}};
         Web web=new Web(g,35,40,2000,2200);
         assert g.hit(web,new Event(35+1800,40+2100),rect);
@@ -120,7 +118,7 @@ class CheckTablet {
             assert Preview.previewScale(300,450,hd,slow)==1;
             if (hd && !slow) assert Math.round(scale*3000)==1728 && Math.round(scale*2120)==1221;
         }
-        System.out.println("BT/XT: sw600dp, activity policy, portrait hit regions, AVC IDR and JPEG rotation OK");
+        System.out.println("TV screens: phone/tablet, activity policy, portrait hit regions, AVC IDR and JPEG rotation OK");
     }
 }
 """
@@ -137,13 +135,19 @@ if len(sys.argv)>1:
     def dump(*args):
         return subprocess.check_output(['aapt2','dump',*args,apk], text=True)
     resources=dump('resources')
-    value=re.search(r'resource (0x\w+) integer/duo_cinema_orientation\s+\(\) 6\s+\(sw600dp\) 2\b',
+    value=re.search(r'resource (0x\w+) integer/duo_cinema_orientation\s+\(\) 2\b',
                     resources)
     assert value, "Missing linked portrait/landscape orientation table"
+    # aapt2 may deduplicate an identical sw600dp override.
+    if re.search(r'integer/duo_cinema_orientation\s+\(\) 2\s+\(sw600dp\)',resources):
+        assert re.search(r'integer/duo_cinema_orientation\s+\(\) 2\s+\(sw600dp\) 2\b',resources)
     seen=set()
     manifest=dump('xmltree','--file','AndroidManifest.xml')
     for block in manifest.split('E: activity '):
         page=re.search(r'android:name\(0x\w+\)="(com\.chinasoul\.(?:bt|xt)\.\w+Activity)"',block)
+        if 'com.hongguotv.nativeapp.MainActivity' in block and re.search(
+            r'android:name\(0x\w+\)="com\.hongguotv\.nativeapp\.MainActivity"', block):
+            assert re.search(r'android:screenOrientation\(0x\w+\)=@'+value[1],block)
         if not page: continue
         policy=re.search(r'android:screenOrientation\(0x\w+\)=@(0x\w+)',block)
         assert policy and policy[1]==value[1],page[1]
@@ -160,4 +164,4 @@ if len(sys.argv)>1:
         seen.add(page[1])
     assert len(seen)==15 and sum('.xt.' in name for name in seen)==6
     assert manifest.count('android:taskAffinity(')==9
-    print('All 15 activities use sw600dp. Only the 9 internal BT pages isolate finishAffinity().')
+    print('BT and XT activities follow system rotation. Only the 9 internal BT pages isolate finishAffinity().')
