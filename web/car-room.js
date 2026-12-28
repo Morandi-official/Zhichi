@@ -95,7 +95,7 @@ export class MusicRoom {
   if(target&&this.sync.receive(target,stamp)){
    if(this.wanted!==target.id){
     this.pauseOwned();this.requested='';this.wanted=target.id;
-    this.started=t;this.poll=0;
+    this.started=t;this.poll=0;this.retryAt=0;this.attempts=0;
    }
    if(target.pos===target.duration){this.pauseOwned();this.wanted=''}
    this.trackAt=t;
@@ -127,9 +127,14 @@ export class MusicRoom {
   const local=this.api('status'),id=target.id,sid=this.sid;
   if(local?.id!==id){
    this.waiting=target.playing;
-   if(!target.playing||this.requested===id||t-this.started>10500)return;
+   // A controller may die between accepting a command and reporting
+   // its metadata. Allow one retry after the local duplicate guard.
+   if(!target.playing||this.attempts>=2||t<this.retryAt||t-this.started>18000)return;
+   if(this.requested===id&&local?.id)return;
    this.party.music.hold();
-   if(this.api('load',{id,sid})){this.requested=id;this.owned=id}
+   if(this.api('load',{id,sid})){
+    this.requested=id;this.owned=id;this.retryAt=t+12500;this.attempts++
+   }
    return
   }
   if(Math.abs(local.duration-target.duration)>1000){this.waiting=true;return}

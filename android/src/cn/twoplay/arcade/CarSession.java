@@ -245,12 +245,12 @@ public final class CarSession {
         pending=new Receipt(this,ui);events=observer;
         try{
             Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                .setClassName(pkg,MAIN).putExtra(EXTRA,pending);
+                .setClassName(pkg,MAIN).putExtra(EXTRA,CarStage.endpoint(pending));
             if(pending.launchedAt>0)i.putExtra(EXTRA+".uptime",pending.launchedAt);
             ui.postDelayed(pending,12000);
             if(display!=null){
                 stage=new CarStage(display);
-                i.putExtra(CarWindow.KEY,stage);
+                i.putExtra(CarWindow.KEY,CarStage.endpoint(stage));
             }
             host.startActivity(i);
             return true;
@@ -278,7 +278,7 @@ public final class CarSession {
     synchronized boolean renew(String sid,boolean follower){
         if(!sid.matches("[a-f0-9]{32}"))return false;
         long now=SystemClock.elapsedRealtime();
-        if(!shared||controlled!=follower||!sid.equals(lease)||now>deadline){
+        if(!shared||controlled!=follower||!sid.equals(lease)||now>=deadline){
             if(!connect(follower))return false;
             lease=sid;attempt=now;
         }else if(player==null&&now-attempt>5000){
@@ -372,7 +372,7 @@ public final class CarSession {
         boolean ready(){return (playing||paused)&&pos<duration;}
     }
     private Snapshot sample(){
-        if(!shared||player==null)return null;
+        if(!shared||player==null||(!lease.isEmpty()&&deadline<=SystemClock.elapsedRealtime()))return null;
         MediaMetadata m=player.getMetadata();
         String key=id(m);
         PlaybackState p=player.getPlaybackState();
@@ -388,13 +388,13 @@ public final class CarSession {
     // Called only for the local user's own opt-in. Never pass a remote request
     // through as selection, even if the local player happens to be on that ID.
     synchronized boolean select(String key){
-        selected=null;
         try{
             Snapshot s=sample();
-            if(s==null||!s.ready()||!s.key.equals(key))return false;
-            selected=s.key;duration=s.duration;lastSeek=-1;
+            if(s==null||!s.ready()||!s.key.equals(key)){selected=null;return false;}
+            if(!matches(s))lastSeek=-1;
+            selected=s.key;duration=s.duration;
             return true;
-        }catch(RuntimeException ex){return false;}
+        }catch(RuntimeException ex){selected=null;return false;}
     }
     // No queue, title, token, account data or URL. Before selection this return
     // value is a local preview only. CarWire filters it before publishing.

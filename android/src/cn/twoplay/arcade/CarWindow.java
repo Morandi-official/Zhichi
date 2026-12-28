@@ -49,7 +49,7 @@ final class CarWindow {
     };
     CarWindow(ResultReceiver owner){
         this.owner=owner;
-        Bundle b=new Bundle();b.putParcelable("control",input);owner.send(READY,b);
+        Bundle b=new Bundle();b.putParcelable("control",CarStage.endpoint(input));owner.send(READY,b);
     }
     void show(Activity a){
         if(current!=a){hide(current);current=a;}
@@ -79,7 +79,7 @@ final class CarWindow {
             thread=new HandlerThread("MusicPreview",android.os.Process.THREAD_PRIORITY_BACKGROUND);
             thread.start();worker=new Handler(thread.getLooper());
         }
-        if(!reading&&!main.hasCallbacks(next))main.post(next);
+        if(!reading){main.removeCallbacks(next);main.post(next);}
     }
     private boolean safe(Activity a){
         if(a==null||a.isFinishing()||a.isDestroyed()||!a.hasWindowFocus())return false;

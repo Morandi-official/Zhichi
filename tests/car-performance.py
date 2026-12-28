@@ -211,6 +211,7 @@ class Test {
         assert b.get("frames")==5 && b.get("fps10")==50 && b.get("hz10")==1200;
         assert b.get("activeMs")==574 && b.get("activeFrames")==3;
         assert b.get("touches")==1 && b.get("samples")==3;
+        assert b.get("queue95")==0 && b.get("ui95")==3 && b.get("gpu95")==4;
         assert b.get("touch50")==37 && b.get("touch95")==55 && b.get("touchMax")==55;
         assert b.get("frame95")==730 && b.get("frameMax")==730;
         assert b.get("drops")==3 && b.get("slow")==2 && b.get("frozen")==1;

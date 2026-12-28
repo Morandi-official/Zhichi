@@ -1,6 +1,7 @@
 package cn.twoplay.arcade;
 
 import android.os.Bundle;
+import android.os.Parcel;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ResultReceiver;
@@ -21,6 +22,17 @@ final class CarStage extends ResultReceiver {
     CarStage(Output sink){
         super(new Handler(Looper.getMainLooper()));
         output=sink;
+    }
+    // A ResultReceiver is a binder endpoint, but writing a subclass into a
+    // Bundle also writes its app-specific class name. Neither the system
+    // reader nor the other loader is guaranteed to resolve that name.
+    static ResultReceiver endpoint(ResultReceiver receiver){
+        Parcel data=Parcel.obtain();
+        try{
+            receiver.writeToParcel(data,0);
+            data.setDataPosition(0);
+            return ResultReceiver.CREATOR.createFromParcel(data);
+        }finally{data.recycle();}
     }
     void follow(String session){
         sid=session;until=session.isEmpty()?0:SystemClock.elapsedRealtime()+4800;

@@ -19,7 +19,7 @@ function room(host){
     cinema:{clock:{at:t=>t}},music:{hold(){},cmd(op,data){
      commands.push({op,data,host});
      if(op==='status')return host?state:local;
-     if(op==='match')return data.id===local.id;
+     if(op==='match')return data.id===local?.id;
      return true
     }}}
 }
@@ -46,4 +46,14 @@ const n=actions('load').length;guest.accept(events.at(-1),time);assert.equal(act
 q.granted=true;guest.accept({music:1,track:{...state,id:'https://invalid.invalid',stamp:time}},time);
 assert.equal(actions('load').length,n);
 guest.receive(time+5200);assert(!guest.live);
+// Lost service before first reported playback. No repeated re-queue while
+// the local player is already playing another track.
+local=null;q.granted=true;p.granted=true;state.playing=true;
+const missed=actions('load').length;
+for(let i=0;i<80;i++)step();
+assert.equal(actions('load').length,missed+2);
+guest.reset();local={...state,id:'7'};time+=400;
+for(let i=0;i<70;i++)step();
+assert.equal(actions('load').length,missed+3);
+guest.reset();
 console.log('PASS bonded music screen, peer ID, blocked stale JPEG, single load, same version seek, pause, expiry and revoke');
