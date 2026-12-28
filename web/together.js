@@ -1,3 +1,4 @@
+import {MusicRoom} from './car-room.js';
 import {native,now} from './platform.js';
 import {StarLink} from './star-link.js';
 import {Mirror} from './mirror.js';
@@ -54,7 +55,9 @@ export class Together{
  musicWindow(visible){
   if(!!this.musicVisible===visible)return;
   this.musicVisible=visible;
+  this.musicRoom?.reset();
   if(visible){this.car?.stop();this.carPanel?.close()}
+  if(this.active)this.update();
   this.lastView=null
  }
  musicTick(){
@@ -77,6 +80,7 @@ export class Together{
    this.mirror=new Mirror(this.surface,this.state,this.dialog);
    if(this.music?.available()){
     this.carRoom=r.code;
+    this.musicRoom=new MusicRoom(this,m.sid);
     this.car=new CarShare({sid:m.sid,host:owner,cmd:this.music.cmd,notice:this.notice,hold:this.music.hold});
     this.carPanel=carControls({allowed:car=>this.musicAllowed(car),clock:()=>this.cinema.clock.at(now()),open:this.music.open})
    }
@@ -99,6 +103,10 @@ export class Together{
   if(m.op==='end'){this.stop();return}
   if(m.op==='view'&&this.following&&!this.busy&&!this.tree&&!this.session()){
    if(!m.d||typeof m.d!=='object'||Array.isArray(m.d))return;
+   if(m.d.music===1&&this.musicRoom){
+    this.musicRoom.accept(m.d,now());this.showMirror(true);return
+   }
+   if(this.musicRoom?.live)this.musicRoom.reset();
    // Strip the optional packet before Mirror's own 900-byte validation,
    // shadow DOM reconstruction and snapshot retention.
    const {car,...view}=m.d;
@@ -114,8 +122,12 @@ export class Together{
   const r=this.room(),session=this.session();
   if(!this.active)return;
   if(!this.granted||!r||r.players.some(p=>!p?.online)||r.seat===r.host!==this.owner){this.stop(!this.linked);return}
-  this.musicTick();
-  if(this.musicVisible)return;
+  if(this.musicVisible){
+   if(this.owner)this.musicRoom?.host(now());
+   return
+  }
+  this.musicRoom?.receive(now());
+  if(!this.musicRoom?.live)this.musicTick();
   if(this.following){
    const free=r.phase==='lobby'&&!this.tree&&!this.busy&&!session;
    this.showMirror(free);
@@ -154,6 +166,7 @@ export class Together{
    if(this.bond.host){this.bond.info=true;this.bond.paint();return}
    this.bond.stop();return
   }
+  this.musicRoom?.reset();this.musicRoom=null;
   this.car?.stop();this.carPanel?.destroy();
   this.car=this.carPanel=this.carRoom=null;
   this.linked=false;
@@ -170,6 +183,7 @@ export class Together{
  }
  roomEvent(m){
   if(m.phase!=='lobby'){
+   this.musicRoom?.reset();
    this.car?.stop();this.carPanel?.close();
    if(this.tree)this.closeTree(true);
    this.showMirror(false);return

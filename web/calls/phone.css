@@ -147,3 +147,31 @@
 .duo-faders label{color:var(--paper-ink)}
 .duo-faders input[type=range]{accent-color:var(--paper-mint)}
 .duo-faders label+label input{accent-color:var(--paper-action)}
+
+/* A fixed video must never size the grid itself. Keep the shell scrollable
+   when the keyboard leaves a short window, with the frame as a hard clip
+   for composited video, canvas and the mirrored local preview. */
+#duocall{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+#duocall:not(.cw-mini){
+ padding:max(10px,env(safe-area-inset-top),var(--duo-safe-top,0px))
+  max(12px,env(safe-area-inset-right),var(--duo-safe-right,0px))
+  max(10px,env(safe-area-inset-bottom),var(--duo-safe-bottom,0px))
+  max(12px,env(safe-area-inset-left),var(--duo-safe-left,0px))
+}
+.cw-shell,.cw-stage,.cw-head,.cw-head>div,.cw-settings,.cw-buttons{min-width:0}
+.cw-shell,.cw-stage{min-height:0}
+.cw-shell{overscroll-behavior:contain;overflow-x:hidden}
+.cw-title{overflow-wrap:anywhere}
+.cw-stage{contain:paint;clip-path:inset(0 round 17px)}
+.cw-mini .cw-stage{clip-path:inset(0 round 14px)}
+.cw-stage video,.cw-stage canvas{display:block;max-width:100%;max-height:100%}
+.cw-stage .cw-me{clip-path:inset(0 round 13px)}
+.cw-mini .cw-stage .cw-me{clip-path:inset(0 round 6px)}
+@media (orientation:landscape) and (max-width:580px){
+ .cw-live:not(.cw-mini) .cw-shell{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px 9px;padding:8px}
+ .cw-buttons,.cw-aux,.cw-options{gap:3px}
+ .cw-buttons button,.cw-options select,.cw-aux button{min-width:0}
+ .cw-options select{max-width:62%}
+ .cw-live .duo-faders{padding:3px}
+ .cw-live .duo-faders label{gap:3px;font-size:11px}
+}

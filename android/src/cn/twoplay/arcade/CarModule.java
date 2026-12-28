@@ -118,7 +118,8 @@ public final class CarModule {
                         if (power==null || power.isPowerSaveMode() ||
                                 power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE) return;
                         View decor=a.getWindow().getDecorView();
-                        if (decor.getRequestedFrameRate()==View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT) {
+                        // Android 15 defines CATEGORY_DEFAULT as Float.NaN.
+                        if (Float.isNaN(decor.getRequestedFrameRate())) {
                             decor.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
                             boosted.put(a,Boolean.TRUE);
                         }

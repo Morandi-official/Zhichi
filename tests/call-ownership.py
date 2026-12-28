@@ -318,7 +318,11 @@ async def scenario(browser, base, port, hub, mode, repeat):
         await asyncio.gather(tap(p,'ready'),tap(q,'ready'))
         await wait(q,"arcadeQA.room.phase==='play'")
         hub.stdin.write('end\n');hub.stdin.flush();assert hub.stdout.readline().strip()=='ok'
+        # Non-following players keep their own result until explicitly dismissed.
         await tap(p,'returnLobby')
+        await wait(p,"arcadeQA.room.phase==='lobby'&&!arcadeQA.session")
+        await wait(q,"arcadeQA.room.phase==='end'&&!!arcadeQA.session")
+        await tap(q,'table')
         await wait(q,"arcadeQA.room.phase==='lobby'&&!arcadeQA.session")
         await intact(pages,'result dismissal')
         await tap(p,'practice/drift');await tap(p,'solo0/drift')

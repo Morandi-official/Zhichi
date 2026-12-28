@@ -15,7 +15,7 @@ import org.json.JSONObject;
 /** In-memory, short-lived transport. No raw input, coordinates or media. */
 final class CarUpload {
     private static final String[] FIELDS=("span screen cold orient start loader frames fps10 active10 hz10 "+
-            "activeMs activeFrames slow frozen drops touches samples frame95 frameMax touch50 touch95 touchMax failure").split(" ");
+            "activeMs activeFrames slow frozen drops touches samples queue95 ui95 gpu95 frame95 frameMax touch50 touch95 touchMax failure").split(" ");
     private static final int MAX_AGE=120000;
     private final Context app;
     private final IntConsumer result;

@@ -20,7 +20,8 @@ import org.json.JSONObject;
  * Public Android media interfaces only. A consented, foreground listen-together
  * view can sample its local candidate. It must select that exact catalogue ID
  * before publishing anything or following a peer's matching, confirmed sample.
- * There is no launch-by-ID, queue navigation, or capture of audio or credentials.
+ * Bonded music windows carry a numeric catalogue ID for local authorized
+ * playback. No media URL, session secret or audio samples cross the wire.
  */
 public final class CarSession {
     private static final String HOME="com.netease.cloudmusic.home.MainActivity";
@@ -78,6 +79,11 @@ public final class CarSession {
         try{return sink!=null&&enabled!=null&&enabled.getAsBoolean();}
         catch(RuntimeException ignored){return false;}
     }
+    private CarStage.Output display;
+    private CarStage stage;
+    void display(CarStage.Output output){display=output;}
+    void video(boolean enabled){if(stage!=null)stage.call(enabled);}
+    void scope(String session){if(stage!=null)stage.follow(session);}
     private static final String EXTRA="cn.twoplay.arcade.MUSIC_VISIBILITY";
     private static final int SHOWN=1,HIDDEN=2;
     private static boolean installed;
@@ -93,10 +99,12 @@ public final class CarSession {
         private final IBinder process=new Binder();
         private ResultReceiver out;
         private CarPerformance performance;
+        private CarWindow overlay;
         private boolean visible;
         private final Runnable hidden=()->{
             if(out!=null&&started.isEmpty()){
                 if(performance!=null){performance.stop();performance=null;}
+                if(overlay!=null){overlay.close();overlay=null;}
                 out.send(HIDDEN,null);out=null;visible=false;
             }
         };
@@ -117,11 +125,15 @@ public final class CarSession {
             if(i==null||!i.hasExtra(EXTRA))return;
             Object callback=i.getParcelableExtra(EXTRA);
             long start=i.getLongExtra(EXTRA+".uptime",0);
+            ResultReceiver panel=i.getParcelableExtra(CarWindow.KEY);
+            i.removeExtra(CarWindow.KEY);
             i.removeExtra(EXTRA);
             i.removeExtra(EXTRA+".uptime");
             if(callback instanceof ResultReceiver){
                 ui.removeCallbacks(hidden);
                 out=(ResultReceiver)callback;visible=false;
+                if(overlay!=null)overlay.close();
+                overlay=panel==null?null:new CarWindow(panel);
                 if(performance!=null)performance.stop();
                 performance=start>0?new CarPerformance(out,start):null;
             }
@@ -146,12 +158,14 @@ public final class CarSession {
         @Override public void onActivityDestroyed(Activity a){onActivityStopped(a);}
         @Override public void onActivityCreated(Activity a,Bundle state){}
         @Override public void onActivityResumed(Activity a){
+            if(overlay!=null&&RN.equals(component(a)))overlay.show(a);
             if(performance!=null&&screen(a)){
                 String name=component(a);
                 performance.resume(a,RN.equals(name)?3:HOME.equals(name)?2:1);
             }
         }
         @Override public void onActivityPaused(Activity a){
+            if(overlay!=null)overlay.hide(a);
             if(performance!=null)performance.pause(a);
         }
         @Override public void onActivitySaveInstanceState(Activity a,Bundle state){}
@@ -231,9 +245,13 @@ public final class CarSession {
         pending=new Receipt(this,ui);events=observer;
         try{
             Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                .setClassName(pkg,MAIN).putExtra(EXTRA,pending);
+                .setClassName(pkg,MAIN).putExtra(EXTRA,CarStage.endpoint(pending));
             if(pending.launchedAt>0)i.putExtra(EXTRA+".uptime",pending.launchedAt);
             ui.postDelayed(pending,12000);
+            if(display!=null){
+                stage=new CarStage(display);
+                i.putExtra(CarWindow.KEY,CarStage.endpoint(stage));
+            }
             host.startActivity(i);
             return true;
         }catch(RuntimeException unavailable){
@@ -247,8 +265,47 @@ public final class CarSession {
     private void finishWindow(String state){
         Receipt old=pending;Consumer<String> observer=events;
         pending=null;events=null;present=false;
+        if(stage!=null){stage.close();stage=null;}
         if(old!=null)old.cancel();
         if(state!=null&&observer!=null)observer.accept(state);
+    }
+
+    private String lease="";
+    private String requested="";
+    private long deadline,requestTime,attempt;
+    // No launch, browse, player URI or playback of an arbitrary intent.
+    // The local embedded player remains responsible for catalogue rights.
+    synchronized boolean renew(String sid,boolean follower){
+        if(!sid.matches("[a-f0-9]{32}"))return false;
+        long now=SystemClock.elapsedRealtime();
+        if(!shared||controlled!=follower||!sid.equals(lease)||now>=deadline){
+            if(!connect(follower))return false;
+            lease=sid;attempt=now;
+        }else if(player==null&&now-attempt>5000){
+            if(!connect(follower))return false;
+            lease=sid;attempt=now;
+        }
+        deadline=now+4800;
+        return true;
+    }
+    synchronized boolean load(String sid,String id){
+        long now=SystemClock.elapsedRealtime();
+        if(!controlled||!shared||player==null||!lease.equals(sid)||deadline<=now||
+           !id.matches("[1-9][0-9]{0,18}"))return false;
+        try{
+            Long.parseLong(id);
+            Snapshot s=sample();
+            if(s!=null&&s.key.equals(id)&&s.ready())return select(id);
+            if(id.equals(requested)&&now-requestTime<12000||requestTime>0&&now-requestTime<1200)return false;
+            requested=id;requestTime=now;selected=null;
+            Bundle b=new Bundle();
+            b.putString("songs",new org.json.JSONArray().put(new JSONObject().put("id",id)).toString());
+            player.getTransportControls().sendCustomAction("play_by_id_action",b);
+            return true;
+        }catch(Exception ignored){return false;}
+    }
+    synchronized boolean same(String sid,String id){
+        return controlled&&shared&&lease.equals(sid)&&deadline>SystemClock.elapsedRealtime()&&select(id);
     }
 
     // MediaBrowser belongs on the main thread. A late callback from an old
@@ -315,7 +372,7 @@ public final class CarSession {
         boolean ready(){return (playing||paused)&&pos<duration;}
     }
     private Snapshot sample(){
-        if(!shared||player==null)return null;
+        if(!shared||player==null||(!lease.isEmpty()&&deadline<=SystemClock.elapsedRealtime()))return null;
         MediaMetadata m=player.getMetadata();
         String key=id(m);
         PlaybackState p=player.getPlaybackState();
@@ -331,13 +388,13 @@ public final class CarSession {
     // Called only for the local user's own opt-in. Never pass a remote request
     // through as selection, even if the local player happens to be on that ID.
     synchronized boolean select(String key){
-        selected=null;
         try{
             Snapshot s=sample();
-            if(s==null||!s.ready()||!s.key.equals(key))return false;
-            selected=s.key;duration=s.duration;lastSeek=-1;
+            if(s==null||!s.ready()||!s.key.equals(key)){selected=null;return false;}
+            if(!matches(s))lastSeek=-1;
+            selected=s.key;duration=s.duration;
             return true;
-        }catch(RuntimeException ex){return false;}
+        }catch(RuntimeException ex){selected=null;return false;}
     }
     // No queue, title, token, account data or URL. Before selection this return
     // value is a local preview only. CarWire filters it before publishing.
@@ -354,7 +411,8 @@ public final class CarSession {
         }catch(Exception e){return "";}
     }
     synchronized boolean control(String type,String key,long pos){
-        if(!controlled||selected==null||!selected.equals(key))return false;
+        if(!controlled||selected==null||!selected.equals(key)||
+           (!lease.isEmpty()&&deadline<=SystemClock.elapsedRealtime()))return false;
         try{
             Snapshot s=sample();
             if(!matches(s)||s.ended){selected=null;return false;}
@@ -380,7 +438,7 @@ public final class CarSession {
     }
     // Revoke immediately. Leaving a room never pauses the user's own music.
     synchronized void close(){
-        generation++;
+        generation++;lease=requested="";deadline=requestTime=attempt=0;
         selected=null;controlled=false;shared=false;player=null;
         final MediaBrowser old=browser;browser=null;
         if(old!=null)host.runOnUiThread(()->{

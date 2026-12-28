@@ -36,9 +36,9 @@ class MotionEvent {
 }
 class FrameMetrics {
     static final int INTENDED_VSYNC_TIMESTAMP=0,TOTAL_DURATION=1,DEADLINE=2,
-        UNKNOWN_DELAY_DURATION=3,INPUT_HANDLING_DURATION=4;
+        UNKNOWN_DELAY_DURATION=3,INPUT_HANDLING_DURATION=4,LAYOUT_MEASURE_DURATION=5,DRAW_DURATION=6,GPU_DURATION=7;
     final long[] ns;
-    FrameMetrics(long start,long span){ns=new long[]{start*1000000L,span*1000000L,16666666,0,500000};}
+    FrameMetrics(long start,long span){ns=new long[]{start*1000000L,span*1000000L,16666666,0,500000,1000000,2000000,4000000};}
     long getMetric(int index){return ns[index];}
 }
 class Display {float getRefreshRate(){return 120;}}
@@ -126,7 +126,7 @@ class CarSession {
     boolean present;
     Receipt pending;
     void finishWindow(String state){pending.cancel();pending=null;present=false;}
-""" + session[session.index('    private BooleanSupplier enabled;'):session.index('    private static final String EXTRA=')] + session[
+""" + session[session.index('    private BooleanSupplier enabled;'):session.index('    private CarStage.Output display;')] + session[
     session.index('    private static final class Receipt extends'):session.index('    private Receipt pending;')] + r"""
     static void cancelTest(){
         CarSession car=new CarSession();
@@ -211,6 +211,7 @@ class Test {
         assert b.get("frames")==5 && b.get("fps10")==50 && b.get("hz10")==1200;
         assert b.get("activeMs")==574 && b.get("activeFrames")==3;
         assert b.get("touches")==1 && b.get("samples")==3;
+        assert b.get("queue95")==0 && b.get("ui95")==3 && b.get("gpu95")==4;
         assert b.get("touch50")==37 && b.get("touch95")==55 && b.get("touchMax")==55;
         assert b.get("frame95")==730 && b.get("frameMax")==730;
         assert b.get("drops")==3 && b.get("slow")==2 && b.get("frozen")==1;

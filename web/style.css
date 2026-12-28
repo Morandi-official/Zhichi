@@ -1936,3 +1936,7 @@ body:has(#carTogether:not([hidden],.car-detail)){--car-toast-bottom:calc(max(15p
 .zh-recover:not(.zh-authorized) section>button{order:10;background:none;color:var(--paper-plum);margin-bottom:-6px}
 .zh-recover.zh-wait [role=status]::before{display:inline-block;content:'';width:12px;height:12px;vertical-align:-1px;border:2px solid var(--paper-blush);border-top-color:var(--paper-plum);border-radius:50%;margin-right:7px;animation:zh-connect .85s linear infinite}
 @keyframes zh-connect{to{transform:rotate(360deg)}}
+
+#musicView{position:fixed;inset:0;z-index:11;display:grid;place-items:center;pointer-events:none;overflow:hidden;background:#0d0e17}
+#musicView img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#musicView span:not(:empty){position:absolute;bottom:max(12%,36px);max-width:82%;padding:9px 15px;border-radius:18px;background:#15141de6;color:white;text-align:center;font-size:14px}
