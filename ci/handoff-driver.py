@@ -10,7 +10,8 @@ def run():
     print('PASS emulator offline and installed version',flush=True)
     backend=ci.parent/'test-server'
     with subprocess.Popen(['node',str(ci/'handoff-fixture.mjs'),str(backend)],
-                          env={'PATH':os.environ['PATH'],'HOME':str(Path.cwd())},
+                          env={'PATH':os.environ['PATH'],'HOME':str(Path.cwd()),
+                               'QA_SHARE':os.getenv('CONFIRM_OFFLINE_CAR','false')},
                           stdout=subprocess.PIPE,stdin=subprocess.PIPE,text=True,
                           stderr=subprocess.DEVNULL) as server:
         routed=False
@@ -40,14 +41,16 @@ def run():
             check(row.get('valid') and row['drive']==dict.fromkeys(
                 ('preview','upload','rename','mkdir','download','move','share','keep'),1),'incomplete drive test')
             print('PASS exact folder operations, native document bytes and two independent stored copies',flush=True)
-            def counters():
-                server.stdin.write('metrics\n')
+            def command(verb):
+                check(verb in {'metrics','watch','watch-state','watch-end'},'unknown-command')
+                server.stdin.write(verb+'\n')
                 server.stdin.flush()
                 return json.loads(server.stdout.readline())
+            def counters():return command('metrics')
             os.environ.pop('QA_GRANT',None)
             os.environ.pop('QA_OPENLIST',None)
             if os.environ.get('CONFIRM_OFFLINE_CAR')=='true':
-                runpy.run_path(str(ci/'module-qa.py'))['main'](reader,counters)
+                runpy.run_path(str(ci/'module-qa.py'))['main'](reader,counters,command)
             reader['isolated']()
         finally:
             os.environ.pop('QA_GRANT',None)
@@ -55,7 +58,7 @@ def run():
             if routed:adb('reverse','--remove','tcp:29443',soft=True)
             if server.poll() is None:
                 server.stdin.write('stop\n')
-                server.stdin.flush()
+                server.stdin.close()
                 try:server.wait(timeout=7)
                 except subprocess.TimeoutExpired:server.terminate()
 if __name__=='__main__':

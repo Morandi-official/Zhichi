@@ -14,7 +14,9 @@ await import(join(root,'tests/saves-loopback.cjs'));
 const {listen}=await import(join(root,'server/network.mjs'));
 const {Members}=await import(join(root,'server/admin/members.mjs'));
 const key=rnd(),old=rnd(32);
-const seed=[{name:'松果红茶',avatar:3,owner:digest(key)},{name:'山间赤狐',avatar:4,owner:digest(rnd())}];
+const enabled=process.env.QA_SHARE==='true';
+const buddy={name:'山间赤狐',avatar:4,key:rnd(),device:rnd(32)};
+const seed=[{name:'松果红茶',avatar:3,owner:digest(key)},{name:'山间赤狐',avatar:4,owner:digest(buddy.key)}];
 await writeFile(join(dir,'members-seed.json'),JSON.stringify(seed));
 const members=new Members(dir);
 const prior=members.auth({key,device:old,repair:true,build:159});
@@ -126,9 +128,110 @@ const disk=createServer(async(req,res)=>{
 disk.listen(0,host);
 await once(disk,'listening');
 const openlist='http://127.0.0.1:'+disk.address().port;
-const svc=listen({},{dir,tls,members,station,openlist});
+const svc=listen(enabled?{drift:{}}:{},{dir,tls,members,station,openlist});
 await once(svc.srv,'listening');
 assert.equal(svc.srv.address().address,host);
+// The disposable friends pair through the real Day service before the
+// simulated reinstall. Only this runner's TLS certificate and loopback are
+// used. The guest has no camera or microphone and does not request playback.
+import {createRequire} from 'node:module';
+import {setTimeout as delay} from 'node:timers/promises';
+const WebSocket=createRequire(join(root,'server/network.mjs'))('ws');
+function openPeer(path){
+ const origin='https://appassets.androidplatform.net';
+ const sock=new WebSocket('wss://127.0.0.1:'+svc.srv.address().port+'/v1/'+path,
+  {origin,ca:tls.cert,perMessageDeflate:false,handshakeTimeout:5000});
+ sock.on('error',()=>{});
+ return sock
+}
+async function waitUntil(fn){
+ for(let i=0;i<400;i++){
+   if(fn())return;
+   await delay(20)
+ }
+ throw Error('unavailable simulated peer')
+}
+async function bindPair(){
+ const a=openPeer('day'),b=openPeer('day');
+ let q=0;
+ const acked=new Set();
+ let invite,paired=false;
+ for(const s of [a,b])s.on('message',buf=>{
+  const m=JSON.parse(buf.toString());
+  if(m.op==='ack'&&!m.error)acked.add(m.q);
+  if(m.op==='state'&&s===a){
+   if(m.code)invite=m.code;
+   if(m.pair)paired=true
+  }
+ });
+ const ask=async(s,op,d={})=>{
+  s.send(JSON.stringify({op,q:++q,...d}));
+  await waitUntil(()=>acked.has(q))
+ };
+ try{
+  await waitUntil(()=>a.readyState===1&&b.readyState===1);
+  await ask(a,'hello',{key,device:old,name:seed[0].name,avatar:seed[0].avatar});
+  await ask(b,'hello',buddy);
+  await ask(a,'invite');
+  await waitUntil(()=>invite);
+  await ask(b,'join',{code:invite});
+  await waitUntil(()=>paired)
+ }finally{a.close();b.close()}
+}
+// Validate frame boundaries, follow lease and intrinsic JPEG dimensions
+// without decoding, retaining, writing or printing any image bytes.
+function validStill(buf){
+ if(buf.length<40||buf.readUInt16BE(17)!==0xffd8||buf.readUInt16BE(buf.length-2)!==0xffd9)return false;
+ for(let i=19;i+9<buf.length;){
+  if(buf[i]!==255)return false;
+  const tag=buf[i+1],len=buf.readUInt16BE(i+2);
+  if(len<2||i+2+len>buf.length)return false;
+  if([192,193,194].includes(tag))return len>=8&&buf.readUInt16BE(i+5)>=100&&buf.readUInt16BE(i+7)>=180;
+  if(tag===218)return false;
+  i+=2+len
+ }
+ return false
+}
+let peer,heartbeat,sid,bond;
+const view={active:false,views:0,music:0,frames:0,bad:0,ended:false};
+function arrive(data,binary){
+ if(binary){
+  if(!sid||!view.active||data[0]!==0x4d||data.toString('hex',1,17)!==sid||!validStill(data))view.bad++;
+  else view.frames++;
+  return
+ }
+ const m=JSON.parse(data.toString());
+ if(m.t==='bond'&&m.op==='active'&&m.role==='guest'){bond=m.id;view.active=true}
+ if(m.t==='bond'&&m.op==='end'){view.active=false;view.ended=true}
+ if(m.t==='follow'&&m.op==='start')sid=m.sid;
+ if(m.t==='follow'&&m.op==='view'&&sid&&sid===m.sid){
+   if(m.d?.music===1)view.music++;
+   else view.views++
+ }
+}
+async function watch(){
+ assert(enabled&&!peer);
+ peer=openPeer('play');
+ let ready=false;
+ peer.on('message',arrive);
+ peer.on('message',(buf,binary)=>{
+  if(!binary&&!ready){
+   const m=JSON.parse(buf.toString());
+   if(m.t==='hello'&&m.bond===1)ready=true
+  }
+ });
+ await waitUntil(()=>peer.readyState===1);
+ peer.send(JSON.stringify({t:'hello',v:2,follow:1,bond:1,build:165,flash:1,call:1,cinema:1,...buddy}));
+ await waitUntil(()=>ready);
+ peer.send(JSON.stringify({t:'bond',op:'ready',on:true}));
+ peer.send(JSON.stringify({t:'bond',op:'watch'}));
+ heartbeat=setInterval(()=>{if(peer?.readyState===1)peer.send(JSON.stringify({t:'ping',time:1}))},1800)
+}
+if(enabled){
+ assert(members.auth({...buddy,build:165,repair:true})?.id);
+ await bindPair()
+}
+
 const stream=createInterface({input:process.stdin});
 let saves=0,arrivals=0,claims=0;
 svc.srv.on('request',(req,res)=>{
@@ -179,9 +282,18 @@ const reply=x=>console.log(JSON.stringify(x));
 reply({port:svc.srv.address().port,pass,code:grant.code});
 for await(const op of stream){
  if(op==='stop')break;
+ if(enabled&&op==='watch'){await watch();reply({ok:true})}
+ if(enabled&&op==='watch-state')reply({...view,online:peer?.readyState===1});
+ if(enabled&&op==='watch-end'){
+  assert(peer?.readyState===1&&bond);
+  peer.send(JSON.stringify({t:'bond',op:'stop',id:bond}));
+  reply({ok:true})
+ }
  if(op==='metrics')reply(await carCounts());
  if(op==='status')reply({...status(),saves,arrivals,claims,retired:!members.device(old)})
 }
+clearInterval(heartbeat);
+peer?.terminate();
 const done=once(svc.srv,'close');
 svc.close();svc.srv.closeAllConnections();await done;
 disk.close();disk.closeAllConnections();members.close();await rm(dir,{recursive:true,force:true});

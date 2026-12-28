@@ -226,7 +226,75 @@ def switch(reader,rows,expected):
     raise reader['ProbeError']('no-performance-switch')
 
 
-def music(reader,counters):
+def paired_music(reader,command):
+    # This runs only after the existing first-run test on the disposable
+    # emulator. Never open a login flow, press playback, or grant permissions.
+    check,sh,app=reader['check'],reader['sh'],reader['APP']
+    tap,locate=reader['tap'],reader['locate']
+    reader['guard']()
+    reader['isolated']()
+    check(os.environ.get('HANDOFF_TEST')=='true' and os.environ.get('CONFIRM_OFFLINE_CAR')=='true',
+          'no-pair-opt-in')
+    host=sh('pidof',app)
+    check(host.isdigit() and reader['foreground'](),'not-live-host')
+    check(command('watch').get('ok'),'no-synthetic-guest')
+    def await_state(when,label):
+        until=time.monotonic()+25
+        while time.monotonic()<until:
+            state=command('watch-state')
+            check(state.get('online') and not state.get('bad'),'invalid-car-share-packet')
+            if when(state):return state
+            time.sleep(.45)
+        print('CHECK anonymous guest counters',state,flush=True)
+        raise reader['ProbeError'](label)
+    prompt=reader['wait_for'](lambda items:locate(items,'允许并记住') and
+        '山间赤狐' in reader['compact'](items) and locate(items,'暂不允许'),30)
+    tap(prompt,'允许并记住')
+    watch=await_state(lambda s:s['active'] and s['views']>0,'no-active-follow')
+    check(watch['frames']==0 and watch['music']==0,'frames-before-share')
+    landing=reader['wait_for'](lambda r:locate(r,'我的',True) and not locate(r,'允许并记住'))
+    print('PASS resumed identity, single viewer request, host consent and hall view',flush=True)
+    tap(landing,'我的',True)
+    reader['open_profile_item']('网易云')
+    rn=app+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
+    deadline=time.monotonic()+60
+    while time.monotonic()<deadline:
+        time.sleep(.8)
+        if not probe['resumed'](rn):continue
+        tree=probe['ui']()
+        check(not any(n.get('package')=='com.android.permissioncontroller' for n in tree),'unexpected-permission')
+        labels=' '.join(title for n,title,rect in controls(tree,app))
+        if sum(k in labels for k in ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM',
+                '每日推荐','排行榜','本地音乐','收藏'))>=2 and probe['resumed'](rn):
+            break
+    else:raise reader['ProbeError']('paired-car-not-open')
+    shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-music-follow')
+    check(probe['resumed'](rn) and sh('pidof',app)==host,'paired-player-lost')
+    print('PASS paired car activity visible and guest received a valid session-bound JPEG and heartbeat',
+          shared['frames'],shared['music'],flush=True)
+    # Send only Android Back, then verify the hall resumes on the same lease.
+    for _ in range(3):
+        if reader['foreground']():break
+        check(probe['resumed'](app+'/com.netease.cloudmusic.'),'wrong-car-return-target')
+        sh('input','keyevent','KEYCODE_BACK')
+        time.sleep(1.3)
+    check(reader['foreground']() and sh('pidof',app)==host,'pair-host-restarted')
+    page=reader['wait_for'](lambda r:locate(r,'大厅',True))
+    tap(page,'大厅',True)
+    count=command('watch-state')['views']
+    await_state(lambda s:s['active'] and s['views']>count,'no-mirror-after-player')
+    check(command('watch-end').get('ok'),'guest-refused-stop')
+    ended=await_state(lambda s:s['ended'] and not s['active'],'follow-did-not-stop')
+    time.sleep(1.3)
+    final=command('watch-state')
+    check(final['frames']==ended['frames'] and final['music']==ended['music'] and not final['bad'],
+          'stale-shared-player')
+    check(app not in reader['adb']('logcat','-b','crash','-d','-v','raw',soft=True),'player-crash')
+    reader['isolated']()
+    print('PASS same pairing after native return and guest stop, no later frames, no playback controls touched',flush=True)
+
+
+def music(reader,counters,command):
     check,sh=reader['check'],reader['sh']
     app=reader['APP']
     check(os.getenv('CONFIRM_OFFLINE_CAR')=='true','no-car-opt-in')
@@ -282,9 +350,10 @@ def music(reader,counters):
     print('CHECK subsequent warm launch',resumed,flush=True)
     check(not resumed['bad'] and resumed['frames']>after['frames'] and resumed['latencies']>after['latencies'],'missing-warm-frames')
     print('PASS subsequent warm launch after resuming the Android task',flush=True)
+    paired_music(reader,command)
 
 
-def main(reader,counters):
+def main(reader,counters,command):
     reader['guard']()
     reader['check'](os.getenv('CONFIRM_OFFLINE_CAR')=='true' and os.getenv('HANDOFF_TEST')=='true','unauthorized')
     sh,app=reader['sh'],reader['APP']
@@ -292,7 +361,7 @@ def main(reader,counters):
     def hg():
         sh('am','force-stop',app)
         reader['hongguo'](reader['start'](),False)
-    cases=[('car switch and timing',lambda:music(reader,counters)),
+    cases=[('car switch and timing',lambda:music(reader,counters,command)),
            ('tree',lambda:orientation(reader,'tree',('星愿圣诞',))),
            ('bt',lambda:orientation(reader,'bt',('BT','B站'))),
            ('xt',lambda:orientation(reader,'xt',('XT','小红书'))),

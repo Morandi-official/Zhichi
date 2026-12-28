@@ -70,7 +70,7 @@ def guard():
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
     package = sh('dumpsys', 'package', APP)
-    check('versionCode=164 ' in package and re.search(r'^\s*versionName=1\.9\.1-ci\.164\s*$', package, re.M),
+    check('versionCode=165 ' in package and re.search(r'^\s*versionName=1\.9\.1-ci\.165\s*$', package, re.M),
           'wrong-version')
     isolated()
 
