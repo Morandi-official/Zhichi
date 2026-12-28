@@ -358,8 +358,22 @@ def main(reader,counters,command):
     reader['check'](os.getenv('CONFIRM_OFFLINE_CAR')=='true' and os.getenv('HANDOFF_TEST')=='true','unauthorized')
     sh,app=reader['sh'],reader['APP']
     check=reader['check']
+    def crash_counts(stage):
+        # Keep the existing all-process assertion. Only emit aggregate hints
+        # to distinguish a shell/AVD fatal line from a tested app process.
+        raw=sh('logcat','-d','-s','AndroidRuntime:E','libc:F','*:S',soft=True)
+        if not re.search(r'FATAL EXCEPTION|Fatal signal',raw):return
+        crash=reader['adb']('logcat','-b','crash','-d','-v','raw',soft=True)
+        lines=[line for line in raw.splitlines() if 'FATAL EXCEPTION' in line or 'Fatal signal' in line]
+        print('CHECK fatal counts',stage,'VM',sum('FATAL EXCEPTION' in l for l in lines),
+            'native',sum('Fatal signal' in l for l in lines),'application',app in crash,
+            'signals',[int(k) for k in re.findall(r'Fatal signal (\d{1,2})\b',raw)][:5],
+            'android exception groups',[k for k in ('BadParcelableException','NullPointerException',
+              'UnsatisfiedLinkError','SecurityException','IllegalStateException','OutOfMemoryError',
+              'RemoteServiceException','DeadObjectException') if k in crash],flush=True)
     def hg():
         sh('am','force-stop',app)
+        crash_counts('before-hg')
         reader['hongguo'](reader['start'](),False)
     cases=[('car switch and timing',lambda:music(reader,counters,command)),
            ('tree',lambda:orientation(reader,'tree',('星愿圣诞',))),
@@ -378,6 +392,7 @@ def main(reader,counters,command):
             label=str(e) if isinstance(e,reader['ProbeError']) else 'smoke-check'
             label=label if re.fullmatch('[a-z -]{1,55}',label) else 'smoke-check'
             print('FAIL module',name,label,flush=True)
+            crash_counts('after-'+name)
             failed.append(name)
         finally:
             sh('wm','user-rotation','lock','0')
