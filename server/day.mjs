@@ -39,25 +39,33 @@ function normalize(v){
 
 // Node >=22.13. Lazy open keeps games and calls available even if the
 // journal is unused or its private storage cannot be opened.
-function database(dir){
+function database(dir,cloud){
  let file=':memory:';
  if(dir){
    const base=join(realpathSync(dir),'day');
-   mkdirSync(base,{mode:0o700,recursive:true});
+   if(!cloud)mkdirSync(base,{mode:0o700,recursive:true});
    const st=lstatSync(base);
    if(!st.isDirectory()||(st.mode&0o077))throw Error('Private directory required');
    file=join(base,'journal.sqlite');
    const dbFile=lstatSync(file,{throwIfNoEntry:false});
+   if(cloud&&(!dbFile||!dbFile.size))throw Error('Missing restored journal');
    if(dbFile&&(!dbFile.isFile()||dbFile.nlink!==1))throw Error('Invalid journal')
  }
  const {DatabaseSync}=process.getBuiltinModule('node:sqlite');
  const db=new DatabaseSync(file);
  try{
    if(dir)chmodSync(file,0o600);
+   if(cloud){
+     db.exec('PRAGMA temp_store=MEMORY');
+     const tables=new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(r=>r.name));
+     if(!['links','voucher_awards','days','moment_posts','moment_comments','moment_media','moment_gc'].every(t=>tables.has(t))||
+        db.prepare('PRAGMA quick_check').get().quick_check!=='ok'||db.prepare('PRAGMA foreign_key_check').get())
+       throw Error('Invalid restored journal');
+   }
    db.exec(`
      PRAGMA foreign_keys=ON;
      PRAGMA secure_delete=ON;
-     PRAGMA journal_mode=WAL;
+     PRAGMA journal_mode=${cloud?'MEMORY':'WAL'};
      PRAGMA synchronous=FULL;
      PRAGMA wal_autocheckpoint=128;
      PRAGMA journal_size_limit=1048576;
@@ -79,7 +87,7 @@ function database(dir){
    `);
    const sql=s=>db.prepare(s);
    return {
-     db,feed:momentsStore(db,dir),
+     db,feed:momentsStore(db,dir,cloud?.media),
      tickets:sql('SELECT COALESCE(SUM(qty),0) AS tickets FROM voucher_awards WHERE owner=?'),
      partner:sql(`SELECT a.pair,b.owner,b.name,b.avatar FROM links a JOIN links b
        ON a.other=b.owner AND b.other=a.owner AND a.pair=b.pair WHERE a.owner=?`),
@@ -96,7 +104,7 @@ function database(dir){
    }
  }catch(e){db.close();throw e}
 }
-function send(client,message){
+function transmit(client,message){
  const ws=client.ws;
  if(ws.readyState!==1)return;
  // Never let a slow/disconnected reader fill the shared game heap.
@@ -116,10 +124,67 @@ function limit(rates,key,now,burst,ms){
  return 0
 }
 
-export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
+export function dayService(dir,{clock=Date.now,members,bindingChanged,cloud}={}){
  const sockets=new WebSocketServer({noServer:true,maxPayload:20*1024,perMessageDeflate:false});
  const invites=new Map(),codes=new Map(),rates=new Map(),clients=new Set();
- let data;
+ if(cloud&&(!cloud.root||!['put','read','drop'].every(k=>typeof cloud.media?.[k]==='function')||
+    typeof cloud.commit!=='function'||typeof cloud.fault!=='function'))throw Error('Incomplete day store');
+ let data=cloud?database(cloud.root,cloud):undefined;
+ // In cloud mode all journal I/O shares one queue. Game traffic never waits
+ // for OpenList and only sees the last committed reciprocal link snapshot.
+ const count=cloud&&data.db.prepare('SELECT total_changes() AS n');
+ const garbage=cloud&&data.db.prepare('SELECT 1 FROM moment_gc LIMIT 1');
+ function bonds(){
+   const links=new Map();
+   for(const {owner} of data.db.prepare('SELECT owner FROM links').all()){
+     const link=data.partner.get(owner);
+     if(link)links.set(owner,{pair:link.pair,other:link.owner})
+   }
+   return links
+ }
+ let committed=cloud&&bonds(),pending=Promise.resolve(),queued=0,events;
+ let failed=false,closed=false,collecting=false,nextReap=0;
+ function after(fn){if(events)events.push(fn);else fn()}
+ function send(c,message){after(()=>transmit(c,message))}
+ function fault(){
+   failed=true;committed.clear();
+   // Let the caller reject this request before the controller restarts us.
+   setImmediate(()=>{
+     for(const c of clients)c.ws.close(1011);
+     void Promise.resolve().then(()=>cloud.fault()).catch(()=>{})
+   })
+ }
+ function serial(task,mode=''){
+   if(!cloud)return task();
+   if(failed||closed||queued>=64)return Promise.reject(Error('Day storage unavailable'));
+   queued++;
+   const result=pending.then(async()=>{
+     if(failed||closed)throw Error('Day storage unavailable');
+     const before=count.get().n,notify=[];
+     let answer,error;
+     events=notify;
+     try{answer=await task()}catch(e){error=e}finally{events=null}
+     const changed=before!==count.get().n;
+     if(changed){
+       try{
+         await cloud.commit();
+         committed=bonds()
+       }catch(e){fault();throw e}
+     }
+     if(!closed&&!collecting&&mode!=='gc'&&(changed||mode==='reap')&&garbage.get()){
+       collecting=true;
+       // A failed or interrupted drop is retried from the committed GC
+       // table on the next sweep. Clearing it is itself a committed write.
+       serial(data.feed.clean,'gc').catch(()=>{}).finally(()=>{collecting=false})
+     }
+     if(error)throw error;
+     if(!closed)for(const fn of notify)fn();
+     return answer
+   });
+   const release=()=>{queued--};
+   pending=result.then(release,release);
+   return result
+ }
  function cancel(owner){
    const invite=invites.get(owner);
    if(invite){codes.delete(invite.code);invites.delete(owner)}
@@ -207,7 +272,7 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
      // The journal's shared projection is erased. Posts and their attachments
      // remain private to each original author, never a subsequent partner.
      data.feed.unlink(link.pair,()=>data.unlink.run(c.id,link.owner,link.pair));
-     bindingChanged?.();
+     after(()=>bindingChanged?.());
      // Secure delete writes zeroes over the old cells. Fold those pages
      // back into the database and discard older journal frames as well.
      data.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -234,7 +299,7 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
    }
    ack()
  }
- const feed=feedEndpoint((m,ip,reject)=>{
+ const feed=feedEndpoint((m,ip,reject)=>serial(()=>{
    const owner=members?members.authorizedOwner(m.key,m.device):auth(m.key);
    if(!owner)reject('设备未获授权',403);
    const now=clock();
@@ -254,7 +319,7 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
        send(c,{op:'moments',pair})
    }
    return data.feed.run({owner,pair,other,now,current,notify},m)
- });
+ }));
  // Background sync for Android RemoteViews. No unshared rows, new dates,
  // client-provided text, owner selection, or implicit link changes here.
  async function widget(req,res){
@@ -277,10 +342,18 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
    if(!id)return reject(403);
    const now=clock();
    if(limit(rates,'desk:'+id,now,18,1100))return reject(429);
+   let answer;
+   try{answer=await serial(()=>widgetState(id,now,m))}
+   catch{return reject(503)}
+   if(!answer)return reject(403);
+   res.setHeader('Content-Type','application/json; charset=utf-8');
+   res.end(JSON.stringify(answer))
+ }
+ function widgetState(id,now,m){
+   if(cloud&&members&&!members.check(m.key,m.device))return;
    data??=database(dir);
    const link=data.partner.get(id);
-   res.setHeader('Content-Type','application/json; charset=utf-8');
-   if(!link||link.pair!==m.pair)return res.end('{"pair":""}');
+   if(!link||link.pair!==m.pair)return {pair:''};
    const applied=[];
    // No await between revision check and commit. Each date is applied
    // together, even if several checkboxes were tapped while offline.
@@ -304,7 +377,7 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
    const rows=data.recent.all(link.owner).map(r=>({mine:false,shared:true,pending:false,
      at:r.at,entry:JSON.parse(r.body)}));
    const {posts}=data.feed.list({owner:id,pair:link.pair,other:link.owner},{},true);
-   res.end(JSON.stringify({pair:link.pair,peer:{name:link.name,avatar:link.avatar},rows,applied,posts}))
+   return {pair:link.pair,peer:{name:link.name,avatar:link.avatar},rows,applied,posts}
  }
  function open(ws,ip){
    const c={ws,ip,last:clock(),ping:0};
@@ -321,13 +394,25 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
      if(!c.id&&now-c.last>9000)return ws.terminate();
      if(c.id)c.last=now;
      const ack=(error,retryMs)=>send(c,{op:'ack',q:m.q,server:now,error,retryMs});
-     try{handle(c,m,now,ack)}
-     catch{ack('日记同步暂不可用，请稍后重试')}
+     if(cloud){
+       serial(()=>{
+         if(ws.readyState!==1)return;
+         if(c.authorized&&!c.authorized())return ws.close(4403);
+         handle(c,m,clock(),ack)
+       }).catch(()=>transmit(c,{op:'ack',q:m.q,server:clock(),error:'日记同步暂不可用，请稍后重试'}));
+     }else{
+       try{handle(c,m,now,ack)}
+       catch{ack('日记同步暂不可用，请稍后重试')}
+     }
    })
  }
  function reap(){
    const now=clock();
-   try{data?.feed.sweep(now)}catch{}
+   if(!cloud){try{data?.feed.sweep(now)}catch{}}
+   else if(now>=nextReap){
+     nextReap=now+60000;
+     serial(()=>data.feed.sweep(clock()),'reap').catch(()=>{})
+   }
    for(const [id,x] of invites)if(now>=x.expires)cancel(id);
    for(const [key,x] of rates)if(now-x.time>120000)rates.delete(key);
    for(const c of clients){
@@ -336,8 +421,12 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
    }
  }
  function close(){
+   if(closed)return;
+   closed=true;
    for(const c of clients)c.ws.terminate();
-   sockets.close();data?.db.close()
+   sockets.close();
+   if(cloud)return pending.then(()=>data.db.close());
+   data?.db.close()
  }
  function refreshBindings(){
    for(const c of clients)if(c.authorized&&!c.authorized()){
@@ -347,7 +436,8 @@ export function dayService(dir,{clock=Date.now,members,bindingChanged}={}){
  // Internal, reciprocal link only. No journal entries, names, keys or
  // invitation codes cross into the game relay.
  function bondLink(owner){
-   if(!members)return;
+   if(!members||closed||failed)return;
+   if(cloud)return committed.get(owner);
    data??=database(dir);
    const link=data.partner.get(owner);
    if(link)return {pair:link.pair,other:link.owner}

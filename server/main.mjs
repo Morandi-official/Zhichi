@@ -14,9 +14,17 @@ const release=!!cred;
 // A TLS canary without durable state may run only on a loopback namespace.
 const state=process.env.STATE_DIRECTORY;
 if(release&&!state&&Object.values(process.getBuiltinModule('node:os').networkInterfaces()).flat().some(a=>!a.internal))throw Error('Missing private state');
+// Real installations require a scoped remote store. Do not silently
+// initialize an empty local database if a unit override goes missing.
+const live=release&&state&&fs.realpathSync(state).endsWith('/duo-arcade');
+const dayDrive=live?{
+ root:process.env.RUNTIME_DIRECTORY,
+ config:JSON.parse(fs.readFileSync(cred+'/day-cloud.json','utf8'))
+}:null;
 const server=listen(catalog,{
+ dayDrive,
  members:release&&state?new Members(fs.realpathSync(state)):null,
- adminOrigin:release?'https://games.example.invalid':null,
+ adminOrigin:release?'https://47.100.198.217':null,
  ice:optionalIce(cred),
  port:release?443:4316,
  dir:process.env.STATE_DIRECTORY||null,

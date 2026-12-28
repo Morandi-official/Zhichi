@@ -8,7 +8,7 @@ import {createServer as https} from 'node:https';
 import {WebSocketServer} from 'ws';
 import {browseClient,browseLimit} from './browse.mjs';
 import {Hub,maxPayload} from './hub.mjs';
-import {dayService} from './day.mjs';
+import {mountDay} from './day-mount.mjs';
 import {sandReports} from './sand-report.mjs';
 import {performance} from 'node:perf_hooks';
 export function listen(games,opts={}) {
@@ -53,7 +53,7 @@ export function listen(games,opts={}) {
  const srv=local?http(request):https({minVersion:'TLSv1.2',handshakeTimeout:6500,...opts.tls},request);
  srv.headersTimeout=7500;srv.requestTimeout=9000;srv.keepAliveTimeout=4000;srv.maxConnections=110;
  const previews=new WebSocketServer({noServer:true,maxPayload:browseLimit,perMessageDeflate:false});
- const day=dayService(opts.dir,{...opts.day,members:opts.members,bindingChanged:()=>hub.bonds.check()});
+ const day=mountDay(opts.dir,{...opts.day,members:opts.members,bindingChanged:()=>hub.bonds.check()},opts.dayDrive);
  hub.bondLink=day.bondLink;
  hub.refreshBindings=day.refreshBindings;
  const admin=!local&&opts.dir&&opts.adminOrigin?createAdmin({dir:opts.dir,hub,day,previews,origin:opts.adminOrigin,openlist:opts.openlist}):null;

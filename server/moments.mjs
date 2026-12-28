@@ -174,7 +174,7 @@ function interval(value,offset,month){
  return [start-offset*60000,+d-offset*60000]
 }
 
-export function momentsStore(db,dir){
+export function momentsStore(db,dir,remote){
  db.exec(`
   CREATE TABLE IF NOT EXISTS moment_posts(
     seq INTEGER PRIMARY KEY,id TEXT NOT NULL UNIQUE,owner TEXT NOT NULL,pair TEXT NOT NULL,
@@ -208,7 +208,7 @@ export function momentsStore(db,dir){
  const garbage=sql('SELECT id FROM moment_gc LIMIT 64'),cleared=sql('DELETE FROM moment_gc WHERE id=?');
  const inflight=new Set();
  let adapter,draining,nextSweep=0;
- const objects=()=>adapter??=privateObjects(dir);
+ const objects=()=>remote??(adapter??=privateObjects(dir));
  // Durable deletion queue: crashes cannot turn a withdrawn file into a
  // public orphan. A failed drop remains queued for the next pass.
  function clean(){
@@ -225,7 +225,7 @@ export function momentsStore(db,dir){
    if(now<nextSweep)return;
    nextSweep=now+60000;
    expire.run(now-lease);
-   clean().catch(()=>{})
+   if(!remote)clean().catch(()=>{})
  }
  function unlink(pair,detach){
    transaction(()=>{
@@ -235,7 +235,7 @@ export function momentsStore(db,dir){
      sql("UPDATE moment_posts SET pair='' WHERE pair=?").run(pair);
      detach()
    });
-   clean().catch(()=>{})
+   if(!remote)clean().catch(()=>{})
  }
  const owned=sql('SELECT count(*) AS n,coalesce(sum(size),0) AS size FROM moment_media WHERE owner=?');
  const total=sql('SELECT count(*) AS n,coalesce(sum(size),0) AS size FROM moment_media');
@@ -255,7 +255,7 @@ export function momentsStore(db,dir){
      return {id:key}
    }catch(e){
      remove.run(key);throw e
-   }finally{inflight.delete(key);await clean()}
+   }finally{inflight.delete(key);if(!remote)await clean()}
  }
  function canRead(c,a){
    return a&&(a.owner===c.owner||a.post&&a.pair===c.pair&&a.owner===c.other)
@@ -365,10 +365,12 @@ export function momentsStore(db,dir){
        if(p.owner!==c.owner)missing();
        erase.run(p.id,c.owner);
        db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-       c.notify(p.pair);await clean();return {ok:true}
+       c.notify(p.pair);if(!remote)await clean();return {ok:true}
      }
      default:reject('不支持的日常操作')
    }
  }
- return {run,list,unlink,sweep}
+ // In remote mode the service drains this queue only after the index
+ // containing the deletion has been durably published.
+ return {run,list,unlink,sweep,clean}
 }
