@@ -37,10 +37,10 @@ def guard(code):
          'CONFIRM_OFFLINE_UPGRADE':'true'}
     check(all(os.getenv(k)==v for k,v in env.items()) and r['SERIAL']==env['ANDROID_SERIAL'],'hosted-only')
     check(Path.cwd()==Path(os.environ['RUNNER_TEMP']) and APP=='cn.twoplay.arcade.unity','scratch-only')
-    check(os.environ['UPGRADE_VERSION'] in ('160','162') and code in ('159',os.environ['UPGRADE_VERSION']),'pin')
+    check(os.environ['UPGRADE_VERSION'] in ('160','163') and code in ('161',os.environ['UPGRADE_VERSION']),'pin')
     check(sh('getprop','ro.kernel.qemu')=='1' or sh('getprop','ro.boot.qemu')=='1','emulator-only')
     check(sh('getprop','ro.build.version.sdk')=='35' and 'Physical size: 540x1200' in sh('wm','size'),'wrong-screen')
-    name='1.8.4-ci.159' if code=='159' else os.environ['UPGRADE_NAME']
+    name='1.9.0' if code=='161' else os.environ['UPGRADE_NAME']
     pkg=sh('dumpsys','package',APP)
     check('versionCode='+code+' ' in pkg and 'versionName='+name in pkg.split(),'wrong-package')
     uid=re.search(r'(?:appId|userId)=(\d+)',pkg)
@@ -59,8 +59,8 @@ def stop():
 
 
 def probe(phase):
-    check(phase in ('seed','seed159','checkpoint159','before','after','repeat'),'phase')
-    guard('159' if phase in ('seed','seed159','checkpoint159') else os.environ['UPGRADE_VERSION'])
+    check(phase in ('seed','seed161','checkpoint161','before','after','repeat'),'phase')
+    guard('161' if phase in ('seed','seed161','checkpoint161') else os.environ['UPGRADE_VERSION'])
     stop()
     profile=phase=='seed'
     target='cn.twoplay.updateprobe/.ProfileFixture' if profile else 'cn.twoplay.shelfprobe/.ShelfFixture'
@@ -101,7 +101,7 @@ def profile(alias=None):
 def reader(landing,initial=False,first_books=False):
     isolated()
     sh('logcat','-c')
-    tap(landing,'阅读',True)
+    r['reader_tab'](landing)
     if initial or first_books:
         r['native'](first_books)
         r['seeded']()
@@ -139,28 +139,27 @@ def reopen(rows):
 def main():
     code=os.environ['UPGRADE_VERSION']
     note('previous build and disposable offline profile')
-    uid=guard('159')
+    uid=guard('161')
     probe('seed')
     alias,landing=profile()
     note('first native reader launch in previous build')
     reader(landing,initial=True)
-    note('verify 39 enabled rules and simulate user edits on a stopped reader')
-    probe('seed159')
-    passed('edited profile, 39 native presets, one deletion, one edit, two user imports and two cached books')
+    note('verify 48 enabled rules and simulate user edits on a stopped reader')
+    probe('seed161')
+    passed('edited profile, 48 native presets, one deletion, one edit, two user imports and two cached books')
     note('previous build search and third chapter page')
     search(reader(r['start'](),first_books=True))
-    probe('checkpoint159')
+    probe('checkpoint161')
     passed('previous client saved the matched paragraph and left the other book untouched')
     note('in-place update without clearing storage')
     check('Success' in adb('install','--no-streaming','-r','smoke.apk',timeout=180),'install')
     check(guard(code)==uid,'uid-changed')
     probe('before')
     passed('same UID, identity, avatar, nickname, source customizations and exact position before reader migration')
-    note('profile and first reader entry after update')
-    _,landing=profile(alias)
-    reader(landing)
+    note('cold reader tab is first tap after updating from 1.9.0')
+    reader(r['start']())
     probe('after')
-    passed('exact position and source choices retained, eight appended, existing user rule wins on URL collision')
+    passed('exact position and source choices retained, no changed presets, user rules retained')
     note('second cold start and reopening the book without searching')
     _,landing=profile(alias)
     reopen(reader(landing))

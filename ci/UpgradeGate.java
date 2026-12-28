@@ -113,12 +113,12 @@ final class UpgradeGate {
 
     private static void prepare(SQLiteDatabase db,SharedPreferences qa,JSONArray old,JSONArray extra) throws Exception {
         stage="initial";
-        for(int i=0;i<39;i++)row(db,old.getString(i),"enabled",0);
-        for(int i=0;i<9;i++)row(db,extra.getString(i),null,0);
+        for(int i=0;i<old.length();i++)row(db,old.getString(i),"enabled",0);
+        for(int i=0;i<extra.length();i++)row(db,extra.getString(i),null,0);
         row(db,MANUAL,null,0);
         int count=(int)scalar(db,"SELECT count(*) FROM book_sources");
         int ceiling=(int)scalar(db,"SELECT max(customOrder) FROM book_sources");
-        need(count>=39 && ceiling>0 && ceiling<99980);
+        need(count>=old.length() && ceiling>0 && ceiling<99980);
         need(qa.edit().putInt("sources",count).putInt("ceiling",ceiling).commit());
         stage="custom";
         db.beginTransaction();
@@ -126,10 +126,9 @@ final class UpgradeGate {
             // A user deleting a preset does not remove the reader's seed marker.
             need(db.delete(TABLE,MATCH,new String[]{old.getString(0)})==1);
             need(db.update(TABLE,edits("EditedLocal"),MATCH,new String[]{old.getString(1)})==1);
-            // One independent import, plus a user rule predating a new preset
-            // with the exact same URL. Both orders are intentionally occupied.
+            // Two user imports. For a seed migration the second can occupy a new preset URL.
             add(db,old.getString(2),MANUAL,"AddedLocal",ceiling+1);
-            add(db,old.getString(2),extra.getString(0),"AlreadyMine",ceiling+2);
+            add(db,old.getString(2),(extra.length()>0?extra.getString(0):"https://extra-import.invalid"),"AlreadyMine",ceiling+2);
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
@@ -137,45 +136,45 @@ final class UpgradeGate {
     private static void checkRules(SQLiteDatabase db,SharedPreferences qa,JSONArray old,JSONArray extra,
                                    boolean migrated) throws Exception {
         int initial=qa.getInt("sources",-1),ceiling=qa.getInt("ceiling",-1);
-        need(initial>=39 && ceiling>0);
+        need(initial>=old.length() && ceiling>0);
         stage="deleted";
         row(db,old.getString(0),null,0);
         stage="edited";
         row(db,old.getString(1),"EditedLocal",0);
         stage="unchanged";
-        for(int i=2;i<39;i++)row(db,old.getString(i),"enabled",0);
+        for(int i=2;i<old.length();i++)row(db,old.getString(i),"enabled",0);
         stage="manual";
         row(db,MANUAL,"AddedLocal",ceiling+1);
         stage="collision";
-        row(db,extra.getString(0),"AlreadyMine",ceiling+2);
+        row(db,(extra.length()>0?extra.getString(0):"https://extra-import.invalid"),"AlreadyMine",ceiling+2);
         stage="appended";
-        for(int i=1;i<9;i++)row(db,extra.getString(i),migrated?"enabled":null,ceiling+2);
-        // -1 deleted, +2 synthetic imports, +8 unique additions only on upgrade.
-        need(scalar(db,"SELECT count(*) FROM book_sources")==initial+(migrated?9:1));
+        for(int i=1;i<extra.length();i++)row(db,extra.getString(i),migrated?"enabled":null,ceiling+2);
+        // -1 deleted, +2 synthetic imports, plus any new non-overlapping presets.
+        need(scalar(db,"SELECT count(*) FROM book_sources")==initial+1+(migrated?Math.max(0,extra.length()-1):0));
         need(scalar(db,"SELECT count(DISTINCT customOrder) FROM book_sources WHERE customOrder>?",
-                Integer.toString(ceiling))==(migrated?10:2));
+                Integer.toString(ceiling))==2+(migrated?Math.max(0,extra.length()-1):0));
         stage="batches";
         need(scalar(db,"SELECT count(*) FROM zhichi_reader_seeds WHERE id LIKE 'batch:%'")==
-                (migrated?2:1));
+                (migrated||old.length()==48?2:1));
     }
 
     static void run(ShelfFixture test,String phase) throws Exception {
         Context ctx=test.getTargetContext();
         need(Build.VERSION.SDK_INT==35 && Build.HARDWARE.startsWith("ranchu") && HOST.equals(ctx.getPackageName()));
         need(Settings.Global.getInt(ctx.getContentResolver(),Settings.Global.AIRPLANE_MODE_ON,0)==1);
-        boolean seed="seed159".equals(phase),save="checkpoint159".equals(phase);
+        boolean seed="seed161".equals(phase),save="checkpoint161".equals(phase);
         boolean before="before".equals(phase),after="after".equals(phase),again="repeat".equals(phase);
         need(seed||save||before||after||again);
         JSONObject expected=catalogue(test);
         int code=expected.getInt("code");
-        need((code==160 || code==162) && ctx.getPackageManager().getPackageInfo(HOST,0)
-                .getLongVersionCode()==(seed||save?159:code));
+        need((code==160 || code==163) && ctx.getPackageManager().getPackageInfo(HOST,0)
+                .getLongVersionCode()==(seed||save?161:code));
         stage="identity";
         SharedPreferences qa=ctx.getSharedPreferences("ephemeral_update_probe",0);
         identity(ctx,qa,seed);
         stage="manifest";
         JSONArray old=expected.getJSONArray("old"),extra=expected.getJSONArray("extra");
-        need(old.length()==39 && extra.length()==9);
+        need(old.length()==48 && extra.length()==0);
         stage="database";
         File path=ctx.getDatabasePath("legado.db");
         need(path.isFile());

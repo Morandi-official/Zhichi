@@ -1,4 +1,4 @@
-name: Offline API 35 reader and identity upgrade from 159 to candidate
+name: Offline API 35 reader and identity upgrade from 161 to candidate
 on:
   workflow_dispatch:
     inputs:
@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
-      UPGRADE_VERSION: '162'
-      UPGRADE_NAME: '1.9.1-ci.162'
+      UPGRADE_VERSION: '163'
+      UPGRADE_NAME: '1.9.1-ci.163'
       CONFIRM_OFFLINE_UPGRADE: ${{ inputs.confirm_offline_upgrade }}
     permissions:
       contents: read
@@ -49,16 +49,16 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='d6a0a3d8d80821d5f11f15387b9f22dbc9097959'
+          pinned='a5bc0524b0202717177c443575477297aba75eb1'
           [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]
           git -C source fetch --quiet --no-tags --filter=blob:none origin "$pinned"
           git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 "$pinned"
           git -C source checkout -q --detach "$pinned"
           test "$(git -C source rev-parse HEAD)" = "$pinned"
-          previous='e704194b7668a08ab06ab2163d74868c7120e71c'
+          previous='63fff56fe81eedbf548dee9c461ba769c87bd5ab'
           git -C source merge-base --is-ancestor "$previous" "$pinned"
-          git -C source worktree add -q --detach ../source159 "$previous"
-          test "$(git -C source159 rev-parse HEAD)" = "$previous"
+          git -C source worktree add -q --detach ../source161 "$previous"
+          test "$(git -C source161 rev-parse HEAD)" = "$previous"
       - name: Authenticate inputs
         env:
           ZHICHI_INPUT_KEY: ${{ secrets.ZHICHI_INPUT_KEY }}
@@ -76,14 +76,14 @@ jobs:
             JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/current" "$UPGRADE_VERSION" \
             >"$RUNNER_TEMP/build-current.log" 2>&1 || { echo 'Selected client build failed'; exit 1; }
           mv "$RUNNER_TEMP/current/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
-      - name: Build disposable 159 comparison from the pinned previous code
+      - name: Build disposable 161 comparison from the pinned previous code
         run: |
           set -euo pipefail
           umask 077
-          cd source159
+          cd source161
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out159" 159 \
-            >"$RUNNER_TEMP/build159.log" 2>&1 || { echo 'Previous client build failed'; exit 1; }
-          mv "$RUNNER_TEMP/out159/unsigned.apk" "$RUNNER_TEMP/unsigned159.apk"
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out161" 161 \
+            >"$RUNNER_TEMP/build161.log" 2>&1 || { echo 'Previous client build failed'; exit 1; }
+          mv "$RUNNER_TEMP/out161/unsigned.apk" "$RUNNER_TEMP/unsigned161.apk"
       - name: Check the same offline reader before and after the package update
         run: bash ci/reader-upgrade.sh

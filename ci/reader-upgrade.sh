@@ -2,7 +2,7 @@
 # No production signing, user device, account, playback, camera or microphone.
 set -euo pipefail
 umask 077
-[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(160|162)$ ]]
+[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(160|163)$ ]]
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
 [[ "$GITHUB_REPOSITORY" == Morandi-official/Zhichi && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$GITHUB_REPOSITORY_ID" == 1505056345 && "$GITHUB_ACTOR_ID" == 204281968 ]]
@@ -39,7 +39,7 @@ test "$version" = "$UPGRADE_VERSION"
 test -z "$(adb shell pm list packages cn.twoplay.arcade.unity | tr -d '\r')"
 echo 'CHECK compare packaged source identifiers and build two disposable probes' >&3
 "$sdk/apksigner" sign --ks scratch.p12 --ks-pass pass:temporary --min-sdk-version 26 \
-  --v1-signing-enabled false --v4-signing-enabled false --out previous.apk unsigned159.apk
+  --v1-signing-enabled false --v4-signing-enabled false --out previous.apk unsigned161.apk
 mkdir upgrade-seed shelf-smoke
 cp "$ci/profile-fixture.sh" upgrade-seed/
 python3 -IB - "$ci" <<'PREPARE'
@@ -58,10 +58,10 @@ def sources(name,n):
     assert len({k.lower().rstrip('/') for k in keys})==n
     return keys
 
-old=sources('previous.apk',39)
+old=sources('previous.apk',48)
 cur=sources('smoke.apk',48)
 extra=[url for url in cur if url not in old]
-assert len(extra)==9 and set(old)<set(cur)
+assert not extra and old==cur
 shelf=Path('shelf-smoke')
 (shelf/'assets').mkdir()
 (shelf/'assets'/'expected.json').write_text(json.dumps({'old':old,'extra':extra,'code':int(os.environ['UPGRADE_VERSION'])}))
@@ -117,7 +117,7 @@ j+=r'''    @Override public void onStart(){
 '''
 (shelf/'ShelfFixture.java').write_text(j)
 PREPARE
-adb install --no-streaming previous.apk >evidence/install159.txt
+adb install --no-streaming previous.apk >evidence/install161.txt
 bash upgrade-seed/profile-fixture.sh "$sdk" "$platform"
 (
   cd shelf-smoke
@@ -131,5 +131,5 @@ bash upgrade-seed/profile-fixture.sh "$sdk" "$platform"
       --v1-signing-enabled false --v4-signing-enabled false --out fixture.apk aligned.apk
   adb install --no-streaming fixture.apk >"$base/evidence/shelf-install.txt"
 )
-echo 'PASS previous 39 and candidate 48 sources, exactly 9 new identifiers' >&3
+echo 'PASS same 48 source identifiers in previous and candidate' >&3
 timeout 860 python3 -IB "$ci/reader-upgrade.py" >&3

@@ -70,7 +70,7 @@ def guard():
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
     package = sh('dumpsys', 'package', APP)
-    check('versionCode=162 ' in package and re.search(r'^\s*versionName=1\.9\.1-ci\.162\s*$', package, re.M),
+    check('versionCode=163 ' in package and re.search(r'^\s*versionName=1\.9\.1-ci\.163\s*$', package, re.M),
           'wrong-version')
     isolated()
 
@@ -235,6 +235,35 @@ def next_chapter():
     raise ProbeError('missing-next-chapter')
 
 
+def reader_tab(rows, from_old=False):
+    """Tap once, require the packaged native task. Never press a fallback link."""
+    isolated()
+    tap(rows, '阅读', True)
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        resumed=[line for line in sh('dumpsys','activity','activities').splitlines()
+                 if 'ResumedActivity' in line]
+        if any(APP+'/'+name in line for name in (READER_MAIN,READER_WELCOME) for line in resumed):
+            return
+        check(not any('io.legado.app.ui.about.CrashReportActivity' in line for line in resumed),
+              'reader-crash-report')
+        if not from_old and any(MAIN in line for line in resumed):
+            current=screen()
+            check('我的书架' not in compact(current) or '书源' not in compact(current),
+                  'reader-tab-fell-back-to-prior-shelf')
+        time.sleep(.35)
+    raise ProbeError('reader-tab-did-not-launch-native')
+
+
+def back_to_host():
+    for _ in range(4):
+        if foreground():return
+        check(shelf_foreground(), 'reader-back-target')
+        sh('input','keyevent','KEYCODE_BACK')
+        time.sleep(.55)
+    check(foreground(), 'reader-host-not-resumed')
+
+
 def native(reopen):
     step("native reader shelf")
     last=None
@@ -244,14 +273,14 @@ def native(reopen):
     while time.monotonic()<deadline:
         time.sleep(2)
         path = '/data/local/tmp/reader-ui.xml'
-        sh('uiautomator','dump',path,soft=True)
+        if 'dumped' not in sh('uiautomator','dump',path,soft=True).lower():continue
         try: tree=ET.fromstring(sh('cat',path,soft=True))
         except ET.ParseError: continue
         nodes=list(tree.iter('node'))
         def label(n):return (n.get('text') or n.get('content-desc') or '').lower()
         texts={label(n) for n in nodes if n.get('package')==APP}
         activity=sh('dumpsys','activity','activities')
-        is_main=any('io.legado.app.ui.main.MainActivity' in s and 'ResumedActivity' in s for s in activity.splitlines())
+        is_main=any(APP+'/'+READER_MAIN in s and 'ResumedActivity' in s for s in activity.splitlines())
         target=next((a for a in ('cn.twoplay.arcade.MainActivity','io.legado.app.ui.main.MainActivity','io.legado.app.ui.welcome.WelcomeActivity','io.legado.app.ui.about.CrashReportActivity') if any(a in row and 'ResumedActivity' in row for row in activity.splitlines())), 'other')
         state=(target,len(nodes),sorted(texts.intersection({'agree & continue','next','done','finish','允许','书架','bookshelf','my','me','profile','explore','rss','crash report','restart app','我的','大厅','welcome','skip','ok','grant','allow'})))
         if last!=state:print('CHECK reader activity, nodes, known labels',*state,flush=True);last=state
@@ -267,7 +296,7 @@ def native(reopen):
             errors=sh('logcat','-d','-s','AndroidRuntime:E',soft=True)
             print('ERROR classes', re.findall(r'(?:Caused by: )([a-zA-Z.]+(?:Exception|Error))',errors)[-6:],flush=True)
             raise ProbeError('native-crash-report')
-        if is_main and len(nodes)>5 and texts.intersection({'bookshelf','书架','my','我的','books','discover','发现','library','shelf'}):
+        if is_main and len(nodes)>5 and texts.intersection({'bookshelf','书架'}) and shelf_foreground():
             print('PASS integrated Legado main activity and accessible bookshelf',flush=True)
             return
         allowed={'agree & continue','skip','done','finish','完成','确定','continue','同意并继续','ok','deny','don’t allow',"don't allow","not now","later","got it","next"}
@@ -432,6 +461,7 @@ SHEET = '书架全文搜索'
 QUERY = 'blueorchid'
 SHELF_TITLES = ('dunerose', 'cloudelm')
 READER_MAIN = 'io.legado.app.ui.main.MainActivity'
+READER_WELCOME = 'io.legado.app.ui.welcome.WelcomeActivity'
 
 
 def shelf_fixture(phase):
@@ -454,7 +484,7 @@ def shelf_fixture(phase):
 
 def shelf_foreground():
     activity = sh('dumpsys', 'activity', 'activities')
-    return any(READER_MAIN in s and 'ResumedActivity' in s for s in activity.splitlines())
+    return any(APP+'/'+READER_MAIN in s and 'ResumedActivity' in s for s in activity.splitlines())
 
 
 def clean_label(n):
@@ -711,8 +741,14 @@ def station_profile(landing):
     wait_for(lambda r: locate(r,'我的',True) and '登录OpenList' not in compact(r))
     open_profile_item('原书架')
     rows=wait_for(lambda r: locate(r,'大厅',True) and '我的书架' in compact(r) and '书源' in compact(r))
+    step('reader tab while original shelf tab already selected')
+    reader_tab(rows,from_old=True)
+    native(True)
+    back_to_host()
+    rows=wait_for(lambda r: locate(r,'大厅',True))
     tap(rows,'大厅',True)
     isolated()
+    print('PASS selected reader tab on prior shelf still opens Legado',flush=True)
     print('PASS My, OpenList signed-out controls, Android back, existing original shelf and hall',flush=True)
     return hall()
 
@@ -934,7 +970,13 @@ def main():
     sh('am', 'force-stop', APP)
     step('four tabs and inline room actions')
     allow_car=os.getenv('CONFIRM_OFFLINE_CAR')=='true'
-    landing=station_profile(start())
+    step('reader tab as first interaction on a fresh cold launch')
+    sh('logcat','-c')
+    reader_tab(start())
+    native(False)
+    seeded()
+    back_to_host()
+    landing=station_profile(hall())
     if allow_car:
         landing=test_car(landing)
     sh('logcat','-c')
@@ -942,29 +984,21 @@ def main():
     landing=hongguo(landing,True)
     print('PASS Hongguo TV two launches, return to portrait hall, original app process alive',flush=True)
     isolated()
-    sh('logcat','-c')
-    tap(landing, '阅读', True)
-
-    native(False)
-    seeded()
-    isolated()
-    step('return to the main hall')
-    for _ in range(4):
-        sh('input','keyevent','KEYCODE_BACK')
-        time.sleep(.45)
-        if foreground():break
+    step('native reader after media launches')
+    reader_tab(landing)
+    native(True)
+    back_to_host()
     hall()
-    print('PASS Android back to the hall',flush=True)
     step('seed two synthetic books with six chapters in the cold AVD')
     shelf_fixture('seed')
-    step('open native a second time')
+    step('open native from the cold seeded hall')
     sh('am','force-stop',APP)
     sh('logcat','-c')
-    tap(start(), '阅读', True)
+    reader_tab(start())
     native(True)
     seeded()
     isolated()
-    print('PASS second launch, without reinstall or network',flush=True)
+    print('PASS cold seeded launch, without reinstall or network',flush=True)
     search_fixture_books()
     if allow_car:
         step('private automotive service on offline emulator')

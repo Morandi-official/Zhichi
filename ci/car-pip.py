@@ -41,9 +41,9 @@ def guard(code):
     check(sh('getprop','ro.build.version.sdk')=='35' and 'Physical size: 540x1200' in sh('wm','size'),'wrong-device')
     offline()
     package=sh('dumpsys','package',APP)
-    name={159:'1.8.4-ci.159',162:'1.9.1-ci.162'}[code]
+    name={159:'1.8.4-ci.159',163:'1.9.1-ci.163'}[code]
     check('versionCode='+str(code)+' ' in package and 'versionName='+name in package.split(),'wrong-app-build')
-    if code==162:reader['guard']()
+    if code==163:reader['guard']()
     uids=dict(re.findall(r'package:(\S+)\s+uid:(\d+)',sh('pm','list','packages','-U','cn.twoplay')))
     check(all(p in uids for p in (APP,FLOAT,PAD)) and len({uids[p] for p in (APP,FLOAT,PAD)})==3,'distinct-UIDs')
     print('PASS isolated API 35, code',code,'distinct UIDs',flush=True)
@@ -304,7 +304,7 @@ def exercise(code,first):
     for phase in ('plain',aux):
         n=len(opens[code,phase])
         print('CHECK opens',code,phase,n,'of',2,flush=True)
-        if code==162 or phase=='plain':check(n==2,'missed-car-open')
+        if code==163 or phase=='plain':check(n==2,'missed-car-open')
         for k in ('-open','-scroll'):
             frames=summaries[code,phase+k]
             if frames:summarize(code,phase+k,frames)
@@ -312,16 +312,47 @@ def exercise(code,first):
     offline()
 
 
+def badge_reader():
+    """Verify real foreground entry only. Never interact with reader onboarding here."""
+    note('reader tab with visible non-touchable corner badge')
+    offline()
+    check(BADGE and not sh('pidof',FLOAT,soft=True),'reader-badge-precondition')
+    reader['start']()
+    try:
+        tick,_=float_above(reader['MAIN'])
+        rows=reader['hall']()
+        tick,rect=pin(True,tick)
+        point=reader['locate'](rows,'阅读',True)
+        check(point and away(rect,point[0],point[1],point[1]),'reader-tab-obstructed')
+        reader['reader_tab'](rows)
+        tick,_=pin(True,tick)
+        # This specific test has no reader database or consent fixture.
+        # Confirm its native first-run activity *and* controls without any tap.
+        def welcome():
+            nodes=probe['ui']()
+            texts={n.get(attr,'').strip().casefold() for n in nodes if n.get('package')==APP
+                   for attr in ('text','content-desc')}
+            return active(APP+'/'+reader['READER_WELCOME']) and bool(texts & {'agree & continue','同意并继续'})
+        wait(welcome,32,'reader-welcome-not-visible')
+        pin(True,tick)
+        print('PASS bottom reader tab with partial occlusion reached native welcome, no consent action',flush=True)
+    finally:
+        stop_pip()
+        sh('am','force-stop',APP)
+    offline()
+
+
 def main():
     compare=os.getenv('COMPARE_159')=='true'
-    guard(159 if compare else 162)
+    guard(159 if compare else 163)
     mask=calibrate()
     if compare:
         exercise(159,True)
-        note('same AVD, same scratch signer, offline update 159 to 162')
+        note('same AVD, same scratch signer, offline update 159 to 163')
         check('Success' in adb('install','-r','--no-streaming','smoke.apk',timeout=160),'upgrade')
         offline()
-    exercise(162,not compare)
+    exercise(163,not compare)
+    if BADGE:badge_reader()
     print('PASS isolated', 'corner badge' if BADGE else 'picture in picture', 'calibration mask',mask,
           'No WeChat, call media, account, music playback or physical-device latency measurement.',flush=True)
 
