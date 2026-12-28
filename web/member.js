@@ -29,28 +29,77 @@ export function memberAccess({link,self,notice,unknown,playing,store},install=in
  let dialog,reason,input,checked=null,invite='',pending=[],timer,working=false;
  let locked=unknown||!install.offline||!!install.restorePending;
  const archive=install.archive?cloudSaves({self,install,playing,store,notice}):null;
- let joining=null,recheck;
- function show(text){
+ let joining=null,recheck,step='',deadline,again,submit,details;
+ let confirmed=!!install.restorePending,swapping=false;
+ function show(text,next=''){
   locked=true;
+  clearTimeout(deadline);step=next;
   if(!dialog){
    dialog=document.createElement('dialog');
-   dialog.style.cssText='color:#f5f3ff;background:#101026;position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:none;padding:0;overflow:auto';
-   dialog.innerHTML='<div style="box-sizing:border-box;min-height:100%;padding:32px 26px;display:grid;align-content:center;gap:18px;max-width:440px;margin:auto"><div style="color:#96e1d5;letter-spacing:4px">智齿组合</div><h2 style="margin:0">两个人的空间</h2><div role="status" style="line-height:1.7;color:#c4c3dc"></div><button class="button primary">重新连接</button><details><summary style="padding:10px 0">使用换机码</summary><p style="line-height:1.6">由管理员为原账号生成，有效期 10 分钟。会自动恢复已备份的游戏存档。请先在旧手机的「存储空间」确认备份时间。</p><form><input autocomplete="off" autocapitalize="characters" aria-label="换机码" placeholder="12 位换机码" maxlength="20" style="background:#242444;border:1px solid #9280dc;padding:14px;border-radius:14px;color:white;width:100%;font-size:17px;box-sizing:border-box"><button class="button primary" style="margin-top:12px">确认绑定</button></form></details></div>';
+   dialog.className='zh-recover';
+   dialog.innerHTML=`<div><section>
+    <small>智齿组合</small><h2>两个人的空间</h2>
+    <p role="status" aria-live="polite"></p>
+    <button type="button">重新连接</button>
+    <details><summary>使用换机码</summary>
+     <form><input autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="换机码" placeholder="12 位换机码" maxlength="20" enterkeyhint="go">
+     <button>确认绑定</button></form>
+     <p>由管理员为原账号生成，10 分钟内有效。绑定后自动恢复已备份的存档。换机前可在旧手机的「存储空间」查看备份时间。</p>
+    </details>
+   </section></div>`;
    document.body.append(dialog);
    dialog.addEventListener('cancel',e=>e.preventDefault());
    reason=dialog.querySelector('[role=status]');input=dialog.querySelector('input');
-   dialog.querySelector('button').onclick=()=>retry('');
+   again=dialog.querySelector('button');submit=dialog.querySelector('form button');
+   details=dialog.querySelector('details');
+   again.onclick=()=>{if(!step)swapping?openProfile():retry('')};
    dialog.querySelector('form').onsubmit=e=>{
     e.preventDefault();
+    if(step||confirmed||swapping)return;
     const code=input.value.toUpperCase().replace(/[\s-]/g,'');
-    if(!/^[A-Z0-9]{12}$/.test(code)){reason.textContent='请核对 12 位换机码';return}
-    input.value='';retry(code)
+    if(!/^[A-Z0-9]{12}$/.test(code)){reason.textContent='请核对 12 位换机码';input.focus();return}
+    input.blur();retry(code)
    }
   }
   reason.textContent=text;
-  if(!dialog.open)dialog.showModal()
+  again.hidden=!!step;again.disabled=!!step;
+  again.textContent=swapping?'继续进入':'重新连接';
+  details.hidden=confirmed||swapping;
+  dialog.classList.toggle('zh-wait',!!step);
+  dialog.classList.toggle('zh-authorized',details.hidden);
+  submit.disabled=input.readOnly=!!step;
+  submit.textContent=step==='binding'?'正在绑定…':'确认绑定';
+  if(!dialog.open)dialog.showModal();
+  if(step)deadline=setTimeout(()=>{
+   invite='';
+   show(swapping?'资料已保存，点击继续进入。':confirmed?'正在等待云端存档，可以重新连接。':'连接超时，请检查网络后重新连接。')
+  },swapping?4000:next==='saves'?25000:12000)
  }
- function retry(code){invite=code;show('正在确认这台设备的使用权限…');link.reconnect()}
+ function retry(code){
+  invite=code;clearTimeout(recheck);
+  show(code?'正在绑定这台设备，请稍候…':'正在确认这台设备的使用权限…',code?'binding':'checking');
+  link.reconnect()
+ }
+ function openProfile(){
+  if(dialog)show('正在进入智齿组合…','opening');
+  if(!install.reopen){location.reload();return}
+  if(!install.reopen()&&dialog)show('资料已保存，点击继续进入。')
+ }
+ function switchProfile(stage){
+  // Both the account and the loaded game state are captured at boot. Stop
+  // the old connection before opening the new document with fresh credentials.
+  swapping=true;locked=true;invite='';clearTimeout(recheck);clearTimeout(deadline);
+  archive?.disconnect();link.retireProfile?.();
+  if(input)input.value='';
+  if(!dialog&&typeof document!=='undefined')show('正在进入智齿组合…','opening');
+  let repeated=false;
+  try{
+   repeated=sessionStorage.getItem('profile-reopening')===stage;
+   sessionStorage.setItem('profile-reopening',stage)
+  }catch{}
+  if(repeated&&dialog){show('资料已保存，点击继续进入。');return}
+  openProfile()
+ }
  const connected=()=>!locked&&checked&&link.hello&&checked===link.ws;
  function sync(){
   if(!connected())return;
@@ -83,26 +132,34 @@ export function memberAccess({link,self,notice,unknown,playing,store},install=in
   }finally{working=false}
  }
  function frame(m){
+  if(swapping)return;
   if(m.t==='denied'){
    clearTimeout(recheck);checked=null;pending=[];invite='';archive?.disconnect();
    if(install.offline)install.deny();
-   show('目前只向两位成员开放。请用原安装版本联网验证，换手机时请向管理员领取换机码。');return
+   confirmed=false;
+   const typing=step==='binding';
+   show(typing?'未能绑定。请核对换机码是否正确、仍在有效期内且未使用，或联系管理员。':
+    '换机或重新安装后，请输入原账号的换机码。');
+   details.open=true;return
   }
   if(m.t==='recover'){
-   if(install.allow(m.user,!!archive))location.reload();
-   else show('身份已确认，设备未能保存。请检查存储空间并重试。');
-   return
+   confirmed=true;invite='';if(input)input.value='';
+   let saved=false;
+   try{saved=install.allow(m.user,!!archive)}catch{}
+   if(saved){switchProfile('identity');return}
+   show('已绑定，设备未能保存身份。请检查存储空间后重新连接，无需再次输入换机码。');return
   }
   if(m.t!=='member'||m.ok!==true||!link.hello||unknown)return;
+  confirmed=true;invite='';if(input)input.value='';
   if(archive&&checked!==link.ws){
    const ws=link.ws;
    if(joining===ws)return;
    clearTimeout(recheck);joining=ws;
-   if(locked)show('身份已确认，正在核对云端存档…');
+   if(locked)show('身份已确认，正在核对云端存档…','saves');
    archive.connect(()=>link.ws===ws&&link.hello).then(restored=>{
     if(link.ws!==ws||!link.hello)return;
     if((locked||!install.hasBackup||install.restorePending)&&!install.allow(self))throw Error('设备未能保存授权，请检查存储空间');
-    if(restored){location.reload();return}
+    if(restored){switchProfile('saves');return}
     accepted(m)
    }).catch(err=>{
     if(link.ws!==ws||!link.hello)return;
@@ -116,15 +173,24 @@ export function memberAccess({link,self,notice,unknown,playing,store},install=in
  function accepted(m){
   const first=checked!==link.ws;
   if((!install.offline||!install.hasBackup)&&!install.allow(self)){show('无法保存授权，请检查手机存储空间。');return}
-  invite='';checked=link.ws;locked=false;
+  clearTimeout(deadline);step='';invite='';checked=link.ws;locked=false;
+  try{sessionStorage.removeItem('profile-reopening')}catch{}
   if(dialog){dialog.close();dialog.remove();dialog=null;window.dispatchEvent(new Event('duoAuthorized'))}
   if(first)sync();
   if(Array.isArray(m.grants)){pending=m.grants;deliver()}
  }
- return {frame,locked:()=>locked,auth:()=>({device:install.device,repair:unknown,build:typeof __DUO_BUILD__==='number'?__DUO_BUILD__:0,...(invite?{invite}:{})}),
+ return {frame,locked:()=>locked,auth(){
+   // A lost response may follow a successful redemption. On reconnect let
+   // the server recover by device instead of replaying a spent code.
+   const code=invite;invite='';
+   return {device:install.device,repair:unknown,build:typeof __DUO_BUILD__==='number'?__DUO_BUILD__:0,...(code?{invite:code}:{})}
+  },
   start(){
    archive?.start();
-   if(locked)show('首次授权需要联网。覆盖安装会自动核对原账号，授权后可离线单人游玩。');
+   if(locked){
+    if(confirmed)show('已绑定，正在连接云端恢复游戏存档…','checking');
+    else show('首次授权需要联网。覆盖安装会自动核对原账号，授权后可离线单人游玩。')
+   }
    window.addEventListener('sand-wallet-ready',ready);
    document.addEventListener('visibilitychange',()=>{if(!document.hidden)ready()});
    setInterval(()=>{if(!document.hidden)ready()},45000)

@@ -70,6 +70,7 @@ export function mountStudio(desk,notice,resumeMenu){
  let offset=Math.max(0,Math.min((track.len||120)-1,resume?Number(saved.at)||0:0)),start=0
  const bus=desk.studio(true)
  let sheet='all',playing='all',node=null,request=null,buffer=null,generation=0,drag=false,closed=false,loading=false,decoding=Promise.resolve(),history=[]
+ let timer=null
  const range=id('needle')
  const listOf=code=>code==='all'?library:Array.from(fav,k=>dict[k]).reverse()
  const nameOf=code=>code==='all'?'全部':'收藏'
@@ -118,6 +119,7 @@ export function mountStudio(desk,notice,resumeMenu){
  }
  function stop(){
    ++generation
+   clearInterval(timer);timer=null
    request?.abort();request=null
    loading=false
    if(node){
@@ -168,6 +170,8 @@ export function mountStudio(desk,notice,resumeMenu){
    level.gain.linearRampToValueAtTime(0,end)
    start=at-offset
    source.start(at,offset)
+   // No background DOM writes while paused or inside the native player.
+   timer=setInterval(update,260)
    header();save()
  }
  function select(t,keepHistory=true){
@@ -225,10 +229,9 @@ export function mountStudio(desk,notice,resumeMenu){
  range.addEventListener('pointercancel',()=>{drag=false;update()})
  range.addEventListener('blur',()=>{if(drag)seek()})
  page.addEventListener('click',onClick)
- const timer=setInterval(update,260)
  list();header()
  function leave(){
-   closed=true;clearInterval(timer);save();stop();buffer=null
+   closed=true;save();stop();buffer=null
    page.removeEventListener('click',onClick)
    desk.studio(false)
  }

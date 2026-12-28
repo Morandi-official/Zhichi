@@ -4,14 +4,10 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.ApplicationInfo;
 import android.content.res.loader.ResourcesLoader;
-import android.content.res.loader.ResourcesProvider;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.*;
-import android.provider.Settings;
-import android.util.Log;
 import android.view.*;
-import android.widget.*;
 import dalvik.system.DelegateLastClassLoader;
 import java.io.*;
 import java.security.MessageDigest;
@@ -26,14 +22,20 @@ public final class CarModule {
     private static final long SIZE = 74347825L;
     private static File product;
 
+    private static boolean sealed(File f) {
+        return f.isFile() && !f.canWrite() && f.length() == SIZE;
+    }
+    private static boolean pinned(MessageDigest hash) {
+        return SHA.equals(new java.math.BigInteger(1,hash.digest()).toString(16));
+    }
     private static boolean valid(File f) throws Exception {
-        if (!f.isFile() || f.canWrite() || f.length() != SIZE) return false;
+        if (!sealed(f)) return false;
         MessageDigest hash = MessageDigest.getInstance("SHA-256");
         try (InputStream in = new FileInputStream(f)) {
             byte[] bytes = new byte[131072];
             for (int n; (n = in.read(bytes)) != -1;) hash.update(bytes, 0, n);
         }
-        return SHA.equals(new java.math.BigInteger(1,hash.digest()).toString(16));
+        return pinned(hash);
     }
 
     private static File loadModule(ApplicationInfo info) throws Exception {
@@ -48,16 +50,22 @@ public final class CarModule {
                  FileOutputStream out = new FileOutputStream(tmp)) {
                 // Android 14+ requires a read-only dynamic module, including during the copy.
                 if (!tmp.setReadOnly()) throw new IOException("read only");
+                // Verify the byte stream as we copy it instead of immediately
+                // re-reading 74 MB on the player's startup thread. Cache hits
+                // still check the entire on-disk module on every process start.
+                MessageDigest hash = MessageDigest.getInstance("SHA-256");
                 byte[] bytes = new byte[131072];
                 long size = 0;
                 for (int n; (n = in.read(bytes)) != -1;) {
                     size += n;
                     if (size > SIZE) throw new IOException("size");
                     out.write(bytes, 0, n);
+                    hash.update(bytes, 0, n);
                 }
+                if (size != SIZE || !pinned(hash)) throw new IOException("integrity");
                 out.getFD().sync();
             }
-            if (!valid(tmp) || !tmp.renameTo(nested)) throw new IOException("integrity");
+            if (!sealed(tmp) || !tmp.renameTo(nested)) throw new IOException("integrity");
         } finally { tmp.delete(); }
         return nested;
     }
@@ -91,6 +99,7 @@ public final class CarModule {
             final ResourcesLoader assets = ((CarEntry)app).art;
             app.setTheme(0x7f12000c);
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+                private final java.util.WeakHashMap<Activity, Boolean> boosted=new java.util.WeakHashMap<>();
                 @Override public void onActivityPreCreated(Activity a, Bundle state) {
                     boolean rn="cn.twoplay.arcade.CarHome".equals(a.getClass().getName());
                     if (!rn&&!MAIN.equals(a.getClass().getName())&&!a.getClass().getName().startsWith("com.netease.cloudmusic.iot.app.Loading")) throw new IllegalStateException("unexpected activity");
@@ -99,9 +108,31 @@ public final class CarModule {
 
                 }
                 @Override public void onActivityCreated(Activity a, Bundle b) {}
-                @Override public void onActivityResumed(Activity a) {}
+                @Override public void onActivityResumed(Activity a) {
+                    if (Build.VERSION.SDK_INT<35 || !("cn.twoplay.arcade.CarHome".equals(a.getClass().getName())
+                            || MAIN.equals(a.getClass().getName()))) return;
+                    // Hint at a faster cadence for UI redraws on adaptive panels.
+                    // Do not pin a display mode or run a continuous frame loop.
+                    try {
+                        PowerManager power=a.getSystemService(PowerManager.class);
+                        if (power==null || power.isPowerSaveMode() ||
+                                power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE) return;
+                        View decor=a.getWindow().getDecorView();
+                        if (decor.getRequestedFrameRate()==View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT) {
+                            decor.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
+                            boosted.put(a,Boolean.TRUE);
+                        }
+                    } catch (RuntimeException | LinkageError unavailable) { /* system cadence */ }
+                }
                 @Override public void onActivityStarted(Activity a) {}
-                @Override public void onActivityPaused(Activity a) {}
+                @Override public void onActivityPaused(Activity a) {
+                    if (Build.VERSION.SDK_INT<35 || boosted.remove(a)==null) return;
+                    try {
+                        View decor=a.getWindow().peekDecorView();
+                        if (decor!=null && decor.getRequestedFrameRate()==View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+                            decor.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT);
+                    } catch (RuntimeException | LinkageError unavailable) { /* system cadence */ }
+                }
                 @Override public void onActivityStopped(Activity a) {}
                 @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
                 @Override public void onActivityDestroyed(Activity a) {}

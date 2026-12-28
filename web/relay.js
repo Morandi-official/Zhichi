@@ -36,11 +36,11 @@ export class Link {
  }
  status(life){this.life=life;this.ev.signal(life,this.ping)}
  connect(force=false){
-   if(this.hidden||this.blocked)return;
+   if(this.hidden||this.blocked||this.retired)return;
    if(this.ws&&this.ws.readyState<2)return;
    if(!force&&this.next>t())return;
    this.closeVideo();this.iceServers=[];this.hello=false;this.status('connecting');
-   let sock;
+   let sock,denied=false;
    try{sock=new WebSocket(endpoint)}catch{this.retry();return}
    const reader=new SnapReader();
    sock.binaryType='arraybuffer';this.ws=sock;this.last=this.beat=t();this.grace=0;this.tries++;this.next=0;
@@ -76,6 +76,7 @@ export class Link {
        this.ping=Math.round([...this.history].sort((a,b)=>a-b)[this.history.length>>1]);
        this.status('online');return;
      }
+     if(m.t==='denied')denied=true;
      if(m.t==='hello'){
        this.hello=true;this.tries=0;this.status('online');this.probe();
      }
@@ -97,7 +98,7 @@ export class Link {
    sock.onclose=e=>{
      if(sock!==this.ws)return;
      this.ws=null;
-     if(e.code===4403){this.blocked=true;this.ev.frame({t:'denied'})}
+     if(e.code===4403){this.blocked=true;if(!denied)this.ev.frame({t:'denied'})}
      if(e.code===4009){this.blocked=true;this.ev.frame({t:'replace'})}
      this.retry()
    };
@@ -108,7 +109,15 @@ export class Link {
    this.ping=null;this.history=[];this.resetMedia();
    this.status('offline')
  }
+ // Once the account changes, neither heartbeat nor foreground events may
+ // authenticate the provisional profile while the new document loads.
+ retireProfile(){
+   this.retired=true;clearInterval(this.timer);
+   const s=this.ws;this.ws=null;this.hello=false;this.closeVideo();
+   s?.close(1000,'profile')
+ }
  reconnect(){
+   if(this.retired)return;
    this.blocked=false;
    const s=this.ws;this.ws=null;s?.close(1000,'reconnect');
    this.tries=0;this.connect(true)

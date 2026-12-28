@@ -297,6 +297,36 @@ def add_reader_components(manifest, app):
 SEEDS_ENTRY = 'reader/sources.json'
 
 
+def reviewed_supplement(listing):
+    """Keep additional MD3 rules separate from the old shelf's pinned URL index."""
+    batch = listing['supplement']
+    material = json.dumps(batch, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
+    check(batch and sha256(material).hexdigest() == listing['supplementSha256'],
+          'Supplement changed, repeat search, TOC and chapter checks')
+    hosts = {
+        'www.diancang.xyz', 'www.51shucheng.net', 'www.classicalchineseliterature.org',
+        'www.mingzhuxiaoshuo.com', 'www.txtduo.com', 'www.xiaoshuotxt.com',
+        'standardebooks.org', 'etc.usf.edu', 'www.owleyes.org',
+    }
+    fields = {'bookSourceName', 'bookSourceUrl', 'bookSourceType', 'enabledCookieJar',
+              'enabledExplore', 'searchUrl', 'ruleSearch', 'ruleBookInfo', 'ruleToc', 'ruleContent'}
+    for entry in batch:
+        row = entry['source']
+        url = row['bookSourceUrl']
+        check(set(row) == fields and row['bookSourceType'] == 0 and
+              row['enabledCookieJar'] is False and row['enabledExplore'] is False,
+              'Only plain-text reading sources are supported')
+        check(url.startswith('https://') and url[8:] in hosts and row['searchUrl'].startswith(url+'/'),
+              'Unreviewed supplemental endpoint')
+        check(not re.search(r'(?i)@js:|<js|javascript:|webview|@put:|@get:|@set:|\{\{(?!key\}\})',
+                            json.dumps(row)), 'Only declarative rules are supported')
+        samples = entry['samples']
+        check(len({s['query'] for s in samples}) >= 2 and all(
+            s['results'] > 0 and s['chapters'] >= 2 and len(s['characters']) >= 2
+            and min(s['characters']) > 0 for s in samples), 'Incomplete verification evidence')
+        yield row
+
+
 def native_sources(catalog):
     """Compile only re-tested rules. Preserve the legacy reader's URL index for its saved books."""
     raw = (Path(__file__).resolve().parents[2]/'web/reader-verified.js').read_text('utf-8')
@@ -306,11 +336,13 @@ def native_sources(catalog):
     rules = json.loads(catalog)
     indexes = listing['passed']
     check(indexes and len(indexes)==len(set(indexes)), 'Missing or duplicate verification IDs')
-    result = []
-    urls = set()
     for i in indexes:
         check(type(i) is int and 1 <= i <= len(rules), 'Unknown verification ID')
-        row = rules[i-1]
+    selected = [rules[i-1] for i in indexes]
+    selected.extend(reviewed_supplement(listing))
+    result = []
+    urls = set()
+    for row in selected:
         url = row['bookSourceUrl'].lower().rstrip('/')
         check(url.startswith('https://') and url not in urls, 'Invalid or duplicated native source')
         urls.add(url)

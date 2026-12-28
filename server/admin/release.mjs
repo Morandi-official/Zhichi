@@ -14,7 +14,7 @@ export async function release(dir){
      raw=await f.readFile('utf8');
    }finally{await f.close()}
    const {name,sha256,size,at}=JSON.parse(raw);
-   if(!/^ZhiChi-Test-[0-9.]+-ci\.\d+-[0-9a-f]{8}\.apk$/.test(name)||
+   if(!/^ZhiChi-(?:Test-[0-9.]+-ci\.|1\.9\.0-)\d+-[0-9a-f]{8}\.apk$/.test(name)||
      !/^[0-9a-f]{64}$/.test(sha256)||!name.endsWith('-'+sha256.slice(0,8)+'.apk')||
      !Number.isSafeInteger(size)||size<1||!Number.isSafeInteger(at))return null;
    const apk=await fs.lstat(join(src,sha256+'.apk'));

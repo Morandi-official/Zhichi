@@ -136,7 +136,7 @@
    const progress=mk('span'),wallet=mk('dl',null,'wallet'),at=mk('small');
    const saves=mk('button','游戏存档'),grant=mk('button','发放奖励','main'),actions=mk('div',null,'member-actions');
    const device=mk('div',null,'device');
-   const state=[u.device?'设备已绑定':'未绑定设备',u.build?'ci.'+u.build:null].filter(Boolean).join(' · ');
+   const state=[u.device?'设备已绑定':'未绑定设备',u.build?'构建 '+u.build:null].filter(Boolean).join(' · ');
    const invite=mk('button',u.inviteExpires?'重新生成换机码':'生成换机码');
    invite.onclick=()=>inviteDevice(u);
    device.append(mk('small',u.inviteExpires?'换机码待使用 · '+when(u.inviteExpires)+' 到期':state),invite);
@@ -364,7 +364,7 @@
    $('download').hidden=!apk;
    if(apk) $('release').replaceChildren(mk('strong',apk.name),mk('p',size(apk.size/1048576)+' · '+when(apk.at)),
      mk('code','SHA-256　'+(apk.sha256||'—')));
-   else $('release').replaceChildren(mk('p','尚无可下载的测试包'));
+   else $('release').replaceChildren(mk('p','尚无可下载的安装包'));
    table('events',['时间','操作','详情'],(s.audit||[]).map(a=>[when(a.at),a.action,a.detail]),'暂无操作记录');
  }
  async function refresh() {
@@ -467,7 +467,7 @@
      const {report:r}=await api('report',{receipt});
      if(turn!==generation||!signed)return;
      table('result',['提交时间','构建号','设备','Android API','内存页','阶段','系统退出记录'],
-       [[when(r.at),'ci.'+r.build,r.model,r.api,r.page?r.page+' KiB':'—',r.code?'S'+r.code:'—',r.exit||'—']]);
+       [[when(r.at),'构建 '+r.build,r.model,r.api,r.page?r.page+' KiB':'—',r.code?'S'+r.code:'—',r.exit||'—']]);
    }catch(err){if(turn===generation&&signed)$('result').textContent=err.message}
  };
  $('issue').onsubmit=e=>{

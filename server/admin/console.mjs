@@ -166,7 +166,7 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
    }
    if(op==='download'){
      const apk=await release(dir);
-     if(!apk)return fail(res,404,'暂时没有测试包');
+     if(!apk)return fail(res,404,'暂时没有安装包');
      await audit.add('请求下载',apk.name);
      s.link={url:'/admin/file/'+id(16),until:now+60000,sha:apk.sha256};
      return reply(res,200,{url:s.link.url})

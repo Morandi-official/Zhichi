@@ -36,6 +36,7 @@ export function project(k,v){
  case 'level-game':case 'level-video':case 'level-call':return Number.isInteger(v)&&v>=0&&v<=100?v:undefined
  }
 }
+export let stationNative=null;
 export let dayNative=null,readerNative=null,musicNative=null,musicSession=()=>null;
 function boot(){
  if(typeof window==='undefined')return;
@@ -62,6 +63,9 @@ function boot(){
    }
    installation={device:data.device,offline:data.offline===true,hasBackup:!!data.owner,
     restorePending:data.restorePending===true,
+    reopen:typeof window.Duo?.reopenProfile==='function'?(()=>{
+     try{return window.Duo.reopenProfile(token)===true}catch{return false}
+    }):null,
     archive:typeof api.sandArchive==='function'?((op,body='')=>{
      const reply=JSON.parse(api.sandArchive(token,op,body));
      if(!reply||typeof reply.ok!=='boolean')throw Error('archive');
@@ -75,6 +79,12 @@ function boot(){
      this.offline=true;this.hasBackup=true;this.restorePending=repair;return true
     },
     deny(){api.installation(token,'deny','');this.offline=false}
+   }
+  }
+  if(typeof window.Duo?.stationAction==='function'){
+   const call=window.Duo;
+   stationNative=args=>{
+    try{return call.stationAction(token,JSON.stringify(args))===true}catch{return false}
    }
   }
   if(typeof window.Duo?.readerAction==='function'){

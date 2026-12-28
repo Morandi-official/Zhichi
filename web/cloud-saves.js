@@ -58,7 +58,7 @@ function issued(raw,mail){
 }
 export function cloudSaves({self,install,playing=()=>null,store,notice,request=globalThis.fetch}){
  let current=null,ready=false,timer,retry=0,queue=Promise.resolve(),once=false;
- const tag=install.device.slice(0,16)+'/'+self.key;
+ const owner=self.key,device=install.device,tag=device.slice(0,16)+'/'+owner;
  function stamp(){
   const s=JSON.parse(localStorage.getItem(stampKey)||'null');
   return s?.tag===tag&&Number.isSafeInteger(s.rev)&&s.rev>=0&&s.hashes?s:null
@@ -68,7 +68,8 @@ export function cloudSaves({self,install,playing=()=>null,store,notice,request=g
   localStorage.setItem(stampKey,s);
   if(localStorage.getItem(stampKey)!==s)throw invalid('设备空间不足，未能保存备份记录')
  }
- const alive=token=>current===token&&token?.()&&JSON.parse(localStorage.getItem('duo_self')||'null')?.key===self.key;
+ const alive=token=>current===token&&token?.()&&self.key===owner&&install.device===device&&
+  JSON.parse(localStorage.getItem('duo_self')||'null')?.key===owner;
  const ensure=token=>{if(!alive(token))throw Error('stale connection')};
  function serial(job){
   const work=queue.then(job);queue=work.catch(()=>{});return work
@@ -106,6 +107,49 @@ export function cloudSaves({self,install,playing=()=>null,store,notice,request=g
      !Object.keys(actual).every(k=>s.pending[k]===actual[k]))throw conflict();
   ensure(token);
   commit(m.rev,m.at,actual)
+ }
+ // Older storage screens could delete only the redemption journal while
+ // leaving PlayerPrefs intact. Never restore native bytes to repair this.
+ function missingLedger(s){
+  return s.rev>0&&!s.pending&&s.hashes.ledger&&s.hashes.native&&
+   install.offline&&install.hasBackup&&
+   !install.restorePending&&!playing()&&localStorage.getItem(names.ledger)===null
+ }
+ function nativeRead(){
+  const u=install.archive('read','');
+  return u.ok&&!u.empty&&nonempty(u.data)?u:null
+ }
+ async function ledgerAnchor(s){
+  try{
+   if(!missingLedger(s))return;
+   const u=nativeRead();
+   if(u&&await digest(enc.encode(u.data))===s.hashes.native&&await rawHash(u.data)===u.sha256)return u
+  }catch{} // Busy, uninitialized or unreadable PlayerPrefs stay untouched.
+ }
+ async function recoverLedger(token,s,m,anchor){
+  // Require the same committed account snapshot on both sides. A pending
+  // balance transfer must never be reintroduced by this path.
+  const {native,ledger}=m.data||{};
+  if(m.rev!==s.rev||m.at!==s.at||native!==anchor.data||!nonempty(ledger)||
+     await digest(enc.encode(ledger))!==s.hashes.ledger)return;
+  try{
+   const a=JSON.parse(JSON.parse(ledger).album);
+   if(a.shared!==1||Object.hasOwn(a,'base')||!Number.isInteger(a.coins)||a.coins<0||a.coins>9999999||
+      !Array.isArray(a.items)||a.items.length!==3||!a.items.every(n=>Number.isInteger(n)&&n>=0&&n<=99999)||
+      !Array.isArray(a.gifts)||!a.gifts.every(id=>typeof id==='string'&&/^\d{3,4}$/.test(id))||
+      (a.giftDevice!=null&&!/^[a-f0-9]{32}$/.test(a.giftDevice))||
+      new Set(a.gifts).size!==a.gifts.length||!issued(native,m.data.mail))return;
+   // All asynchronous checks are complete. Re-read both the native file
+   // and destination before this single local write. No wallet callbacks.
+   if(!alive(token)||!missingLedger(s)||JSON.stringify(stamp())!==JSON.stringify(s))return;
+   for(const k of bound){
+    const raw=localStorage.getItem(names[k]);
+    if((raw!==null&&JSON.parse(raw)?.owner!==owner)||slot(k)!==m.data[k])return
+   }
+   const u=nativeRead();
+   if(u?.data!==native||u.sha256!==anchor.sha256||localStorage.getItem(names.ledger)!==null)return;
+   localStorage.setItem(names.ledger,ledger)
+  }catch{} // Never force a write. The backup loop keeps the existing cloud copy.
  }
  async function restore(token,m,base){
   if(!m.data||Array.isArray(m.data)||typeof m.data!=='object'||(m.rev>0)!==!!Object.keys(m.data).length)throw conflict();
@@ -224,11 +268,17 @@ export function cloudSaves({self,install,playing=()=>null,store,notice,request=g
    const s=stamp();
    const verify=!!s&&!install.restorePending;
    update('正在核对云存档…',s?.at,true);
-   const res=await api(token,{op:'read',head:verify});
+   const anchor=verify&&await ledgerAnchor(s);
+   const head=verify&&!anchor;
+   const res=await api(token,{op:'read',head});
    let reload=false;
-   if(!verify||s.rev!==res.rev){
+   if(anchor){
+    if(s.rev!==res.rev)throw conflict();
+    await recoverLedger(token,s,res,anchor);
+    if(JSON.stringify(stamp())!==JSON.stringify(s))throw conflict()
+   }else if(!verify||s.rev!==res.rev){
     if(s&&s.rev>res.rev)throw conflict();
-    const m=verify?await api(token,{op:'read'}):res;
+    const m=head?await api(token,{op:'read'}):res;
     if(verify&&s.pending)await reconcile(token,s,m);
     else reload=await restore(token,m,s)
    }
