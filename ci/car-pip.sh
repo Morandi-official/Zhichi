@@ -20,7 +20,7 @@ cut='\nadb install --no-streaming smoke.apk '
 assert src.count(cut)==1
 start=src.split(cut,1)[0]+'\n'
 for item in ('PROFILE_UPGRADE_ONLY=1 AVD_SCREEN=normal', 'source "$base/reader-boot.sh"',
-             'test "$version" = 161', 'airplane-mode enable', 'PASS isolated API 35 AVD before install'):
+             'test "$version" = 162', 'airplane-mode enable', 'PASS isolated API 35 AVD before install'):
     assert start.count(item)==1
 assert '\nadb install' not in start
 with Path(sys.argv[2]).open('x') as f:f.write(start)
@@ -75,7 +75,7 @@ if [[ "$COMPARE_159" == true ]]; then
    --v1-signing-enabled false --v4-signing-enabled false --out previous.apk unsigned159.apk
  adb install --no-streaming previous.apk >evidence/install159.txt
 else
- adb install --no-streaming smoke.apk >evidence/install161.txt
+ adb install --no-streaming smoke.apk >evidence/install162.txt
 fi
 mkdir pip-seed
 cp "$ci/profile-fixture.sh" "$ci/ProfileFixture.java" pip-seed/

@@ -2,7 +2,7 @@
 # No production signing, user device, account, playback, camera or microphone.
 set -euo pipefail
 umask 077
-[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(160|161)$ ]]
+[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(160|162)$ ]]
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
 [[ "$GITHUB_REPOSITORY" == Morandi-official/Zhichi && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$GITHUB_REPOSITORY_ID" == 1505056345 && "$GITHUB_ACTOR_ID" == 204281968 ]]
@@ -29,7 +29,7 @@ for item in ('PROFILE_UPGRADE_ONLY=1 AVD_SCREEN=normal', 'source "$base/reader-b
 assert '\nadb install' not in start
 # Adapt the one hard-coded version gate in the parent harness, never skip it.
 import re
-assert sys.argv[3] in ('160','161')
+assert sys.argv[3] in ('160','162')
 start,n=re.subn(r'^test "\$version" = 16[01]$', 'test "$version" = '+sys.argv[3], start, flags=re.M)
 assert n==1
 with Path(sys.argv[2]).open('x') as f:f.write(start)

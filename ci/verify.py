@@ -5,7 +5,7 @@ from pathlib import Path
 BASE = 'a12dae3b8e0d27c0cc6bbfce77223558563c6370'
 ALLOWED = re.compile(r'(android/src/.+\.java|android/res/.+\.xml|android/AndroidManifest\.xml|tools/native-sand/.+\.(java|py|c|h)|web/.+\.(js|css|html)|tests/.+\.(java|py|mjs|js|c|json)|tools/bt-shell\.sh|tools/(bt|xt)/package\.py)')
 # Reviewed tablet rotation hooks. All other TV runtime edits require a new review.
-TV_PINS = {'tools/bt/CinemaApplication.java': '53fd2c5aefbbac5c875d38522515fa4b9a5703a5', 'tools/xt/XtRuntime.java': '17d77ed37266c40e165b28d3d1b6f3ce3eb42aaf'}
+TV_PINS = {'tools/bt/CinemaApplication.java': '53fd2c5aefbbac5c875d38522515fa4b9a5703a5', 'tools/xt/XtRuntime.java': '79ed28d543c148b0312825b94453c35fbd446f61'}
 # Reviewed Christmas sky, landscape and cover media plus the package manifest.
 TREE_PINS = {
     # Reviewed recovery-only staging tools. Pin each file individually.

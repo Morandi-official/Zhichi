@@ -7,6 +7,11 @@ on:
         type: boolean
         required: true
         default: false
+      confirm_offline_car:
+        description: 'Also test rotations, original car privacy screen and numeric uploads on this disposable offline emulator'
+        type: boolean
+        required: true
+        default: false
 permissions: {}
 jobs:
   compile:
@@ -18,6 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
+      CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
       HANDOFF_TEST: ${{ inputs.confirm_offline_handoff }}
     permissions:
       contents: read
@@ -47,7 +53,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='63fff56fe81eedbf548dee9c461ba769c87bd5ab'
+          pinned='d6a0a3d8d80821d5f11f15387b9f22dbc9097959'
           [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]
           git -C source fetch --quiet --no-tags --filter=blob:none origin "$pinned"
           git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 "$pinned"
@@ -60,7 +66,7 @@ jobs:
           git init -q test-server
           git -C test-server remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C test-server sparse-checkout set --no-cone '/server/' '/tests/saves-loopback.cjs' '/web/*.js'
-          server='1a65186b88dd7c9f2ce171b52a07ebfed0d9ccf2'
+          server='5f2a8441db35058e3c425058876d84b3813b9503'
           git -C test-server fetch --quiet --no-tags --filter=blob:none origin "$server"
           git -C test-server checkout -q --detach "$server"
           test "$(git -C test-server rev-parse HEAD)" = "$server"
@@ -78,5 +84,5 @@ jobs:
           echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check
       - name: Compile with a one-run loopback TLS certificate
         run: bash ci/handoff-avd.sh build
-      - name: Check binding and file transfer with the system picker
+      - name: Check binding, transfer, module rotations and optional car timing
         run: bash ci/handoff-avd.sh test

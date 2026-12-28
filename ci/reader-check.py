@@ -70,7 +70,7 @@ def guard():
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
     package = sh('dumpsys', 'package', APP)
-    check('versionCode=161 ' in package and re.search(r'^\s*versionName=1\.9\.0\s*$', package, re.M),
+    check('versionCode=162 ' in package and re.search(r'^\s*versionName=1\.9\.1-ci\.162\s*$', package, re.M),
           'wrong-version')
     isolated()
 
@@ -321,26 +321,30 @@ def hg_tree():
     except ET.ParseError:return {},0,False
     hits={}
     native=0
-    landscape=False
+    # The phone follows the user rotation. A clipped portrait layout must
+    # never count as a correct landscape catalogue (or vice versa).
+    wide=tall=False
     for node in root.iter('node'):
         coords=list(map(int,re.findall(r'-?[0-9]+', node.get('bounds',''))))
         if len(coords)!=4:continue
         x,y,r,b=coords
-        if not (0<=x<r<=1200 and 0<=y<b<=540):continue
+        if not ((0<=x<r<=1200 and 0<=y<b<=540) or
+                (0<=x<r<=540 and 0<=y<b<=1200)):continue
         point=((x+r)//2,(y+b)//2)
         if node.get('package')=='android' and node.get('resource-id')=='android:id/ok' and node.get('text')=='Got it':
             if any(n.get('text')=='Viewing full screen' for n in root.iter('node')):
                 hits['fullscreen']=point
         if node.get('package')!=APP:continue
-        if r>540:landscape=True
+        if r>850:wide=True
+        if b>850:tall=True
         if node.get('class','').startswith('android.widget.'):native+=1
         for label in (node.get('text',''),node.get('content-desc','')):
             text=' '.join(label.lower().split()).strip()
             for alias,allowed in HG_NAV.items():
                 if text in allowed:hits.setdefault(alias,point)
-    return hits,native,landscape
+    return hits,native,(wide if wide!=tall else None)
 
-def hg_wait(limit=50):
+def hg_wait(limit=50,landscape=False):
     until=time.monotonic()+limit
     last=None
     while time.monotonic()<until:
@@ -355,7 +359,7 @@ def hg_wait(limit=50):
         if 'backup' in hits and 'cancel' in hits:
             sh('input','tap',*map(str,hits['cancel']))
             continue
-        if n>=5 and wide and 'home' in hits and len(set(hits)&{'search','rank','mine','settings'})>=1:
+        if n>=5 and wide is landscape and 'home' in hits and len(set(hits)&{'search','rank','mine','settings'})>=1:
             return hits
     raise ProbeError('native-catalogue-missing' if hg_foreground() else 'native-window-lost')
 
@@ -368,7 +372,18 @@ def hongguo(rows,reopen):
     tap(rows,choice)
     hits=hg_wait()
     check(current==sh('pidof',APP),'process-restarted')
-    print('PASS Hongguo TV visible native catalogue in landscape',flush=True)
+    print('PASS Hongguo TV visible native catalogue in portrait',flush=True)
+    if not reopen:
+        step('Hongguo TV catalogue follows phone rotation')
+        try:
+            sh('wm','user-rotation','lock','1')
+            hg_wait(40,landscape=True)
+            check(hg_foreground() and sh('pidof',APP)==current,'hg-landscape')
+        finally:
+            sh('wm','user-rotation','lock','0')
+        hg_wait(40,landscape=False)
+        check(hg_foreground() and sh('pidof',APP)==current,'hg-return-portrait')
+        print('PASS Hongguo TV portrait, landscape and restored portrait navigation',flush=True)
     if not reopen:
         step('Hongguo TV home and task resume')
         sh('input','keyevent','KEYCODE_HOME')
@@ -786,7 +801,8 @@ def measure_car(probe,car,phase,prior_pid,cutoff):
         return
     _,x,top,bottom=max(areas)
     latest=max(r['IntendedVsync'] for r in opening)
-    for a,b in ((bottom,top),(top,bottom)):
+    repetitions=3 if os.getenv('HANDOFF_TEST')=='true' else 1
+    for a,b in ((bottom,top),(top,bottom))*repetitions:
         check(active(car) and sh('pidof',APP+'.music')==pid,'car-scroll-target')
         sh('input','swipe',str(x),str(a),str(x),str(b),'520')
         time.sleep(.4)

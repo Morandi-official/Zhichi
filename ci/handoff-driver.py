@@ -37,6 +37,14 @@ def run():
             print('PASS old device retired, one recovery, new device authenticated twice and cloud save request verified',flush=True)
             check(row['puts']==row['removed']==2 and row['gets']==2 and row['remaining']==0,'incomplete file test')
             print('PASS exact station paths, two uploads and two receipts with no leftover items',flush=True)
+            def counters():
+                server.stdin.write('metrics\n')
+                server.stdin.flush()
+                return json.loads(server.stdout.readline())
+            os.environ.pop('QA_GRANT',None)
+            os.environ.pop('QA_OPENLIST',None)
+            if os.environ.get('CONFIRM_OFFLINE_CAR')=='true':
+                runpy.run_path(str(ci/'module-qa.py'))['main'](reader,counters)
             reader['isolated']()
         finally:
             os.environ.pop('QA_GRANT',None)

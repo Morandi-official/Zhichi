@@ -1,6 +1,6 @@
 import {createHash,randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
@@ -85,10 +85,46 @@ members.auth=m=>{
  if(r?.id===prior.id)r.recover?claims++:arrivals++;
  return r
 };
+// Inspect only counters and persisted numeric rows in the disposable dir.
+// Do not intercept request bodies or log any install/session values.
+const car={requests:0,bad:0,accepted:0};
+svc.srv.on('request',(req,res)=>{
+ if(req.method!=='POST'||req.url!=='/v1/car-performance')return;
+ car.requests++;
+ const member=members.device(req.headers['x-zhichi-install'])===prior.id;
+ res.once('finish',()=>{
+  if(res.statusCode!==200||!member)car.bad++;
+  else car.accepted++
+ })
+});
+async function carCounts(){
+ const counts={...car,starts:0,loaders:0,frames:0,fps:0,active:0,latencies:0};
+ if(!car.accepted)return counts;
+ const folder=join(dir,'performance','car');
+ for(const name of await readdir(folder)){
+  if(!/^\d{4}-\d\d-\d\d\.jsonl$/.test(name))continue;
+  const text=await readFile(join(folder,name),'utf8');
+  for(const line of text.split('\n').slice(0,-1)){
+   const row=JSON.parse(line),m=row.metrics;
+   assert.deepEqual(Object.keys(row).sort(),['at','build','metrics']);
+   assert(Number.isSafeInteger(row.build)&&row.build>=162);
+   assert(Object.values(m).every(Number.isSafeInteger));
+   if(m.loader>0)counts.loaders++;
+   if(m.screen!==3)continue;
+   if(m.start>0)counts.starts++;
+   if(m.frames>0)counts.frames+=m.frames;
+   if(m.frames>0&&m.span>0&&m.fps10>0)counts.fps++;
+   if(m.activeMs>0&&m.active10>0)counts.active++;
+   if(m.samples>0&&m.touch95>=0&&m.touchMax>=m.touch95)counts.latencies+=m.samples;
+  }
+ }
+ return counts
+}
 const reply=x=>console.log(JSON.stringify(x));
 reply({port:svc.srv.address().port,pass,code:grant.code});
 for await(const op of stream){
  if(op==='stop')break;
+ if(op==='metrics')reply(await carCounts());
  if(op==='status')reply({puts,gets,removed,remaining:files.size,saves,arrivals,claims,retired:!members.device(old)})
 }
 const done=once(svc.srv,'close');
