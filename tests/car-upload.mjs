@@ -29,12 +29,12 @@ const send=async(body,expected=200,key=a,extra={})=>{
  assert.deepEqual(JSON.parse(data),{ok:expected===200});
 };
 const start={span:500,cold:1,screen:3,start:500,orient:2,hz10:1200};
-const sample={span:15000,screen:3,frames:400,samples:20,touch95:131,fps10:267,active10:535,activeMs:4000,activeFrames:214};
+const sample={span:15000,screen:3,frames:400,samples:20,touch95:131,queue95:8,ui95:5,gpu95:4,fps10:267,active10:535,activeMs:4000,activeFrames:214};
 const valid={build:162,v:1,batch:1,entries:[start,sample]};
 try{
  await send(valid,403,'unknown');await send(valid,403,a,{Origin:'https://example.invalid'});
  await send({...valid,extra:'x'.repeat(9000)},413);
- for(const data of [{url:'unused'},{active10:5800},{samples:0,touch50:17},{frameMax:-1},{orient:3},{age:150000},{screen:'3'},{span:1.5},{frames:0,fps10:232}]){
+ for(const data of [{url:'unused'},{queue95:-1},{gpu95:34.3},{ui95:120001},{active10:5800},{samples:0,touch50:17},{frameMax:-1},{orient:3},{age:150000},{screen:'3'},{span:1.5},{frames:0,fps10:232}]){
   await send({...valid,entries:[start,{...sample,...data}]},400)
  }
  await send({...valid,entries:[]},400);
@@ -52,7 +52,7 @@ try{
  const list=await carMetrics(dir);
  assert.equal(list.length,4);
  assert(list.some(m=>m.start===500));assert(list.some(m=>m.loader===55));
- assert(list.some(m=>m.touch95===131&&m.active10===535));assert(list.some(m=>m.failure===2));
+ assert(list.some(m=>m.touch95===131&&m.ui95===5&&m.gpu95===4&&m.queue95===8&&m.active10===535));assert(list.some(m=>m.failure===2));
  assert.deepEqual(await metrics(dir),[]);
  console.log('PASS authenticated loopback, numeric allowlist, launch and frame/touch rows, retries deduplicated, no identifiers or drift into paired logs');
  for(let i=0;i<14;i++)await send(valid,200,b);

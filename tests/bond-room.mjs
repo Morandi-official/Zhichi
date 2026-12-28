@@ -148,9 +148,9 @@ await fixture('no room before affirmative permission; reject, stale accepts and 
  assert(!hub.rooms.size&&!hub.bonds.byPair.size)
 });
 await fixture('offline waiting, strict direction, no automatic call, duplicate connection denied, explicit stop',async({A,B,play,bind,hub})=>{
- const v=await play(A),off=await play(B);await bind();await off.close();
+ const v=await play(A,{build:165}),off=await play(B);await bind();await off.close();
  v.bond('watch');const {id}=await v.event('waiting');assert(!hub.rooms.size);
- const h=await play(B);assert.equal((await h.event('prompt')).id,id);
+ const h=await play(B,{build:165});assert.equal((await h.event('prompt')).id,id);
  const {code,sid}=await accept(v,h,id);
  const dup=await play(A,{},false);dup.bond('ready',{on:true});await dup.event('error');
  dup.send('join',{code,resume:true});await dup.take('err');
@@ -160,6 +160,16 @@ await fixture('offline waiting, strict direction, no automatic call, duplicate c
  h.send('follow',{op:'view',sid,d:{p:'apps'}});
  assert.equal((await v.take('follow',m=>m.op==='view')).d.p,'apps');
  await v.flush();assert(!h.frames.some(x=>x.t==='follow'&&x.op==='view'));
+ const picture=Buffer.concat([Buffer.of(77),Buffer.from(sid,'hex'),Buffer.from('ffd8ff0011ffd9','hex')]);
+ h.ws.send(picture);await h.flush();assert.equal(v.wire.length,0);
+ h.send('follow',{op:'view',sid,d:{music:1}});await v.take('follow',m=>m.d?.music===1);
+ const stale=Buffer.from(picture);stale[1]^=1;h.ws.send(stale);
+ h.ws.send(picture.subarray(0,-1));v.ws.send(picture);
+ h.ws.send(picture);await h.flush();await v.flush();
+ assert.deepEqual(v.wire,[picture]);assert.equal(h.wire.length,0);
+ h.send('follow',{op:'view',sid,d:{p:'apps'}});await v.take('follow',m=>m.d?.p==='apps');
+ h.ws.send(picture);await h.flush();assert.deepEqual(v.wire,[picture]);
+ console.log('PASS music window, correct host, exact lease, heartbeat, wrong direction and return');
  v.bond('stop',{id:token()});await v.flush();assert(room.follow);
  v.bond('stop',{id});await v.take('left');await h.take('left');
  v.bond('ready',{on:true});h.bond('ready',{on:true});await v.flush();

@@ -8,7 +8,7 @@ const caps={
  span:600000,screen:3,cold:1,orient:2,start:120000,loader:120000,frames:200000,
  fps10:4800,active10:4800,hz10:4800,activeMs:600000,activeFrames:200000,
  slow:200000,frozen:200000,drops:200000,touches:200000,samples:200000,
- frame95:120000,frameMax:120000,touch50:120000,touch95:120000,touchMax:120000,failure:4
+ queue95:120000,ui95:120000,gpu95:120000,frame95:120000,frameMax:120000,touch50:120000,touch95:120000,touchMax:120000,failure:4
 };
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
 const uint=(v,max)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
@@ -16,7 +16,7 @@ export function validCar(m){
  if(!object(m)||Object.entries(m).some(([k,v])=>!Object.hasOwn(caps,k)||!uint(v,caps[k])))return false;
  if(!uint(m.span,caps.span)||m.failure===0||m.screen===0||m.orient===0)return false;
  if(!m.failure&&!m.screen)return false;
- if(!m.frames&&(m.fps10!=null||m.active10!=null||m.frame95!=null))return false;
+ if(!m.frames&&(m.fps10!=null||m.active10!=null||m.frame95!=null||m.queue95!=null||m.ui95!=null||m.gpu95!=null))return false;
  if(!m.samples&&(m.touch50!=null||m.touch95!=null||m.touchMax!=null))return false;
  return !!(m.failure||m.frames||m.samples||m.start!=null||m.loader!=null||m.touches||m.drops)
 }

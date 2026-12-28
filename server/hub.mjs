@@ -159,7 +159,12 @@ function follow(hub,p,{op,sid,d},now,bytes){
  const dst=r.p[1-p.seat].ws;
  if(dst.bufferedAmount>=16384||!validEvent(d))return;
  const packet=JSON.stringify({t:'follow',op,sid,d});
- if(Buffer.byteLength(packet)<=1200)dst.send(packet)
+ if(Buffer.byteLength(packet)<=1200){
+  // A fresh explicit music heartbeat is required before any JPEG. A
+  // regular navigation message revokes that capability immediately.
+  f.musicUntil=d.music===1?now+4200:0;
+  dst.send(packet)
+ }
 }
 // XT's data channel carries the public media identifier and clock only.
 const xtKeys=new Set(['kind','id','ms','speed','ready','running','play','duration','live','room','bvid','aid','cid','ep','when','latency']);
@@ -251,6 +256,24 @@ function cinema(hub,p,{op,sid,d,app},now){
  if(dst.ws.bufferedAmount>=(tree?16384:maxPayload+8192))return;
  const packet=JSON.stringify({t:'cinema',op,sid,d,...(tree?{app:'tree'}:{})});
  if(Buffer.byteLength(packet)<=maxCinema)dst.ws.send(packet)
+}
+// One independent, disposable music window frame. The server never queues,
+// stores or replays a frame. No PCM, arbitrary URLs or remote controls.
+function musicFrame(p,b){
+ const r=p.room,f=r?.follow,now=Date.now();
+ if(!r?.bondId||!f||r.host!==p.seat||r.p[r.host]!==p||r.phase!=='lobby'||r.cinema||r.spectate||
+    !(f.musicUntil>=now)||!r.p.every(x=>x?.musicView&&x.bondCap&&markOnline(x)&&x.authorized?.())||
+    b.length<23||b.length>maxMedia||b.toString('hex',1,17)!==f.sid||
+    b[17]!==255||b[18]!==216||b[19]!==255||b.readUInt16BE(b.length-2)!==0xffd9)return;
+ const dst=r.p[1-r.host].ws;
+ if(dst.bufferedAmount>4096)return;
+ const dt=Math.max(0,now-(f.picAt??now));
+ f.picAt=now;
+ f.pics=Math.min(2,(f.pics??2)+dt*.013);
+ f.bytes=Math.min(144*1024,(f.bytes??144*1024)+dt*540);
+ if(f.pics<1||f.bytes<b.length)return;
+ f.pics--;f.bytes-=b.length;
+ dst.send(b,{binary:true,compress:false})
 }
 // Only a host may mirror its embedded browsing area. W + 16 raw session
 // bytes + one independently decodable JPEG. Never queue a stale preview.
@@ -513,7 +536,8 @@ export class Hub {
    ws.on('message',(b,isBinary)=>{
      if(ws!==peer.ws||peer.revoked)return;
      if(isBinary){
-       if(b[0]===0x57&&peer.cinema)cinemaFrame(peer,b);
+       if(b[0]===0x4d)musicFrame(peer,b);
+       else if(b[0]===0x57&&peer.cinema)cinemaFrame(peer,b);
        else if(b.length>maxMedia)ws.close(1009);
        else if(b[0]===0x43)callMedia(peer,b,true);
        else media(peer,b);
@@ -762,6 +786,7 @@ export class Hub {
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.xt=p.cinema&&m.xt===1;p.hg=p.cinema&&m.hg===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
      p.tree=p.cinema&&m.tree===1;p.follow=m.follow===1;
+     p.musicView=p.follow&&Number.isSafeInteger(m.build)&&m.build>=165;
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;p.fastVideo=m.fastVideo===1;p.rtc60=p.call&&m.rtc60===1;
      p.stream=m.delta===1?new SnapWriter():null;
      this.bonds.hello(p,m);
