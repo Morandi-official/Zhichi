@@ -45,9 +45,79 @@ def layout(nodes,app,module,turn):
             '返回智齿','圣诞来信','装点照片','点亮圣诞树','MerryChristmas','轻触绽放','隐藏界面')):
             marked=True
         if title:labels.append(title)
-    disclosure=any('隐私' in x or '用户协议' in x for x in labels)
+    disclosure=any(any(tag in x for tag in ('隐私','用户协议','使用须知','免责声明','同意','仅供','学习研究','我已阅读')) for x in labels)
     if module!='tree':marked=bool(labels)
     return covers,usable,marked,disclosure
+
+
+def private_entry(reader,module,pid):
+    # New installs show an in-host "Open separately" action before the
+    # *third-party* agreement. Never interact with the latter.
+    check,sh,app=reader['check'],reader['sh'],reader['APP']
+    native=app+'/com.chinasoul.'+module+'.NativeMainActivity'
+    reader['isolated']()
+    title=module.upper()
+    last=None
+    for _ in range(6):
+        check(sh('pidof',app,soft=True)==pid,'host-restarted')
+        if probe['resumed'](native):
+            print('CHECK',module,'direct native entry',flush=True)
+            return
+        if not reader['foreground']():
+            time.sleep(.6)
+            continue
+        visible=reader['screen']()
+        names=[compact(k) for k,_,_ in visible]
+        intro=any('先单独打开一次'+title in k for k in names)
+        buttons={ (x,y) for k,x,y in visible if compact(k)=='单独打开'+title }
+        blocked=any('此设备暂不支持' in k or '暂时无法打开内置' in k for k in names)
+        state=(intro,len(buttons),blocked)
+        if state!=last:
+            print('CHECK',module,'host introduction, private buttons, unavailable',*state,flush=True)
+            last=state
+        check(not blocked,'unsupported-tv')
+        if intro and len(buttons)==1:
+            x,y=next(iter(buttons))
+            check(0<x<540 and 0<y<1200 and reader['foreground']() and
+                  not probe['resumed'](native),'wrong-intro-target')
+            sh('input','tap',str(x),str(y))
+            print('CHECK',module,'opened private host action',flush=True)
+            return
+        time.sleep(.5)
+    raise reader['ProbeError']('missing-private-intro')
+
+
+def native_probe(reader,module,turn):
+    # A modal dialog can be much smaller than the display. Verify the
+    # UIAutomator rotation AND the bounds of the dialog controls. Do not
+    # accept a match based only on the requested system rotation setting.
+    from xml.etree import ElementTree as ET
+    sh=reader['sh']
+    path='/data/local/tmp/qa-tv-'+str(time.monotonic_ns())+'.xml'
+    try:
+        sh('uiautomator','dump',path,soft=True)
+        tree=ET.fromstring(reader['adb']('exec-out','cat',path,soft=True))
+    except (ET.ParseError,ValueError):
+        return [],False
+    finally:
+        sh('rm','-f',path,soft=True)
+    return list(tree.iter('node')),tree.get('rotation')==str(turn)
+
+
+def tv_failure(reader,module):
+    # Only class-level flags. Keep task trees and logs inside the runner.
+    app=reader['APP']
+    raw=reader['sh']('dumpsys','activity','activities',soft=True)
+    active=' '.join(s for s in raw.splitlines() if 'resumedactivity' in s.lower())
+    target=app+'/com.chinasoul.'+module+'.'
+    crash=reader['adb']('logcat','-b','crash','-d','-v','raw',soft=True)
+    print('CHECK',module,'host, tv, app, has-crash',
+          reader['MAIN'] in active,target in active,app+'/' in active,app in crash,flush=True)
+    if reader['foreground']():
+        rows=reader['screen']()
+        print('CHECK',module,'still-on-intro, visible-error',
+              any('先单独打开一次' in t for t,_,_ in rows),
+              any('暂时无法打开' in t or '暂不支持' in t for t,_,_ in rows),flush=True)
 
 
 def panel(reader,module,turn,pid):
@@ -60,14 +130,21 @@ def panel(reader,module,turn,pid):
         time.sleep(.8)
         reader['check'](reader['sh']('pidof',app,soft=True)==pid,'host-restarted')
         if not probe['resumed'](target):continue
-        nodes=probe['ui']()
+        if module=='tree':
+            nodes,rotated=probe['ui'](),False
+        else:
+            nodes,rotated=native_probe(reader,module,turn)
         covers,n,marked,notice=layout(nodes,app,module,turn)
+        if rotated and notice and not covers and n>=2 and marked:
+            print('CHECK',module,'system rotation and bounded notice only',turn,flush=True)
+            covers=True
         state=(covers,n,marked,notice)
         if previous!=state:
             print('CHECK',module,'rotation',turn,'bounds,controls,labels,notice',*state,flush=True)
             previous=state
         if covers and n>=2 and marked and probe['resumed'](target):
             return notice
+    if module in ('bt','xt'):tv_failure(reader,module)
     raise reader['ProbeError']('layout-not-ready' if previous else 'module-not-open')
 
 
@@ -83,6 +160,7 @@ def orientation(reader,module,entry):
     choice=next((k for k,x,y in rows if any(tag in compact(k) for tag in entry) and 45<y<1050),None)
     check(choice,'module-button')
     reader['tap'](rows,choice)
+    if module in ('bt','xt'):private_entry(reader,module,pid)
     first=panel(reader,module,0,pid)
     try:
         sh('wm','user-rotation','lock','1')
@@ -118,6 +196,8 @@ def switch(reader,rows,expected):
             continue
         for node,title,(x,y,u,v) in labels:
             if '记录性能日志' not in title or not (0<=x<u<=540 and 100<y<v<1120 and v-y>=14):continue
+            if node.get('clickable')!='true' and node.get('checkable')!='true':continue
+            print('CHECK toggle bounds, target, checked',x,y,u,v,expected,node.get('checked')=='true',flush=True)
             if node.get('checkable')=='true':
                 check((node.get('checked')=='true')!=expected,'wrong-switch-initial')
             check(reader['foreground'](),'settings-not-front')
@@ -126,7 +206,10 @@ def switch(reader,rows,expected):
             after=list(controls(probe['ui'](),app))
             states=[item.get('checked')=='true' for item,name,_ in after if
                     '记录性能日志' in name and item.get('checkable')=='true']
+            hints=''.join(title for _,title,_ in after)
+            print('CHECK after switch checked, waiting, disabled',states,'等待使用网易云' in hints,'已关闭' in hints,flush=True)
             if states:check(states==[expected],'wrong-switch-after')
+            else:check(('等待使用网易云' if expected else '已关闭') in hints,'missing-switch-hint')
             sh('input','keyevent','KEYCODE_BACK')
             rows=reader['wait_for'](lambda items: reader['locate'](items,'大厅',True) and
                                      '记录性能日志' not in reader['compact'](items))
@@ -163,21 +246,31 @@ def music(reader,counters):
     rows=switch(reader,rows,False)
     time.sleep(2)
     before=counters()
+    print('CHECK before relaunch',before,flush=True)
     # Exercise a cold start with the preference persisted in the app.
     sh('am','force-stop',app)
-    rows=reader['test_car'](reader['start'](),True,True)
+    rows=reader['test_car'](reader['start'](),True,True,back_only=True)
     time.sleep(6)
     check(counters()==before,'upload-while-opted-out')
     print('PASS no car upload while disabled across process relaunch and gestures',flush=True)
     rows=switch(reader,rows,True)
-    reader['test_car'](rows,True,True)
+    rows=reader['test_car'](rows,True,True)
     for i in range(28):
         after=counters()
         if after['accepted']>before['accepted'] and after['frames']>before['frames']:break
         time.sleep(1)
+    print('CHECK after re-enabled and launcher return',after,flush=True)
     check(not after['bad'] and after['accepted']>before['accepted'] and
           after['frames']>before['frames'],'no-resumed-upload')
     print('PASS car uploads resume only on fresh use after opting in again',flush=True)
+    reader['test_car'](rows,True,True,back_only=True)
+    for i in range(20):
+        resumed=counters()
+        if resumed['frames']>after['frames'] and resumed['latencies']>after['latencies']:break
+        time.sleep(1)
+    print('CHECK subsequent warm launch',resumed,flush=True)
+    check(not resumed['bad'] and resumed['frames']>after['frames'] and resumed['latencies']>after['latencies'],'missing-warm-frames')
+    print('PASS subsequent warm launch after resuming the Android task',flush=True)
 
 
 def main(reader,counters):

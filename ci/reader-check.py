@@ -813,7 +813,7 @@ def measure_car(probe,car,phase,prior_pid,cutoff):
     isolated()
 
 
-def test_car(landing,reopen=False,warm=False):
+def test_car(landing,reopen=False,warm=False,back_only=False):
     check(os.getenv('CONFIRM_OFFLINE_CAR')=='true','no-car-opt-in')
     step('original car UI from signed-in fixture profile, offline')
     import runpy
@@ -826,6 +826,10 @@ def test_car(landing,reopen=False,warm=False):
     sh('logcat','-c')
     pid=sh('pidof', APP)
     opened=False
+    def counts(stage):
+        stack=[x for x in sh('dumpsys','activity','activities').splitlines() if '* Hist #' in x]
+        print('CHECK music activity counts',stage,len(stack),sum(MAIN in x for x in stack),sum(car in x for x in stack),flush=True)
+    counts('before')
     try:
         tap(landing,'我的',True)
         previous=sh('pidof',APP+'.music',soft=True)
@@ -867,9 +871,10 @@ def test_car(landing,reopen=False,warm=False):
                 print('PASS original car RN home alive with navigation controls',flush=True)
                 break
         check(opened,'native-car-unavailable')
+        counts('during')
         measure_car(probe,car,phase,previous,cutoff)
         isolated()
-        if not reopen:
+        if not reopen or back_only:
             # First exercise Android back and an immediate second open in the
             # same host process, without relaunching the app or clearing data.
             for _ in range(3):
@@ -881,6 +886,7 @@ def test_car(landing,reopen=False,warm=False):
             rows=wait_for(lambda r:locate(r,'大厅',True))
             tap(rows,'大厅',True)
             print('PASS direct Android back from original car UI to live shell',flush=True)
+            if back_only:return hall()
             rows=test_car(hall(),True,True)
             print('PASS in-session car reentry without repeated privacy prompt',flush=True)
             sh('am','force-stop',APP)
@@ -893,7 +899,9 @@ def test_car(landing,reopen=False,warm=False):
         check(not active(car),'background')
         check(sh('pidof',APP)==pid,'shell-restarted')
         for _ in range(3):
-            sh('am','start','-W','-n',MAIN)
+            # Resume the same task exactly like an Android launcher icon.
+            sh('am','start','-W','-a','android.intent.action.MAIN','-c',
+               'android.intent.category.LAUNCHER','-f','0x10200000','-n',MAIN)
             time.sleep(1)
             if foreground():break
             if active(car):
