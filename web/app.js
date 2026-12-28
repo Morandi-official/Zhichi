@@ -635,7 +635,10 @@ function handle(a,arg,source){
    else goto(s.page==='lobby'?'home':'lobby');
    break;
  case 'reader':
-   if(!readerNative?.('native')&&s.page!=='reader')goto('reader');
+   // Android's first-party tab only opens Legado. A declined or missing
+   // bridge must not route the user into an unrelated, older bookshelf.
+   if(!native&&!installation){if(s.page!=='reader')goto('reader');break}
+   if(!readerNative?.('native'))notice('未能打开原版阅读，请重试。原书架仍在「我的」中');
    break;
  case 'priorShelf':if(s.page!=='reader')goto('reader');break;
  case 'day':if(s.page!=='day')goto('day');break;

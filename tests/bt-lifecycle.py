@@ -86,7 +86,7 @@ class LifecycleCheck {
         final App app=new App();
         final WebView game=new WebView();
         final Session cinema=new Session(this);
-        long musicTouch;
+        long musicTouch,readerTouch;
         static class IdleMusic {
             boolean switching(){return false;}
             void close(){}

@@ -1,4 +1,4 @@
-"""Replay the actual player launch gate and verify extraction with a synthetic APK."""
+"""Replay the actual player and reader launch gates and verify extraction with a synthetic APK."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from subprocess import run
@@ -41,7 +41,7 @@ class MainActivity extends Base {
     MainActivity calls=this, photos=this, cinema=this, sand=this, dayMedia=this, readerVoice=this,
             music=this,profile=this,owner=this,game=this,musicPage=this;
     boolean foreground=true,focused=true,authorized=true,busy,playingFast,other;
-    long dayTouch;
+    long dayTouch=-5000;
     int launches;
     Runnable ui;
     Object getParent(){return stage;}
@@ -57,6 +57,29 @@ class MainActivity extends Base {
     void stop(){} void close(){} void runOnUiThread(Runnable r){ui=r;}
     boolean launch(java.util.function.Consumer<String> listener){launches++;return true;}
     void musicEvent(String result){}
+
+    static class android {
+        static class content {
+            static class ActivityNotFoundException extends RuntimeException {private static final long serialVersionUID=1L;}
+        }
+        static class widget { static class Toast {
+            static final int LENGTH_LONG=1;
+            static Toast makeText(Object unused,String s,int x){return new Toast();}
+            void show(){}
+        }}
+    }
+    static class Intent {
+        Intent setClassName(String p,String c){
+            assert "ours".equals(p) && "io.legado.app.ui.main.MainActivity".equals(c);
+            return this;
+        }
+    }
+    static class JSONObject {JSONObject(String s){}}
+    MainActivity readerFiles=this,readerFetch=this;
+    int readerLaunches,picks;
+    boolean allows(String t){return authorized && "local".equals(t);}
+    void pick(){picks++;} void request(JSONObject o){} void cancel(){} void speak(String s){}
+    void startActivity(Intent it){readerLaunches++;}
 
     static class ComponentInfo {
         boolean enabled=true,exported;
@@ -77,12 +100,52 @@ class MainActivity extends Base {
 """ + take(activity,'private volatile long musicTouch=', 'private boolean musicAway;') \
     + take(activity, 'private void musicInteraction(', '// Only the local WebView') \
     + take(activity, 'private boolean musicLaunchGesture(', '@JavascriptInterface public String musicSession') \
+    + take(activity, '@JavascriptInterface public boolean readerAction(', '@JavascriptInterface public String dayAction') \
     + take(session, 'private volatile boolean privatePlayer;', 'private MediaBrowser') \
     + take(session, 'private boolean own(', 'private boolean allowed(') + """
     MotionEvent event=new MotionEvent();
     void send(int a,int f){event.action=a;event.flags=f;SystemClock.time+=8;dispatchTouchEvent(event);}
     void tap(int down,int move,int up){send(0,down);send(2,move);send(1,up);}
     boolean open(){return musicAction("local","open","");}
+    boolean read(){return readerAction("local","native","");}
+    void checkReader(){
+        assert !read();
+        for(int d=0;d<4;d++)for(int m=0;m<4;m++)for(int u=0;u<4;u++){
+            tap(d,m,u);
+            // A floating window is fine unless it covers the actual point
+            // at any time during the gesture.
+            boolean clear=((d|m|u)&MotionEvent.FLAG_WINDOW_IS_OBSCURED)==0;
+            assert read()==clear;
+            if(clear) {
+                int before=readerLaunches;
+                ui.run();
+                assert readerLaunches==before+1 && !read() && !open();
+            }
+        }
+        assert readerLaunches==8;
+        // An unrelated overlay may not grant media import or audio controls.
+        tap(2,2,2);
+        assert !readerAction("local","pick","") && !readerAction("local","speak","text");
+        assert !musicGesture() && !other && storageOwner==null;
+        assert !readerAction("remote","native","") && !readerAction("local","native","url");
+        assert read();ui.run();assert readerLaunches==9 && !read() && !open();
+        tap(0,0,0);assert readerAction("local","pick","");ui.run();assert picks==1;
+        send(0,2);send(3,0);send(1,0);assert !read();
+        send(0,2);event.pointers=2;send(2,0);event.pointers=1;send(1,2);assert !read();
+        send(0,2);event.start++;send(1,2);assert !read();
+        tap(2,2,2);SystemClock.time+=2201;assert !read();
+        busy=true;tap(2,2,2);busy=false;assert !read();
+        tap(2,2,2);assert read();authorized=false;ui.run();assert !read();authorized=true;
+        tap(2,2,2);assert read();focused=false;ui.run();focused=true;
+        tap(2,2,2);assert read();send(0,1);ui.run();
+        tap(0,0,0);assert read();foreground=false;ui.run();foreground=true;
+        tap(0,0,0);assert read();musicPage=null;ui.run();assert !read();musicPage=game;
+        assert readerLaunches==9;
+        Build.VERSION.SDK_INT=29;tap(0,0,0);assert !read();
+        Build.VERSION.SDK_INT=30;tap(0,0,0);assert read();ui.run();assert readerLaunches==10;
+        Build.VERSION.SDK_INT=35;
+        System.out.println("PASS reader 64 overlays, original activity, cancellation, strict import, API gate and single use");
+    }
     void check(){
         pm.entry.exported=true;assert !available();
         pm.entry.exported=false;pm.entry.processName="other";assert !available();
@@ -96,7 +159,7 @@ class MainActivity extends Base {
             assert open()==((flags&1)==0);
             if(u==2)assert !other && storageOwner==null;
             if(d==2 && u==2)assert dayTouch<0;
-            if((flags&1)==0){int before=launches;ui.run();assert launches==before+1&&!open();}
+            if((flags&1)==0){int before=launches;ui.run();assert launches==before+1&&!open()&&!read();}
         }
         assert launches==8 && pm.checks==2;
         send(0,2);send(3,0);send(1,0);assert !open();
@@ -118,6 +181,7 @@ class MainActivity extends Base {
 """ + take(module, 'private static boolean sealed(', 'static boolean running()') + """
     public static void main(String[] args) throws Exception {
         new MainActivity().check();
+        new MainActivity().checkReader();
         ApplicationInfo info=new ApplicationInfo();
         for(String type:new String[]{"short", "long", "wrong"}){
             info.sourceDir=type+".zip";
