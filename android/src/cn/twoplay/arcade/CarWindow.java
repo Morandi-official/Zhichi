@@ -1,0 +1,293 @@
+package cn.twoplay.arcade;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.SurfaceTexture;
+import android.os.*;
+import android.view.*;
+import android.widget.PopupWindow;
+import android.widget.FrameLayout;
+import java.io.ByteArrayOutputStream;
+import java.util.zip.CRC32;
+
+/**
+ * Runs only in the embedded player's process. PixelCopy samples the resumed
+ * RN window, never the display, a dialog, the separate camera popup or audio.
+ * One in-flight read. A stopped activity and an expired lease cannot publish.
+ */
+final class CarWindow {
+    static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, HIDE=705;
+    static final String KEY="cn.twoplay.arcade.MUSIC_PREVIEW";
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final ResultReceiver owner;
+    private Activity current;
+    private PopupWindow popup;
+    private HandlerThread thread;
+    private Handler worker;
+    private boolean wantCall,closed;
+    private volatile long leaseEnd;
+    private volatile int generation;
+    private String sid="";
+    private volatile long lastPublication;private long lastChange;
+    private final ByteArrayOutputStream jpeg=new ByteArrayOutputStream(65536);
+    private volatile long lastHash=-1;
+    private Bitmap bitmap;
+    private boolean reading;
+    private final Runnable next=this::capture;
+    private final ResultReceiver input=new ResultReceiver(main){
+        @Override protected void onReceiveResult(int code,Bundle b){
+            if(closed||code!=CONFIG||b==null)return;
+            wantCall=b.getBoolean("call");
+            String room=b.getString("sid","");
+            if(!room.isEmpty()&&!room.matches("[0-9a-f]{32}"))return;
+            leaseEnd=room.isEmpty()?0:SystemClock.elapsedRealtime()+5000;
+            if(!room.equals(sid)){revoke();sid=room;}
+            update();
+        }
+    };
+    CarWindow(ResultReceiver owner){
+        this.owner=owner;
+        Bundle b=new Bundle();b.putParcelable("control",input);owner.send(READY,b);
+    }
+    void show(Activity a){
+        if(current!=a){hide(current);current=a;}
+        update();
+    }
+    void hide(Activity a){
+        if(current==null||a!=current)return;
+        current=null;revoke();dismiss();
+    }
+    void close(){
+        closed=true;hide(current);main.removeCallbacks(next);
+        if(thread!=null)thread.quitSafely();
+        thread=null;worker=null;
+    }
+    private void revoke(){
+        generation++;lastHash=-1;main.removeCallbacks(next);
+        if(!sid.isEmpty())owner.send(HIDE,null);
+    }
+    private boolean active(){return !closed&&current!=null&&!sid.isEmpty()&&SystemClock.elapsedRealtime()<leaseEnd;}
+    private void update(){
+        if(closed||current==null)return;
+        View root=current.getWindow().getDecorView();
+        if(wantCall&&popup==null)root.post(this::showPanel);
+        else if(!wantCall)dismiss();
+        if(!active())return;
+        if(thread==null){
+            thread=new HandlerThread("MusicPreview",android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            thread.start();worker=new Handler(thread.getLooper());
+        }
+        if(!reading&&!main.hasCallbacks(next))main.post(next);
+    }
+    private boolean safe(Activity a){
+        if(a==null||a.isFinishing()||a.isDestroyed()||!a.hasWindowFocus())return false;
+        Window w=a.getWindow();
+        if(w==null||(w.getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0)return false;
+        View focus=a.getCurrentFocus();
+        return focus==null||!focus.onCheckIsTextEditor();
+    }
+    private void capture(){
+        if(!active()||reading)return;
+        Activity a=current;
+        View decor=a.getWindow().getDecorView();
+        int w=decor.getWidth(),h=decor.getHeight();
+        if(w<96||h<96||!safe(a)||!decor.isShown()){
+            if(lastHash!=-1){lastHash=-1;owner.send(HIDE,null);}
+            main.postDelayed(next,240);return;
+        }
+        int max=Math.max(w,h);
+        float scale=Math.min(1f,1152f/max);
+        w=Math.round(scale*w);h=Math.round(scale*h);
+        long start=SystemClock.elapsedRealtime();
+        int g=generation;
+        try{
+            if(bitmap==null||bitmap.getWidth()!=w||bitmap.getHeight()!=h)
+                bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            reading=true;
+            final Bitmap src=bitmap;
+            PixelCopy.request(a.getWindow(),src,status->{
+                byte[] bytes=null;long hash=-1;
+                try{
+                    if(status==PixelCopy.SUCCESS&&g==generation&&SystemClock.elapsedRealtime()<leaseEnd){
+                        CRC32 c=new CRC32();
+                        int width=src.getWidth(),height=src.getHeight();
+                        int[] line=new int[width];
+                        for(int y=0;y<54;y++){
+                            src.getPixels(line,0,width,0,(2*y+1)*height/108,width,1);
+                            for(int x=0;x<96;x++){
+                                int col=line[(2*x+1)*width/192];
+                                c.update(col);c.update(col>>8);c.update(col>>16);
+                            }
+                        }
+                        hash=c.getValue();
+                        if(hash!=lastHash||start-lastPublication>=1700){
+                            for(int quality:new int[]{79,60,40,25}){
+                                jpeg.reset();
+                                if(src.compress(Bitmap.CompressFormat.JPEG,quality,jpeg)&&jpeg.size()<=96*1024-17){
+                                    bytes=jpeg.toByteArray();break;
+                                }
+                            }
+                        }
+                    }
+                }catch(RuntimeException|OutOfMemoryError ignored){}
+                final byte[] data=bytes;final long fingerprint=hash;
+                main.post(()->done(g,start,data,fingerprint));
+            },worker);
+        }catch(RuntimeException|OutOfMemoryError ignored){
+            reading=false;bitmap=null;main.postDelayed(next,450);
+        }
+    }
+    private void done(int g,long start,byte[] data,long fingerprint){
+        reading=false;if(!active())return;
+        long now=SystemClock.elapsedRealtime();
+        if(g==generation&&data!=null&&safe(current)&&now-start<800){
+            if(lastHash!=fingerprint)lastChange=now;
+            lastHash=fingerprint;lastPublication=now;
+            Bundle b=new Bundle();b.putString("sid",sid);b.putByteArray("jpeg",data);
+            owner.send(PICTURE,b);
+        }
+        long interval=now-lastChange>850?200:86;
+        main.postDelayed(next,Math.max(12,interval-(now-start)));
+    }
+
+    // A separate non-focusable application window prevents recursive capture.
+    // The receiving process renders decoded WebRTC textures onto our Surface.
+    private Panel panel;
+    private void showPanel(){
+        Activity a=current;
+        if(a==null||closed||popup!=null||!wantCall||a.isFinishing()||a.isDestroyed())return;
+        View root=a.getWindow().getDecorView();
+        if(root.getWidth()==0||root.getHeight()==0||!root.isAttachedToWindow()){
+            root.postDelayed(this::showPanel,100);return;
+        }
+        panel=new Panel(a,root);
+        popup=panel.win;
+        panel.show();
+    }
+    private final class Panel implements View.OnLayoutChangeListener,TextureView.SurfaceTextureListener {
+        private final View root;
+        private final FrameLayout box;
+        private final PopupWindow win;
+        private final float density;
+        private int x,y,width,height,spaceX,spaceY;
+        private float dragX,dragY;
+        private boolean moved,visible,published;
+        private long lastFrame;
+        private final Runnable expire=this::checkFrames;
+        Panel(Activity a,View root){
+            this.root=root;
+            density=a.getResources().getDisplayMetrics().density;
+            box=new FrameLayout(a);
+            TextureView texture=new TextureView(a);
+            texture.setOpaque(false);
+            box.setOutlineProvider(new ViewOutlineProvider(){
+                @Override public void getOutline(View v,Outline o){
+                    o.setRoundRect(0,0,v.getWidth(),v.getHeight(),density*16);
+                }
+            });
+            box.setClipToOutline(true);
+            box.addView(texture,new FrameLayout.LayoutParams(-1,-1));
+            computeSize(root.getWidth(),root.getHeight());
+            win=new PopupWindow(box,width,height,false);
+            win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            win.setClippingEnabled(true);
+            win.setOutsideTouchable(false);
+            // A zero-alpha TextureView may stop receiving texture callbacks.
+            // Keep the empty surface composited but transparent and pass all
+            // touches through until a decoded picture has actually arrived.
+            box.setAlpha(.005f);
+            win.setTouchable(false);
+            texture.setSurfaceTextureListener(this);
+            win.setOnDismissListener(()->{if(panel==this)dismiss();});
+            box.setContentDescription("视频通话，拖动改变位置");
+            box.setOnTouchListener((v,e)->{
+                if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
+                    dragX=e.getRawX()-x;dragY=e.getRawY()-y;
+                }else if(e.getActionMasked()==MotionEvent.ACTION_MOVE&&panel==this){
+                    moved=true;
+                    x=Math.max(0,Math.min(spaceX,Math.round(e.getRawX()-dragX)));
+                    y=Math.max(0,Math.min(spaceY,Math.round(e.getRawY()-dragY)));
+                    place();
+                }
+                return true;
+            });
+        }
+        private void computeSize(int w,int h){
+            width=Math.round(Math.min(w*.27f,Math.min(152*density,h*.43f)));
+            height=Math.round(width*.72f);
+            int dx=Math.max(0,w-width),dy=Math.max(0,h-height);
+            int edge=Math.round(12*density);
+            x=moved&&spaceX>0?Math.round((float)x/spaceX*dx):Math.max(0,dx-edge);
+            y=moved&&spaceY>0?Math.round((float)y/spaceY*dy):Math.min(edge,dy);
+            spaceX=dx;spaceY=dy;
+        }
+        void show(){
+            if(width<40){dismiss();return;}
+            root.addOnLayoutChangeListener(this);
+            try{win.showAtLocation(root,Gravity.TOP|Gravity.LEFT,x,y);}
+            catch(RuntimeException ignored){dismiss();}
+        }
+        private void place(){
+            if(panel!=this)return;
+            if(width<40||!root.isAttachedToWindow()){dismiss();return;}
+            try{win.update(x,y,width,height);}
+            catch(RuntimeException ignored){dismiss();}
+        }
+        @Override public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob){
+            if(panel!=this||(r-l==or-ol&&b-t==ob-ot))return;
+            computeSize(r-l,b-t);
+            place();
+        }
+        private void reveal(boolean show){
+            if(visible==show||panel!=this)return;
+            visible=show;
+            box.setAlpha(show?1f:.005f);
+            win.setTouchable(show);
+            try{win.update();}catch(RuntimeException ignored){dismiss();return;}
+            main.removeCallbacks(expire);
+            if(show)main.postDelayed(expire,3000);
+        }
+        private void checkFrames(){
+            if(!visible||panel!=this)return;
+            long wait=3000-(SystemClock.elapsedRealtime()-lastFrame);
+            if(wait>0)main.postDelayed(expire,wait);else reveal(false);
+        }
+        @Override public void onSurfaceTextureUpdated(SurfaceTexture t){
+            lastFrame=SystemClock.elapsedRealtime();
+            reveal(true);
+        }
+        @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){
+            onSurfaceTextureAvailable(t,w,h);
+        }
+        @Override public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){
+            if(panel!=this||w<=0||h<=0)return;
+            Surface output=new Surface(t);
+            try{
+                Bundle b=new Bundle();b.putParcelable("output",output);b.putInt("w",w);b.putInt("h",h);
+                published=true;
+                owner.send(PANEL,b);
+            }finally{output.release();}
+        }
+        private void unpublish(){
+            if(published){published=false;owner.send(PANEL,null);}
+        }
+        @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture t){
+            if(panel==this){reveal(false);unpublish();}
+            return true;
+        }
+        void stop(){
+            root.removeOnLayoutChangeListener(this);
+            main.removeCallbacks(expire);
+            unpublish();
+            win.setOnDismissListener(null);
+            try{win.dismiss();}catch(RuntimeException ignored){}
+        }
+    }
+    private void dismiss(){
+        Panel old=panel;
+        panel=null;popup=null;
+        if(old!=null)old.stop();
+    }
+}

@@ -27,6 +27,13 @@ import org.webrtc.VideoSink;
  * are marshalled across the JS bridge or read back to the CPU. */
 final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayoutChangeListener {
     private final WebView owner;
+    private final EglBase.Context context;
+    // Video callbacks are on the decoder thread. View changes are main-thread only.
+    private volatile EglRenderer music;
+    private android.view.Surface musicOutput;
+    private volatile int aspect;
+    private boolean compact;
+    private int boxWidth,boxHeight;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final FrameLayout box;
     private final TextView label;
@@ -75,9 +82,10 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     }
 
     RtcWindow(WebView web,EglBase.Context egl) {
-        owner=web;
+        owner=web;context=egl;
         box=new FrameLayout(web.getContext());
         box.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        box.setClipChildren(true);
         box.setClipToOutline(true);
         box.setOutlineProvider(new ViewOutlineProvider(){
             @Override public void getOutline(View v,Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),radius);}
@@ -101,7 +109,67 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         web.addOnLayoutChangeListener(this);
     }
     VideoSink local(){return near;}
-    VideoSink remote(){return far;}
+    VideoSink remote(){return this::display;}
+    private void display(VideoFrame f){
+        int ratio=Math.round(10000f*f.getRotatedWidth()/Math.max(1,f.getRotatedHeight()));
+        if(aspect!=ratio){
+            aspect=ratio;
+            main.post(()->{if(!disposed)fitRemote();});
+        }
+        // When the player covers the room, deliver the same decoded frame to
+        // its Surface instead of continuing to paint the invisible WebView.
+        EglRenderer output=music;
+        if(output!=null)output.onFrame(f);else far.onFrame(f);
+    }
+    private void fitRemote(){
+        if(boxWidth<1||boxHeight<1)return;
+        int w=boxWidth,h=boxHeight,a=aspect;
+        // Match the web video object's contain policy when expanded; cropping
+        // a vertical camera to the entire landscape stage can cut off a face.
+        if(!compact&&a>0){
+            w=Math.min(w,Math.max(1,Math.round(boxHeight*(a/10000f))));
+            h=Math.min(h,Math.max(1,Math.round(boxWidth*(10000f/a))));
+        }
+        FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)far.getLayoutParams();
+        if(w!=p.width||h!=p.height)
+            far.setLayoutParams(new FrameLayout.LayoutParams(w,h,Gravity.CENTER));
+    }
+    // The Binder recipient transfers ownership of this Surface. Only the
+    // optional preview is affected if the player process has already exited.
+    void musicSurface(android.view.Surface output,int width,int height){
+        boolean usable=!disposed&&output!=null&&output.isValid()&&width>0&&height>0;
+        if(usable&&musicOutput==output&&music!=null){
+            music.setLayoutAspectRatio((float)width/height);
+            return;
+        }
+        EglRenderer old=music;
+        music=null;
+        if(old!=null)releaseMusic(old);
+        android.view.Surface previous=musicOutput;
+        musicOutput=null;
+        if(previous!=null)previous.release();
+        frames=0;
+        if(from!=0)from=SystemClock.elapsedRealtime();
+        if(!usable){
+            if(output!=null&&output!=previous)output.release();
+            return;
+        }
+        EglRenderer next=null;
+        try{
+            next=new EglRenderer("MusicPartner");
+            next.init(context,EglBase.CONFIG_PLAIN,new GlRectDrawer());
+            next.setLayoutAspectRatio((float)width/height);
+            next.createEglSurface(output);
+            musicOutput=output;
+            music=next;
+        }catch(RuntimeException|LinkageError ignored){
+            if(next!=null)releaseMusic(next);
+            output.release();
+        }
+    }
+    private static void releaseMusic(EglRenderer renderer){
+        try{renderer.release();}catch(RuntimeException|LinkageError ignored){}
+    }
     void meter(boolean enabled){
         if(enabled==(from!=0))return;
         from=enabled?SystemClock.elapsedRealtime():0;
@@ -109,7 +177,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     }
     int visibleFps(){
         long t=SystemClock.elapsedRealtime();
-        if(from==0||far.getVisibility()!=View.VISIBLE||!far.isShown()||t-from<400)return -1;
+        if(music!=null||from==0||box.getAlpha()==0||far.getVisibility()!=View.VISIBLE||!far.isShown()||t-from<400)return -1;
         int fps=Math.round(1000f*frames/(t-from));
         frames=0;from=t;
         return fps;
@@ -130,11 +198,23 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     }
     @Override public void onViewAttachedToWindow(View v){owner.post(this::relayout);}
     @Override public void onLayoutChange(View v,int l,int t,int r,int b,int a,int c,int d,int e){
-        if(l!=a||t!=c||r!=d||b!=e)owner.post(this::relayout);
+        if(l!=a||t!=c||r!=d||b!=e){
+            if(last!=null&&!matchesViewport(last,r-l,b-t))box.setAlpha(0f);
+            owner.post(this::relayout);
+        }
     }
     private void relayout(){if(!disposed&&last!=null)layout(last);}
     private static int pixel(JSONObject data,String key,int span){
         return Math.round((float)Math.max(-1,Math.min(1,data.optDouble(key,0)))*span);
+    }
+    private static boolean matchesViewport(JSONObject data,int w,int h){
+        double vw=data.optDouble("vw",0),vh=data.optDouble("vh",0);
+        if(w<=1||h<=1)return false;
+        if(!(vw>0&&vh>0))return true;
+        // The CSS viewport may round each edge by one CSS pixel. Do not
+        // stretch a pre-rotation rectangle over the new WebView in the gap
+        // between Android layout and delivery of the new web coordinates.
+        return Math.abs(w*vh-h*vw)<=2.0*(w+h)+.01*w*vh;
     }
     void layout(JSONObject data) {
         if(disposed)return;
@@ -142,29 +222,48 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         if(!owner.isAttachedToWindow()||!(owner.getParent() instanceof FrameLayout)){detach();return;}
         FrameLayout host=(FrameLayout)owner.getParent();
         int w=owner.getWidth(),h=owner.getHeight();
+        if(!matchesViewport(data,w,h)){box.setAlpha(0f);return;}
         int width=pixel(data,"w",w),height=pixel(data,"h",h);
         if(width<=1||height<=1){box.setVisibility(View.GONE);return;}
         int x=pixel(data,"x",w),y=pixel(data,"y",h);
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
-        lp.leftMargin=owner.getLeft()+x;lp.topMargin=owner.getTop()+y;
+        // getX/getY already include the host padding. FrameLayout adds it
+        // once more to margins. Cancel it here, including after reparenting.
+        lp.leftMargin=Math.round(owner.getX())-host.getPaddingLeft()+x;
+        lp.topMargin=Math.round(owner.getY())-host.getPaddingTop()+y;
         if(box.getParent()!=host){detach();host.addView(box,lp);}
         else {
             FrameLayout.LayoutParams prev=(FrameLayout.LayoutParams)box.getLayoutParams();
             if(prev.width!=width||prev.height!=height||prev.leftMargin!=lp.leftMargin||prev.topMargin!=lp.topMargin)box.setLayoutParams(lp);
         }
+        // Clip the native layer to the intersection of the inner shell,
+        // stage and viewport. A scrolled-away stage must leave no stale tile.
+        int left=Math.max(0,Math.max(-x,pixel(data,"left",w)-x));
+        int top=Math.max(0,Math.max(-y,pixel(data,"top",h)-y));
+        int right=Math.min(width,Math.min(w-x,pixel(data,"right",w)-x));
+        int bottom=Math.min(height,Math.min(h-y,pixel(data,"bottom",h)-y));
+        if(right<=left||bottom<=top){box.setAlpha(0f);return;}
+        box.setClipBounds(new android.graphics.Rect(left,top,right,bottom));
         box.setVisibility(View.VISIBLE);
-        radius=Math.max(0,pixel(data,"radius",w));
+        box.setAlpha(1f);
+        radius=Math.min(Math.min(width,height)/2f,Math.max(0,pixel(data,"radius",w)));
         box.invalidateOutline();
-        android.graphics.Rect crop=new android.graphics.Rect(Math.max(0,pixel(data,"left",w)-x),
-            Math.max(0,pixel(data,"top",h)-y),Math.min(width,pixel(data,"right",w)-x),
-            Math.min(height,pixel(data,"bottom",h)-y));
-        box.setClipBounds(crop);
+        near.invalidateOutline();
+        boxWidth=width;boxHeight=height;compact=data.optBoolean("mini");
+        fitRemote();
         far.setVisibility(data.optBoolean("remote")?View.VISIBLE:View.GONE);
-        near.setVisibility(data.optBoolean("local")?View.VISIBLE:View.GONE);
-        if(near.getVisibility()==View.VISIBLE){
-            FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(Math.max(1,pixel(data,"mw",w)),Math.max(1,pixel(data,"mh",h)),Gravity.TOP|Gravity.LEFT);
-            p.leftMargin=pixel(data,"mx",w);p.topMargin=pixel(data,"my",h);
-            near.setLayoutParams(p);near.renderer.setMirror(data.optBoolean("mirror"));
+        int mx=Math.max(0,pixel(data,"mx",w)),my=Math.max(0,pixel(data,"my",h));
+        int mw=Math.min(width-mx,pixel(data,"mw",w)),mh=Math.min(height-my,pixel(data,"mh",h));
+        boolean preview=data.optBoolean("local")&&mw>0&&mh>0;
+        near.setVisibility(preview?View.VISIBLE:View.GONE);
+        if(preview){
+            FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)near.getLayoutParams();
+            if(p.width!=mw||p.height!=mh||p.leftMargin!=mx||p.topMargin!=my){
+                p=new FrameLayout.LayoutParams(mw,mh,Gravity.TOP|Gravity.LEFT);
+                p.leftMargin=mx;p.topMargin=my;
+                near.setLayoutParams(p);
+            }
+            near.renderer.setMirror(data.optBoolean("mirror"));
         }
         String text=data.optString("label","");
         label.setText(text.substring(0,Math.min(28,text.length())));
@@ -173,6 +272,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     void dispose(){
         if(disposed)return;
         disposed=true;
+        musicSurface(null,0,0);
         owner.removeOnAttachStateChangeListener(this);
         owner.removeOnLayoutChangeListener(this);
         detach();near.dispose();far.dispose();

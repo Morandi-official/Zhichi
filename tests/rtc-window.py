@@ -1,0 +1,177 @@
+"""Run the real RTC tile positioning and player sink ownership logic with
+synthetic view geometry and frame events. Does not emulate EGL or Android."""
+from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory
+import os
+
+root = Path('android/src/cn/twoplay/arcade')
+ecj = Path(os.environ.get('ECJ', 'tools/ecj.jar')).resolve(strict=True)
+src = (root / 'RtcWindow.java').read_text()
+src = src[src.index('final class RtcWindow'):].replace('android.graphics.Rect', 'Rect').replace('android.view.Surface', 'Target')
+stub = r"""
+import java.util.*;
+
+class Color {static int WHITE;}
+class Outline { void setRoundRect(int a,int b,int c,int d,float radius){} }
+class Rect {
+ int l,t,r,b;
+ Rect(int l,int t,int r,int b){this.l=l;this.t=t;this.r=r;this.b=b;}
+}
+class SurfaceTexture {void release(){}}
+class SystemClock {static long elapsedRealtime(){return 500;}}
+class Looper {static Looper getMainLooper(){return null;}}
+class Handler {Handler(Looper l){} void post(Runnable r){r.run();}}
+class Gravity {static int TOP=1,LEFT=2,BOTTOM=4,START=8,CENTER=16;}
+abstract class ViewOutlineProvider {abstract void getOutline(View v,Outline o);}
+class View {
+ interface OnAttachStateChangeListener{void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}
+ interface OnLayoutChangeListener{void onLayoutChange(View v,int l,int t,int r,int b,int a,int c,int d,int e);}
+ static int GONE=8,VISIBLE=0,IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS=4;
+ ViewGroup parent;FrameLayout.LayoutParams pos;
+ int w,h,x,y,visibility;float alpha=1;Rect crop;boolean clipped;
+ void setVisibility(int v){visibility=v;} int getVisibility(){return visibility;}
+ void setAlpha(float a){alpha=a;}float getAlpha(){return alpha;}
+ void setLayoutParams(FrameLayout.LayoutParams p){pos=p;}
+ Object getLayoutParams(){return pos;}
+ int getWidth(){return w;}int getHeight(){return h;}float getX(){return x;}float getY(){return y;}
+ boolean isShown(){return true;}boolean isAttachedToWindow(){return parent!=null;}
+ void setClipToOutline(boolean c){clipped=c;}
+ void setOutlineProvider(ViewOutlineProvider p){}
+ void invalidateOutline(){}
+ void setImportantForAccessibility(int v){}
+ Object getParent(){return parent;}
+ void setClipBounds(Rect r){crop=r;}
+}
+class WebView extends View {
+ Object getContext(){return this;}
+ void addOnAttachStateChangeListener(OnAttachStateChangeListener l){}void removeOnAttachStateChangeListener(OnAttachStateChangeListener l){}
+ void addOnLayoutChangeListener(OnLayoutChangeListener l){}void removeOnLayoutChangeListener(OnLayoutChangeListener l){}
+ void post(Runnable r){r.run();}
+}
+class ViewGroup extends View {
+ List<View> children=new ArrayList<>();
+ void removeView(View v){children.remove(v);v.parent=null;}
+ void addView(View v,FrameLayout.LayoutParams p){assert v.parent==null;v.parent=this;v.pos=p;children.add(v);}
+}
+class FrameLayout extends ViewGroup {
+ int paddingX,paddingY;boolean clipChildren;
+ FrameLayout(Object context){}
+ void setClipChildren(boolean b){clipChildren=b;}
+ int getPaddingLeft(){return paddingX;}int getPaddingTop(){return paddingY;}
+ static class LayoutParams {
+  int leftMargin,topMargin,width,height,gravity;
+  LayoutParams(int w,int h){this(w,h,0);}
+  LayoutParams(int w,int h,int g){width=w;height=h;gravity=g;}
+ }
+}
+class TextView extends View {
+ TextView(Object context){} void setTextColor(int n){} void setBackgroundColor(int n){}
+ void setPadding(int a,int b,int c,int d){}void setTextSize(int n){}void setText(String s){}
+}
+class TextureView extends View {
+ interface SurfaceTextureListener {
+  void onSurfaceTextureAvailable(SurfaceTexture s,int w,int h);
+  void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h);
+  boolean onSurfaceTextureDestroyed(SurfaceTexture s);void onSurfaceTextureUpdated(SurfaceTexture s);
+ }
+ TextureView(Object c){}void setOpaque(boolean b){}void setSurfaceTextureListener(SurfaceTextureListener l){}
+}
+class Target {
+ int releases;boolean valid=true;
+ boolean isValid(){return valid;}
+ void release(){assert ++releases==1;valid=false;}
+}
+class EglBase {static class Context{}static Object CONFIG_PLAIN;}
+class GlRectDrawer {}
+class EglRenderer {
+ static final Map<String,EglRenderer> last=new HashMap<>();static int active;
+ boolean released;int count;float ratio;VideoFrame frame;
+ EglRenderer(String tag){last.put(tag,this);active++;}
+ void init(EglBase.Context c,Object p,GlRectDrawer d){}
+ void release(){assert !released;released=true;active--;}
+ void setLayoutAspectRatio(float f){ratio=f;}
+ void createEglSurface(Object o){}
+ void releaseEglSurface(Runnable cb){cb.run();}
+ void onFrame(VideoFrame f){assert !released;frame=f;count++;}
+ void setMirror(boolean b){}
+}
+class VideoFrame {
+ int w,h;VideoFrame(int w,int h){this.w=w;this.h=h;}
+ int getRotatedWidth(){return w;}int getRotatedHeight(){return h;}
+}
+interface VideoSink {void onFrame(VideoFrame f);}
+class JSONObject extends HashMap<String,Object>{
+ JSONObject field(String k,Object value){put(k,value);return this;}
+ boolean optBoolean(String k){return Boolean.TRUE.equals(get(k));}
+ double optDouble(String k,double d){return ((Number)getOrDefault(k,d)).doubleValue();}
+ String optString(String k,String d){return (String)getOrDefault(k,d);}
+}
+"""
+test = r"""
+public class Tile {
+ static JSONObject position(int vw,int vh,boolean mini){
+  return new JSONObject().field("vw",vw).field("vh",vh).field("x",.25).field("y",.1)
+     .field("w",.5).field("h",.6).field("left",.25).field("top",.1).field("right",.75).field("bottom",.7)
+     .field("mx",.40).field("my",.49).field("mw",.11).field("mh",.12)
+     .field("remote",true).field("local",true).field("mini",mini);
+ }
+ static FrameLayout tile(FrameLayout parent,WebView owner){
+  assert parent.children.size()==1;
+  FrameLayout v=(FrameLayout)parent.children.get(0);
+  assert v.clipped&&v.clipChildren;
+  assert parent.paddingX+v.pos.leftMargin==owner.x+Math.round(owner.w*.25f);
+  assert parent.paddingY+v.pos.topMargin==owner.y+Math.round(owner.h*.1f);
+  View near=v.children.get(1);
+  assert near.clipped&&near.pos.leftMargin+near.pos.width<=v.pos.width;
+  assert near.pos.topMargin+near.pos.height<=v.pos.height;
+  assert v.crop.r<=v.pos.width&&v.crop.b<=v.pos.height&&v.alpha==1;
+  return v;
+ }
+ public static void main(String[] args){
+  WebView web=new WebView();FrameLayout host=new FrameLayout(null);
+  host.paddingX=104;host.paddingY=96;
+  web.parent=host;web.x=112;web.y=110;web.w=1200;web.h=2640;
+  RtcWindow window=new RtcWindow(web,new EglBase.Context());
+  window.layout(position(400,880,true));
+  FrameLayout box=tile(host,web);View partner=box.children.get(0);
+  VideoSink remote=window.remote();
+  VideoFrame wide=new VideoFrame(1920,1080),tall=new VideoFrame(1080,1920);
+  remote.onFrame(wide);assert partner.pos.width==600&&partner.pos.height==1584;
+  window.layout(position(400,880,false));assert partner.pos.width==600&&Math.abs(partner.pos.height-338)<=1;
+  assert partner.pos.gravity==Gravity.CENTER;
+  web.w=2640;web.h=1200;
+  window.onLayoutChange(web,0,0,2640,1200,0,0,1200,2640);
+  assert box.alpha==0;
+  window.layout(position(880,400,false).field("top",.2).field("bottom",.6));
+  tile(host,web);assert box.crop.t==120 && box.crop.b==600;
+  remote.onFrame(tall);assert partner.pos.width==405&&partner.pos.height==720;
+  window.layout(position(880,400,false).field("top",.9));assert box.alpha==0;
+  window.layout(position(880,400,true));assert partner.pos.width==1320&&partner.pos.height==720;
+  web.parent=null;window.onViewDetachedFromWindow(web);assert host.children.isEmpty();
+  web.parent=new FrameLayout(null);web.x=web.y=0;
+  window.onViewAttachedToWindow(web);tile((FrameLayout)web.parent,web);
+  System.out.println("PASS host insets and offsets, clipped self preview, scroll, rotation, contain, mini, reparent");
+  Target out=new Target(),next=new Target(),invalid=new Target();invalid.valid=false;
+  window.musicSurface(invalid,10,10);assert invalid.releases==1;
+  EglRenderer main=EglRenderer.last.get("Partner");int before=main.count;
+  window.musicSurface(out,320,240);
+  EglRenderer music=EglRenderer.last.get("MusicPartner");
+  remote.onFrame(tall);assert music.frame==tall && main.count==before && EglRenderer.active==3;
+  window.musicSurface(out,200,400);assert music.ratio==.5f;
+  window.musicSurface(next,400,200);assert out.releases==1&&music.released;
+  window.musicSurface(null,0,0);assert next.releases==1&&EglRenderer.active==2;
+  remote.onFrame(wide);assert main.frame==wide&&main.count==before+1;
+  Target late=new Target(),active=new Target();
+  window.musicSurface(active,200,400);
+  window.dispose();window.dispose();window.musicSurface(late,200,400);
+  assert active.releases==1&&late.releases==1&&EglRenderer.active==0;
+  System.out.println("PASS synthetic remote frame forwarded once, resized/replaced/released surfaces, return, late callback");
+ }
+}
+"""
+with TemporaryDirectory() as folder:
+    case = Path(folder) / 'Tile.java'
+    case.write_text(stub + src + test)
+    run(['java', '-jar', str(ecj), '-17', '-proc:none', '-warn:none', '-d', folder, str(case)], check=True)
+    run(['java', '-ea', '-cp', folder, 'Tile'], check=True)

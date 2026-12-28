@@ -2,10 +2,6 @@ package cn.twoplay.arcade;
 
 import android.Manifest;
 import android.content.pm.PackageManager;
-import android.media.AudioDeviceCallback;
-import android.media.AudioDeviceInfo;
-import android.media.AudioManager;
-import android.os.Build;
 import android.os.SystemClock;
 import android.webkit.PermissionRequest;
 import android.webkit.WebView;
@@ -15,7 +11,6 @@ import java.util.ArrayList;
 import java.util.Iterator;
 
 /** One-shot capture grants for the local room. Only prompting() runs off the UI thread. */
-@SuppressWarnings("deprecation")
 final class CallMedia {
     private static final int MIC=1, CAMERA=2;
     private static final String AUDIO=Manifest.permission.RECORD_AUDIO;
@@ -29,12 +24,7 @@ final class CallMedia {
     private int nextCode=3100,activeCode;
     private Grant waiting;
     private boolean captured;
-    private AudioManager audio;
-    private boolean modeSet,speakerSet;
-    private final AudioDeviceCallback routes=new AudioDeviceCallback(){
-        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] devices){route();}
-        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] devices){route();}
-    };
+    private CallAudioRoute route;
 
     private static final class Grant {
         final WebView owner;
@@ -203,74 +193,8 @@ final class CallMedia {
         resume();
     }
 
-    private static boolean externalOutput(AudioManager manager) {
-        for(AudioDeviceInfo dev:manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)){
-            switch(dev.getType()){
-                case AudioDeviceInfo.TYPE_WIRED_HEADSET:
-                case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
-                case AudioDeviceInfo.TYPE_USB_HEADSET:
-                case AudioDeviceInfo.TYPE_USB_DEVICE:
-                case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
-                case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
-                case AudioDeviceInfo.TYPE_BLE_HEADSET:
-                case AudioDeviceInfo.TYPE_BLE_SPEAKER:
-                case AudioDeviceInfo.TYPE_HEARING_AID:
-                    return true;
-                default:break;
-            }
-        }
-        return false;
-    }
-
     void startAudio() {
-        if(!captured||audio!=null)return;
-        AudioManager manager=activity.getSystemService(AudioManager.class);
-        if(manager==null)return;
-        try{
-            int mode=manager.getMode();
-            if(mode!=AudioManager.MODE_NORMAL&&mode!=AudioManager.MODE_IN_COMMUNICATION)return;
-            audio=manager;
-            if(mode==AudioManager.MODE_NORMAL){
-                audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                modeSet=true;
-            }
-            activity.setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
-            route();
-            audio.registerAudioDeviceCallback(routes,null);
-        }catch(SecurityException|IllegalStateException|IllegalArgumentException unavailable){
-            // Keep the system default if voice routing is restricted.
-        }
-    }
-
-    private void releaseSpeaker() {
-        if(!speakerSet)return;
-        if(Build.VERSION.SDK_INT>=31)audio.clearCommunicationDevice();
-        else audio.setSpeakerphoneOn(false);
-        speakerSet=false;
-    }
-
-    private void route() {
-        if(audio==null)return;
-        try{
-            // Give up the explicit speaker route on headset insertion, too.
-            if(externalOutput(audio)){releaseSpeaker();return;}
-            if(speakerSet)return;
-            if(Build.VERSION.SDK_INT>=31){
-                AudioDeviceInfo current=audio.getCommunicationDevice();
-                if(current!=null&&current.getType()!=AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)return;
-                for(AudioDeviceInfo device:audio.getAvailableCommunicationDevices()){
-                    if(device.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER){
-                        speakerSet=audio.setCommunicationDevice(device);
-                        break;
-                    }
-                }
-            }else if(!audio.isSpeakerphoneOn()){
-                audio.setSpeakerphoneOn(true);
-                speakerSet=true;
-            }
-        }catch(SecurityException|IllegalStateException|IllegalArgumentException unavailable){
-            // A route may disappear while connecting. Keep the system default.
-        }
+        if(captured && route==null)route=CallAudioRoute.start(activity);
     }
 
     void end() {
@@ -279,15 +203,6 @@ final class CallMedia {
         interactedUntil=micUntil=cameraUntil=0;
         while(!queue.isEmpty())queue.removeFirst().finish(false);
         captured=false;
-        if(audio==null)return;
-        try{
-            audio.unregisterAudioDeviceCallback(routes);
-        }catch(SecurityException|IllegalStateException|IllegalArgumentException ignored){}
-        try{releaseSpeaker();}catch(SecurityException|IllegalStateException ignored){}
-        try{
-            if(modeSet)audio.setMode(AudioManager.MODE_NORMAL);
-        }catch(SecurityException|IllegalStateException ignored){}
-        audio=null;modeSet=speakerSet=false;
-        activity.setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        if(route!=null){route.close();route=null;}
     }
 }

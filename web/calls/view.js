@@ -57,21 +57,27 @@ export class CallView{
    this.drag=null;this.moved=d.moved||type!=='pointerup'
   });
   window.addEventListener('resize',()=>{this.pos=null;this.place()});
-  window.addEventListener('duoInsets',()=>this.place())
+  window.addEventListener('duoInsets',()=>this.place());
+  if(globalThis.ResizeObserver){
+   this.bounds=new ResizeObserver(()=>{if(this.mini&&this.pos)this.place()});
+   this.bounds.observe(this.shell)
+  }
  }
  place(){
   const style=this.shell.style;
   if(!this.mini||!this.pos){style.left=style.top='';return}
   const a=window.duoSafeInsets||{};
-  style.left=Math.max((a.left||0)+4,Math.min(innerWidth-this.shell.offsetWidth-(a.right||0)-4,this.pos[0]))+'px';
-  style.top=Math.max((a.top||0)+4,Math.min(innerHeight-this.shell.offsetHeight-(a.bottom||0)-4,this.pos[1]))+'px'
+  const rect=this.shell.getBoundingClientRect();
+  style.left=Math.max((a.left||0)+4,Math.min(innerWidth-rect.width-(a.right||0)-4,this.pos[0]))+'px';
+  style.top=Math.max((a.top||0)+4,Math.min(innerHeight-rect.height-(a.bottom||0)-4,this.pos[1]))+'px'
  }
  draw(s){
   this.mini=!!s?.mini;
   this.root.hidden=!s;
   if(!s){this.pos=null;this.drag=null;this.remote.srcObject=this.me.srcObject=null;this.canvas.width=1;return}
   const talk=s.phase==='talk',incoming=s.phase==='incoming',wait=s.phase==='wait';
-  this.root.className=(this.mini?'cw-mini ':'')+(s.playing?'cw-play ':'')+(talk?'cw-live':'cw-invite');
+  const docked=this.root.classList.contains('cw-browse-side');
+  this.root.className=(docked?'cw-browse-side ':'')+(this.mini?'cw-mini ':'')+(s.playing?'cw-play ':'')+(talk?'cw-live':'cw-invite');
   const more=talk&&s.details&&!this.mini;
   this.root.classList.toggle('cw-more',!!more);
   this.place();

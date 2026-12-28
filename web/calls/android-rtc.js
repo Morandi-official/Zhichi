@@ -23,6 +23,7 @@ export class AndroidRtc{
   };
   window.__duoRtc=this.events;
   this.resize=()=>this.place();
+  this.resume=()=>{this.box=null;this.place()};
  }
  write(op,data={}){
   if(this.ended)return;
@@ -43,12 +44,24 @@ export class AndroidRtc{
   this.deadline=setTimeout(()=>this.transfer(true),15000);
   window.addEventListener('resize',this.resize);
   window.addEventListener('duoInsets',this.resize);
+  window.addEventListener('focus',this.resume);
+  window.addEventListener('pageshow',this.resume);
+  window.addEventListener('visibilitychange',this.resume);
+  window.visualViewport?.addEventListener('resize',this.resize);
+  window.visualViewport?.addEventListener('scroll',this.resize);
   phone.view.shell.addEventListener('scroll',this.resize,{passive:true});
   phone.view.move.addEventListener('pointermove',this.resize,{passive:true});
   if(globalThis.ResizeObserver){
    this.observer=new ResizeObserver(this.resize);
    this.observer.observe(phone.view.stage);
-   this.observer.observe(phone.view.shell)
+   this.observer.observe(phone.view.shell);
+   this.observer.observe(phone.view.me)
+  }
+  if(globalThis.MutationObserver&&phone.view.root){
+   // The browser pane can dock a call without resizing the viewport.
+   this.docking=new MutationObserver(this.resize);
+   for(const el of [phone.view.root,phone.view.shell])
+    this.docking.observe(el,{attributes:true,attributeFilter:['style','class','hidden']})
   }
   this.place()
  }
@@ -76,11 +89,18 @@ export class AndroidRtc{
    if(!w||!h)return;
    const r=stage.getBoundingClientRect(),clip=shell.getBoundingClientRect(),lo=me.getBoundingClientRect();
    const label=[s.mini?corner.textContent:'',s.muted?'静音':'',s.peer.mute?'对方静音':'',s.quiet?'静音对方':''].filter(Boolean).join(' · ');
-   const box={x:r.left/w,y:r.top/h,w:r.width/w,h:r.height/h,
+   // Measure the painted bounds, not offsetWidth alone. Tablet zoom
+   // changes physical corner radii too. The shell border stays above
+   // the scene in web mode; its native sibling must not cover it.
+   const scale=clip.width&&shell.offsetWidth?clip.width/shell.offsetWidth:1;
+   const border=(shell.clientLeft||0)*scale;
+   const inset=(shell.clientTop||0)*scale;
+   const radius=(parseFloat(getComputedStyle(s.mini?shell:stage).borderTopLeftRadius)||0)*scale;
+   const box={vw:w,vh:h,mini:!!s.mini,x:r.left/w,y:r.top/h,w:r.width/w,h:r.height/h,
     mx:(lo.left-r.left)/w,my:(lo.top-r.top)/h,mw:lo.width/w,mh:lo.height/h,
-    left:Math.max(0,clip.left)/w,top:Math.max(0,clip.top)/h,
-    right:Math.min(w,clip.right)/w,bottom:Math.min(h,clip.bottom)/h,
-    radius:(parseFloat(getComputedStyle(s.mini?shell:stage).borderTopLeftRadius)||0)/w,
+    left:Math.max(0,r.left,clip.left+border)/w,top:Math.max(0,r.top,clip.top+inset)/h,
+    right:Math.min(w,r.right,clip.right-border)/w,bottom:Math.min(h,r.bottom,clip.bottom-inset)/h,
+    radius:Math.max(0,radius-(s.mini?border:0))/w,
     local:!!s.camera,remote:!!(s.picture&&s.peer.video),mirror:s.front,label};
    for(const k in box)if(typeof box[k]==='number')box[k]=number(box[k]);
    const next=JSON.stringify(box);
@@ -169,6 +189,12 @@ export class AndroidRtc{
   if(this.frame)cancelAnimationFrame(this.frame);
   window.removeEventListener('resize',this.resize);
   window.removeEventListener('duoInsets',this.resize);
+  window.removeEventListener('focus',this.resume);
+  window.removeEventListener('pageshow',this.resume);
+  window.removeEventListener('visibilitychange',this.resume);
+  window.visualViewport?.removeEventListener('resize',this.resize);
+  window.visualViewport?.removeEventListener('scroll',this.resize);
+  this.docking?.disconnect();
   this.observer?.disconnect();
   this.phone.view.shell.removeEventListener('scroll',this.resize);
   this.phone.view.move.removeEventListener('pointermove',this.resize);

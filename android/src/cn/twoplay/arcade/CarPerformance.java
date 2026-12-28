@@ -198,7 +198,11 @@ final class CarPerformance {
             long inputEnd=delay>=0&&input>=0?vsync+delay+input:vsync;
             if(stopped||current!=this)return;
             long finish=vsync+duration;
+            long layout=m.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION);
+            long draw=m.getMetric(FrameMetrics.DRAW_DURATION);
+            long gpu=Build.VERSION.SDK_INT>=31?m.getMetric(FrameMetrics.GPU_DURATION):-1;
             if(!stats.frame(finish,inputEnd,duration,deadline,hz10,dropped))return;
+            stats.phases(delay,layout,draw,gpu);
             // The loading window and transitional HOME activity do not
             // establish that the real player (CloudMusicRNActivity) drew.
             if((screen==1&&!gotLoader)||(screen==3&&!gotPlayer)){
@@ -235,6 +239,12 @@ final class CarPerformance {
     static final class Stats {
         private static final long ACTIVE=500*NS, MATCH=1500*NS;
         private final Histogram frame=new Histogram(),touch=new Histogram();
+        private final Histogram queue=new Histogram(),ui=new Histogram(),gpu=new Histogram();
+        synchronized void phases(long delay,long layout,long draw,long gpuTime){
+            if(delay>=0)queue.add(delay);
+            if(layout>=0&&draw>=0)ui.add(layout+draw);
+            if(gpuTime>=0)gpu.add(gpuTime);
+        }
         private final long[] events=new long[32],delivered=new long[32];
         private long since,first,last,activeNs,lastMove;
         private int head,count,activeFrames,touches,slow,frozen,drops;
@@ -298,6 +308,9 @@ final class CarPerformance {
                 b.putInt("touches",touches);
                 b.putInt("frame95",frame.at(95));
                 b.putInt("frameMax",frame.max);
+                if(queue.size>0)b.putInt("queue95",queue.at(95));
+                if(ui.size>0)b.putInt("ui95",ui.at(95));
+                if(gpu.size>0)b.putInt("gpu95",gpu.at(95));
                 if(touch.size>0){
                     b.putInt("samples",touch.size);
                     b.putInt("touch50",touch.at(50));
@@ -306,6 +319,9 @@ final class CarPerformance {
                 }
             }
             if(frame.size>0)frame.clear();
+            if(queue.size>0)queue.clear();
+            if(ui.size>0)ui.clear();
+            if(gpu.size>0)gpu.clear();
             if(touch.size>0)touch.clear();
             since=first=now;activeNs=activeFrames=touches=slow=frozen=drops=0;
             return valid;

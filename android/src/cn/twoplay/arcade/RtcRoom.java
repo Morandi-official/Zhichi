@@ -21,6 +21,11 @@ final class RtcRoom {
         return Build.SUPPORTED_ABIS.length>0&&"arm64-v8a".equals(Build.SUPPORTED_ABIS[0]);
     }
     RtcRoom(MainActivity activity,CallMedia calls){this.activity=activity;this.calls=calls;}
+    boolean musicVideo(){return current!=null&&!current.closing&&current.window!=null;}
+    void musicSurface(android.view.Surface s,int w,int h){
+        if(musicVideo())current.window.musicSurface(s,w,h);
+        else if(s!=null)s.release();
+    }
     void end(){
         Session s=current;current=null;
         if(s!=null)s.close();
@@ -111,6 +116,7 @@ final class RtcRoom {
             JSONObject opts=d.getJSONObject("options");
             options(opts);
             engine.start(d.getBoolean("caller"),ice,opts);
+            activity.musicVideo();
         }
         @Override public void event(String type,JSONObject body){
             if(current!=this||closing)return;
@@ -132,6 +138,7 @@ final class RtcRoom {
             engine=null;closing=true;
             if(window!=null){window.dispose();window=null;}
             if(egl!=null){egl.release();egl=null;}
+            activity.musicVideo();
             if(current==this&&transfer){
                 // A one-time hand-off to the existing fallback. Never keep
                 // both camera clients or both audio devices open at once.

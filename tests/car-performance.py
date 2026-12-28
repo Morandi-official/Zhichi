@@ -36,9 +36,9 @@ class MotionEvent {
 }
 class FrameMetrics {
     static final int INTENDED_VSYNC_TIMESTAMP=0,TOTAL_DURATION=1,DEADLINE=2,
-        UNKNOWN_DELAY_DURATION=3,INPUT_HANDLING_DURATION=4;
+        UNKNOWN_DELAY_DURATION=3,INPUT_HANDLING_DURATION=4,LAYOUT_MEASURE_DURATION=5,DRAW_DURATION=6,GPU_DURATION=7;
     final long[] ns;
-    FrameMetrics(long start,long span){ns=new long[]{start*1000000L,span*1000000L,16666666,0,500000};}
+    FrameMetrics(long start,long span){ns=new long[]{start*1000000L,span*1000000L,16666666,0,500000,1000000,2000000,4000000};}
     long getMetric(int index){return ns[index];}
 }
 class Display {float getRefreshRate(){return 120;}}
@@ -126,7 +126,7 @@ class CarSession {
     boolean present;
     Receipt pending;
     void finishWindow(String state){pending.cancel();pending=null;present=false;}
-""" + session[session.index('    private BooleanSupplier enabled;'):session.index('    private static final String EXTRA=')] + session[
+""" + session[session.index('    private BooleanSupplier enabled;'):session.index('    private CarStage.Output display;')] + session[
     session.index('    private static final class Receipt extends'):session.index('    private Receipt pending;')] + r"""
     static void cancelTest(){
         CarSession car=new CarSession();

@@ -486,7 +486,8 @@ const link=new Link(self,{frame,signal,authorize:()=>membership.auth(),clock:(..
  broadcast:()=>live.active,
  gameStream:()=>!!session&&!session.solo,
  media:b=>{
- if(new Uint8Array(b)[0]===87)cinema.frame(b);
+ if(new Uint8Array(b)[0]===77)party.musicRoom?.frame(b);
+ else if(new Uint8Array(b)[0]===87)cinema.frame(b);
  else if(new Uint8Array(b)[0]===67)phone.receive(b);
  else if(live.viewer)live.viewer.receive(b);
  else session?.fx.mem.downlink?.receive(b)
@@ -556,6 +557,7 @@ if(carDiagnostics)window.addEventListener('duoCarPerf',event=>{
  s.carHint=event.detail<0?'最近一次上传未确认':'本次启动已确认 '+event.detail+' 份';
  const label=id('carPerfHint');if(label)label.textContent=s.carHint
 });
+if(musicNative)window.addEventListener('duoMusicPicture',e=>party.musicRoom?.publish(e.detail));
 if(musicNative)window.addEventListener('duoMusic',event=>{
  const state=event.detail?.state;
  if(!['shown','returned','failed','background'].includes(state))return;

@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private FrameLayout stage;
     private volatile WebView game;
-    private final MediaFrames browseFrames=new MediaFrames(),sandFrames=new MediaFrames();
+    private final MediaFrames browseFrames=new MediaFrames(),sandFrames=new MediaFrames(),musicFrames=new MediaFrames();
     String offerBrowse(WebView owner,String sid,byte[] frame){
         return owner!=null&&owner==game?browseFrames.offer(sid,frame,SystemClock.elapsedRealtime()):null;
     }
@@ -76,6 +76,7 @@ public final class MainActivity extends Activity {
             long now=SystemClock.elapsedRealtime();
             data=browseFrames.take(token,now);
             if(data==null)data=sandFrames.take(token,now);
+            if(data==null)data=musicFrames.take(token,now);
         }
         boolean gone=data==null;
         if(gone)data=new byte[0];
@@ -135,6 +136,16 @@ public final class MainActivity extends Activity {
                 "window.dispatchEvent(new CustomEvent('duoCarPerf',{detail:"+count+"}))",null);
         }));
         music.performance(musicLog::enabled,musicLog::sample);
+        music.display(new CarStage.Output(){
+            @Override public void panel(android.view.Surface surface,int w,int h){
+                rtcRoom.musicSurface(surface,w,h);
+            }
+            @Override public void picture(String sid,byte[] jpeg){
+                if(!trusted(game)||!music.visible()||game!=musicPage)return;
+                String key=musicFrames.offer(sid,jpeg,SystemClock.elapsedRealtime());
+                if(key!=null)game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoMusicPicture',{detail:{sid:'"+sid+"',key:'"+key+"'}}))",null);
+            }
+        });
         vitals = new SessionVitals(getApplication());
         if (getRequestedOrientation()!=lobbyOrientation()) setRequestedOrientation(lobbyOrientation());
         // Only known read/compose destinations. No content or edits via launcher intents.
@@ -514,7 +525,7 @@ public final class MainActivity extends Activity {
     // mixer to implement them, as speaker routes may combine both streams.
     private void endCall(){
         rtcRoom.end();
-        inCall=false;sand.call(false);
+        inCall=false;sand.call(false);musicVideo();
         BtEncoder.setCallActive(false);
         cinema.updateAudioMode();
         calls.end();
@@ -617,7 +628,12 @@ public final class MainActivity extends Activity {
         resumeCallAudio();
         immersive();
     }
+    void musicVideo(){
+        if(music!=null)music.video(inCall&&rtcRoom.musicVideo());
+    }
     private void musicEvent(String state){
+        if("shown".equals(state)){musicVideo();resumeCallAudio();}
+        else musicFrames.clear();
         musicAway="background".equals(state);
         if(trusted(game))game.evaluateJavascript(
                 "window.dispatchEvent(new CustomEvent('duoMusic',{detail:{state:"+JSONObject.quote(state)+"}}))",null);
@@ -770,7 +786,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String musicSession(String token,String op,String json){
             if(owner!=game||owner!=musicPage||op==null||op.length()>8||json==null||json.length()>160||
                     !profile.allows(token))return "false";
-            if("close".equals(op)){music.close();return "true";}
+            if("close".equals(op)){music.close();runOnUiThread(()->{music.scope("");musicFrames.clear();});return "true";}
             if(!profile.memberAllows(token)){
                 music.close();return "status".equals(op)?"null":"false";
             }
@@ -779,6 +795,21 @@ public final class MainActivity extends Activity {
                 JSONObject args=new JSONObject(json);
                 if("host".equals(op)||"listen".equals(op))
                     return Boolean.toString(args.length()==0&&musicGesture()&&music.connect("listen".equals(op)));
+                if("project".equals(op)||"receive".equals(op)){
+                    final boolean viewer="receive".equals(op);
+                    final String sid=args.optString("sid","");
+                    if(args.length()!=1||!sid.matches("[a-f0-9]{32}")||
+                            (viewer?!foreground:!music.visible()))return "false";
+                    if(!viewer)runOnUiThread(()->{
+                        if(owner==musicPage&&music.visible()&&trusted(owner)&&profile.memberAllows(token))music.scope(sid);
+                    });
+                    return Boolean.toString(music.renew(sid,viewer));
+                }
+                if("match".equals(op)||"load".equals(op)){
+                    String sid=args.optString("sid",""),id=args.optString("id","");
+                    if(!foreground||args.length()!=2||!(args.opt("id") instanceof String)||!sid.matches("[a-f0-9]{32}"))return "false";
+                    return Boolean.toString("load".equals(op)?music.load(sid,id):music.same(sid,id));
+                }
                 if("status".equals(op)){
                     String snapshot=args.length()==0?music.status():"";
                     return snapshot.isEmpty()?"null":snapshot;
@@ -1022,7 +1053,7 @@ public final class MainActivity extends Activity {
                     // WebView from one BT activity to another. Remember the
                     // request, but wait for a visible surface to route audio.
                     if(!visibleApp(owner)&&!cinema.active())return;
-                    dayMedia.action("cancel","");inCall=true;sand.call(true);
+                    dayMedia.action("cancel","");inCall=true;sand.call(true);musicVideo();
                     cinema.updateAudioMode();
                     resumeCallAudio();
                 }

@@ -17,10 +17,16 @@ class Base {
 class MainActivity extends Base {
     MainActivity sand=this,calls=this,cinema=this,dayMedia=this;
     long musicTouch,readerTouch;
-    boolean musicAway;
+    boolean musicAway,inCall;
+    MainActivity musicFrames=this;
+    static class Room { boolean musicVideo(){return true;} }
+    final Room rtcRoom=new Room();
+    int clears;
+    void clear(){clears++;}
     final Music music = new Music();
     static class Music {
-        boolean open;
+        boolean open,preview;
+        void video(boolean enable){preview=enable;}
         boolean switching(){return open;}
         void home(){open=false;}
         void close(){open=false;}
@@ -83,7 +89,9 @@ checks="""
         onStart();onResume();music.open=true;
         onPause();onStop();
         assert visible && ended==0;
-        music.open=false;musicEvent("background");
+        musicEvent("shown");assert !music.preview && clears==0;
+        inCall=true;musicEvent("shown");assert music.preview && ended==0;
+        music.open=false;musicEvent("background");assert clears==1;
         assert !visible && ended==1 && paused;
         onStart();onResume();
         assert !musicAway && visible && !paused && ended==1;
