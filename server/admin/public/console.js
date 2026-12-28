@@ -77,7 +77,7 @@
    selected.clear();
    $('members').hidden=true;$('grantHistory').open=false;
    $('toast').textContent='';
-   for(const id of ['pending','accountNote','profiles','access','ledger','result','totals','health','sessions','stats','events','codes','release','issued','checked']) $(id).replaceChildren();
+   for(const id of ['pending','accountNote','profiles','access','ledger','result','totals','health','sessions','stats','carStats','events','codes','release','issued','checked']) $(id).replaceChildren();
  }
  function table(id, headings, rows, empty) {
    if(!rows.length) return $(id).replaceChildren(mk('p',empty,'blank'));

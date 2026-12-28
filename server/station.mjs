@@ -1,7 +1,7 @@
 // A bounded client of OpenList's loopback API. Admin tokens and signed URLs
-// never leave this process. No request can choose an upstream, path or user.
+// never leave this process. No request can choose an upstream or privileged identity.
 import {randomBytes} from 'node:crypto';
-import {readFileSync,createReadStream,promises as fs} from 'node:fs';
+import {readFileSync,createReadStream,createWriteStream,promises as fs} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pipeline} from 'node:stream/promises';
@@ -9,8 +9,9 @@ import {Transform} from 'node:stream';
 
 const MiB=1048576, LOCAL=5120*MiB, idle=30*60*1000;
 const rand=(n=24)=>randomBytes(n).toString('hex');
-const clean=n=>typeof n==='string'&&n.trim()!==''&&n!=='.'&&n!=='..'&&
- !/[\u0000-\u001f\u007f/\\\u202a-\u202e\u2066-\u2069]/u.test(n)&&Buffer.byteLength(n)<=135&&Buffer.from(n).toString()===n;
+const validName=n=>typeof n==='string'&&n.trim()!==''&&n!=='.'&&n!=='..'&&
+ !/[\u0000-\u001f\u007f/\\\u202a-\u202e\u2066-\u2069]/u.test(n)&&Buffer.byteLength(n)<=255&&Buffer.from(n).toString()===n;
+const clean=n=>validName(n)&&Buffer.byteLength(n)<=135;
 class Problem extends Error{constructor(status,msg){super(msg);this.status=status}}
 function need(ok,status=400,msg='请检查中转内容和保留时间'){if(!ok)throw new Problem(status,msg)}
 const int=(n,max)=>Number.isSafeInteger(n)&&n>0&&n<=max;
@@ -44,6 +45,38 @@ function parse(m,r){
  if(expires<=Date.now()||created>Date.now()+30000)return;
  return {id,name,store:m.id,kind:parts[3]==='t'?'text':'file',size:r.size,created,expires}
 }
+// Drive paths are exact OpenList names, never URLs, filesystem paths or links.
+// Do not silently normalise an unsafe input into a different user's target.
+const fold=n=>n.normalize('NFKC').toLowerCase().trimEnd();
+const entry=n=>validName(n)&&validName(fold(n))&&!fold(n).startsWith('ot1-')&&
+ !/%(?:25|2e|2f|5c|00)/i.test(fold(n))&&n===n.trim();
+const combine=(path,name)=>path==='/'?'/'+name:path+'/'+name;
+const under=(a,b)=>a===b||a.startsWith(b+'/');
+const textTypes=new Set('txt md markdown log json csv lrc srt vtt ini yaml yml xml html css js ts py java sql conf'.split(' '));
+const images=new Map([['jpg','image/jpeg'],['jpeg','image/jpeg'],['png','image/png'],['webp','image/webp']]);
+function format(name){
+ const ext=name.includes('.')?name.split('.').at(-1).toLowerCase():'';
+ if(textTypes.has(ext))return 'text';
+ need(images.has(ext),415,'此格式请下载后查看');
+ return images.get(ext)
+}
+function preview(name,data){
+ const mime=format(name);
+ if(mime==='text'){
+  let text;
+  try{text=new TextDecoder('utf-8',{fatal:true}).decode(data)}catch{throw new Problem(415,'请下载后使用对应编码查看')}
+  need(!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text),415,'此格式请下载后查看');
+  return {text}
+ }
+ // No SVG, animated images or arbitrary MIME chosen by the upstream.
+ const marker=(start,len)=>data.toString('latin1',start,start+len);
+ const valid=mime==='image/jpeg'?data.length>=4&&data[0]===255&&data[1]===216&&data[2]===255:
+  mime==='image/png'?marker(0,8)==='\x89PNG\r\n\x1a\n'&&marker(12,4)==='IHDR'&&!data.includes('acTL'):
+  marker(0,4)==='RIFF'&&marker(8,4)==='WEBP'&&['VP8 ','VP8L','VP8X'].includes(marker(12,4))&&
+   !data.includes('ANIM')&&!data.includes('ANMF')&&!(marker(12,4)==='VP8X'&&(data[20]&2));
+ need(valid,415,'仅支持静态图片，请下载后查看');
+ return {mime,data:data.toString('base64')}
+}
 export function station({members,dir,base='http://127.0.0.1:5244',config,clock=Date.now}){
  if(!config){
   try{config=JSON.parse(readFileSync(join(dir,'station.json'),'utf8'))}catch{return null}
@@ -54,6 +87,7 @@ export function station({members,dir,base='http://127.0.0.1:5244',config,clock=D
    !mounts.every(m=>['mobile','quark','local'].includes(m.id)&&/^[0-9a-f]{12}$/.test(m.tag)&&
    typeof m.folder==='string'&&m.folder.startsWith('/')&&m.folder.slice(1).split('/').every(clean)))return null;
  const sessions=new Map(),attempts=new Map(),pending=new Set();
+ const reservedFolders=mounts.filter(m=>m.folder.lastIndexOf('/')>0).map(m=>fold(m.folder));
  const remove=async tx=>{if(tx){pending.delete(tx);await fs.unlink(tx.path).catch(()=>{})}};
  const revoke=s=>{if(s&&sessions.get(s.sid)===s){sessions.delete(s.sid);s.stop.abort();void remove(s.tx)}};
  const current=s=>sessions.get(s.sid)===s&&clock()<s.until&&clock()<s.end&&members.device(s.device)===s.owner;
@@ -70,6 +104,8 @@ export function station({members,dir,base='http://127.0.0.1:5244',config,clock=D
   if(!r.ok){await r.body?.cancel();throw new Problem(r.status===401?401:502,'网盘请求失败，请检查登录状态')}
   const b=await json(r.body,3*MiB);
   const login=path==='auth/login';
+  if(!login&&b?.code!==200&&b?.code!==401&&/file exists|already exists|同名|已存在/i.test(b?.message))
+   throw new Problem(409,'已有同名文件或文件夹，请先改名');
   need(b?.code===200,login||b?.code===401?401:502,login?'账号、密码或动态验证码不正确':b?.code===401?'OpenList 登录已失效':/quota|capacity|空间|容量/i.test(b?.message)?'存储空间不足':'网盘暂时无法完成操作');
   return b.data
  }
@@ -142,8 +178,11 @@ export function station({members,dir,base='http://127.0.0.1:5244',config,clock=D
    await api(s.token,'fs/remove',{data:{dir:m.folder,names:[f.id]},abort:s.stop.signal});return {removed:true}
   }
   need(b.op==='download'?f.kind==='file':f.kind==='text'&&f.size<=MiB);
+  return delivery(s,f,m.folder+'/'+f.id,res,b.op)
+ }
+ async function delivery(s,f,full,res,mode,target){
   need(typeof f.sign==='string'&&f.sign,502,'文件签名不可用，请刷新重试');
-  const path='/p'+m.folder.split('/').map(encodeURIComponent).join('/')+'/'+f.id;
+  const path='/p'+full.split('/').map(encodeURIComponent).join('/');
   const url=new URL(path,root);url.search=new URLSearchParams({sign:f.sign,force:'1',d:'1'});
   const io=new AbortController();
   const stalled=setTimeout(()=>io.abort(),90000);
@@ -153,15 +192,16 @@ export function station({members,dir,base='http://127.0.0.1:5244',config,clock=D
   try{
    const reply=await fetch(url,{signal:AbortSignal.any([s.stop.signal,io.signal]),redirect:'error'});
    if(!reply.ok){await reply.body?.cancel();throw new Problem(502,'未能下载，请刷新后重试')}
-   if(b.op==='read'){
-    const data=await bytes(reply.body,MiB);verify(s);
+   if(mode==='read'||mode==='drivePreview'){
+    const data=await bytes(reply.body,f.size);verify(s);
     need(data.length===f.size,502,'内容不完整，请重试');
     if(f.expires<=Date.now())throw expired();
+    if(mode==='drivePreview')return preview(f.name,data);
     return {text:data.toString('utf8'),rich:f.name==='富文本.html'}
    }
    let n=0,last=0,checked=clock();
    try{verify(s)}catch(e){await reply.body?.cancel();throw e}
-   res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':f.size,'Content-Disposition':'attachment'});
+   if(!target)res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':f.size,'Content-Disposition':'attachment'});
    await pipeline(reply.body,new Transform({transform(chunk,enc,cb){
     n+=chunk.length;
     const time=clock();
@@ -174,7 +214,7 @@ export function station({members,dir,base='http://127.0.0.1:5244',config,clock=D
     }
     if(n>f.size||Date.now()>=f.expires||time>=s.until||time>=s.end||s.stop.signal.aborted)return cb(Error('interrupted'));
     cb(null,chunk)
-   },flush(cb){cb(n===f.size?undefined:Error('truncated'))}}),res);return null
+   },flush(cb){cb(n===f.size?undefined:Error('truncated'))}}),target?createWriteStream(target.path,{flags:'r+'}):res);return null
   }finally{
    res.off('close',disconnect);
    clearTimeout(stalled);io.abort()
@@ -206,8 +246,16 @@ export function station({members,dir,base='http://127.0.0.1:5244',config,clock=D
   if(b.op==='finish'){
    const t=s.tx;need(t&&b.batch===t.key&&t.size===t.written,409,'上传尚未完成');
    s.tx=null;
-   try{await auth(s);return await save(s,t.mount,t,'f',t.size,t.path)}
+   try{
+    await auth(s);
+    if(t.drive)return await edit(s,()=>drivePut(s,t.parent,t.name,t));
+    return await save(s,t.mount,t,'f',t.size,t.path)
+   }
    finally{await remove(t)}
+  }
+  if(b.op.startsWith('drive')||b.drive===true){
+   await auth(s);
+   return drive(s,b,res)
   }
   const m=mounts.find(x=>x.id===b.store);need(m);
   await auth(s);
@@ -220,16 +268,202 @@ export function station({members,dir,base='http://127.0.0.1:5244',config,clock=D
    return save(s,m,{name:b.rich===true?'富文本.html':'文字.txt',ttl:b.ttl},'t',data.length,data)
   }
   need(b.op==='begin'&&validTTL(b.ttl)&&clean(b.name)&&int(b.size,LOCAL));
+  return begin(s,{mount:m,name:b.name,ttl:b.ttl,size:b.size})
+ }
+ async function begin(s,data){
   if(s.tx){await remove(s.tx);s.tx=null}
+  const t=await reserve(s,data);
+  s.tx=t;return {batch:t.key}
+ }
+ async function reserve(s,b){
   const disk=await fs.statfs(tmpdir());verify(s);
   const reserved=Array.from(pending).reduce((n,t)=>n+t.size-t.written,0);
   need(pending.size<3&&disk.bavail*disk.bsize-reserved-b.size>1024*MiB,507,'服务器临时空间不足');
-  const t={key:rand(),mount:m,name:b.name,ttl:b.ttl,size:b.size,written:0,until:clock()+180000};
+  const t={...b,key:rand(),written:0,until:clock()+180000};
   t.path=join(tmpdir(),'station-'+t.key);
-  s.tx=t;pending.add(t);
+  pending.add(t);
   try{await fs.writeFile(t.path,'',{flag:'wx',mode:0o600});verify(s)}
-  catch(e){await remove(t);s.tx=null;throw e}
-  return {batch:t.key}
+  catch(e){await remove(t);throw e}
+  return t
+ }
+ // Only the three top-level mounts are navigable at /. The local mount
+ // doubles as a station, so hide OT1 items there, not its ordinary files.
+ const hidden=full=>reservedFolders.some(r=>under(fold(full),r));
+ function directory(path,rootOK=false){
+  need(typeof path==='string'&&path.startsWith('/')&&Buffer.byteLength(path)<=3072&&
+   (path==='/'?rootOK:path.split('/').length<=65&&path.slice(1).split('/').every(entry)),400,'请选择网盘中的文件夹');
+  need(!hidden(path),409,'中转内容请通过中转站管理');
+  return path
+ }
+ function target(path,name){
+  need(entry(name),400,'请检查文件名或文件夹名称');
+  const full=combine(path,name);
+  need(!hidden(full)&&!reservedFolders.some(r=>under(r,fold(full))),409,'此目录受保护');
+  return full
+ }
+ const call=async(s,op,data)=>{
+  verify(s);
+  const value=await api(s.token,op,{data,abort:s.stop.signal});
+  verify(s);
+  return value
+ };
+ async function pageOf(s,path,page,refresh,per_page=100){
+  const a=await call(s,'fs/list',{path,page,per_page,refresh}),files=a?.content??[];
+  need(Array.isArray(files)&&Number.isSafeInteger(a?.total)&&a.total>=0&&files.length<=per_page&&
+    files.length===Math.min(per_page,Math.max(0,a.total-(page-1)*per_page)),502,'目录有变化，请刷新后重试');
+  return {files,total:a.total}
+ }
+ // For mixed directories collapse hidden rows before slicing. Never return a
+ // signed link, raw URL, upstream path, private metadata or a transfer file.
+ async function driveList(s,b){
+  const path=directory(b.path,true),{page=1,per_page=100,refresh=false}=b;
+  need(int(page,1000000)&&per_page===100&&typeof refresh==='boolean',400,'请检查分页参数');
+  const rows=[];
+  const mixed=mounts.some(m=>fold(m.folder)===fold(path)||fold(m.folder.slice(0,m.folder.lastIndexOf('/')))===fold(path));
+  let count=0;
+  for(let i=mixed?1:page;;i++){
+   need(!mixed||i<=200,413,'文件过多，请在网盘中分类后重试');
+   const {files,total}=await pageOf(s,path,i,refresh&&(!mixed||i===1));
+   for(const f of files){
+    if(!entry(f?.name)||typeof f.is_dir!=='boolean'||hidden(combine(path,f.name)))continue;
+    if(!mixed||Math.floor(count/100)===page-1){
+     const time=typeof f.modified==='number'?f.modified:Date.parse(f.modified);
+     rows.push({name:f.name,dir:f.is_dir,size:Number.isSafeInteger(f.size)&&f.size>=0?f.size:0,
+      modified:Number.isSafeInteger(time)&&time>0?time:0})
+    }
+    count++
+   }
+   if(!mixed)return {rows,total:Math.max(0,total-files.length+rows.length)};
+   if(i*100>=total)return {rows,total:count}
+  }
+ }
+ // Mutations do not trust a client-supplied size, type or cached display row.
+ // Enumerate through all pages on absence, fail closed on incomplete scans.
+ async function lookup(s,path,name,unused=false){
+  for(let i=1;i<=200;i++){
+   const {files,total}=await pageOf(s,path,i,i===1);
+   for(const f of files){
+    if(typeof f?.name!=='string')throw new Problem(502,'目录数据不可用');
+    if(unused)need(fold(f.name)!==fold(name),409,'已有同名文件或文件夹，请先改名');
+    else if(f.name===name){
+     need(typeof f.is_dir==='boolean',502,'文件信息不可用');
+     return f
+    }
+   }
+   if(i*100>=total){if(unused)return;throw new Problem(404,'文件已移动或不存在，请刷新')}
+  }
+  throw new Problem(413,'目录过大，请在网盘中分类后重试')
+ }
+ let editing=false;
+ const transfers=new Map();
+ async function edit(s,operation){
+  need(!editing,409,'网盘正在写入，请稍后重试');
+  editing=true;
+  try{verify(s);return await operation()}finally{editing=false}
+ }
+ // OpenList 4.2 may enqueue copies/moves. Keep the source and destination
+ // reserved across sessions until that provider job leaves the active list.
+ async function unlocked(s,full){
+  const name=fold(full);
+  for(const [kind,jobs] of transfers){
+   // Also prune after a burst of unrelated paths, even if no target repeats.
+   if(jobs.length<32&&!jobs.some(job=>job.paths.some(x=>under(name,x)||under(x,name))))continue;
+   const active=await call(s,'task/'+kind+'/undone');
+   need(active==null||Array.isArray(active),502,'无法查询网盘任务');
+   const ids=new Set((active||[]).map(t=>t.id));
+   const waiting=jobs.filter(job=>job.ids.some(id=>ids.has(id)));
+   transfers.set(kind,waiting);
+   need(!waiting.some(job=>job.paths.some(x=>under(name,x)||under(x,name))),409,'网盘正在处理此文件，请稍后刷新')
+  }
+ }
+ async function fresh(s,path,name){
+  const full=target(path,name);
+  await unlocked(s,full);
+  await lookup(s,path,name,true);
+  return full
+ }
+ async function drivePut(s,path,name,t){
+  const full=await fresh(s,path,name);
+  verify(s);
+  const file=createReadStream(t.path);
+  try{
+   await api(s.token,'fs/put',{put:{path:full,body:file,size:t.size},abort:s.stop.signal});
+   verify(s);
+   return {sent:true}
+  }finally{file.destroy()}
+ }
+ async function copyThroughStation(s,f,source,res,action){
+  need(!f.is_dir&&int(f.size,LOCAL),413,'只能中转 5 GB 以内的非空文件');
+  const t=await reserve(s,{size:f.size});
+  try{
+   await delivery(s,f,source,res,'stage',t);
+   verify(s);
+   if(f.expires<=Date.now())throw expired();
+   await auth(s);
+   return await action(t)
+  }finally{await remove(t)}
+ }
+ async function drive(s,b,res){
+  const {op,name}=b;
+  if(op==='driveList')return driveList(s,b);
+  const path=directory(b.path);
+  const m=mounts.find(x=>x.id===b.store);
+  if(op==='driveKeep'){
+   need(m&&typeof b.id==='string'&&b.id.length>0&&b.id.length<260);
+   const f=await list(s,m,b.id);
+   need(f.kind==='file',400,'请先选择中转文件');
+   await fresh(s,path,f.name);
+   return copyThroughStation(s,f,m.folder+'/'+f.id,res,t=>edit(s,()=>drivePut(s,path,f.name,t)))
+  }
+  const full=target(path,name);
+  if(op==='begin'&&b.drive===true){
+   need(int(b.size,LOCAL),400,'请选择 5 GB 以内的非空文件');
+   await fresh(s,path,name);
+   return begin(s,{drive:true,parent:path,name,size:b.size})
+  }
+  if(op==='drivePreview'||op==='download'&&b.drive===true||op==='driveShare'){
+   const f=await lookup(s,path,name);
+   need(f.is_dir===false&&int(f.size,Number.MAX_SAFE_INTEGER),400,'请选择非空文件');
+   if(op==='driveShare'){
+    need(m&&validTTL(b.ttl)&&clean(name),400,'请检查中转位置、保留时间及文件名长度');
+    return copyThroughStation(s,f,full,res,t=>save(s,m,b,'f',f.size,t.path))
+   }
+   if(op==='drivePreview'){
+    const text=format(name)==='text';
+    need(f.size<=(text?MiB:3*MiB),413,text?'文字过大，请下载查看':'图片过大，请下载查看')
+   }
+   return delivery(s,f,full,res,op)
+  }
+  need(['driveMkdir','driveRename','driveMove','driveCopy','driveRemove'].includes(op),400,'不支持的网盘操作');
+  return edit(s,async()=>{
+   if(op==='driveMkdir'){
+    await fresh(s,path,name);
+    await call(s,'fs/mkdir',{path:full});return {created:true}
+   }
+   await unlocked(s,full);
+   const f=await lookup(s,path,name);
+   if(op==='driveRemove'){
+    need(b.confirm===true,400,'请先确认删除');
+    if(f.is_dir)need((await pageOf(s,full,1,true)).total===0,409,'只能删除空文件夹');
+    await call(s,'fs/remove',{dir:path,names:[name]});return {removed:true}
+   }
+   if(op==='driveRename'){
+    await fresh(s,path,b.newName);
+    await call(s,'fs/rename',{path:full,name:b.newName});return {renamed:true}
+   }
+   const dest=directory(b.dest);
+   need(!under(fold(dest),fold(full))&&fold(path)!==fold(dest),409,'请选择其他目录，不能选择自身或子目录');
+   const out=await fresh(s,dest,name),kind=op==='driveCopy'?'copy':'move';
+   need((transfers.get(kind)?.length||0)<32,409,'正在处理较多网盘任务，请稍后再试');
+   const result=await call(s,'fs/'+kind,{src_dir:path,dst_dir:dest,names:[name],overwrite:false});
+   const ids=Array.isArray(result?.tasks)?result.tasks.map(t=>t?.id).filter(id=>typeof id==='string'&&id.length):[];
+   if(ids.length){
+    const jobs=transfers.get(kind)||[];
+    jobs.push({ids,paths:[fold(full),fold(out)]});transfers.set(kind,jobs);
+    return {queued:true}
+   }
+   return {queued:false}
+  })
  }
  async function receive(req,res){
   let s,locked=false;
@@ -246,7 +480,7 @@ export function station({members,dir,base='http://127.0.0.1:5244',config,clock=D
    verify(s);s.until=clock()+idle;
    const b=chunk?null:await json(req,6*MiB+1024);
    need(b===null&&chunk||b&&typeof b.op==='string');
-   if(b?.op!=='list'&&b?.op!=='logout'){
+   if(b?.op!=='list'&&b?.op!=='driveList'&&b?.op!=='logout'){
     need(!s.busy,409,'有操作正在进行，请稍候');s.busy=locked=true
    }
    const out=chunk?await part(req,s):await perform(s,b,res);
