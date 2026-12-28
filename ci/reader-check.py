@@ -827,7 +827,7 @@ def test_car(landing,reopen=False,warm=False,back_only=False):
     pid=sh('pidof', APP)
     opened=False
     def counts(stage):
-        stack=[x for x in sh('dumpsys','activity','activities').splitlines() if '* Hist #' in x]
+        stack=[x for x in sh('dumpsys','activity','activities').splitlines() if re.search(r'Hist\s*#',x)]
         print('CHECK music activity counts',stage,len(stack),sum(MAIN in x for x in stack),sum(car in x for x in stack),flush=True)
     counts('before')
     try:

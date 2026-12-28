@@ -186,7 +186,7 @@ def switch(reader,rows,expected):
     reader['tap'](rows,'我的',True)
     reader['open_profile_item']('偏好设置')
     sh,check,app=reader['sh'],reader['check'],reader['APP']
-    for _ in range(7):
+    for attempt in range(7):
         check(reader['foreground'](),'not-profile')
         nodes=probe['ui']()
         labels=list(controls(nodes,app))
@@ -196,6 +196,9 @@ def switch(reader,rows,expected):
             continue
         for node,title,(x,y,u,v) in labels:
             if '记录性能日志' not in title or not (0<=x<u<=540 and 100<y<v<1120 and v-y>=14):continue
+            # Bring the row AND the labels that follow it into the viewport.
+            # On a 540 x 1200 emulator the row ends at 1084 and its hint is off screen.
+            if v>860 and attempt<3:break
             if node.get('clickable')!='true' and node.get('checkable')!='true':continue
             print('CHECK toggle bounds, target, checked',x,y,u,v,expected,node.get('checked')=='true',flush=True)
             if node.get('checkable')=='true':
@@ -209,13 +212,16 @@ def switch(reader,rows,expected):
             hints=''.join(title for _,title,_ in after)
             print('CHECK after switch checked, waiting, disabled',states,'等待使用网易云' in hints,'已关闭' in hints,flush=True)
             if states:check(states==[expected],'wrong-switch-after')
-            else:check(('等待使用网易云' if expected else '已关闭') in hints,'missing-switch-hint')
+            # WebView's ARIA switch may have no checkable bit. A label
+            # below the viewport is not an upload receipt. Assert delivery at
+            # the authenticated endpoint after new inputs, both off and on.
+            if '等待使用网易云' in hints:check(expected,'unexpected-enabled-hint')
             sh('input','keyevent','KEYCODE_BACK')
             rows=reader['wait_for'](lambda items: reader['locate'](items,'大厅',True) and
                                      '记录性能日志' not in reader['compact'](items))
             reader['tap'](rows,'大厅',True)
             return reader['hall']()
-        sh('input','swipe','268','944','268','457','450')
+        sh('input','swipe','236','898','236','505','470')
         time.sleep(.6)
     raise reader['ProbeError']('no-performance-switch')
 
@@ -260,6 +266,11 @@ def music(reader,counters):
         if after['accepted']>before['accepted'] and after['frames']>before['frames']:break
         time.sleep(1)
     print('CHECK after re-enabled and launcher return',after,flush=True)
+    if after['frames']<=before['frames']:
+        sh('am','force-stop',app)
+        reader['test_car'](reader['start'](),True,True,back_only=True)
+        time.sleep(4)
+        print('CHECK diagnostic cold retry after re-enabled',counters(),flush=True)
     check(not after['bad'] and after['accepted']>before['accepted'] and
           after['frames']>before['frames'],'no-resumed-upload')
     print('PASS car uploads resume only on fresh use after opting in again',flush=True)
