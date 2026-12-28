@@ -88,8 +88,10 @@ public final class MainActivity extends Activity {
     private volatile boolean foreground;
     private boolean paused, edgeToEdge;
     private CarSession music;
+    private CarUpload musicLog;
     private volatile WebView musicPage;
     private volatile long musicTouch=-5000;
+    private volatile long readerTouch=-5000;
     private volatile boolean musicLaunchOnly;
     private long musicDown=-1;
     private boolean musicAway;
@@ -128,6 +130,11 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         music=new CarSession(this,getPackageName());
+        musicLog=new CarUpload(this,count->runOnUiThread(()->{
+            if(musicLog.enabled()&&trusted(game))game.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('duoCarPerf',{detail:"+count+"}))",null);
+        }));
+        music.performance(musicLog::enabled,musicLog::sample);
         vitals = new SessionVitals(getApplication());
         if (getRequestedOrientation()!=lobbyOrientation()) setRequestedOrientation(lobbyOrientation());
         // Only known read/compose destinations. No content or edits via launcher intents.
@@ -240,7 +247,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);sand.focus(focused);
-        if (!focused) {musicTouch=-5000;musicDown=-1;storageOwner=null;dayMedia.cancelHold();}
+        if (!focused) {readerTouch=musicTouch=-5000;musicDown=-1;storageOwner=null;dayMedia.cancelHold();}
         if (focused) { immersive(); calls.resume(); resumeCallAudio(); }
     }
 
@@ -314,7 +321,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
                 if (game!=v)return;
-                musicTouch=-5000;musicDown=-1;music.dispose();
+                readerTouch=musicTouch=-5000;musicDown=-1;music.dispose();
                 musicPage=LocalSite.isStart(url)?v:null;
                 clearBrowse();clearSandFrames();
                 photos.cancel();
@@ -353,7 +360,7 @@ public final class MainActivity extends Activity {
     private void failed(final WebView broken) {
         if (game==broken){sand.stop();cinema.close();}
         if (game!=broken)return;
-        musicTouch=-5000;musicDown=-1;musicPage=null;music.dispose();
+        readerTouch=musicTouch=-5000;musicDown=-1;musicPage=null;music.dispose();
         photos.cancel();
         storageOwner=null;
         endCall();
@@ -464,26 +471,26 @@ public final class MainActivity extends Activity {
         } else storageOwner=null;
     }
     // A floating video call can cover another part of the screen. In that case
-    // permit only the local player launch. Any direct obstruction, even just at
+    // permit local player and reader launches. Any direct obstruction, even just at
     // DOWN or MOVE, invalidates the whole tap, as does switching fingers.
     private void musicInteraction(MotionEvent event,int action,int obscured) {
         int flags=event.getFlags();
         if(action==MotionEvent.ACTION_DOWN){
-            musicTouch=-5000;
+            readerTouch=musicTouch=-5000;
             musicLaunchOnly=false;
             musicDown=event.getDownTime();
         }
         if(action==MotionEvent.ACTION_CANCEL||event.getPointerCount()!=1||
                 (flags&MotionEvent.FLAG_WINDOW_IS_OBSCURED)!=0||
                 musicDown!=event.getDownTime()||!foreground||!hasWindowFocus()){
-            musicTouch=-5000;musicDown=-1;return;
+            readerTouch=musicTouch=-5000;musicDown=-1;return;
         }
         if((flags&obscured)!=0)musicLaunchOnly=true;
         if(action!=MotionEvent.ACTION_UP)return;
         musicDown=-1;
         if(musicPage==game&&trusted(game)&&game.getParent()==stage&&
                 !cinema.active()&&!sand.active()&&!playingFast)
-            musicTouch=SystemClock.uptimeMillis();
+            readerTouch=musicTouch=SystemClock.uptimeMillis();
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         int action=event.getActionMasked();
@@ -537,7 +544,7 @@ public final class MainActivity extends Activity {
         int code=event.getKeyCode();
         if(code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_SPACE){
             if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
-                dayTouch=SystemClock.uptimeMillis();dayMedia.press(DayVoice.KEY);
+                readerTouch=dayTouch=SystemClock.uptimeMillis();dayMedia.press(DayVoice.KEY);
             }else if(event.getAction()==KeyEvent.ACTION_UP)dayMedia.releasePress(DayVoice.KEY);
         }
         if (event.getAction()==KeyEvent.ACTION_UP &&
@@ -624,7 +631,7 @@ public final class MainActivity extends Activity {
         if(game!=null){visibility(true);game.onPause();}
     }
     private void hideVisible(){
-        musicTouch=-5000;
+        readerTouch=musicTouch=-5000;
         sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
     }
     @Override protected void onPause() {
@@ -650,7 +657,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
-        musicPage=null;music.dispose();
+        musicLog.close();musicPage=null;music.dispose();
         readerFetch.destroy();readerVoice.stop();readerFiles.destroy();station.close();
         dayMedia.destroy();
         photos.cancel();
@@ -699,6 +706,15 @@ public final class MainActivity extends Activity {
         private long reportedAt;
         private final ProfileStore profile;
         NativeActions(WebView view,ProfileStore store){owner=view;profile=store;}
+        @JavascriptInterface public void carDiagnostics(String token,boolean value){
+            if(owner!=game||!profile.memberAllows(token))return;
+            if(!value)musicLog.allow(false);
+            runOnUiThread(()->{
+                if(!trusted(owner)||owner!=game||!profile.memberAllows(token))return;
+                musicLog.allow(value);
+                if(!value)music.performanceOff();
+            });
+        }
         @JavascriptInterface public boolean stationAction(String token,String raw){
             if(owner!=game||!foreground||!profile.memberAllows(token)||raw==null||raw.length()>2200000)return false;
             boolean gesture=SystemClock.uptimeMillis()-dayTouch<2200;
@@ -744,7 +760,7 @@ public final class MainActivity extends Activity {
                         cinema.active()||calls.prompting()||game.getParent()!=stage||music.switching()){
                     musicEvent("failed");return;
                 }
-                musicTouch=-5000;
+                readerTouch=musicTouch=-5000;
                 readerVoice.stop();
                 music.close();
                 if(!music.launch(MainActivity.this::musicEvent))musicEvent("failed");
@@ -785,15 +801,25 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public boolean readerAction(String token,String op,String value){
             if(owner!=game||!profile.allows(token)||op==null||value==null||value.length()>("speak".equals(op)?240000:"fetch".equals(op)?8192:512)||op.length()>20)return false;
-            if("native".equals(op) && (Build.VERSION.SDK_INT<30 || !value.isEmpty()))return false;
-            if(!"quiet".equals(op)&&!"fetch".equals(op)&&!"cancel".equals(op)&&SystemClock.uptimeMillis()-dayTouch>2200)return false;
+            // Opening the private reader locally, like opening the music player,
+            // tolerates a floating window elsewhere. The tap itself must be clear.
+            // Import, speech, day media and other sensitive actions keep dayTouch.
+            final boolean launch="native".equals(op);
+            final long tap=readerTouch;
+            if(launch){
+                long age=SystemClock.uptimeMillis()-tap;
+                if(Build.VERSION.SDK_INT<30||!value.isEmpty()||!foreground||age<0||age>2200||owner!=musicPage)return false;
+            }else if(!"quiet".equals(op)&&!"fetch".equals(op)&&!"cancel".equals(op)&&SystemClock.uptimeMillis()-dayTouch>2200)return false;
             runOnUiThread(()->{
                 if(!trusted(owner)||!foreground||sand.active())return;
-                if("native".equals(op)){
+                if(launch){
+                    if(tap!=readerTouch||owner!=musicPage||!profile.allows(token)||!hasWindowFocus()||
+                            owner.getParent()!=stage||cinema.active()||calls.prompting())return;
+                    readerTouch=musicTouch=-5000;
                     readerVoice.stop();
                     try {
                         startActivity(new Intent().setClassName(getPackageName(),"io.legado.app.ui.main.MainActivity"));
-                    } catch(android.content.ActivityNotFoundException unavailable) {
+                    } catch(android.content.ActivityNotFoundException | SecurityException unavailable) {
                         android.widget.Toast.makeText(MainActivity.this,"阅读暂不可用，可从「我的」打开原书架",android.widget.Toast.LENGTH_LONG).show();
                     }
                 } else if("pick".equals(op))readerFiles.pick();
@@ -1008,13 +1034,15 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void landscape(final boolean on){
             appOrientation(on&&!tabletDisplay() ? 1 : 0);
         }
-        // Mode 0 follows the tablet user rotation preference. Drift retains mode 1.
+        // Mode 0 restores the lobby. Mode 3 allows either orientation in
+        // the tree and guest cinema without overriding the system rotation lock.
         @JavascriptInterface public void appOrientation(final int mode){
             runOnUiThread(new Runnable(){
                 @Override public void run(){
                     if(!trusted(owner))return;
                     int target=mode==1?ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
-                        mode==2?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:lobbyOrientation();
+                        mode==2?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
+                        mode==3?ActivityInfo.SCREEN_ORIENTATION_USER:lobbyOrientation();
                     if(getRequestedOrientation()!=target)setRequestedOrientation(target);
                 }
             });

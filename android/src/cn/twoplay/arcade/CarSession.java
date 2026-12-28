@@ -13,6 +13,7 @@ import android.os.*;
 import java.lang.ref.WeakReference;
 import java.util.HashSet;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
 
 /**
@@ -62,8 +63,21 @@ public final class CarSession {
         catch(PackageManager.NameNotFoundException|RuntimeException missing){return false;}
     }
 
-    // One-way, per-launch lifecycle acknowledgements. This is not a command
-    // channel. The player never receives the web capability, WebView or a URL.
+    // Per-launch lifecycle acknowledgements. The player never receives
+    // the web capability, WebView, identity, credentials or a URL. The
+    // telemetry switch can only revoke an existing launch, not turn it on.
+    private BooleanSupplier enabled;
+    private Consumer<Bundle> sink;
+    void performance(BooleanSupplier enabled,Consumer<Bundle> sink){
+        this.enabled=enabled;this.sink=sink;
+    }
+    void performanceOff(){
+        if(pending!=null)pending.mute();
+    }
+    private boolean measuring(){
+        try{return sink!=null&&enabled!=null&&enabled.getAsBoolean();}
+        catch(RuntimeException ignored){return false;}
+    }
     private static final String EXTRA="cn.twoplay.arcade.MUSIC_VISIBILITY";
     private static final int SHOWN=1,HIDDEN=2;
     private static boolean installed;
@@ -78,16 +92,22 @@ public final class CarSession {
         private final Handler ui=new Handler(Looper.getMainLooper());
         private final IBinder process=new Binder();
         private ResultReceiver out;
+        private CarPerformance performance;
         private boolean visible;
         private final Runnable hidden=()->{
             if(out!=null&&started.isEmpty()){
+                if(performance!=null){performance.stop();performance=null;}
                 out.send(HIDDEN,null);out=null;visible=false;
             }
         };
+        private String component(Activity a){
+            // Also accept the internal AppComponentFactory subclass on
+            // devices that report it instead of the declared RN component.
+            return "cn.twoplay.arcade.CarHome".equals(a.getClass().getName())?
+                    RN:a.getComponentName().getClassName();
+        }
         private boolean screen(Activity a){
-            // AppComponentFactory may instantiate a compatibility subclass.
-            // Android still reports the original declared component.
-            String name=a.getComponentName().getClassName();
+            String name=component(a);
             return MAIN.equals(name)||AUDIO.equals(name)||HOME.equals(name)||RN.equals(name);
         }
         @SuppressWarnings("deprecation")
@@ -96,10 +116,14 @@ public final class CarSession {
             Intent i=a.getIntent();
             if(i==null||!i.hasExtra(EXTRA))return;
             Object callback=i.getParcelableExtra(EXTRA);
+            long start=i.getLongExtra(EXTRA+".uptime",0);
             i.removeExtra(EXTRA);
+            i.removeExtra(EXTRA+".uptime");
             if(callback instanceof ResultReceiver){
                 ui.removeCallbacks(hidden);
                 out=(ResultReceiver)callback;visible=false;
+                if(performance!=null)performance.stop();
+                performance=start>0?new CarPerformance(out,start):null;
             }
         }
         @Override public void onActivityStarted(Activity a){
@@ -109,6 +133,7 @@ public final class CarSession {
             if(!visible&&out!=null){
                 Bundle b=new Bundle();
                 b.putBinder("life",process);
+                if(performance!=null)b.putBinder("off",performance.cancelHandle());
                 out.send(SHOWN,b);visible=true;
             }
         }
@@ -120,33 +145,74 @@ public final class CarSession {
         }
         @Override public void onActivityDestroyed(Activity a){onActivityStopped(a);}
         @Override public void onActivityCreated(Activity a,Bundle state){}
-        @Override public void onActivityResumed(Activity a){}
-        @Override public void onActivityPaused(Activity a){}
+        @Override public void onActivityResumed(Activity a){
+            if(performance!=null&&screen(a)){
+                String name=component(a);
+                performance.resume(a,RN.equals(name)?3:HOME.equals(name)?2:1);
+            }
+        }
+        @Override public void onActivityPaused(Activity a){
+            if(performance!=null)performance.pause(a);
+        }
         @Override public void onActivitySaveInstanceState(Activity a,Bundle state){}
     }
     private static final class Receipt extends ResultReceiver implements IBinder.DeathRecipient,Runnable {
         final Handler ui;
         final WeakReference<CarSession> session;
-        IBinder process;
-        Receipt(CarSession c,Handler ui){super(ui);this.ui=ui;session=new WeakReference<>(c);}
+        IBinder process,off;
+        private final long launchedAt;
+        private boolean muted,firstFrame,dead;
+        Receipt(CarSession c,Handler ui){
+            super(ui);this.ui=ui;session=new WeakReference<>(c);
+            launchedAt=c.measuring()?SystemClock.uptimeMillis():0;
+        }
+        void mute(){
+            muted=true;
+            CarPerformance.cancel(off);off=null;
+        }
+        void report(CarSession c,Bundle b){
+            if(muted||launchedAt==0||b==null)return;
+            if(!c.measuring()){mute();return;}
+            if(b.containsKey("start"))firstFrame=true;
+            try{c.sink.accept(b);}catch(RuntimeException ignored){}
+        }
+        void failure(CarSession c,int reason){
+            if(muted||launchedAt==0||firstFrame)return;
+            Bundle b=new Bundle();
+            b.putInt("failure",reason);
+            b.putInt("span",(int)Math.min(600000,SystemClock.uptimeMillis()-launchedAt));
+            report(c,b);
+        }
         @Override protected void onReceiveResult(int code,Bundle data){
             CarSession c=session.get();
-            if(c==null||c.pending!=this)return;
+            if(c==null||c.pending!=this){
+                // A delayed process can answer after the host was disposed
+                // or the existing launch timeout retired this receipt.
+                if(code==SHOWN&&data!=null)CarPerformance.cancel(data.getBinder("off"));
+                return;
+            }
             if(code==HIDDEN){run();return;}
+            if(code==CarPerformance.REPORT){report(c,data);return;}
             if(code!=SHOWN||data==null||process!=null)return;
             IBinder life=data.getBinder("life");
             if(life==null)return;
+            off=data.getBinder("off");
+            if(muted||launchedAt==0||!c.measuring())mute();
             try{life.linkToDeath(this,0);}
-            catch(RemoteException dead){run();return;}
+            catch(RemoteException ignored){dead=true;run();return;}
             process=life;ui.removeCallbacks(this);
             c.present=true;c.events.accept("shown");
         }
-        @Override public void binderDied(){ui.post(this);}
+        @Override public void binderDied(){ui.post(()->{dead=true;run();});}
         @Override public void run(){
             CarSession c=session.get();
-            if(c!=null&&c.pending==this)c.finishWindow(c.present?"background":"failed");
+            if(c!=null&&c.pending==this){
+                if(dead||!c.present)failure(c,dead?3:2);
+                c.finishWindow(c.present?"background":"failed");
+            }
         }
         void cancel(){
+            mute();
             ui.removeCallbacks(this);
             if(process!=null)try{process.unlinkToDeath(this,0);}catch(RuntimeException ignored){}
             process=null;session.clear();
@@ -166,10 +232,15 @@ public final class CarSession {
         try{
             Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .setClassName(pkg,MAIN).putExtra(EXTRA,pending);
+            if(pending.launchedAt>0)i.putExtra(EXTRA+".uptime",pending.launchedAt);
             ui.postDelayed(pending,12000);
             host.startActivity(i);
             return true;
-        }catch(RuntimeException unavailable){privatePlayer=false;finishWindow(null);return false;}
+        }catch(RuntimeException unavailable){
+            privatePlayer=false;
+            if(pending!=null)pending.failure(this,1);
+            finishWindow(null);return false;
+        }
     }
     void home(){if(pending!=null)finishWindow(present?"returned":"failed");}
     void dispose(){finishWindow(null);close();}

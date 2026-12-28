@@ -37,11 +37,15 @@ export class BrowseViewport{
  get zoomed(){return !!(this.fill&&this.box)}
  source(w,h){
   if(w===this.w&&h===this.h)return;
+  // A zoom that was useful in portrait can cut off most of the other
+  // device after a turn. Fit the entire new frame on either end rotating.
+  if(this.box&&(w>h)!==(this.w>this.h))this.fill=false;
   this.w=w;this.h=h;
   this.resize()
  }
  resize(){
-  const box=this.box=framing(this.w,this.h,innerWidth,innerHeight);
+  const old=this.box,box=this.box=framing(this.w,this.h,innerWidth,innerHeight);
+  if(old&&box&&(old.vw>old.vh)!==(box.vw>box.vh))this.fill=false;
   this.drag=this.tap=null;
   if(!box||box.zoom<1.015)this.fill=false;
   this.left=this.top=.5;this.apply()

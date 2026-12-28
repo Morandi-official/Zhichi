@@ -915,17 +915,15 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         @Override public void onWindowFocusChanged(boolean focused) {
             super.onWindowFocusChanged(focused);
             if (focused && glass==this && front==screen) {
-                if (BtWindow.tablet(screen)) {
-                    BtWindow.orient(screen);
-                    BtWindow.immersive(screen);
-                    requestApplyInsets();
-                }
+                BtWindow.orient(screen);
+                BtWindow.immersive(screen);
+                requestApplyInsets();
                 home.resumeCallAudio();
             }
         }
         @Override protected void onSizeChanged(int w,int h,int oldw,int oldh) {
             super.onSizeChanged(w,h,oldw,oldh);
-            if (glass!=this || front!=screen || !BtWindow.tablet(screen)
+            if (glass!=this || front!=screen
                     || w<=0 || h<=0 || oldw<=0 || oldh<=0) return;
             // Reuse the attached WebView and player. Its ordinary resize
             // event recomputes the JS dock, camera and normalized hit regions.

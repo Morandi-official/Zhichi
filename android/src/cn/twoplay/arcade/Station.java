@@ -70,6 +70,9 @@ final class Station {
         alive(seq);committing=true;
         emit(seq,pair("progress",percent));
     }
+    // Ordinary files and time-limited items use one installation-bound session.
+    // Keep its value in this process. Neither scope can provide a remote URL,
+    // choose a local path or silently open the Android document provider.
     void action(String raw,boolean gesture){
         jobs.execute(()->{
             try{
@@ -94,6 +97,14 @@ final class Station {
                             try{app.startActivityForResult(i,sending?PICK:SAVE);}
                             catch(Exception e){picking=null;error(seq,"无法打开系统文件选择器");}
                         });return;
+                    case "driveMkdir":case "driveRename":case "driveMove":case "driveCopy":
+                    case "driveRemove":case "driveShare":case "driveKeep":
+                        if(!gesture){error(seq,"请在前台轻点确认操作");return;}
+                        if("driveRemove".equals(op)&&!b.optBoolean("confirm",false)){
+                            error(seq,"请确认删除");return;
+                        }
+                        run(b,null);return;
+                    case "driveList":case "drivePreview":
                     case "login":case "list":case "read":case "text":case "logout":case "remove":
                         run(b,null);return;
                     default:error(seq,"此操作不可用");
@@ -133,7 +144,9 @@ final class Station {
             if("logout".equals(op))ticket="";
             String message=seq==aborted?"传输已取消":e instanceof Notice?e.getMessage():
                     upload&&committing?"尚未确认写入结果，请刷新后再决定是否重试":
-                    doc!=null?"传输中断，请检查文件和网络后重试":"未能连接中转站，请检查网络后重试";
+                    doc!=null?"传输中断，请检查文件和网络后重试":
+                    op.startsWith("drive")&&!"driveList".equals(op)&&!"drivePreview".equals(op)?
+                    "网盘操作结果未确认，请先刷新目录再决定是否重试":"未能连接网盘，请检查网络后重试";
             if(doc!=null&&!upload)message+="。目标位置可能有不完整文件，请检查后再重试";
             error(seq,message);
         }
@@ -180,7 +193,9 @@ final class Station {
             synchronized(this){
                 if(seq==transfer&&!committing&&!op.equals("cancel")){alive(seq);wire=c;}
             }
-            c.setConnectTimeout(8000);c.setReadTimeout(op.equals("finish")?610000:45000);
+            boolean serverCopy="driveShare".equals(op)||"driveKeep".equals(op);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(serverCopy?660000:op.equals("finish")?610000:45000);
             c.setRequestMethod("POST");c.setDoOutput(true);c.setUseCaches(false);c.setInstanceFollowRedirects(false);
             c.setRequestProperty("X-Zhichi-Install",device);
             if(!login)c.setRequestProperty("X-Station-Session",sid);
@@ -224,7 +239,7 @@ final class Station {
                     bytes.write(buf,0,n);
                 }
                 JSONObject result=new JSONObject(bytes.toString("UTF-8"));
-                if(code!=200||!result.optBoolean("ok"))throw new Notice(result.optString("message","中转站暂时不可用"));
+                if(code!=200||!result.optBoolean("ok"))throw new Notice(result.optString("message","网盘暂时不可用"));
                 if(login){
                     String key=result.getString("session");
                     if(!key.matches("[0-9a-f]{48}"))throw new IOException();

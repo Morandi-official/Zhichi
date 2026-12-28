@@ -245,7 +245,7 @@ export function my(s){
  '<div class="numbers">'+one(spanTime(b.seconds),'相伴时光')+one(b.days,'相聚天数')+one(Object.keys(b.by).length,'共同体验')+'</div>'+
  studioCard()+
  button('priorShelf','<i>'+I('book',22)+'</i><span><b>原书架</b><small>查看之前导入的书籍、书源和阅读进度</small></span>'+I('right',20),'device-link')+
- button('station','<i>'+I('exchange',22)+'</i><span><b>文件中转站</b><small>通过 OpenList 取件、传文件和文字</small></span>'+I('right',20),'device-link')+
+ button('station','<i>'+I('exchange',22)+'</i><span><b>网盘与中转</b><small>OpenList 文件管理与限时中转</small></span>'+I('right',20),'device-link')+
  button('storage','<i>'+I('bag',22)+'</i><span><b>存储空间</b><small>查看占用，管理本机存档与缓存</small></span>'+I('right',20),'device-link')+
  '<details class="awards"><summary class="rowtitle"><h3>旅程徽章</h3><small>'+d.badges.length+' / '+badges.length+I('right',18)+'</small></summary>'+
  '<div class="medals">'+badges.map(([a,b,c],j)=>button('badge/'+j,'<i>'+I(c,26)+'</i>'+a,d.badges.includes(j)?'lit':'')).join('')+'</div></details>'+
@@ -282,13 +282,14 @@ function performanceSummary(){
 function cloudStats(s){
  return '<section class="sync-stats">'+button('toggle/perf','<span>记录性能日志并自动录入云端</span><i></i>',
   'toggle '+(s.prefs.perf?'on':''),'role="switch" aria-checked="'+!!s.prefs.perf+'" aria-describedby="perfPrivacy"')+
-  '<small id="perfPrivacy">仅双人同步时上传帧率、清晰度、延迟和编解码统计。服务器保留 7 天，不含音视频、按键或账号信息。</small>'+
-  '<small><span id="perfHint">'+E(s.perfHint||(s.prefs.perf?'等待双人同步':'已关闭'))+'</span> · 本次启动云端已确认 <b id="perfCount">'+(s.perfCount||0)+'</b> 份</small></section>'
+  '<small id="perfPrivacy">双人同步时记录画质、帧率、延迟和编解码统计。网易云单独使用时也记录启动、帧率和触控耗时。保留 7 天，不记录音视频、曲目、触控位置或账号。</small>'+
+  '<small>双人 · <span id="perfHint">'+E(s.perfHint||(s.prefs.perf?'等待双人同步':'已关闭'))+'</span> · 本次启动云端已确认 <b id="perfCount">'+(s.perfCount||0)+'</b> 份</small>'+
+  '<small>网易云 · <span id="carPerfHint">'+E(s.prefs.perf?(s.carHint||'等待使用网易云'):'已关闭')+'</span></small></section>'
 }
 const settings=s=>{
  const quality=s.prefs.quality||'auto';
  const toggle=checkSetting(s,'music','背景音乐')+checkSetting(s,'sfx','游戏音效')+checkSetting(s,'haptic','触感反馈')+checkSetting(s,'reduce','减少画面震动')+checkSetting(s,'fps30','节电模式 · 30 帧');
- return volumeSliders(true)+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+cloudStats(s)+performanceSummary()+'<p class="build-label">智齿组合 · 版本 '+(typeof __DUO_VERSION__==='string'?__DUO_VERSION__:'1.9.0')+'</p>'
+ return volumeSliders(true)+toggle+'<div class="gfx"><b>游戏清晰度</b><div>'+tiers.map(([k,n])=>button('quality/'+k,n,(k===quality?'active':''))).join('')+'</div><small>'+tiers.find(([k])=>k===quality)?.[2]+'</small></div>'+cloudStats(s)+performanceSummary()+'<p class="build-label">智齿组合 · 版本 '+(typeof __DUO_VERSION__==='string'?__DUO_VERSION__:'1.9.1')+'</p>'
 };
 function avatarGrid(s){
  const gifts=trophies();

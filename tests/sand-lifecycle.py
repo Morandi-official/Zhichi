@@ -16,7 +16,7 @@ class Base {
 }
 class MainActivity extends Base {
     MainActivity sand=this,calls=this,cinema=this,dayMedia=this;
-    long musicTouch;
+    long musicTouch,readerTouch;
     boolean musicAway;
     final Music music = new Music();
     static class Music {

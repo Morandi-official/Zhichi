@@ -86,6 +86,12 @@ class LifecycleCheck {
         final App app=new App();
         final WebView game=new WebView();
         final Session cinema=new Session(this);
+        long musicTouch,readerTouch;
+        static class IdleMusic {
+            boolean switching(){return false;}
+            void close(){}
+        }
+        final IdleMusic music=new IdleMusic();
         MainActivity(){restoreWeb(game);}
         App getApplication(){return app;}
         void startActivity(Intent i){}
