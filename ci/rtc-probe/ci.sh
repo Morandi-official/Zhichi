@@ -46,6 +46,7 @@ exercise() {
         if grep -q '^FAIL ' probe.log; then break; fi
         if grep -Fq "$expected" probe.log; then
             sed -nE '/^(PASS round [12]|round=[12] phase=)[a-zA-Z0-9 .,=_-]{1,152}$/p' probe.log | tail -10
+            sed -nE '/^MEASURE [a-zA-Z0-9 .,=_-]{1,152}$/p' probe.log
             echo "$expected"
             return 0
         fi

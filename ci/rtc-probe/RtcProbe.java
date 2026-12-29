@@ -35,6 +35,21 @@ public final class RtcProbe extends Activity {
     private boolean picture,voice;
     private final AtomicInteger captured=new AtomicInteger(),received=new AtomicInteger();
 
+    private final Intervals inputGaps=new Intervals(),decodedGaps=new Intervals();
+    private static final class Intervals {
+        private long last,max;
+        private int n,slow;
+        private boolean recording;
+        synchronized void start(){last=max=n=slow=0;recording=true;}
+        synchronized void add(){
+            if(!recording)return;
+            long now=android.os.SystemClock.elapsedRealtime();
+            if(last!=0){long gap=now-last;max=Math.max(max,gap);if(gap>=200)slow++;}
+            last=now;n++;
+        }
+        synchronized String stop(){recording=false;return n+" max="+max+" ge200="+slow;}
+    }
+
     private boolean granted(String name){return checkSelfPermission(name)==PackageManager.PERMISSION_GRANTED;}
     private static JSONObject fields(Object... args) {
         JSONObject o=new JSONObject();
@@ -71,10 +86,10 @@ public final class RtcProbe extends Activity {
         }
         for (int i=0;i<(refused?1:2);i++){
             final int index=i;
-            VideoSink local=f->{if(index==0)captured.incrementAndGet();};
+            VideoSink local=f->{if(index==0){inputGaps.add();captured.incrementAndGet();}};
             VideoSink remote=f->{
                 if(index==1) {
-                    received.incrementAndGet();
+                    decodedGaps.add();received.incrementAndGet();
                     window.remote().onFrame(f);
                 }
             };
@@ -84,10 +99,10 @@ public final class RtcProbe extends Activity {
             // Only one physical microphone and one camera. The two roles
             // exchange on the second negotiation, reusing the same lens.
             peers[1].start(round==2,new JSONArray(),fields("video",false,"mute",true,
-                    "volume",0.2,"stats",true,"height",360));
+                    "volume",0.2,"stats",true,"height",1080));
         }
         peers[0].start(round==1,new JSONArray(),fields("video",true,"front",true,
-                "mute",false,"volume",0.1,"height",360,"stats",true));
+                "mute",false,"volume",0.1,"height",1080,"stats",true));
         if(!refused) ui.postDelayed(this::check,1250);
     }
     private final class Peer implements RtcEngine.Listener {
@@ -111,7 +126,10 @@ public final class RtcProbe extends Activity {
                 case "failure":fail("engine-"+index+"-"+data.optString("reason"));break;
                 case "camera":
                     if (index==0) {
-                        if (data.optBoolean("video")) opened++;
+                        if (data.optBoolean("video")){
+                            opened++;
+                            Log.i(TAG,"MEASURE camera height="+data.optInt("height")+" nominal="+data.optInt("fps"));
+                        }
                         else off++;
                     }
                     break;
@@ -124,6 +142,7 @@ public final class RtcProbe extends Activity {
                     }
                     if(index==0 && data.optDouble("cSrcFps",0)>0 && data.optDouble("cTxFps",0)>0) {
                         stats|=1;encoded=data.optInt("cTxCodec");
+                        if (phase==6) Log.i(TAG,"MEASURE tx height="+data.optInt("cTxH")+" fps="+data.optInt("cTxFps")+" hw="+data.optInt("cTxHw"));
                     }
                     if(index==1 && data.optDouble("cRxFps",0)>0) {
                         stats|=2;decoded=data.optInt("cRxCodec");
@@ -191,6 +210,17 @@ public final class RtcProbe extends Activity {
         if (phase==0 && up==3 && voice && picture && stats==3 && shown>0 &&
                 opened==1 && captured.get()>=4 && received.get()>=3){
             if (encoded!=decoded || encoded==0){fail("codec");return;}
+            phase=6;
+            inputGaps.start();decodedGaps.start();
+            for(int i=0;i<4;i++){
+                final int height=i%2==0?0:1080;
+                ui.postDelayed(()->{
+                    if(!finished&&phase==6)peers[0].update(fields("height",height,"busy",true));
+                },900+2000*i);
+            }
+            ui.postDelayed(()->{if(!finished&&phase==6)phase=7;},9400);
+        } else if(phase==7){
+            Log.i(TAG,"MEASURE round="+round+" opens="+opened+" source="+inputGaps.stop()+" sink="+decodedGaps.stop());
             phase=1;
             peers[0].update(fields("video",false,"mute",true,"stats",false));
             peers[1].update(fields("volume",0));
@@ -201,11 +231,11 @@ public final class RtcProbe extends Activity {
             peers[1].update(fields("volume",0.25));
         } else if (phase==2 && opened>=2 && stats==3 && shown>0 &&
                 captured.get()>=4 && received.get()>=3){
-            phase=3;reparent();
+            phase=3;shown=0;reparent();
         } else if (phase==3 && shown>0 && received.get()>=4){
-            phase=4;inPlayer();
+            phase=4;playerFrames=0;inPlayer();
         } else if (phase==4 && playerFrames>=4){
-            phase=5;
+            phase=5;shown=0;
             window.musicSurface(null,0,0);
             stage.removeView(external);external=null;
             reparent();
