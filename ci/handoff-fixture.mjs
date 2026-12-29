@@ -308,7 +308,7 @@ async function watch(){
   }
  });
  await waitUntil(()=>peer.readyState===1);
- peer.send(JSON.stringify({t:'hello',v:2,follow:1,bond:1,build:166,flash:1,call:1,cinema:1,hg:1,...buddy}));
+ peer.send(JSON.stringify({t:'hello',v:2,follow:1,bond:1,build:166,flash:1,call:1,cinema:1,hg:1,tree:1,...buddy}));
  await waitUntil(()=>ready);
  peer.send(JSON.stringify({t:'bond',op:'ready',on:true}));
  peer.send(JSON.stringify({t:'bond',op:'watch'}));

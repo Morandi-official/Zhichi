@@ -14,7 +14,7 @@ on:
       media_windows:
         description: 'Active partner call while switching app windows (offline tests only)'
         type: choice
-        options: [none, all, others, bt, xt, car, car-sizes, car-clock, car-jpeg, car-motion, car-state, car-return, car-tap, tree, tree-clock, tree-test, reader]
+        options: [none, all, others, bt, xt, car, car-sizes, car-clock, car-jpeg, car-motion, car-state, car-return, car-tap, tree, tree-clock, tree-yuv, tree-test, reader]
         default: none
         required: false
       baseline_166:
@@ -42,13 +42,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: ${{ fromJSON(inputs.media_windows == 'tree-test' && '["tree","tree-clock"]' || inputs.media_windows == 'car-tap' && '["car-return","car-contact"]' || inputs.media_windows == 'car-state' && '["car-clock","car-bound","car"]' || inputs.media_windows == 'car-motion' && '["car-clock","car"]' || inputs.media_windows == 'car-sizes' && '["car-phone","car-tablet"]' || inputs.media_windows == 'others' && '["bt","xt","tree","reader"]' || inputs.media_windows == 'all' && '["bt","xt","car","car-clock","tree","reader"]' || format('["{0}"]', inputs.media_windows || 'none')) }}
+        scene: ${{ fromJSON(inputs.media_windows == 'tree-test' && '["tree","tree-clock","tree-yuv"]' || inputs.media_windows == 'car-tap' && '["car-return","car-contact"]' || inputs.media_windows == 'car-state' && '["car-clock","car-bound","car"]' || inputs.media_windows == 'car-motion' && '["car-clock","car"]' || inputs.media_windows == 'car-sizes' && '["car-phone","car-tablet"]' || inputs.media_windows == 'others' && '["bt","xt","tree","reader"]' || inputs.media_windows == 'all' && '["bt","xt","car","car-clock","tree","reader"]' || format('["{0}"]', inputs.media_windows || 'none')) }}
     name: Android 15 handoff and call test (${{ matrix.scene }})
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
       HD_SOURCE: ${{ inputs.hd_source }}
-      MEDIA_CASE: ${{ startsWith(matrix.scene, 'car-') && 'car' || matrix.scene == 'tree-clock' && 'tree' || matrix.scene }}
+      MEDIA_CASE: ${{ startsWith(matrix.scene, 'car-') && 'car' || startsWith(matrix.scene, 'tree-') && 'tree' || matrix.scene }}
       CAR_VIEWPORT: ${{ matrix.scene }}
       CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
       FOCUS_HG: ${{ inputs.focus_hongguo }}
@@ -81,7 +81,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='31e244ec4b84c25bf2eb1ab225507ba1e988f70c'
+          pinned='09df31e3889a040f662caacc64196eff20a42f9e'
           # Fixed comparison with ci.172, only its diagnostic run replaces the encoder.
           if [[ "$CAR_VIEWPORT" == car-jpeg ]];then
             pinned='2516a8d12df45e6a08c4b485686864d98b5b16f5'

@@ -59,11 +59,11 @@ def inject(ci):
 }""")
     if os.environ.get("HD_SOURCE")!="true":
         config=config.replace("c.width=1920;c.height=1080;", "c.width=320;c.height=180;").replace("(n++*29)%1860,0,60,c.height","(n++*7)%310,0,10,c.height")
-    if os.environ.get('CAR_VIEWPORT') in ('car-clock','car-jpeg','car-bound','car-return','car-contact','tree-clock'):
+    if os.environ.get('CAR_VIEWPORT') in ('car-clock','car-jpeg','car-bound','car-return','car-contact','tree-clock','tree-yuv'):
         # A/B control. Only replace the artificial camera. Unlike captureStream,
         # these frames are independent of browser animation and hidden JS timers.
         # Do not call the relay from the clock or touch its timers/transport.
-        assert os.environ['MEDIA_CASE']==('tree' if os.environ.get('CAR_VIEWPORT')=='tree-clock' else 'car')
+        assert os.environ['MEDIA_CASE']==('tree' if os.environ.get('CAR_VIEWPORT')in ('tree-clock','tree-yuv') else 'car')
         entry=bridge.read_text()
         hook='@JavascriptInterface public boolean hgReady()'
         assert entry.count(hook)==1
@@ -123,7 +123,7 @@ def inject(ci):
   };
   pack(async blob=>{""")
             relay.write_text(code)
-    if os.environ.get('CAR_VIEWPORT') in ('car','car-clock','car-bound','car-return','car-contact','tree','tree-clock'):
+    if os.environ.get('CAR_VIEWPORT') in ('car','car-clock','car-bound','car-return','car-contact','tree','tree-clock','tree-yuv'):
         entry=bridge.read_text()
         method='@JavascriptInterface public boolean hgReady()'
         entry=entry.replace(method,"""
@@ -141,7 +141,7 @@ def inject(ci):
 """
         assert config.count("  g.fillStyle='#135'")==1
         config=config.replace("  g.fillStyle='#135'",measure+"  g.fillStyle='#135'")
-        if os.environ.get('CAR_VIEWPORT')=='tree-clock':
+        if os.environ.get('CAR_VIEWPORT')=='tree-yuv':
             # A camera without GPU rendering work. Same resolution, scheduling,
             # timing limits, real VideoFrame, track generator and full transport.
             a=config.index("  g.fillStyle='#135'")
@@ -162,18 +162,10 @@ def inject(ci):
              "    if(window.motionCounts){window.motionCounts.sent++;window.motionCounts.cost=Math.round(performance.now()-now)}")]:
             assert code.count(marker)==1
             code=code.replace(marker,event+chr(10)+marker)
-        # A/B in the isolated build only: try a CPU-backed rescue canvas
-        # after a measured GPU readback of more than 65 ms, retaining the
-        # same 230 ms deadline and the same frame content.
         if os.environ.get('MEDIA_CASE')=='tree':
-            marker='if(small&&(document.hidden||document.hasFocus?.()===false)){'
-            assert code.count(marker)==1
-            code=code.replace(marker,'if(small&&(document.hidden||document.hasFocus?.()===false||now<this.readbackUntil)){')
             marker='   if(cost>10)this.jpegRest'
             assert code.count(marker)==1
-            code=code.replace(marker,'''   if(cost>65)this.readbackUntil=performance.now()+15000;
-   if(window.motionCounts)window.motionCounts.cost=Math.round(cost);
-   if(cost>10)this.jpegRest''')
+            code=code.replace(marker,'   if(window.motionCounts)window.motionCounts.cost=Math.round(cost);'+chr(10)+marker)
         relay.write_text(code)
         import runpy
         runpy.run_path(str(ci/'car-watch.py'))['instrument'](folder)
