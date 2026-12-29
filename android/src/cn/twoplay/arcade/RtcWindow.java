@@ -49,6 +49,15 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     private long previous;
     private int gapCount,peak;
     int viewMax=-1,viewP95=-1;
+    private long musicAt;
+    private int musicFps=-1,musicP95=-1,musicMax=-1;
+    void resetMusicSample(){musicFps=musicP95=musicMax=-1;}
+    void musicSample(android.view.Surface target,int fps,int p95,int max){
+        if(from==0||music==null||target!=musicOutput)return;
+        long now=SystemClock.elapsedRealtime();
+        if(now-musicAt>=2000)resetMusicSample();
+        musicAt=now;musicFps=fps;musicP95=p95;musicMax=Math.max(musicMax,max);
+    }
     private void restartMeter(){
         previous=0;
         frames=gapCount=peak=0;
@@ -170,6 +179,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
             music.setLayoutAspectRatio((float)width/height);
             return;
         }
+        resetMusicSample();
         EglRenderer old=music;
         music=null;
         if(old!=null)releaseMusic(old);
@@ -199,13 +209,21 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     }
     void meter(boolean enabled){
         if(enabled==(from!=0))return;
+        resetMusicSample();
         from=enabled?SystemClock.elapsedRealtime():0;
         restartMeter();
     }
     int visibleFps(){
         long t=SystemClock.elapsedRealtime();
         viewMax=viewP95=-1;
-        if(music!=null||from==0||box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
+        if(music!=null){
+            if(from==0||musicFps<0||t-musicAt>=2000)return -1;
+            int value=musicFps;
+            viewP95=musicP95;viewMax=musicMax;
+            resetMusicSample();
+            return value;
+        }
+        if(from==0||box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
                 far.getVisibility()!=View.VISIBLE||!far.isShown()){
             restartMeter();return -1;
         }

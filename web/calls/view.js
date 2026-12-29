@@ -56,7 +56,14 @@ export class CallView{
    const d=this.drag;if(!d||d.id!==e.pointerId)return;
    this.drag=null;this.moved=d.moved||type!=='pointerup'
   });
-  window.addEventListener('resize',()=>{this.pos=null;this.place()});
+  window.addEventListener('resize',()=>{
+   this.pos=null;this.place();
+   // Rotation can retain a landscape scroll offset in portrait. Only nudge
+   // the tile if its new default would cover a playback button.
+   if(this.mini&&!this.root.hidden)requestAnimationFrame(()=>{
+    if(!this.pos)this.clearActions(document.querySelector('#pages .mini-music'))
+   })
+  });
   window.addEventListener('duoInsets',()=>this.place());
   if(globalThis.ResizeObserver){
    this.bounds=new ResizeObserver(()=>{if(this.mini&&this.pos)this.place()});

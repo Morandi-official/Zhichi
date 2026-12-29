@@ -112,6 +112,8 @@ class Bundle extends HashMap<String,Integer> {
     IBinder getBinder(String key){return key.equals("life")?life:off;}
     void putInt(String key,int value){put(key,value);}
     int getInt(String key){return getOrDefault(key,0);}
+    long stamp;
+    long getLong(String key){return stamp;}
     Object parcel;
     @SuppressWarnings("unchecked") <T>T getParcelable(String key){return (T)parcel;}
     String sid;
@@ -121,7 +123,7 @@ class Bundle extends HashMap<String,Integer> {
     byte[] getByteArray(String key){return new byte[8];}
 }
 class Surface {int releases;boolean isValid(){return releases==0;}void release(){releases++;}}
-class CarWindow {static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, PANEL_SIZE=706;}
+class CarWindow {static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, PANEL_SIZE=706, PANEL_SAMPLE=707;}
 class ResultReceiver {
     final List<Bundle> sent=new ArrayList<>();
     ResultReceiver(){}
@@ -226,7 +228,14 @@ class Test {
     static void stageTest(){
         List<String> events=new ArrayList<>();
         List<Surface> targets=new ArrayList<>();
+        boolean[] measuring={true};
+        List<Integer> timings=new ArrayList<>();
         CarStage stage=new CarStage(new CarStage.Output(){
+            public boolean measuring(){return measuring[0];}
+            public void timing(Surface s,int fps,int p95,int max){
+                assert s==targets.get(0)&&fps==0&&p95==-1;
+                timings.add(max);
+            }
             public void panel(Surface s,int w,int h){
                 if(s!=null)targets.add(s);
                 events.add(s==null?"detach":w==200&&h==320?"resize":"attach");
@@ -240,8 +249,18 @@ class Test {
         stage.call(true);
         stage.onReceiveResult(CarWindow.READY,ready);
         output.putInt("w",320);output.putInt("h",200);
-        output.parcel=new Surface();
+        output.parcel=new Surface();output.putInt("target",5);
         stage.onReceiveResult(CarWindow.PANEL,output);
+        Bundle m=new Bundle();
+        m.putInt("epoch",1);m.putInt("p95",-1);m.putInt("max",1000);m.stamp=SystemClock.now;
+        stage.onReceiveResult(CarWindow.PANEL_SAMPLE,m);
+        m.putInt("target",5);stage.onReceiveResult(CarWindow.PANEL_SAMPLE,m);
+        assert timings.equals(Arrays.asList(1000));
+        measuring[0]=false;stage.call(true);stage.onReceiveResult(CarWindow.PANEL_SAMPLE,m);
+        measuring[0]=true;stage.call(true);stage.onReceiveResult(CarWindow.PANEL_SAMPLE,m);
+        m.putInt("epoch",2);m.stamp-=2000;stage.onReceiveResult(CarWindow.PANEL_SAMPLE,m);
+        m.stamp=SystemClock.now;stage.onReceiveResult(CarWindow.PANEL_SAMPLE,m);
+        assert timings.equals(Arrays.asList(1000,1000));
         Bundle size=new Bundle();size.putInt("w",200);size.putInt("h",320);
         stage.onReceiveResult(CarWindow.PANEL_SIZE,size);
         assert targets.size()==2&&targets.get(0)==targets.get(1);
@@ -251,7 +270,7 @@ class Test {
         output.parcel=late;
         stage.onReceiveResult(CarWindow.PANEL,output);
         stage.onReceiveResult(CarWindow.PANEL,null);
-        assert late.releases==1 && events.equals(Arrays.asList("config","attach","resize","detach","config"));
+        assert late.releases==1 && events.equals(Arrays.asList("config","attach","config","config","resize","detach","config"));
         image.sid="abc";
         stage.onReceiveResult(CarWindow.PICTURE,image);
         stage.follow("abc");
@@ -265,7 +284,8 @@ class Test {
         stage.onReceiveResult(CarWindow.READY,ready);
         stage.onReceiveResult(CarWindow.PANEL,output);
         stage.onReceiveResult(CarWindow.PANEL_SIZE,size);
-        assert expired.releases==1 && events.size()==n;
+        stage.onReceiveResult(CarWindow.PANEL_SAMPLE,m);
+        assert timings.size()==2&&expired.releases==1 && events.size()==n;
     }
     static final long MS=1000000;
     static void testWindow(){

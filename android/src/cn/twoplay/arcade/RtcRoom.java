@@ -32,6 +32,10 @@ final class RtcRoom {
     }
     RtcRoom(MainActivity activity,CallMedia calls){this.activity=activity;this.calls=calls;}
     boolean musicVideo(){return current!=null&&!current.closing&&current.window!=null;}
+    boolean musicMeasuring(){return musicVideo()&&current.collect&&current.remoteVideo;}
+    void musicSample(android.view.Surface s,int fps,int p95,int max){
+        if(musicMeasuring())current.window.musicSample(s,fps,p95,max);
+    }
     void musicSurface(android.view.Surface s,int w,int h){
         if(musicVideo())current.window.musicSurface(s,w,h);
         else if(s!=null)s.release();
@@ -177,10 +181,17 @@ final class RtcRoom {
             web.evaluateJavascript("window.__duoRtc&&window.__duoRtc("+JSONObject.quote(id)+","+
                 JSONObject.quote(type)+",JSON.parse("+JSONObject.quote(data)+"))",null);
         }
+        private boolean remoteVideo;
         void options(JSONObject data){
+            boolean before=collect&&remoteVideo;
             video=data.optBoolean("video",true);
             collect=data.optBoolean("stats",false);
+            remoteVideo=data.optBoolean("remoteVideo",false);
             if(window!=null)window.meter(collect);
+            if(before!=(collect&&remoteVideo)){
+                if(window!=null)window.resetMusicSample();
+                activity.musicVideo();
+            }
         }
         void start(JSONObject d)throws JSONException{
             started=true;

@@ -65,10 +65,14 @@ class MainActivity extends Base {
         interface Output {
             void panel(android.view.Surface s,int w,int h);
             void picture(String sid,byte[] data);
+            boolean measuring();
+            void timing(android.view.Surface s,int fps,int p95,int max);
         }
     }
     void attach(Intent target,CarStage.Output output){assert inCall && target!=null;output.panel(null,0,0);}
     boolean musicVideo(){return inCall;}
+    boolean musicMeasuring(){return false;}
+    void musicSample(android.view.Surface s,int fps,int p95,int max){}
     void musicSurface(android.view.Surface s,int w,int h){panels++;}
     void video(boolean on){hasCamera=on;}
     static class android {

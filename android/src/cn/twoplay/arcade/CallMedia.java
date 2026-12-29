@@ -24,6 +24,7 @@ final class CallMedia {
     private int nextCode=3100,activeCode;
     private Grant waiting;
     private boolean captured;
+    private WebView transferOwner;
     private CallAudioRoute route;
 
     private static final class Grant {
@@ -86,6 +87,7 @@ final class CallMedia {
         if((!mic&&!camera)||!activity.visibleApp(owner)||!activity.captureFocus()
                 ||now>=interactedUntil)return;
         interactedUntil=0;
+        transferOwner=null;
         micUntil=mic?now+ARM_MS:0;
         cameraUntil=camera?now+ARM_MS:0;
     }
@@ -107,7 +109,8 @@ final class CallMedia {
     // One transfer inside an already accepted, visible call. Never use it
     // to restore a camera that the user explicitly switched off.
     boolean transfer(WebView owner,boolean video) {
-        if(!captured||!activity.visibleApp(owner)||!queue.isEmpty()||!allowed(AUDIO)||video&&!allowed(VIDEO))return false;
+        if(!captured||activeCode!=0||!activity.visibleApp(owner)||!queue.isEmpty()||!allowed(AUDIO)||video&&!allowed(VIDEO))return false;
+        transferOwner=owner;
         micUntil=SystemClock.uptimeMillis()+ARM_MS;
         cameraUntil=video?micUntil:0;
         return true;
@@ -136,6 +139,18 @@ final class CallMedia {
         }
         if((bits&MIC)!=0)micUntil=0;
         if((bits&CAMERA)!=0)cameraUntil=0;
+        if(transferOwner!=null){
+            // RtcRoom issued this grant only after releasing native capture.
+            // Consume each authorized resource once. Never prompt from the
+            // stopped host, or keep a stale request until the lobby returns.
+            boolean ok=owner==transferOwner&&captured&&activeCode==0&&queue.isEmpty()
+                    &&activity.mayContinueCapture(owner)&&allowed(AUDIO)
+                    &&((bits&CAMERA)==0||allowed(VIDEO));
+            if(!ok)micUntil=cameraUntil=0;
+            if(micUntil==0&&cameraUntil==0)transferOwner=null;
+            new Grant(owner,request,bits).finish(ok);
+            return;
+        }
         queue.addLast(new Grant(owner,request,bits));
         resume();
     }
@@ -199,6 +214,7 @@ final class CallMedia {
 
     void end() {
         activeCode=0;waiting=null;prompt=false;
+        transferOwner=null;
         entryTapUntil=arrivalUntil=0;
         interactedUntil=micUntil=cameraUntil=0;
         while(!queue.isEmpty())queue.removeFirst().finish(false);

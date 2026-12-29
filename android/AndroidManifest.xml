@@ -65,5 +65,6 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+        <service android:name="cn.twoplay.arcade.RoomLink" android:exported="false" />
     </application>
 </manifest>

@@ -636,6 +636,32 @@ console.log('Camera codec stalls: bounded retries, true rejection, key-frame rec
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(o.packets.length,0,'no JPEG after closing the call')
 }
+{
+ const {o,relay:r}=setup();
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ const factory=document.createElement;
+ const ordinary=r.sheet;
+ let draws=0,reads=0;
+ document.hidden=true;
+ document.createElement=()=>({
+  getContext(type,options){
+   assert.equal(type,'2d');assert(options.willReadFrequently);
+   return {drawImage(){draws++;clock+=26}}
+  },
+  toDataURL(){reads++;return 'data:image/jpeg;base64,'+btoa('tiny')}
+ });
+ try{
+  o.cap.vp=false;r.draw(clock+=100);const old=ordinary.finish;
+  r.draw(clock+=260);await tick();
+  assert.equal(reads,1);assert.equal(draws,1);
+  assert.equal(r.sheet,ordinary);assert.notEqual(r.rescue.canvas,ordinary);
+  r.draw(clock+=180);assert.equal(reads,1);
+  r.draw(clock+=220);await tick();assert.equal(reads,2);
+  await old(new Blob(['stale']));assert.equal(reads,2);
+  o.cap.vp=true;r.draw(clock+=250);assert(r.ve,'hardware recovery unaffected');
+  r.close()
+ }finally{document.createElement=factory;delete document.hidden}
+}
 console.log('PASS stalled idle JPEG, delayed completion, packet bounds, codec recovery and call end')
 {
  const {o,relay:r}=setup();

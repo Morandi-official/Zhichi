@@ -40,7 +40,11 @@ class JSONObject{
  JSONObject(String text){body=text;}
  static String quote(String text){return text;}
  boolean optBoolean(String k){return optBoolean(k,false);}
- boolean optBoolean(String k,boolean fallback){return k.equals("video")&&body.equals("off")?false:fallback;}
+ boolean optBoolean(String k,boolean fallback){
+   if(k.equals("stats"))return body.startsWith("stats");
+   if(k.equals("remoteVideo"))return body.endsWith("remote");
+   return k.equals("video")&&body.equals("off")?false:fallback;
+ }
  JSONArray getJSONArray(String k){return new JSONArray();}
  JSONObject getJSONObject(String k){return this;}
  String getString(String k){return body;}
@@ -80,6 +84,9 @@ class RtcWindow{
  void musicSurface(Surface s,int w,int h){}
  void layout(JSONObject d){layouts++;}
  void meter(boolean b){}
+ static int panels;
+ void resetMusicSample(){}
+ void musicSample(Surface s,int fps,int p95,int max){panels++;}
  int viewMax=-1,viewP95=-1;
  int visibleFps(){return -1;}
  void dispose(){}
@@ -158,8 +165,20 @@ class Check {
    for(int i=0;i<70;i++)send("ice");
    assert RtcEngine.latest.closed&&web.count("failure")==1&&Handler.jobs.isEmpty();
  }
+ void panel(){
+   begin();
+   Surface target=new Surface();
+   room.musicSurface(target,640,360);
+   for(String mode:new String[]{"off","remote","stats","stats-remote","off"}){
+     room.command(web,sid,"configure",mode);
+     int before=RtcWindow.panels;
+     room.musicSample(target,30,34,50);
+     assert RtcWindow.panels==before+(mode.equals("stats-remote")?1:0);
+   }
+   room.end();assert !room.musicMeasuring();
+ }
  public static void main(String[] args){
-   new Check().signals();
+   new Check().panel();new Check().signals();
    new Check().asynchronous(true);new Check().asynchronous(false);
    for(int i=0;i<4;i++)new Check().interrupted(i);
    new Check().limits();
