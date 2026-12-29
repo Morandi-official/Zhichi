@@ -896,11 +896,10 @@ def test_car(landing,reopen=False,warm=False,back_only=False):
         accepted=False
         inspect_car=(os.getenv('MEDIA_CASE')=='car' and os.getenv('HANDOFF_TEST')=='true' and
                      os.getenv('RUNNER_ENVIRONMENT')=='github-hosted')
-        short=0
-        inspected=False
-        if inspect_car:
-            sh('wm','user-rotation','lock','1')
-            time.sleep(3)
+        consent=None
+        previous_rect=None
+        taps=0
+        captured=False
         end=time.monotonic()+70
         while time.monotonic()<end:
             time.sleep(.8)
@@ -913,7 +912,44 @@ def test_car(landing,reopen=False,warm=False,back_only=False):
             nodes=[n for n in tree if n.get('package')==APP]
             labels=' '.join(s for n in nodes for s in (n.get('text',''),n.get('content-desc','')))
             check(not any(n.get('package')=='com.android.permissioncontroller' for n in tree),'system-permission')
-            if not accepted and '隐私' in labels and '网易云' in labels:
+            if inspect_car and '隐私' in labels and '网易云' in labels:
+                # Hosted, offline first-use consent only. Never press a
+                # second dialog, a system prompt or a different button.
+                check(not reopen,'privacy-on-reentry')
+                buttons=[n for n in nodes if n.get('text','').strip() in ('同意','同意并继续','同意并使用','我同意','同意并进入','同意并开启')
+                         and n.get('enabled')=='true' and n.get('clickable')=='true']
+                check(len(buttons)==1,'privacy-screen')
+                text=buttons[0].get('text','').strip()
+                if consent is None:consent=(text,labels)
+                check(consent==(text,labels),'changed-privacy-screen')
+                bounds=buttons[0].get('bounds','')
+                check(re.fullmatch(r'\[\d+,\d+\]\[\d+,\d+\]',bounds),'privacy-bounds')
+                x,y,u,v=map(int,re.findall(r'\d+',bounds))
+                w=sh('dumpsys','window','windows',soft=True)
+                top=' '.join(line for line in w.splitlines() if 'mCurrentFocus' in line)
+                print('CHECK car privacy LaunchDialog, foreground, bounds, taps',
+                      'LaunchDialog' in w,APP in top,bounds,taps,flush=True)
+                car_window_snapshot('pre-consent' if not taps else 'same-consent',probe,car,loading,nodes)
+                # The sliding sheet can change its bounds between the first
+                # accessibility event and dispatch. Require two equal reads.
+                rect=(x,y,u,v)
+                if rect!=previous_rect:
+                    previous_rect=rect
+                    continue
+                check(taps<2,'same-privacy-unresponsive')
+                left,right=max(8,x),min(532,u)
+                top,bottom=max(16,y),min(1132,v)
+                check(right-left>=24 and bottom-top>=20,'consent-not-visible')
+                isolated()
+                probe['offline']()
+                check(active(loading) or active(car),'wrong-music-window')
+                sh('input','tap',str((left+right)//2),str((top+bottom)//2))
+                taps+=1
+                accepted=True
+                previous_rect=None
+                time.sleep(3)
+                continue
+            if not inspect_car and not accepted and '隐私' in labels and '网易云' in labels:
                 check(not reopen, 'privacy prompt appeared again')
                 buttons=[n for n in nodes if n.get('text','').strip() in ('同意','同意并继续','同意并使用','我同意','同意并进入','同意并开启') and n.get('enabled')=='true']
                 check(len(buttons)==1,'privacy-screen')
@@ -928,39 +964,23 @@ def test_car(landing,reopen=False,warm=False,back_only=False):
                 continue
             hits=sum(1 for t in ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM','每日推荐','排行榜','本地音乐','收藏') if t in labels)
             print('CHECK car controls',len(nodes),hits,flush=True)
-            if inspect_car and (accepted or reopen):
-                if short==0 and not inspected:
-                    car_window_snapshot('cold',probe,car,loading,nodes)
-                short=short+1 if hits<=1 else 0
-                if short>=2 and not inspected:
-                    inspected=True
-                    try:
-                        sh('wm','user-rotation','lock','1')
-                        time.sleep(5)
-                        rotated=[n for n in probe['ui']() if n.get('package')==APP]
-                        car_window_snapshot('landscape',probe,car,loading,rotated)
-                    finally:
-                        sh('wm','user-rotation','lock','0')
-                    time.sleep(5)
-                    restored=[n for n in probe['ui']() if n.get('package')==APP]
-                    car_window_snapshot('restored',probe,car,loading,restored)
-                    continue
+            if inspect_car and (accepted or reopen) and not captured:
+                car_window_snapshot('post-consent',probe,car,loading,nodes)
+                print('CHECK car LaunchDialog after consent',
+                      'LaunchDialog' in sh('dumpsys','window','windows',soft=True),flush=True)
+                captured=True
             if active(car) and hits>=2 and len(nodes)>=5:
                 time.sleep(4)
                 check(active(car) and sh('pidof',APP+'.music',soft=True),'player-gone')
                 check(accepted or reopen,'no-first-launch')
+                if inspect_car and not reopen:
+                    print('PASS portrait first-run consent reached original RN, taps',taps,flush=True)
                 opened=True
                 print('PASS original car RN home alive with navigation controls',flush=True)
                 break
         check(opened,'native-car-unavailable')
         counts('during')
         measure_car(probe,car,phase,previous,cutoff)
-        if inspect_car:
-            sh('wm','user-rotation','lock','0')
-            time.sleep(4)
-            restored=[n for n in probe['ui']() if n.get('package')==APP]
-            car_window_snapshot('return-portrait',probe,car,loading,restored)
-            check(active(car),'lost-foreground-on-rotate')
         isolated()
         if not reopen or back_only:
             # First exercise Android back and an immediate second open in the
