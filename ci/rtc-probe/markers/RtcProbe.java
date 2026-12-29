@@ -121,14 +121,17 @@ public final class RtcProbe extends Activity {
         private volatile int newest=-1;
         private volatile boolean direct;
         // RtcMeter samples are interval statistics, not per-marker delays.
-        private final int[][] rx=new int[96][8];
+        private final int[][] rx=new int[96][5];
         private int reports;
+        private final double[][] durations=new double[96][3];
         void sample(JSONObject d){
             if(reports>=rx.length||!d.has("cRxCodec"))return;
             int[] a=rx[reports++];
-            a[0]=d.optInt("cRxCodec",-1);a[1]=d.optInt("cRxHw",-1);a[2]=d.optInt("cRxMs",-1);
-            a[3]=d.optInt("cJbuf",-1);a[4]=d.optInt("cJgoal",-1);a[5]=d.optInt("cRxW",-1);
-            a[6]=d.optInt("cRxH",-1);a[7]=d.optInt("cRxFps",-1);
+            a[0]=d.optInt("cRxCodec",-1);a[1]=d.optInt("cRxHw",-1);
+            double[] ms=durations[reports-1];
+            ms[0]=d.optDouble("cRxMs",-1);ms[1]=d.optDouble("cJbuf",-1);ms[2]=d.optDouble("cJgoal",-1);
+            a[2]=d.optInt("cRxW",-1);
+            a[3]=d.optInt("cRxH",-1);a[4]=d.optInt("cRxFps",-1);
         }
         void input(int id,int w,int h,long at){
             // Callback count including both endpoints, from first marker
@@ -201,9 +204,9 @@ public final class RtcProbe extends Activity {
             measure("markerBuffers texture="+texture+" i420="+planar+" other="+other
                     +" yReads="+yReads+" unknown="+weakY+" skippedViews="+gated+" decoded="+decCount);
             for(int i=0;i<reports;i++){
-                int[] a=rx[i];
-                measure("markerRx sample="+i+" cRxCodec="+a[0]+" cRxHw="+a[1]+" cRxMs="+a[2]
-                        +" cJbuf="+a[3]+" cJgoal="+a[4]+" w="+a[5]+" h="+a[6]+" fps="+a[7]);
+                int[] a=rx[i];double[] ms=durations[i];
+                measure("markerRx sample="+i+" cRxCodec="+a[0]+" cRxHw="+a[1]+" cRxMs="+ms[0]
+                        +" cJbuf="+ms[1]+" cJgoal="+ms[2]+" w="+a[2]+" h="+a[3]+" fps="+a[4]);
             }
             int n=0,pairs=0,m=0;
             long[] ingress=new long[COUNT],output=new long[COUNT],y=new long[COUNT],ui=new long[COUNT];

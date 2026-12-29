@@ -31,11 +31,18 @@ Path('markers/RtcCamera.java').write_text(code.replace(anchor,'RtcProbe.inject(o
 MARKER
     [[ "${java_files[0]}" == "$src/RtcCamera.java" ]]
     java_files[0]=markers/RtcCamera.java
-    if [[ "${TEST_DECODER:-production}" == software ]]; then
+    if [[ "${TEST_DECODER:-production}" == software* ]]; then
         echo 'Diagnostic control only. WebRTC bundled software decoder.'
         [[ "${java_files[1]}" == "$src/RtcEngine.java" ]]
         [[ $(grep -Fc 'new DefaultVideoDecoderFactory(egl)' "$src/RtcEngine.java") == 1 ]]
         sed 's/new DefaultVideoDecoderFactory(egl)/new org.webrtc.SoftwareVideoDecoderFactory()/' "$src/RtcEngine.java" >markers/RtcEngine.java
+        java_files[1]=markers/RtcEngine.java
+    fi
+    if [[ "${TEST_DECODER:-production}" == *bounded ]]; then
+        echo 'Diagnostic control only. Compare a 10 to 80 ms local playout window.'
+        [[ $(grep -Fc 'nack_count_timeout:8000ms/' "${java_files[1]}") == 1 ]]
+        sed 's|nack_count_timeout:8000ms/|nack_count_timeout:8000ms/WebRTC-ForcePlayoutDelay/min_ms:10,max_ms:80/|' "${java_files[1]}" >markers/candidate.tmp
+        mv markers/candidate.tmp markers/RtcEngine.java
         java_files[1]=markers/RtcEngine.java
     fi
     echo 'Synthetic timing pattern only. No camera pixels enter WebRTC.'

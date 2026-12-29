@@ -13,7 +13,7 @@ on:
         options: ['1080', '720', '540', '360']
         default: '1080'
       decoder_comparison:
-        description: 'Run a separate software-only decoder comparison for synthetic timing'
+        description: 'Compare software decoding and bounded playout in synthetic timing only'
         type: boolean
         default: false
       latency_probe:
@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        decode: ${{ fromJSON(inputs.decoder_comparison && inputs.latency_probe && '["production","software"]' || '["production"]') }}
+        decode: ${{ fromJSON(inputs.decoder_comparison && inputs.latency_probe && '["production","software","bounded","software-bounded"]' || '["production"]') }}
         client: ['428c93fdd19583ca3548d535e7192ab924d6851d']
     runs-on: ubuntu-24.04
     timeout-minutes: 20
