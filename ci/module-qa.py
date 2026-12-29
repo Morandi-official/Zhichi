@@ -303,7 +303,7 @@ def live_module(reader,command,await_state,host,case,landing):
         try:
             end=await_state(lambda s:(s['cam']>=start+3 and s['changes']>=snap['changes']+3) or s['dropped'],'no-moving-camera')
         except reader['ProbeError']:
-            if case=='car':
+            if case in ('car','tree'):
                 # Query only the disposable AVD and keep aggregate counters.
                 # Do not wake, rotate, or change foreground before collecting.
                 diag('camera stalled')
@@ -483,6 +483,7 @@ def live_module(reader,command,await_state,host,case,landing):
             tap(rows,label)
             if case!='tree':private_entry(reader,case,host)
             panel(reader,case,0,host)
+            if case=='tree':diag('tree portrait')
             frames('portrait')
             try:
                 sh('wm','user-rotation','lock','1')

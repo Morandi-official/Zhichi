@@ -2,7 +2,7 @@
 from pathlib import Path
 import os
 def instrument(folder):
-    assert os.environ['MEDIA_CASE']=='car' and Path('private/host.txt').read_text()=='127.0.0.1:29443'
+    assert os.environ['MEDIA_CASE'] in ('car','tree') and Path('private/host.txt').read_text()=='127.0.0.1:29443'
     app=folder/'MainActivity.java'
     def hook(p,mark,ins):
         s=p.read_text()
@@ -69,8 +69,6 @@ public final class ProbeLink extends android.app.Service{
         hook(app,'musicInteraction(event,action,obscured);',"""
         if(action==0||action==1||action==3)android.util.Log.i("MotionQA","CS"+(30+action));""")
         hook(app,'@JavascriptInterface public boolean musicAction(String token,String op,String value){',log(35))
-        hook(app,'private volatile WebView game;',"""
-    """)
         marker='@JavascriptInterface public boolean hgReady()'
         body=app.read_text()
         assert body.count(marker)==1
