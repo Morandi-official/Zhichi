@@ -41,7 +41,7 @@ RECIPE
   cd source
   [[ "$HD_SOURCE" == true || "$HD_SOURCE" == false ]]
   echo "Synthetic HD input: $HD_SOURCE"
-  env -i MEDIA_CASE="${MEDIA_CASE:-none}" HD_SOURCE="$HD_SOURCE" PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$base" \
+  env -i CAR_VIEWPORT="$CAR_VIEWPORT" MEDIA_CASE="${MEDIA_CASE:-none}" HD_SOURCE="$HD_SOURCE" PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$base" \
      JAVA_HOME="$JAVA_HOME_21_X64" bash "$ci/ephemeral-build.sh" "$base/inputs.tar.gz" "$base/test" 166 \
      >"$base/qa-build.log" 2>&1 || { grep -E '^CHECK [a-zA-Z ]+$' "$base/qa-build.log"|tail -3; exit 1; }
   mv "$base/test/unsigned.apk" "$base/unsigned.apk"

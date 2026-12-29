@@ -59,6 +59,51 @@ def inject(ci):
 }""")
     if os.environ.get("HD_SOURCE")!="true":
         config=config.replace("c.width=1920;c.height=1080;", "c.width=320;c.height=180;").replace("(n++*29)%1860,0,60,c.height","(n++*7)%310,0,10,c.height")
+    if os.environ.get('CAR_VIEWPORT')=='car-clock':
+        # A/B control. Only replace the artificial camera. Unlike captureStream,
+        # these frames are independent of browser animation and hidden JS timers.
+        # Do not call the relay from the clock or touch its timers/transport.
+        assert os.environ['MEDIA_CASE']=='car'
+        entry=bridge.read_text()
+        hook='@JavascriptInterface public boolean hgReady()'
+        assert entry.count(hook)==1
+        entry=entry.replace(hook,"""
+        @JavascriptInterface public void qaStartClock(){
+            final WebView v=game;
+            if(v==null)return;
+            final long until=android.os.SystemClock.elapsedRealtime()+360000;
+            final android.os.Handler tick=new android.os.Handler(android.os.Looper.getMainLooper());
+            tick.post(new Runnable(){
+                @Override public void run(){
+                    if(v!=game||!trusted(v)||android.os.SystemClock.elapsedRealtime()>until)return;
+                    long at=android.os.SystemClock.uptimeMillis()+33;
+                    v.evaluateJavascript("window.qaPushFrame&&window.qaPushFrame()",ok->{
+                        if("true".equals(ok))tick.postAtTime(this,at);
+                    });
+                }
+            });
+        }
+        """+hook)
+        bridge.write_text(entry)
+        a=config.index(" const g=c.getContext('2d'),stream=c.captureStream(30);")
+        b=config.index(' if(mic){',a)
+        config=config[:a]+"""
+ const g=c.getContext('2d'),track=new MediaStreamTrackGenerator({kind:'video'});
+ const stream=new MediaStream([track]),writer=track.writable.getWriter();
+ let n=0,busy=false;
+ window.qaPushFrame=()=>{
+  if(track.readyState==='ended'){delete window.qaPushFrame;return false}
+  if(busy)return true;
+  g.fillStyle='#135';g.fillRect(0,0,c.width,c.height);g.fillStyle='#acf';
+  const strip=c.width*0.03125;
+  g.fillRect((n++*strip*.5)%(c.width-strip),0,strip,c.height);
+  const f=new VideoFrame(c,{timestamp:Math.floor(performance.now()*1000)});
+  busy=true;
+  writer.write(f).catch(()=>track.stop()).finally(()=>{f.close();busy=false});
+  return true
+ };
+ native.qaStartClock();
+"""+config[b:]
     phone.write_text(config)
 
 def exercise(reader,command,await_state,host):

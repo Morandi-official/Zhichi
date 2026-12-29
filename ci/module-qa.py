@@ -291,6 +291,7 @@ def live_module(reader,command,await_state,host,case,landing):
         return s
     def frames(label):
         start=same()['cam']
+        print('CHECK waiting for camera after',label,'starting at',start,flush=True)
         end=await_state(lambda s:s['cam']>=start+3 or s['dropped'],'no-moving-camera')
         same()
         print('CHECK relay',case,label,'frames durationMs maxGapMs count400 lastWidth lastHeight',end['cam'],end['firstToLast'],end['maxGap'],end['gaps400'],end['lastWidth'],end['lastHeight'],flush=True)
