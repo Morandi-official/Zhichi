@@ -322,6 +322,7 @@ def live_module(reader,command,await_state,host,case,landing):
             check(probe['resumed'](rn),'car-not-foreground')
             music=sh('pidof',app+'.music')
             check(music.isdigit(),'car-not-running')
+            opened_at=time.monotonic()
             def rotation(turn,label,panel):
                 car_panel(reader,rn,turn,host,music,await_state,command,panel)
                 frames(label)
@@ -378,6 +379,12 @@ def live_module(reader,command,await_state,host,case,landing):
                     sh('wm','user-rotation','lock','0')
                     sh('wm','size','reset')
                 rotation(0,'restored live phone viewport',phone)
+                if viewport in ('car-jpeg','car-clock'):
+                    # Keep a fast path under the foreground player beyond
+                    # the earlier stall as well. Retain 25 s per moving check.
+                    while time.monotonic()-opened_at<155:
+                        time.sleep(10)
+                        frames('sustained foreground car')
                 time.sleep(12)
                 check(probe['resumed'](rn),'car-exited')
                 frames('after launch watchdog')

@@ -59,7 +59,7 @@ def inject(ci):
 }""")
     if os.environ.get("HD_SOURCE")!="true":
         config=config.replace("c.width=1920;c.height=1080;", "c.width=320;c.height=180;").replace("(n++*29)%1860,0,60,c.height","(n++*7)%310,0,10,c.height")
-    if os.environ.get('CAR_VIEWPORT')=='car-clock':
+    if os.environ.get('CAR_VIEWPORT') in ('car-clock','car-jpeg'):
         # A/B control. Only replace the artificial camera. Unlike captureStream,
         # these frames are independent of browser animation and hidden JS timers.
         # Do not call the relay from the clock or touch its timers/transport.
@@ -104,6 +104,25 @@ def inject(ci):
  };
  native.qaStartClock();
 """+config[b:]
+        if os.environ['CAR_VIEWPORT']=='car-jpeg':
+            # Diagnostic control: in this build only, remove the asynchronous
+            # canvas encode task for tiny synthetic JPEGs. Keep real transport,
+            # headers, size limits, camera frames, deadlines and pressure checks.
+            relay=Path('web/calls/relay.js')
+            code=relay.read_text()
+            marker='  this.sheet.toBlob(async blob=>{'
+            assert code.count(marker)==1
+            code=code.replace(marker,"""
+  const pack=(done,type,q)=>{
+   if(w*h>320*180)return this.sheet.toBlob(done,type,q);
+   const url=this.sheet.toDataURL(type,q);
+   if(!url.startsWith('data:image/jpeg;base64,'))return done(null);
+   const raw=atob(url.slice(23)),u=new Uint8Array(raw.length);
+   for(let k=0;k<u.length;k++)u[k]=raw.charCodeAt(k);
+   done({size:u.length,arrayBuffer:()=>u.buffer});
+  };
+  pack(async blob=>{""")
+            relay.write_text(code)
     phone.write_text(config)
 
 def exercise(reader,command,await_state,host):
