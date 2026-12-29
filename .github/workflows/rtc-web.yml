@@ -11,8 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        share: [true]
-        client: ['af04b70c20f2477b074bbe2ea38685fa728ccade','fecab82f585fd2f2b1f6f3fd9e15886df9b0e2bf']
+        share: [true, false]
+        client: ['43e84f86fac7283da36cb98e8c368875c8510a3b']
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
