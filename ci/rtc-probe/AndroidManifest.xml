@@ -13,5 +13,6 @@
        <activity android:name=".CarHome" android:exported="false" android:process=":music"
            android:screenOrientation="portrait"
            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <service android:name="cn.twoplay.arcade.RoomLink" android:exported="false" />
     </application>
 </manifest>

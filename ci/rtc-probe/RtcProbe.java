@@ -285,6 +285,7 @@ public final class RtcProbe extends Activity {
     private static final String SID="0123456789abcdef0123456789abcdef";
     private CarStage car;
     private Surface output;
+    private int samples,priorSamples,importance,live,peakMs;
     private int surfaces,resizes,segment=-1,bad,priorIn,priorOut,match,txHeight,txFps,hw;
     private long mark,first;
     private final Intervals shared=new Intervals(),slice=new Intervals();
@@ -299,6 +300,11 @@ public final class RtcProbe extends Activity {
                 if(segment<0||segment!=b.getInt("seg")){fail("segment-order");return;}
                 int in=captured.get(),out=received.get();
                 if(in<=priorIn||out<=priorOut||match<3||b.getInt("match")<3)bad++;
+                android.app.ActivityManager.RunningAppProcessInfo state=new android.app.ActivityManager.RunningAppProcessInfo();
+                android.app.ActivityManager.getMyMemoryState(state);
+                importance=Math.max(importance,state.importance);
+                if(samples==priorSamples||state.importance>=400)bad++;
+                priorSamples=samples;
                 Log.i(TAG,"MEASURE seg="+segment+" source="+(in-priorIn)+" sink="+(out-priorOut)+
                         " txH="+txHeight+" fps="+txFps+" hw="+hw+" publish="+surfaces+" resizes="+resizes);
                 Log.i(TAG,"MEASURE seg="+segment+" jpegMatch="+match+" firstMs="+first+slice.total());
@@ -326,6 +332,13 @@ public final class RtcProbe extends Activity {
     private void startSoak(){
         phase=8;
         car=new CarStage(new CarStage.Output(){
+            public boolean measuring(){return true;}
+            public void timing(Surface s,int fps,int p95,int max){
+                if(s==null||s!=output||phase!=8){bad++;return;}
+                window.musicSample(s,fps,p95,max);
+                if(window.visibleFps()!=fps||window.viewMax!=max||window.viewP95!=p95)bad++;
+                samples++;if(fps>0)live++;peakMs=Math.max(peakMs,max);
+            }
             public void panel(Surface s,int w,int h){
                 if(s!=null){
                     if(output==s)resizes++;else surfaces++;
@@ -354,6 +367,7 @@ public final class RtcProbe extends Activity {
         Log.i(TAG,"MEASURE source"+inputGaps.total());
         Log.i(TAG,"MEASURE sink"+decodedGaps.total());
         Log.i(TAG,"MEASURE jpeg"+shared.total());
+        Log.i(TAG,"MEASURE popupSamples="+samples+" live="+live+" peakMs="+peakMs+" worstImportance="+importance);
         Log.i(TAG,"MEASURE segment="+segment+" bad="+bad+" opens="+opened+" publish="+surfaces+
                 " resizes="+resizes+" replacements="+Math.max(0,surfaces-1));
     }
