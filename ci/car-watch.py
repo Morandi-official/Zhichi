@@ -64,3 +64,32 @@ public final class ProbeLink extends android.app.Service{
         hook(session,'if(out!=null&&started.isEmpty()){',"""
                 if(bound!=null){bound.unbindService(conn);bound=null;}
 """)
+
+    if os.environ.get("CAR_VIEWPORT") in ("car-return","car-contact"):
+        hook(app,'musicInteraction(event,action,obscured);',"""
+        if(action==0||action==1||action==3)android.util.Log.i("MotionQA","CS"+(30+action));""")
+        hook(app,'@JavascriptInterface public boolean musicAction(String token,String op,String value){',log(35))
+        hook(app,'private volatile WebView game;',"""
+    """)
+        marker='@JavascriptInterface public boolean hgReady()'
+        body=app.read_text()
+        assert body.count(marker)==1
+        app.write_text(body.replace(marker,"""
+        @JavascriptInterface public void qaAction(int status){
+            if(status>=41&&status<=99)android.util.Log.i("MotionQA","CS"+status);
+        }
+        """+marker))
+        js=Path("web/app.js")
+        hook(js,'function launchMusic(button,fromPair=false){',"""
+ window.Duo.qaAction(81);""")
+        hook(js,"document.addEventListener('click',e=>{","""
+ if(e.target.closest('.mini-open'))window.Duo.qaAction(82);""")
+
+        js.write_text(js.read_text()+"""
+;['pointerdown','pointerup','pointercancel','click'].forEach((k,i)=>{
+ window.addEventListener(k,e=>{
+  const x=e.target,tag=x.closest('.mini-open')?1:x.closest('.mini-music')?2:x.closest('#duocall')?3:x.closest('button.cloud-pass')?4:x.closest('[data-action]')?5:6;
+  setTimeout(()=>window.Duo.qaAction(40+i*10+tag),0)
+ },true)
+})
+""")

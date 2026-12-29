@@ -364,7 +364,13 @@ def live_module(reader,command,await_state,host,case,landing):
                     at=target
                     time.sleep(.3)
                 else:raise reader['ProbeError']('mini-reentry-unstable')
-                tap(track_rows,'打开网易云音乐车机版')
+                print('CHECK target centres title, tile',target,find(track_rows,'展开通话'),flush=True)
+                if os.getenv('CAR_VIEWPORT')=='car-contact':
+                    check(reader['foreground'](),'wrong-tap-target')
+                    x,y=map(str,target)
+                    sh('input','swipe',x,y,x,y,'96')
+                    time.sleep(.7)
+                else:tap(track_rows,'打开网易云音乐车机版')
                 print('CHECK single tap on stable miniature title',flush=True)
                 try:
                     shared=await_state(lambda s:s['active'] and s['frames']>baseline['frames'] and s['music']>baseline['music'],'no-car-sharing')
@@ -382,7 +388,7 @@ def live_module(reader,command,await_state,host,case,landing):
                 car_panel(reader,rn,turn,host,music,await_state,command,size)
                 frames(label)
             viewport=os.getenv('CAR_VIEWPORT')
-            if viewport in ('car-phone','car-tablet','car-return'):
+            if viewport in ('car-phone','car-tablet','car-return','car-contact'):
                 # The host setup uses fixed physical coordinates. Resize only
                 # the foreground RN window in the tablet case, then restore them.
                 # Check at least three *additional* frames after every orientation
@@ -452,7 +458,7 @@ def live_module(reader,command,await_state,host,case,landing):
             diag('tested')
             print('PASS car shared JPEG count and heartbeat',shared['frames'],shared['music'],flush=True)
             car_back(reader,rn)
-            if viewport=='car-return':
+            if viewport in ('car-return','car-contact'):
                 for trial in range(2,5):
                     reader['wait_for'](lambda r:find(r,'大厅',True),25)
                     frames('returned to profile '+str(trial-1))
