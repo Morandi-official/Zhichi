@@ -43,6 +43,30 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     private float radius;
     private long from;
     private int frames;
+    // UI-thread TextureView callbacks, not frames delivered by the decoder.
+    // Retain only durations. No per-frame allocation, sorting or bridge calls.
+    private final int[] intervals=new int[256];
+    private long previous;
+    private int gapCount,peak;
+    int viewMax=-1,viewP95=-1;
+    private void restartMeter(){
+        previous=0;
+        frames=gapCount=peak=0;
+        viewMax=viewP95=-1;
+        if(from!=0)from=SystemClock.elapsedRealtime();
+    }
+    private void presented(){
+        if(from==0||music!=null||box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
+                far.getVisibility()!=View.VISIBLE)return;
+        long t=SystemClock.elapsedRealtime();
+        if(previous!=0){
+            int gap=(int)Math.min(60000,t-previous);
+            intervals[gapCount++%intervals.length]=gap;
+            peak=Math.max(peak,gap);
+        }
+        previous=t;
+        frames++;
+    }
 
     private final class Surface extends TextureView implements VideoSink, TextureView.SurfaceTextureListener {
         final EglRenderer renderer;
@@ -67,10 +91,11 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
             if(!closed)renderer.setLayoutAspectRatio((float)w/Math.max(1,h));
         }
         @Override public void onSurfaceTextureUpdated(SurfaceTexture s) {
-            if(this==far&&from>0)frames++;
+            if(this==far)presented();
         }
         @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s) {
             if(closed)return true;
+            if(this==far)restartMeter();
             renderer.releaseEglSurface(s::release);
             return false;
         }
@@ -148,8 +173,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         android.view.Surface previous=musicOutput;
         musicOutput=null;
         if(previous!=null)previous.release();
-        frames=0;
-        if(from!=0)from=SystemClock.elapsedRealtime();
+        restartMeter();
         if(!usable){
             if(output!=null&&output!=previous)output.release();
             return;
@@ -173,24 +197,37 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     void meter(boolean enabled){
         if(enabled==(from!=0))return;
         from=enabled?SystemClock.elapsedRealtime():0;
-        frames=0;
+        restartMeter();
     }
     int visibleFps(){
         long t=SystemClock.elapsedRealtime();
-        if(music!=null||from==0||box.getAlpha()==0||far.getVisibility()!=View.VISIBLE||!far.isShown()||t-from<400)return -1;
+        viewMax=viewP95=-1;
+        if(music!=null||from==0||box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
+                far.getVisibility()!=View.VISIBLE||!far.isShown()){
+            restartMeter();return -1;
+        }
+        if(t-from<400)return -1;
+        // A freeze can cross two polls or contain no callbacks at all.
+        // Its observed lower bound belongs in max, never in the percentile.
+        if(previous>0)viewMax=Math.max(peak,(int)Math.min(60000,t-previous));
+        if(gapCount>0){
+            int count=Math.min(gapCount,intervals.length);
+            java.util.Arrays.sort(intervals,0,count);
+            viewP95=intervals[(count*95-1)/100];
+        }
+        gapCount=peak=0;
         int fps=Math.round(1000f*frames/(t-from));
         frames=0;from=t;
         return fps;
     }
     private void detach(){
         if(box.getParent() instanceof ViewGroup)((ViewGroup)box.getParent()).removeView(box);
-        frames=0;
-        if(from!=0)from=SystemClock.elapsedRealtime();
+        restartMeter();
     }
     @Override public void onViewDetachedFromWindow(View v){
         // A ViewGroup may still be iterating its children. Never remove
         // the sibling in the middle of that traversal.
-        box.setVisibility(View.GONE);
+        box.setVisibility(View.GONE);restartMeter();
         main.post(()->{
             if(disposed)return;
             if(owner.isAttachedToWindow())relayout();else detach();
@@ -243,6 +280,8 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         int right=Math.min(width,Math.min(w-x,pixel(data,"right",w)-x));
         int bottom=Math.min(height,Math.min(h-y,pixel(data,"bottom",h)-y));
         if(right<=left||bottom<=top){box.setAlpha(0f);return;}
+        if(box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
+                data.optBoolean("remote")!=(far.getVisibility()==View.VISIBLE))restartMeter();
         box.setClipBounds(new android.graphics.Rect(left,top,right,bottom));
         box.setVisibility(View.VISIBLE);
         box.setAlpha(1f);

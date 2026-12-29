@@ -344,7 +344,30 @@ export class Mirror{
    window.removeEventListener('blur',blur);blur()
   }
  }
+ // A one-shot observer runs after layout and before presentation. Use
+ // the actual new root, not the unchanged outer viewport. Either side can
+ // discard an obsolete snapshot, even if its observer is already queued.
+ afterProfileLayout(root,apply){
+  this.cancelProfileLayout()
+  if(!root||!window.ResizeObserver)return false
+  const task=this.layoutTask=new ResizeObserver(()=>{
+   if(this.layoutTask!==task)return
+   this.cancelProfileLayout()
+   if(!this.closed&&root.isConnected)apply()
+  })
+  this.layoutRoot=root
+  task.observe(root)
+  return true
+ }
+ cancelProfileLayout(){
+  this.layoutTask?.disconnect()
+  this.layoutTask=this.layoutRoot=null
+ }
  read(){
+  if(this.layoutTask){
+   if(this.layoutRoot.isConnected)return null
+   this.cancelProfileLayout()
+  }
   const s=this.s
   if(this.closed||!Object.hasOwn(routes,s.page))return null
   if(!this.unlisten)this.observe()
@@ -448,7 +471,19 @@ export class Mirror{
   }
   const toast=q(view,'#toast')
   toast.textContent=str(d.t,48);toast.classList.toggle('on',!!toast.textContent)
+  const mounted=fresh&&(d.p==='my'||this.snapshot?.p==='my'&&(d.p==='home'||d.p==='lobby'))
+  const pending=!!this.layoutTask&&!fresh
   this.snapshot=d
+  cancelAnimationFrame(this.raf)
+  this.cancelProfileLayout()
+  if((mounted||pending)&&this.afterProfileLayout(pages.firstElementChild,()=>{
+   if(this.snapshot===d)this.place(d,true)
+  }))return true
+  this.place(d,fresh||replaced)
+  return true
+ }
+ place(d,jump){
+  const {view}=this
   // Keep the current nodes while scrolling. Between samples, ease on this
   // screen's own refresh clock independent of the sender's screen size.
   const y=list(d.y,3)
@@ -464,11 +499,10 @@ export class Mirror{
    const to=Math.max(0,el['scroll'+dim]-el['client'+dim])*ratio(y[i])
    return {el,field,from:el[field],to}
   }).filter(Boolean)
-  cancelAnimationFrame(this.raf)
   const start=performance.now()
   const advance=()=>{
    if(this.closed)return
-   const u=fresh||replaced?1:Math.min(1,(performance.now()-start)/78)
+   const u=jump?1:Math.min(1,(performance.now()-start)/78)
    let more=false
    for(const item of this.scroll){
     const {el,field,from,to}=item
@@ -480,7 +514,6 @@ export class Mirror{
   }
   advance()
   this.showPointers(d)
-  return true
  }
  showPointers(d){
   const points=list(d.h,2),pane=q(this.pages,'dialog[open]')||(this.panels.childElementCount?this.panels:this.pages)
@@ -488,6 +521,7 @@ export class Mirror{
   this.focus?.classList.remove('mi-focus')
   this.focus=Number.isInteger(d.k)?buttons[d.k]:null
   this.focus?.classList.add('mi-focus')
+  if(!points.length){for(const tip of this.tips)tip.hidden=true;return}
   const rect=this.view.getBoundingClientRect()
   this.tips.forEach((tip,i)=>{
     const [serial,u,v,ended,n,x,y]=list(points[i],7)
@@ -516,6 +550,7 @@ export class Mirror{
   this.closed=true;this.unlisten?.();this.watch?.disconnect()
   if(this.resize)window.removeEventListener('resize',this.resize)
   cancelAnimationFrame(this.raf)
+  this.cancelProfileLayout()
   this.shell?.remove();this.points.clear();this.snapshot=null
  }
 }

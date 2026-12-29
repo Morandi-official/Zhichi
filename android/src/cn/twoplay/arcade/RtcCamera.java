@@ -146,6 +146,8 @@ final class RtcCamera {
     int height(){return mode==null?0:mode.size.getHeight();}
     int width(){return mode==null?0:mode.size.getWidth();}
     int fastHeight(){return ceiling;}
+    // This stays false during the watchdog delay and its 720p30 retry.
+    boolean onPrimaryRequest(){return mode!=null && errors==0;}
 
     @SuppressLint("MissingPermission")
     void start(boolean front,int height,int fps) {

@@ -80,6 +80,7 @@ class RtcWindow{
  void musicSurface(Surface s,int w,int h){}
  void layout(JSONObject d){layouts++;}
  void meter(boolean b){}
+ int viewMax=-1,viewP95=-1;
  int visibleFps(){return -1;}
  void dispose(){}
  Object local(){return null;}

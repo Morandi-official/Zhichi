@@ -152,8 +152,8 @@ function orient(g,active){
  const mode=party.tree?3:active&&!follow?(g?.landscape?1:2):0;
  if(native?.appOrientation)native.appOrientation(mode);else native?.landscape(mode===1)
 }
-function resize(){
- const pad=tablet();
+function resize(knownTablet){
+ const pad=typeof knownTablet==='boolean'?knownTablet:tablet();
  document.documentElement.classList.toggle('tablet',pad);
  const stage=id('stage'),game=stage&&games[s.room?.game];
  const edge=!!game||!!document.querySelector('#starShell:not([hidden])');
@@ -222,6 +222,10 @@ function goto(page,keep=false){
    if(!s.room)modal('friends');
    return
  }
+ // Reading the viewport after installing a new profile forces layout
+ // during the tap. Keep the existing resize/insets handlers authoritative.
+ const profile=page==='my'||s.page==='my'&&(page==='home'||page==='lobby');
+ const knownTablet=profile?tablet():undefined;
  if(s.page==='reader'){leaveReader();reader=null}
  if(unmountPage){unmountPage();unmountPage=null}
  if(inHall()&&pages.firstChild)scroll=pages.firstChild.scrollTop||0;
@@ -231,7 +235,7 @@ function goto(page,keep=false){
  orient(g,page==='play');
  native?.gameRefresh?.((page==='play'||party.tree)&&!prefs.fps30);
  pages.innerHTML=page==='station'?stationView():page==='storage'?storage(s):page==='reader'?renderReader()+ui.tabsHtml(s):ui[page](s);
- if(inHall()&&(keep||page==='home'))pages.firstChild.scrollTop=scroll;
+ if(inHall()&&(keep||page==='home')&&(!profile||scroll))pages.firstChild.scrollTop=scroll;
  if(page!=='play')desk.scene(page==='reader'||menuHeld?'silent':'menu');
  if(page==='reader')reader=mountReader();
  if(page==='station')unmountPage=mountStation(pages,notice,()=>!!phone.s);
@@ -239,7 +243,10 @@ function goto(page,keep=false){
  if(page==='day')unmountPage=mountDay(id('day'),self,notice,buzz);
  if(page==='studio')unmountPage=mountStudio(desk,notice,resumeMenu);
  bond.paint();
- resize()
+ resize(knownTablet);
+ // Let the browser lay out the profile before the first shared
+ // scroll/pointer sample. A replacement page revokes its callback.
+ if(profile&&party.sharing)party.mirror?.afterProfileLayout(pages.firstElementChild,()=>party.update())
 }
 function refreshPause(){
  const r=s.room,p=id('pause');

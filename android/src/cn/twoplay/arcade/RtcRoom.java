@@ -209,7 +209,11 @@ final class RtcRoom {
                 try{
                     body.remove("cViewFps");
                     int fps=window.visibleFps();
-                    if(fps>=0&&fps<=240)body.put("cViewFps",fps);
+                    if(fps>=0&&fps<=240){
+                        body.put("cViewFps",fps);
+                        if(window.viewMax>=0)body.put("cViewMax",window.viewMax);
+                        if(window.viewP95>=0)body.put("cViewP95",window.viewP95);
+                    }
                 }catch(JSONException ignored){}
             }
             emit(type,body);

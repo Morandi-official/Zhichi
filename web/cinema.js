@@ -807,6 +807,7 @@ export class Cinema {
  }
  clearImage(){this.meter=this.playerMeter=this.driftWindow=this.perfWindow=null;this.viewport?.reset();this.clearCanvas();this.clearJpeg()}
  clearJpeg(){
+  clearTimeout(this.jpegTimer);this.jpegTimer=0;
   if(this.url){URL.revokeObjectURL(this.url);this.url=null}
   this.waitNote();this.decoding=false;this.nextFrame=null;
   this.shown='';this.image.onload=this.image.onerror=null;this.image.hidden=true;this.image.removeAttribute('src');this.spinner.hidden=false;this.lastImage=0
@@ -824,7 +825,9 @@ export class Cinema {
   const url=URL.createObjectURL(new Blob([bytes.subarray(17)],{type:'image/jpeg'}));
   const old=this.url;this.url=url;
   const done=ok=>{
-   if(this.url!==url||!this.active)return;
+   if(this.url!==url||!this.active||!this.decoding)return;
+   clearTimeout(this.jpegTimer);this.jpegTimer=0;
+   this.image.onload=this.image.onerror=null;
    this.decoding=false;
    const next=this.nextFrame;this.nextFrame=null;
    if(ok){
@@ -834,6 +837,9 @@ export class Cinema {
    }else if(!next){this.clearImage();this.requestPicture()}
    if(next)this.frame(next.buf,next.detail)
   };
+  // A lost WebView image callback must not permanently pin decoding.
+  // Keep the current frame while waiting, then drain only the newest.
+  this.jpegTimer=setTimeout(()=>done(false),650);
   this.image.onload=()=>done(true);
   this.image.onerror=()=>done(false);
   this.image.src=url;this.image.hidden=false;this.spinner.hidden=true;

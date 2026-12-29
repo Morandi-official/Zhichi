@@ -32,10 +32,18 @@ final class CarWindow {
     private String sid="";
     private volatile long lastPublication;private long lastChange;
     private final ByteArrayOutputStream jpeg=new ByteArrayOutputStream(65536);
+    private static final int[] QUALITIES={79,60,40,25};
+    private final CRC32 crc=new CRC32();
+    private byte[] samples;
+    private int[] line;
     private volatile long lastHash=-1;
     private Bitmap bitmap;
-    private boolean reading;
-    private final Runnable next=this::capture;
+    private boolean reading,scheduled;
+    private final Runnable next=()->{scheduled=false;capture();};
+    // All scheduling is owned by the UI thread, including API 26-28.
+    private void schedule(long delay){
+        if(!scheduled)scheduled=main.postDelayed(next,delay);
+    }
     private final ResultReceiver input=new ResultReceiver(main){
         @Override protected void onReceiveResult(int code,Bundle b){
             if(closed||code!=CONFIG||b==null)return;
@@ -60,12 +68,12 @@ final class CarWindow {
         current=null;revoke();dismiss();
     }
     void close(){
-        closed=true;hide(current);main.removeCallbacks(next);
+        closed=true;hide(current);main.removeCallbacks(next);scheduled=false;
         if(thread!=null)thread.quitSafely();
         thread=null;worker=null;
     }
     private void revoke(){
-        generation++;lastHash=-1;main.removeCallbacks(next);
+        generation++;lastHash=-1;main.removeCallbacks(next);scheduled=false;
         if(!sid.isEmpty())owner.send(HIDE,null);
     }
     private boolean active(){return !closed&&current!=null&&!sid.isEmpty()&&SystemClock.elapsedRealtime()<leaseEnd;}
@@ -79,7 +87,8 @@ final class CarWindow {
             thread=new HandlerThread("MusicPreview",android.os.Process.THREAD_PRIORITY_BACKGROUND);
             thread.start();worker=new Handler(thread.getLooper());
         }
-        if(!reading){main.removeCallbacks(next);main.post(next);}
+        // Refreshing the grant must not advance a pending capture.
+        if(!reading)schedule(0);
     }
     private boolean safe(Activity a){
         if(a==null||a.isFinishing()||a.isDestroyed()||!a.hasWindowFocus())return false;
@@ -88,6 +97,27 @@ final class CarWindow {
         View focus=a.getCurrentFocus();
         return focus==null||!focus.onCheckIsTextEditor();
     }
+    // Same 96 x 54 BGR fingerprint, one bulk CRC update instead of
+    // 15,552 single-byte calls. Used exclusively by the preview worker.
+    private long fingerprint(Bitmap src){
+        int width=src.getWidth(),height=src.getHeight(),i=0;
+        if(line==null||line.length<width)line=new int[width];
+        if(samples==null)samples=new byte[96*54*3];
+        for(int y=0;y<54;y++){
+            src.getPixels(line,0,width,0,(2*y+1)*height/108,width,1);
+            for(int x=0;x<96;x++){
+                int col=line[(2*x+1)*width/192];
+                samples[i++]=(byte)col;
+                samples[i++]=(byte)(col>>>8);
+                samples[i++]=(byte)(col>>>16);
+            }
+        }
+        crc.reset();crc.update(samples);
+        return crc.getValue();
+    }
+    private boolean fresh(int g,long deadline){
+        return g==generation&&SystemClock.elapsedRealtime()<Math.min(deadline,leaseEnd);
+    }
     private void capture(){
         if(!active()||reading)return;
         Activity a=current;
@@ -95,12 +125,15 @@ final class CarWindow {
         int w=decor.getWidth(),h=decor.getHeight();
         if(w<96||h<96||!safe(a)||!decor.isShown()){
             if(lastHash!=-1){lastHash=-1;owner.send(HIDE,null);}
-            main.postDelayed(next,240);return;
+            schedule(240);return;
         }
         int max=Math.max(w,h);
         float scale=Math.min(1f,1152f/max);
         w=Math.round(scale*w);h=Math.round(scale*h);
         long start=SystemClock.elapsedRealtime();
+        // Do not keep recompressing a stale scrolling frame. Leave extra
+        // time for the first image and an idle full-quality refresh.
+        long deadline=start+(lastHash==-1||start-lastPublication>=1700?440:200);
         int g=generation;
         try{
             if(bitmap==null||bitmap.getWidth()!=w||bitmap.getHeight()!=h)
@@ -110,46 +143,44 @@ final class CarWindow {
             PixelCopy.request(a.getWindow(),src,status->{
                 byte[] bytes=null;long hash=-1;
                 try{
-                    if(status==PixelCopy.SUCCESS&&g==generation&&SystemClock.elapsedRealtime()<leaseEnd){
-                        CRC32 c=new CRC32();
-                        int width=src.getWidth(),height=src.getHeight();
-                        int[] line=new int[width];
-                        for(int y=0;y<54;y++){
-                            src.getPixels(line,0,width,0,(2*y+1)*height/108,width,1);
-                            for(int x=0;x<96;x++){
-                                int col=line[(2*x+1)*width/192];
-                                c.update(col);c.update(col>>8);c.update(col>>16);
-                            }
-                        }
-                        hash=c.getValue();
+                    if(status==PixelCopy.SUCCESS&&fresh(g,deadline)){
+                        hash=fingerprint(src);
                         if(hash!=lastHash||start-lastPublication>=1700){
-                            for(int quality:new int[]{79,60,40,25}){
+                            for(int quality:QUALITIES){
+                                if(!fresh(g,deadline))break;
                                 jpeg.reset();
                                 if(src.compress(Bitmap.CompressFormat.JPEG,quality,jpeg)&&jpeg.size()<=96*1024-17){
-                                    bytes=jpeg.toByteArray();break;
+                                    if(fresh(g,deadline))bytes=jpeg.toByteArray();
+                                    break;
                                 }
                             }
                         }
                     }
                 }catch(RuntimeException|OutOfMemoryError ignored){}
                 final byte[] data=bytes;final long fingerprint=hash;
-                main.post(()->done(g,start,data,fingerprint));
+                main.post(()->done(g,start,deadline,data,fingerprint));
             },worker);
         }catch(RuntimeException|OutOfMemoryError ignored){
-            reading=false;bitmap=null;main.postDelayed(next,450);
+            reading=false;bitmap=null;schedule(450);
         }
     }
-    private void done(int g,long start,byte[] data,long fingerprint){
+    private void done(int g,long start,long deadline,byte[] data,long fingerprint){
         reading=false;if(!active())return;
+        if(g!=generation){schedule(0);return;}
         long now=SystemClock.elapsedRealtime();
-        if(g==generation&&data!=null&&safe(current)&&now-start<800){
+        int sent=0;
+        if(data!=null&&now<deadline&&safe(current)){
             if(lastHash!=fingerprint)lastChange=now;
             lastHash=fingerprint;lastPublication=now;
             Bundle b=new Bundle();b.putString("sid",sid);b.putByteArray("jpeg",data);
             owner.send(PICTURE,b);
+            sent=data.length+17;
         }
-        long interval=now-lastChange>850?200:86;
-        main.postDelayed(next,Math.max(12,interval-(now-start)));
+        // The relay allows 540 bytes/ms per music preview stream. Keep
+        // small frames responsive and space large frames without reducing
+        // the settled image's dimensions or quality.
+        long interval=Math.max(now-lastChange>850?200:86,(sent+519)/520);
+        schedule(Math.max(12,interval-(now-start)));
     }
 
     // A separate non-focusable application window prevents recursive capture.

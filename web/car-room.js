@@ -2,6 +2,9 @@
 // local player. Never put song bytes, player tokens or media URLs on the wire.
 import {packet,parse,CarFollower} from './car-time.js';
 
+// The native frame handle is single use and expires after 150 ms. These
+// deadlines affect only disposable previews, never the playback clock.
+const readMs=140,decodeMs=480;
 function picture(bytes){
  const n=bytes.byteLength;
  return n>=6&&n<=98287&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255&&bytes[n-2]===255&&bytes[n-1]===217
@@ -24,7 +27,7 @@ export function unwrap(sid,data){
 export class MusicRoom {
  constructor(party,sid){
   this.party=party;this.sid=sid;this.api=party.music.cmd;
-  this.sync=new CarFollower();this.generation=0;
+  this.sync=new CarFollower();
   this.requested='';this.reset()
  }
  reset(){
@@ -34,7 +37,16 @@ export class MusicRoom {
    this.pauseOwned();
    this.api('close')
   }
-  this.live=false;this.mode='';this.generation++;this.sending=false;this.sync.stop();
+  this.live=false;this.mode='';this.sync.stop();
+  const read=this.read;
+  this.read=this.nextRead=null;
+  if(read){clearTimeout(read.timer);read.abort?.abort()}
+  if(this.decoding)clearTimeout(this.decoding.timer);
+  this.decoding=this.nextFrame=null;
+  if(this.image){
+   this.image.onload=this.image.onerror=null;
+   this.image.removeAttribute?.('src')
+  }
   this.wanted=this.owned=this.requested='';this.waiting=false;
   this.last=-Infinity;this.due=this.renew=this.poll=this.lastFrame=0;
   this.view?.remove();this.view=this.image=this.tip=null;
@@ -67,18 +79,34 @@ export class MusicRoom {
   const track=packet(this.api('status'),stamp);
   this.party.link.send('follow',{op:'view',sid:this.sid,d:{music:1,...(track?{track}:{})}})
  }
- async publish({key,sid}={}){
-  const p=this.party,s=p.link.ws,g=this.generation;
-  if(sid!==this.sid||!this.valid(true)||!/^[0-9a-f]{32}$/.test(key)||this.sending||
+ async publish({key,sid}={},at=performance.now()){
+  const p=this.party,s=p.link.ws;
+  if(sid!==this.sid||!this.valid(true)||!/^[0-9a-f]{32}$/.test(key)||
       s?.readyState!==1||s.bufferedAmount>4096)return;
-  this.host(performance.now());
-  this.sending=true;
+  const t=performance.now();
+  if(t-at>=readMs)return;
+  if(this.read){this.nextRead={key,sid,at};return}
+  this.host(t);
+  const read=this.read={abort:typeof AbortController==='function'?new AbortController():null};
+  // Release the slot even if an intercepted GET or body read never
+  // settles. Identity checks fence late callbacks within the same room.
+  const finish=()=>{
+   if(this.read!==read)return;
+   clearTimeout(read.timer);this.read=null;
+   const next=this.nextRead;this.nextRead=null;
+   if(next&&s===p.link.ws)this.publish(next,next.at)
+  };
+  read.timer=setTimeout(()=>{read.abort?.abort();finish()},readMs-(t-at));
   try{
-   const r=await fetch('/ui/_duo_frame/'+key,{mode:'same-origin',cache:'no-store',credentials:'omit',redirect:'error'});
-   if(!r.ok)return;
-   const data=wrap(sid,new Uint8Array(await r.arrayBuffer()));
-   if(data&&g===this.generation&&this.valid(true)&&s===p.link.ws&&s.readyState===1&&s.bufferedAmount<=4096)s.send(data)
-  }catch{}finally{if(g===this.generation)this.sending=false}
+   const r=await fetch('/ui/_duo_frame/'+key,{mode:'same-origin',cache:'no-store',credentials:'omit',redirect:'error',
+    signal:read.abort?.signal});
+   if(!r.ok||this.read!==read||performance.now()-at>=readMs)return;
+   const body=await r.arrayBuffer();
+   if(this.read!==read||performance.now()-at>=readMs||!this.valid(true)||
+      s!==p.link.ws||s.readyState!==1||s.bufferedAmount>4096)return;
+   const data=wrap(sid,new Uint8Array(body));
+   if(data)s.send(data)
+  }catch{}finally{finish()}
  }
  accept(d,t){
   if(!this.valid(false))return;
@@ -106,9 +134,31 @@ export class MusicRoom {
  frame(data){
   if(this.mode!=='guest'||!this.valid(false))return;
   const bytes=unwrap(this.sid,data);if(!bytes)return;
+  // Replacing img.src on each arrival can cancel every slow decode.
+  // Keep one in progress and only the latest compressed replacement.
+  if(this.decoding){this.nextFrame={bytes,at:performance.now()};return}
+  this.decode(bytes)
+ }
+ decode(bytes){
+  const image=this.image,work=this.decoding={started:performance.now()};
   const url=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));
   if(this.url)URL.revokeObjectURL(this.url);
-  this.url=url;this.image.src=url;this.lastFrame=performance.now()
+  const done=ok=>{
+   if(this.decoding!==work)return;
+   clearTimeout(work.timer);this.decoding=null;
+   image.onload=image.onerror=null;
+   if(!this.valid(false)){this.reset();return}
+   const t=performance.now(),next=this.nextFrame;
+   this.nextFrame=null;
+   if(ok&&t-work.started<decodeMs)this.lastFrame=t;
+   else{
+    image.removeAttribute?.('src');URL.revokeObjectURL(url);this.url=''
+   }
+   if(next&&t-next.at<decodeMs)this.decode(next.bytes)
+  };
+  work.timer=setTimeout(()=>done(false),decodeMs);
+  image.onload=()=>done(true);image.onerror=()=>done(false);
+  this.url=url;image.src=url
  }
  receive(t){
   if(this.mode!=='guest')return;
