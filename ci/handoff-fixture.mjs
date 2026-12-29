@@ -198,16 +198,16 @@ const view={active:false,views:0,music:0,frames:0,bad:0,ended:false,cam:0,talk:f
 function arrive(data,binary){
  if(binary){
   if(data[0]===0x43){
-   if(!cid||data.length<=18||data.toString('hex',2,10)!==cid)view.bad++;
-   else if(view.talk&&data[1]===1&&data.readUInt16BE(18)===0xffd8&&
+   if(!cid||data.length<=10||data.toString('hex',2,10)!==cid){view.bad++;view.callError=true}
+   else if(view.talk&&data[1]===1&&data.length>21&&data.readUInt16BE(18)===0xffd8&&
            data.readUInt16BE(data.length-2)===0xffd9)view.cam++;
    return
   }
   if(data[0]===0x57){
-   if(!film||data.toString('hex',1,17)!==film)view.bad++;
+   if(!film||data.toString('hex',1,17)!==film){view.bad++;view.filmError=true}
    return
   }
-  if(!sid||!view.active||data[0]!==0x4d||data.toString('hex',1,17)!==sid||!validStill(data))view.bad++;
+  if(!sid||!view.active||data[0]!==0x4d||data.toString('hex',1,17)!==sid||!validStill(data)){view.bad++;view.otherLane=data[0]}
   else view.frames++;
   return
  }
@@ -226,7 +226,11 @@ function arrive(data,binary){
   if(m.op==='start'&&m.app==='hg')view.cinema=true;
   if(m.op==='end'){view.cinema=false;view.closed=true}
   if(m.op==='data'&&view.cinema&&m.d?.kind==='media'){
-   if(m.d.id!=='hg:92837465023981:1001:92837465023982')view.bad++;
+   const [,series,type,episode]=m.d.id.split(':');
+   view.seriesOK=series==='92837465023981';
+   view.episodeOK=episode==='92837465023982';
+   view.knownType=type==='1001'||type==='1004';
+   if(!view.seriesOK||!view.episodeOK||!view.knownType)view.bad++;
    else if(m.d.ready&&m.d.running){
     view.playing++;
     view.progress=Math.max(view.progress,m.d.ms)

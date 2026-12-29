@@ -38,6 +38,7 @@ final class HgPlayerFixture {
         start.setText("QA 播放");
         start.setAllCaps(false);
         start.setOnClickListener(v->{
+            Log.i(TAG,"HG_TAP");
             decor.removeView(v);
             try {
                 play(a);
@@ -48,7 +49,17 @@ final class HgPlayerFixture {
             }
         });
         decor.addView(start,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
-        Log.i(TAG,"HG_READY");
+        start.post(()->announce(a,start,0));
+    }
+    private static void announce(Activity a,Button start,int n) {
+        if(a.isFinishing()||a.isDestroyed())return;
+        if(!a.hasWindowFocus()||!start.isShown()||start.getWidth()<=0||start.getHeight()<=0){
+            if(n<40)start.postDelayed(()->announce(a,start,n+1),150);
+            return;
+        }
+        int[] point=new int[2];
+        start.getLocationOnScreen(point);
+        Log.i(TAG,"HG_READY "+(point[0]+start.getWidth()/2)+" "+(point[1]+start.getHeight()/2));
     }
     private static Field field(Object o,String name) throws Exception {
         Field f=o.getClass().getDeclaredField(name);
