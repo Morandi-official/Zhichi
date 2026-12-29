@@ -186,7 +186,12 @@ function validStill(buf){
   if(buf[i]!==255)return false;
   const tag=buf[i+1],len=buf.readUInt16BE(i+2);
   if(len<2||i+2+len>buf.length)return false;
-  if([192,193,194].includes(tag))return len>=8&&buf.readUInt16BE(i+5)>=100&&buf.readUInt16BE(i+7)>=180;
+  if([192,193,194].includes(tag)){
+   const h=buf.readUInt16BE(i+5),w=buf.readUInt16BE(i+7)
+   if(len<8||h<100||w<180)return false
+   view.stillHeight=h;view.stillWidth=w
+   return true
+  }
   if(tag===218)return false;
   i+=2+len
  }

@@ -33,6 +33,7 @@ cfg=Path('android/res/xml/network_security_config.xml')
 cfg.write_text('<network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="@raw/duo_ca"/></trust-anchors></base-config></network-security-config>')
 import os,runpy
 runpy.run_path(str(Path(sys.argv[4])/'hg-emulator.py'))['inject'](Path(sys.argv[4]))
+if os.environ.get('MEDIA_CASE')=='car':runpy.run_path(str(Path(sys.argv[4])/'car-mini.py'))['inject'](Path(sys.argv[4]))
 Path('android/res/raw/duo_ca.pem').write_bytes((Path(os.environ['RUNNER_TEMP'])/'device.pem').read_bytes())
 """+s[b:]
 with (ci/'ephemeral-build.sh').open('x') as f:f.write(s)
@@ -40,7 +41,7 @@ RECIPE
   cd source
   [[ "$HD_SOURCE" == true || "$HD_SOURCE" == false ]]
   echo "Synthetic HD input: $HD_SOURCE"
-  env -i HD_SOURCE="$HD_SOURCE" PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$base" \
+  env -i MEDIA_CASE="${MEDIA_CASE:-none}" HD_SOURCE="$HD_SOURCE" PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$base" \
      JAVA_HOME="$JAVA_HOME_21_X64" bash "$ci/ephemeral-build.sh" "$base/inputs.tar.gz" "$base/test" 166 \
      >"$base/qa-build.log" 2>&1 || { grep -E '^CHECK [a-zA-Z ]+$' "$base/qa-build.log"|tail -3; exit 1; }
   mv "$base/test/unsigned.apk" "$base/unsigned.apk"

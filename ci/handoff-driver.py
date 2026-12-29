@@ -41,7 +41,12 @@ def run():
                 os.environ.pop('QA_OPENLIST',None)
                 if case=='car':
                     page=reader['wait_for'](lambda r:reader['locate'](r,'我的',True))
-                    reader['test_car'](page,back_only=True)
+                    hall=reader['test_car'](page,back_only=True)
+                    reader['tap'](hall,'我的',True)
+                    runpy.run_path(str(ci/'car-mini.py'))['exercise'](reader,runpy.run_path(str(ci/'module-qa.py')))
+                    profile=reader['wait_for'](lambda rows:reader['locate'](rows,'大厅',True))
+                    reader['tap'](profile,'大厅',True)
+                    reader['hall']()
                 reader['sh']('logcat','-c')
                 runpy.run_path(str(ci/'module-qa.py'))['paired_music'](reader,command,True)
                 reader['isolated']()

@@ -227,6 +227,57 @@ def switch(reader,rows,expected):
     raise reader['ProbeError']('no-performance-switch')
 
 
+def car_panel(reader,target,turn,host,music,await_state,command):
+    # Portrait and landscape are proved independently by system orientation,
+    # original RN controls in the viewport and the actual JPEG at the guest.
+    check,sh,app=reader['check'],reader['sh'],reader['APP']
+    before=command('watch-state')['frames']
+    w,h=(1200,540) if turn else (540,1200)
+    deadline=time.monotonic()+34
+    last=None
+    while time.monotonic()<deadline:
+        time.sleep(.6)
+        check(sh('pidof',app,soft=True)==host and sh('pidof',app+'.music',soft=True)==music,'car-orientation-restart')
+        if not probe['resumed'](target):continue
+        nodes,rotated=native_probe(reader,'car',turn)
+        cover,usable,_,_=layout(nodes,app,'car',turn)
+        labels=' '.join(t for _,t,(x,y,u,v) in controls(nodes,app) if x+8<=u<=w and y+8<=v<=h)
+        hits=sum(key in labels for key in ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM',
+                                           '每日推荐','排行榜','本地音乐','收藏'))
+        state=(rotated,cover,usable,hits)
+        if state!=last:
+            print('CHECK car orientation',turn,'rotation, viewport, controls, labels',*state,flush=True)
+            last=state
+        if rotated and cover and hits>=2 and usable>=2 and probe['resumed'](target):break
+    else:raise reader['ProbeError']('car-orientation-ui')
+    def sized(s):
+        x,y=s.get('stillWidth',0),s.get('stillHeight',0)
+        return s['frames']>before and x>=180 and y>=180 and abs(x*h-y*w)<.16*y*w
+    received=await_state(sized,'car-preview-orientation')
+    print('PASS original RN and partner preview dimensions',turn,received['stillWidth'],received['stillHeight'],flush=True)
+
+
+def car_back(reader,target):
+    # A fresh emulator can ship in either gesture or three-button mode.
+    # ADB key events cover the Android Back dispatcher in the latter case.
+    sh,check,app=reader['sh'],reader['check'],reader['APP']
+    check(probe['resumed'](target),'not-car-for-back')
+    gesture=sh('settings','get','secure','navigation_mode')=='2'
+    if gesture:
+        sh('input','swipe','1','648','252','648','260')
+        time.sleep(1.4)
+        if reader['foreground']():
+            print('PASS system gesture from car to the live host task',flush=True)
+            return
+    for _ in range(3):
+        if reader['foreground']():break
+        check(probe['resumed'](app+'/com.netease.cloudmusic.'),'car-back-target')
+        sh('input','keyevent','KEYCODE_BACK')
+        time.sleep(1.2)
+    check(reader['foreground'](),'car-return-failed')
+    print('PASS Android Back from car to host; edge gesture unverified',flush=True)
+
+
 def live_module(reader,command,await_state,host,case,landing):
     # The partner never requests login, playback of provider content or camera permissions.
     sh,check,app,tap,find=(reader[k] for k in ('sh','check','APP','tap','locate'))
@@ -264,20 +315,27 @@ def live_module(reader,command,await_state,host,case,landing):
             frames('on reader')
         elif case=='car':
             tap(rows,'我的',True)
-            reader['open_profile_item']('网易云')
+            reader['open_profile_item']('打开网易云音乐车机版')
             rn=app+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
             shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-car-sharing')
             check(probe['resumed'](rn),'car-not-foreground')
-            frames('on original RN window with live sharing')
+            music=sh('pidof',app+'.music')
+            check(music.isdigit(),'car-not-running')
+            def rotation(turn,label):
+                car_panel(reader,rn,turn,host,music,await_state,command)
+                frames(label)
+            rotation(0,'on original RN portrait window with live sharing')
+            try:
+                sh('wm','user-rotation','lock','1')
+                rotation(1,'on original RN landscape window')
+            finally:
+                sh('wm','user-rotation','lock','0')
+            rotation(0,'on restored RN portrait window')
             time.sleep(12)
             check(probe['resumed'](rn),'car-exited')
             frames('after launch watchdog')
             print('PASS car shared JPEG count and heartbeat',shared['frames'],shared['music'],flush=True)
-            for _ in range(3):
-                if reader['foreground']():break
-                check(probe['resumed'](app+'/com.netease.cloudmusic.'),'car-back-target')
-                sh('input','keyevent','KEYCODE_BACK')
-                time.sleep(1.2)
+            car_back(reader,rn)
         else:
             entry={'bt':('BT','B站'),'xt':('XT','小红书'),'tree':('星愿圣诞',)}[case]
             label=next((k for k,x,y in rows if any(tag in compact(k) for tag in entry) and 45<y<1050),None)
