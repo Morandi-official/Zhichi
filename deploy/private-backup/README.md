@@ -21,3 +21,11 @@
 4. 在全新且停服的环境中，将新恢复目录下 state 的内容放入服务私有状态目录，按服务 UID 配置所有权。复核中转挂载点和用户标识。原机应停止写入。不要覆盖仍在使用的数据库。先在隔离环境验证账号、存档、日常、附件和权限，再切换服务。若应用地址或证书信任链变动，需要另行配置网络或更新客户端。
 5. 四个 zhichi_*.py 放在 /opt/zhichi-vault，配置 /etc/duo-arcade/cloud-backup.json，仅 root 可读，内容为 base、username、password 三个字符串。username 使用 vault_ 加 18 位小写十六进制随机串，密码至少 40 字符，普通用户权限 136，精确绑定到两级备份目录，预建安装包子目录。只访问本机 OpenList 5244。将服务及计时器文件安装到 systemd 系统单元目录，执行 daemon-reload，并启动 zhichi-backup@verify.service 核对最新网盘副本。确认在线数据正确后启用两个计时器。检查 journalctl 和 systemctl list-timers，勿仅凭定时器运行状态判断备份成功。
 6. 测试命令为 python3 -IB test_state.py、python3 -IB test_vault.py 和 python3 -IB test_release.py。单次状态文件总量上限 40 MiB，接近上限时需扩容并重新检查内存预算。
+
+## 不依赖原服务器导出日常
+
+先按上文从 ZIP 恢复到一个全新目录，再从同一网盘取回完整日常文件夹，保留原文件名与 media 目录结构。在本地可信的 Linux 环境运行下面的命令。
+
+    python3 -IB restore_day.py 日常文件夹 新恢复目录
+
+程序使用恢复出来的 day.key 验证最新 journal 和可用附件，在新恢复目录内的 daily-export 中输出 SQLite 数据库和原始附件。不需要原服务器、OpenList 账号或额外口令。验证失败或目标已经存在时停止，不自动选用较早版本。此目录包含私人信息，请勿上传到公共位置。运行 python3 -IB test_day_restore.py 可测试完整副本、损坏附件和最新版本损坏三种情况。
