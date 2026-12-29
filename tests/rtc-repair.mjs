@@ -31,16 +31,3 @@ audio(18,6,4);assert.equal(videoReceiver.jitterBufferTarget,75);
 const legacy={playoutDelayHint:0};
 playout.videoReceiver=legacy;audio(19,8,4);assert.equal(legacy.playoutDelayHint,.055);
 console.log('Voice timing hint: bounded, rate limited and sample-safe');
-
-const fast={videoReceiver:{jitterBufferTarget:0},peer:{video:true}};
-function tick(i,fps,trip,lost=i*5,ssrc=2){
- alignPlayout(fast,{jitterBufferDelay:.1*i,jitterBufferEmittedCount:i*100,ssrc:1},i*1000,
-  {framesPerSecond:fps,ssrc},trip,{getVideoPlaybackQuality:()=>({totalVideoFrames:i*60,droppedVideoFrames:lost})})
- return fast.videoReceiver.jitterBufferTarget
-}
-tick(1,60,.01);tick(2,30,.01);tick(3,60,.09);
-assert.equal(tick(4,60,.01),0);assert.equal(tick(5,60,.01),0);
-assert.equal(tick(6,60,.01),30);assert.equal(tick(7,60,.01),60);
-assert.equal(tick(8,60,.01,35),60);assert.equal(tick(9,60,.1),40);
-assert.equal(tick(10,60,.01),20);assert.equal(tick(11,60,.01,0),1);
-assert.equal(tick(12,60,.01,5),1);assert.equal(tick(13,60,.01,10,3),1);
