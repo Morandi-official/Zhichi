@@ -28,6 +28,9 @@ try{
  await p.evaluate(async()=>{await Promise.all(Array.from(frames,f=>f.eval("import('/run.js')")));frames[0].phone.open()})
  await p.waitForFunction(()=>Array.from(frames).every(f=>f.phone?.s?.connected&&f.phone.view.remote.readyState>=2),null,{timeout:15000})
  const share=process.env.SHARE||'off'
+ let pass=true
+ const reasons=[]
+ function check(ok,reason){if(!ok){pass=false;reasons.push(reason)}}
  if(share!=='off')await p.evaluate(replay=>frames[1].eval("import('/screen.js').then(m=>{window.runShare=m.startScreen("+replay+")})"),share==='replay')
  console.log('BENCH concurrent synthetic AVC screen',share)
  const warm=30,duration=60
@@ -45,6 +48,9 @@ try{
   console.log('SCREEN',JSON.stringify({seen:m.seen,producerSkipped:m.skipped,repairs:m.repairs,error:m.error,
    painted:draw.length,fps:+(1000*draw.length/(z.time-a.time)).toFixed(2),
    p95:Math.ceil(delays[Math.ceil(draw.length*.95)-1]),max:Math.ceil(delays.at(-1)),late:delays.filter(t=>t>=200).length}))
+  check(!m.error&&draw.length>0,'screen-data')
+  check(draw.length*1000>=60*(z.time-a.time),'screen-draw-rate')
+  check(delays[0]>=0&&delays.at(-1)<200,'screen-latency')
   if(m.error||!draw.length)process.exitCode=1
  }
  const result=await p.evaluate(()=>Array.from(frames,f=>f.logs))
@@ -59,5 +65,15 @@ try{
   const valid=delays.length>=set.length*.95&&delays[0]>0&&delays.at(-1)<10000
   console.log('RESULT',JSON.stringify({i,sec:+sec.toFixed(2),src:rate('src'),tx:rate('tx'),rx:rate('rx'),presented:rate('presented'),played:rate('played'),dropped:rate('drop'),callbacks:set.length,fhdCallbacks:hi.length,callbackFps:+(set.length/sec).toFixed(2),estimates:delays.length,nonpositive:delays.filter(v=>v<=0).length,valid,min:pct(delays,0.01),p50:pct(delays,50),p95:pct(delays,95),p99:pct(delays,99),max:pct(delays,100),late:delays.filter(v=>v>=200).length,gap95:pct(gaps,95),gapMax:pct(gaps,100)}))
   if(!set.length||rate('rx')<1)throw Error('no media')
+  check(set.length===hi.length,'resolution-'+i)
+  check(z.rx-a.rx>=60*sec,'decoded-rate-'+i)
+  check(z.played-a.played>=60*sec,'playout-rate-'+i)
+  check(valid&&delays.length===set.length&&delays.at(-1)<200,'sample-latency-'+i)
+  check(gaps.at(-1)<200,'presentation-gap-'+i)
+
  }
+ // Success of a measurement job is distinct from a performance pass.
+ console.log('TARGET',share,pass?'MET':'NOT_MET',reasons.join(','))
+ if(!pass)console.log('::warning::1080p60 under 200ms not met on this runner: '+reasons.join(','))
+ if(!pass&&process.env.STRICT==='true')process.exitCode=1
 }finally{await b.close()}

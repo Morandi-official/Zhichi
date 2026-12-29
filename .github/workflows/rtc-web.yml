@@ -1,6 +1,11 @@
 name: Browser production call measurements
 on:
   workflow_dispatch:
+    inputs:
+      strict:
+        description: 'Fail the measurement job when either direction misses 1080p60 or 200 ms'
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   loopback:
@@ -11,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        share: ['replay','off']
+        share: ['off','live','replay']
         client: ['428c93fdd19583ca3548d535e7192ab924d6851d']
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -24,6 +29,7 @@ jobs:
           sparse-checkout: ci/rtc-web
       - name: Measure local video in both directions
         env:
+          STRICT: ${{ inputs.strict }}
           SHARE: ${{ matrix.share }}
           CLIENT_SHA: ${{ matrix.client }}
-        run: env -i SHARE="$SHARE" PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 bash ci/rtc-web/test.sh "$CLIENT_SHA"
+        run: env -i STRICT="$STRICT" SHARE="$SHARE" PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 bash ci/rtc-web/test.sh "$CLIENT_SHA"
