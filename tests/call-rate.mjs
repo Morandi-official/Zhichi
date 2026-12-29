@@ -5,6 +5,51 @@ import {CallStats} from '../web/calls/stats.js';
 import {CallRelay} from '../web/calls/relay.js';
 import {startCamera,sourceSample,observeRtc,assessCamera,backoff,wanted,sending,highGame,fastModes} from '../web/calls/rate.js';
 import {cameraPlan} from '../web/calls/hardware.js';
+// Max frame rate alone cannot promise 1080p60. Require an active FHD
+// track, and let actual send cadence decide whether to continue.
+{
+ const track=(frameRate=60)=>({getSettings:()=>({width:1920,height:1080,frameRate:30}),
+  getCapabilities:()=>({frameRate:{max:frameRate}})});
+ const s={camera:track(),front:true,captureHeight:1080,captureFps:60};
+ startCamera(s,{cameraHighRate:()=>720});assert.equal(wanted(s,1080,1),30);
+ startCamera(s,{cameraHighRate:()=>-1});assert.equal(wanted(s,1080,1),30);
+ s.camera=track(30);startCamera(s,null);assert.equal(wanted(s,1080,1),30);
+ s.camera=track();startCamera(s,null);assert.equal(wanted(s,1080,1),60);
+ let t=1000,n=0;
+ s.sendFps=sending(s,4,t,{frameRate:60});
+ const step=(delta,why='none')=>observeRtc(s,{ssrc:123,encoderImplementation:'libvpx',
+  qualityLimitationReason:why,framesSent:n+=delta},t+=2000);
+ for(let i=0;i<17;i++)step(120);
+ assert.equal(wanted(s,1080,t),60);assert.equal(s.motion.proven,1080);
+ step(120,'cpu');step(120,'cpu');assert.equal(wanted(s,1080,t),30);
+ assert.equal(wanted(s,1080,t+36000),60);
+ startCamera(s,null);s.sendFps=sending(s,4,t,{frameRate:60});
+ step(120);step(45);step(60);assert.equal(wanted(s,1080,t),30);
+ startCamera(s,null);assert.equal(sending(s,4,t,{frameRate:30}),30);
+ assert.equal(sending(s,4,t+2200,{frameRate:30}),30);assert.equal(s.motion.limit,720);
+}
+// Auto starts at 720. Only an eligible, uncongested direct sender that
+// actually delivers the requested cadence may probe the larger mode.
+{
+ const track={getSettings:()=>({width:1280,height:720,frameRate:30}),getCapabilities:()=>({
+  frameRate:{max:60},width:{max:1920},height:{max:1080}})};
+ const run=(hw=0,tier=0,rate=60,size=720,reason='none',count=10)=>{
+  const s={camera:track,captureHeight:720,captureFps:60,quality:3,tier,peer:{fhd:true}};
+  startCamera(s,{cameraHighRate:()=>hw});
+  s.sendFps=sending(s,3,1000,{frameRate:60});
+  for(let n=0;n<count;n++)observeRtc(s,{ssrc:8,framesSent:n*rate*2,
+   frameWidth:1280,frameHeight:size,qualityLimitationReason:reason},1000+n*2000);
+  return s
+ };
+ for(const state of [run(720),run(0,4),run(0,0,50),run(0,0,60,540),run(0,0,60,720,'bandwidth'),run(0,0,60,720,'none',6)])
+  assert.equal(wanted(state,1080,22000),30);
+ const s=run();assert.equal(wanted(s,1080,22000),60);
+ s.captureHeight=1080;
+ const smaller={width:1280,height:720,frameRate:60};
+ sending(s,3,23000,smaller);sending(s,3,26000,smaller);
+ assert.equal(s.motion.limit,720);assert.equal(s.motion.canProbe,false);
+ assert.equal(wanted(s,1080,400000),30);
+}
 let now=1000,thermal=false;
 globalThis.performance={now:()=>now};
 globalThis.window=globalThis;
@@ -12,6 +57,17 @@ globalThis.CanvasRenderingContext2D=class {};
 const budgets=[];
 globalThis.Duo={cameraHighRate:front=>front?1080:720,cameraBudget:r=>budgets.push(r),powerLimited:()=>thermal};
 const {Phone}=await import('../web/calls/phone.js');
+{
+ let constraints;
+ const camera={applyConstraints(c){constraints=c;return Promise.reject(Error('unsupported'))}};
+ const s={front:true,camera,peer:{fhd:true},tier:0,warming:false,captureHeight:720,captureFps:60,
+  motion:{track:camera,probingFHD:true,limit:1080,hdUntil:0,pauseUntil:0,misses:{720:0,1080:0}}};
+ let updated=0;
+ Phone.prototype.resizeCamera.call({s,tune(){updated++}},s);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(constraints.height.min,1080);assert.equal(constraints.frameRate.min,58);
+ assert.equal(s.motion.limit,720);assert.equal(updated,1);assert.equal(s.camera,camera);
+}
 const wait=()=>new Promise(resolve=>setImmediate(resolve));
 const canvas=()=>({getContext:()=>({drawImage(){}})});
 globalThis.document={createElement:canvas};

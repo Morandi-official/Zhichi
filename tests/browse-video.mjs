@@ -123,3 +123,18 @@ for(const [voice,size,queued,ms] of [[true,8192,64,16],[false,8192,94,16],[false
  h.close()
 }
 console.log('BT/XT bounded IDR drain, voice priority and slow-link pressure passed');
+
+// Drawing a full size frame takes part of its display interval. Never
+// charge the conversion again when deciding if the next frame is due.
+{
+ const draws=[],closed=[],canvas={width:1920,height:1080,getContext:()=>({drawImage(f){draws.push(f.timestamp);now+=5}})};
+ const remote=new BrowseVideo({...common,host:false,canvas,hint:{hidden:true},data(){}},60)
+ remote.generation(41);remote.waitKey=false;
+ const frame=n=>({timestamp:n*10000,displayWidth:1920,displayHeight:1080,close(){closed.push(n)}})
+ now=100000;remote.output(frame(1));paint();paint=null
+ for(let n=2;n<=61;n++){now=100000+(n-1)*1000/60;remote.output(frame(n))}
+ assert.equal(draws.length,61);assert.equal(closed.length,61)
+ remote.output(frame(62));remote.output(frame(63));assert.equal(draws.length,61)
+ assert.equal(closed.at(-1),62)
+ remote.pause();assert.equal(closed.at(-1),63)
+}

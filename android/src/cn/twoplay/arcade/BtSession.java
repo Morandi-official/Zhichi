@@ -1037,6 +1037,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 BtWindow.orient(screen);
                 BtWindow.immersive(screen);
                 requestApplyInsets();
+                if (sharing()) browse.focusReady();
                 home.resumeCallAudio();
             }
         }

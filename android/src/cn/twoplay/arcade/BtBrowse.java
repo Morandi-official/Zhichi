@@ -73,7 +73,8 @@ final class BtBrowse {
         @Override public void run() { capture(); }
     };
     private Activity source;
-    private int generation;
+    // Also checked on the JPEG worker between expensive raster/codec passes.
+    private volatile int generation;
     private boolean sending, disposed, legacy, detail, xt;
     // Only the encoder thread owns this small fingerprint. Full-size bitmaps
     // never survive the frame. A periodic full encode catches fine changes.
@@ -225,6 +226,16 @@ final class BtBrowse {
 
     void motion() {
         if (target > 0) motionUntil = SystemClock.uptimeMillis() + 460;
+    }
+
+    void focusReady() {
+        if (waiting) schedule(0);
+    }
+
+    static int warmDelay(int fps) {
+        // One target frame interval for the second and third submissions.
+        // Stop warming on IDR, even on a page with no further traversals.
+        return fps > 0 ? Math.min(45, (1000 + fps - 1) / fps) : 45;
     }
 
     private void observe() {
@@ -502,7 +513,7 @@ final class BtBrowse {
             // encoders need a second submission before emitting an IDR.
             // Stop warming as soon as it arrives, or after two extra draws.
             if (warmFrames != 0) warmFrames--;
-            schedule(warmFrames == 0 ? 1100 : 45);
+            schedule(warmFrames == 0 ? 1100 : warmDelay(fps));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError | OutOfMemoryError failure) {
             fallback();
         }
@@ -573,8 +584,12 @@ final class BtBrowse {
         long hash = -1;
         String jpeg = null;
         try {
+            // A rotation can invalidate a queued JPEG while AVC is waiting
+            // on sending. Keep exactly one owner, but retire obsolete work.
+            if (rev != generation) return;
             if (picture != null && Build.VERSION.SDK_INT >= 28) {
                 pixels = Bitmap.createBitmap(picture, width, height, Bitmap.Config.ARGB_8888);
+                if (rev != generation) return;
             }
             boolean moving = false, skip = false;
             if (hd) {
@@ -596,6 +611,7 @@ final class BtBrowse {
             } else {
                 // During scrolling favor cadence. Once settled, replace the
                 // preview with a sharper image once, even on a slow route.
+                if (rev != generation) return;
                 int limit = !hd ? MAX_BYTES : !moving ? DETAIL_BYTES : slow ? 88000 : 144000;
                 int quality = !hd ? (slow ? 53 : 69) : !moving ? 90 : slow ? 66 : motionQuality;
                 if (hd && moving && !slow) {
@@ -608,6 +624,7 @@ final class BtBrowse {
                 // Very dense covers can exceed the budget even at low quality.
                 // Retry at a smaller size, avoiding a capture error / black frame.
                 for (int pass = 0; pass < 6; ++pass) {
+                    if (rev != generation) return;
                     if (pass == 3 || pass == 5) {
                         Bitmap original = pixels;
                         pixels = Bitmap.createScaledBitmap(original, Math.max(1, original.getWidth()*2/3),
@@ -617,6 +634,7 @@ final class BtBrowse {
                     int q = Math.max(28, quality - (pass < 3 ? pass*12 : pass == 3 ? 10 : 24));
                     bytes.reset();
                     if (!pixels.compress(Bitmap.CompressFormat.JPEG, q, bytes)) break;
+                    if (rev != generation) return;
                     if (bytes.size() > limit) continue;
                     if (hd && moving && !slow) {
                         motionQuality = Math.max(45,Math.min(79,q+(bytes.size()<98000?4:0)));
@@ -633,12 +651,10 @@ final class BtBrowse {
             hash = -1;
         } finally {
             if (pixels != null) pixels.recycle();
+            final long check = hash;
+            final String result = jpeg;
+            main.post(() -> finish(rev, started, check, result));
         }
-        final long check = hash;
-        final String result = jpeg;
-        main.post(new Runnable() {
-            @Override public void run() { finish(rev, started, check, result); }
-        });
     }
 
     private void finish(int rev, long started, long hash, String jpeg) {

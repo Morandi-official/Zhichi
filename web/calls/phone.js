@@ -577,7 +577,15 @@ export class Phone{
    if(camera===s.camera&&fps===60)backoff(s,performance.now(),true);
    finish()
   };
-  try{camera.applyConstraints(face(s.front,height,fps)).then(finish,fail)}
+  const request=face(s.front,height,fps);
+  // A warm 720p track can satisfy *ideal* FHD by keeping the current
+  // format. Require the tested mode for this one promotion only. A
+  // rejection leaves the live track intact and resets its ceiling.
+  if(s.motion?.probingFHD&&height===1080&&fps===60){
+   request.width.min=request.height.min=1080;
+   request.frameRate.min=58;
+  }
+  try{camera.applyConstraints(request).then(finish,fail)}
   catch{fail()}
  }
  async inspectRTC(s,now){

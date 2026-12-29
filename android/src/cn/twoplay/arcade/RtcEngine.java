@@ -183,7 +183,13 @@ final class RtcEngine {
             // MediaCodec input Surface and decoder texture output share EGL.
             // Default factories retain WebRTC's own software fallback on
             // devices without a compatible hardware codec.
-            factory=PeerConnectionFactory.builder().setAudioDeviceModule(audio)
+            factory=PeerConnectionFactory.builder()
+                    .setFieldTrials(
+                    // A burst of retransmitted frames adds up to 200 ms to the
+                    // receive estimate. Keep this protection during loss, then
+                    // retire it after 8 clean seconds instead of M150's 60.
+                    "WebRTC-JitterEstimatorConfig/nack_count_timeout:8000ms/")
+                    .setAudioDeviceModule(audio)
                     .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl,true,true))
                     .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl))
                     .createPeerConnectionFactory();

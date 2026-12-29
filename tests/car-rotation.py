@@ -48,7 +48,16 @@ def section(start, end):
 
 code = """
 package cn.twoplay.arcade;
+class ViewTreeObserver {
+    interface OnWindowFocusChangeListener { void onWindowFocusChanged(boolean focused); }
+    OnWindowFocusChangeListener focus;
+    void addOnWindowFocusChangeListener(OnWindowFocusChangeListener f){assert focus==null;focus=f;}
+    void removeOnWindowFocusChangeListener(OnWindowFocusChangeListener f){assert focus==f;focus=null;}
+    boolean isAlive(){return true;}
+}
 class View {
+    ViewTreeObserver observer=new ViewTreeObserver();
+    ViewTreeObserver getViewTreeObserver(){return observer;}
     interface OnLayoutChangeListener {
         void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob);
     }
@@ -57,10 +66,22 @@ class View {
     void removeOnLayoutChangeListener(OnLayoutChangeListener l){ assert listener==l;listener=null; }
     void rotate(int w,int h){ listener.onLayoutChange(this,0,0,w,h,0,0,h,w); }
 }
-class Activity {
+class WindowManager {
+    static class LayoutParams {
+        static final int ROTATION_ANIMATION_SEAMLESS=3;
+        int rotationAnimation;
+    }
+}
+class Window {
+    WindowManager.LayoutParams p=new WindowManager.LayoutParams();
+    WindowManager.LayoutParams getAttributes(){return p;}
+    int updates;
+    void setAttributes(WindowManager.LayoutParams v){p=v;updates++;}
     View view=new View();
-    Activity getWindow(){ return this; }
     View getDecorView(){ return view; }
+}
+class Activity extends Window {
+    Window getWindow(){return this;}
 }
 class CarHome extends Activity {}
 class SystemClock { static long elapsedRealtime(){return 400;} }
@@ -76,7 +97,8 @@ class RotationTest {
     RotationTest main=this,owner=this,dependency=this;
     int releases;
     void release(){releases++;}
-    void schedule(long delay){ assert !reading;requests++;scheduled=true; }
+    long delay;
+    void schedule(long ms){assert !reading;requests++;scheduled=true;delay=ms;}
     void removeCallbacks(Object o){ assert o==next;scheduled=false; }
     void send(int code,Bundle data){ assert code==PICTURE;pictures++; }
     boolean active(){ return current!=null && granted; }
@@ -89,8 +111,15 @@ class RotationTest {
     void test(){
         Activity reader=new Activity();
         show(reader); assert reader.view.listener==null;
+        rotation(true);assert reader.updates==0;
         CarHome player=new CarHome();
         show(player);show(player);
+        rotation(true);rotation(true);
+        assert player.updates==1&&player.p.rotationAnimation==3;
+        rotation(false);assert player.p.rotationAnimation==0;
+        rotation(true);player.p.rotationAnimation=2;rotation(false);
+        assert player.p.rotationAnimation==2;
+        rotation(true);
         View v=player.view;
         int old=generation;
         v.rotate(1080,2460);
@@ -110,10 +139,40 @@ class RotationTest {
         assert pictures==1 && lastHash==45;
         View.OnLayoutChangeListener late=v.listener;
         int prior=releases;hide(player); assert v.listener==null && releases==prior+1;
+        assert player.p.rotationAnimation==2&&savedRotation==null;
         show(new CarHome());
+        assert v.observer.focus==null;
         int before=requests;
         late.onLayoutChange(v,0,0,3000,2120,0,0,2120,3000);
         assert requests==before;
+        v=current.view;
+        v.rotate(1080,2460);
+        int turns=requests;
+        waitingFocus=true;
+        v.observer.focus.onWindowFocusChanged(false);
+        assert requests==turns;
+        v.observer.focus.onWindowFocusChanged(true);
+        assert !waitingFocus && requests==turns+1 && delay==0;
+        v.observer.focus.onWindowFocusChanged(true);
+        assert requests==turns+1;
+        for(long expected:new long[]{16,32,64}){
+            reading=true;
+            assert retrySurface(generation) && delay==expected && !reading;
+        }
+        assert !retrySurface(generation);
+        v.rotate(2460,1080);
+        assert !retrySurface(generation-1);
+        granted=false;
+        waitingFocus=true;
+        turns=requests;
+        v.observer.focus.onWindowFocusChanged(true);
+        assert !retrySurface(generation) && requests==turns;
+        granted=true;
+        reading=true;
+        v.observer.focus.onWindowFocusChanged(true);
+        assert requests==turns;
+        done(generation,1,399,new byte[15],35);
+        assert pictures==1; // expired even after rotation
     }
 }
 """

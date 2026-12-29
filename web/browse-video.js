@@ -449,7 +449,7 @@ export class BrowseVideo {
   this.pause();
   if(!this.capable||this.failed||!epoch)return;
   this.epoch=epoch;this.lastShown=clock();this.c.lastImage=this.lastShown;
-  this.seq=this.minPTS=this.nextRefresh=0;this.drawReady=false;this.keyAt=this.lastReport=-Infinity;this.skipped=this.drawn=0;
+  this.seq=this.minPTS=this.nextRefresh=0;this.drawReady=false;this.drawStarted=null;this.keyAt=this.lastReport=-Infinity;this.skipped=this.drawn=0;
   this.c.call('panel','1')
  }
  dropDecoder(){
@@ -597,8 +597,12 @@ export class BrowseVideo {
   // A decoded frame that missed vsync would otherwise spend almost an
   // entire extra refresh waiting for rAF. Submit immediately on a clear
   // lane. Bursts are still coalesced to one pending frame.
-  const elapsed=clock()-this.lastShown;
-  if(this.drawReady&&elapsed>=820/this.hz){
+  // Measure start-to-start. Measuring from the end of drawImage charged
+  // its YUV conversion time twice (4 ms + 13.7 ms already misses 60Hz).
+  // Coalesce bursts, especially if the previous draw used most of a tick.
+  const now=clock(),period=1000/this.hz;
+  const elapsed=now-(this.drawStarted??this.lastShown);
+  if(this.drawReady&&elapsed>=.6*period&&now-this.lastShown>=.20*period){
    // The display callback can be late behind a camera conversion. Do
    // not keep the new decoded frame waiting behind that missed callback.
    if(this.frameId)cancelAnimationFrame(this.frameId);
@@ -614,6 +618,7 @@ export class BrowseVideo {
    if(!w||!h||w*h>2560*1440)return this.fail(false);
    if(s.width!==w||s.height!==h){s.width=w;s.height=h}
    const context=this.context||(this.context=s.getContext('2d',{alpha:false,desynchronized:true}));
+   this.drawStarted=clock();
    context.drawImage(f,0,0,w,h);this.proven=this.drawReady=true;
    // A fallback JPEG may still be decoding while the old AVC canvas is
    // visible. Its late onload must not hide the new generation.

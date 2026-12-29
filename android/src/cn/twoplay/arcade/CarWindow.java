@@ -70,9 +70,53 @@ final class CarWindow {
     // is encoding a frame of the old shape. Drop that result and request a
     // fresh one, without touching the room lease or the call surface.
     private View watched;
+    private boolean waitingFocus;
+    private Integer savedRotation;
+    // Ask for in-place rotation only while the live call covers CarHome.
+    // This does not change orientation policy, system bars, or FLAG_SECURE.
+    // The platform can decline the hint (e.g. in multi-window mode).
+    private void rotation(boolean on){
+        if(watched==null||current==null||on==(savedRotation!=null))return;
+        try{
+            Window w=current.getWindow();
+            WindowManager.LayoutParams p=w.getAttributes();
+            int before=p.rotationAnimation;
+            int seamless=WindowManager.LayoutParams.ROTATION_ANIMATION_SEAMLESS;
+            if(on){
+                if(before!=seamless){
+                    p.rotationAnimation=seamless;
+                    w.setAttributes(p);
+                }
+                savedRotation=before;
+            }else if(before==seamless&&savedRotation!=seamless){
+                // A newer preference set by the player takes precedence.
+                p.rotationAnimation=savedRotation;
+                w.setAttributes(p);
+            }
+        }catch(RuntimeException ignored){ /* window already detached */ }
+        finally{if(!on)savedRotation=null;}
+    }
+    private int surfaceMisses;
+    // A transient window-focus gap can cover the only layout callback of a
+    // rotation. Wake the normal privacy-checked path instead of waiting 240ms.
+    private final ViewTreeObserver.OnWindowFocusChangeListener focus=focused->{
+        if(!focused||!waitingFocus||!active()||reading)return;
+        waitingFocus=false;
+        main.removeCallbacks(next);scheduled=false;
+        schedule(0);
+    };
+    // A newly resized surface may have no buffer yet. Retry only the first
+    // image, without publishing, extending its deadline or overlapping reads.
+    private boolean retrySurface(int g){
+        if(g!=generation||!active()||lastHash!=-1||surfaceMisses>=3)return false;
+        reading=false;
+        schedule(16L<<surfaceMisses++);
+        return true;
+    }
     private final View.OnLayoutChangeListener resize=(v,l,t,r,b,ol,ot,or,ob)->{
         if(v!=watched||!active()||(r-l==or-ol&&b-t==ob-ot))return;
         generation++;
+        surfaceMisses=0;
         lastHash=-1;
         main.removeCallbacks(next);scheduled=false;
         if(!reading)schedule(0);
@@ -84,13 +128,20 @@ final class CarWindow {
             if("cn.twoplay.arcade.CarHome".equals(a.getClass().getName())){
                 watched=a.getWindow().getDecorView();
                 watched.addOnLayoutChangeListener(resize);
+                watched.getViewTreeObserver().addOnWindowFocusChangeListener(focus);
             }
         }
         update();
     }
     void hide(Activity a){
         if(current==null||a!=current)return;
-        if(watched!=null){watched.removeOnLayoutChangeListener(resize);watched=null;}
+        if(watched!=null){
+            rotation(false);
+            watched.removeOnLayoutChangeListener(resize);
+            ViewTreeObserver tree=watched.getViewTreeObserver();
+            if(tree.isAlive())tree.removeOnWindowFocusChangeListener(focus);
+            watched=null;
+        }
         dependency.release();
         current=null;revoke();dismiss();
     }
@@ -100,19 +151,23 @@ final class CarWindow {
         thread=null;worker=null;
     }
     private void revoke(){
+        waitingFocus=false;surfaceMisses=0;
         generation++;lastHash=-1;main.removeCallbacks(next);scheduled=false;
         if(!sid.isEmpty())owner.send(HIDE,null);
     }
     private boolean active(){return !closed&&current!=null&&!sid.isEmpty()&&SystemClock.elapsedRealtime()<leaseEnd;}
     private void update(){
         if(closed||current==null)return;
+        rotation(talking);
         dependency.update(current,talking,leaseEnd);
         View root=current.getWindow().getDecorView();
         if(wantCall&&popup==null)root.post(this::showPanel);
         else if(!wantCall)dismiss();
         if(!active())return;
         if(thread==null){
-            thread=new HandlerThread("MusicPreview",android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            // Keep foreground sharing below UI priority, out of the background
+            // scheduling group that can starve a pending resize on a busy call.
+            thread=new HandlerThread("MusicPreview",android.os.Process.THREAD_PRIORITY_LESS_FAVORABLE);
             thread.start();worker=new Handler(thread.getLooper());
         }
         // Refreshing the grant must not advance a pending capture.
@@ -151,6 +206,7 @@ final class CarWindow {
         Activity a=current;
         View decor=a.getWindow().getDecorView();
         int w=decor.getWidth(),h=decor.getHeight();
+        waitingFocus=!a.hasWindowFocus();
         if(w<96||h<96||!safe(a)||!decor.isShown()){
             if(lastHash!=-1){lastHash=-1;owner.send(HIDE,null);}
             schedule(240);return;
@@ -186,10 +242,14 @@ final class CarWindow {
                     }
                 }catch(RuntimeException|OutOfMemoryError ignored){}
                 final byte[] data=bytes;final long fingerprint=hash;
-                main.post(()->done(g,start,deadline,data,fingerprint));
+                main.post(()->{
+                    if(status==PixelCopy.ERROR_SOURCE_NO_DATA&&retrySurface(g))return;
+                    done(g,start,deadline,data,fingerprint);
+                });
             },worker);
         }catch(RuntimeException|OutOfMemoryError ignored){
-            reading=false;bitmap=null;schedule(450);
+            reading=false;bitmap=null;
+            if(!(ignored instanceof IllegalArgumentException&&retrySurface(g)))schedule(450);
         }
     }
     private void done(int g,long start,long deadline,byte[] data,long fingerprint){
@@ -365,6 +425,7 @@ final class CarWindow {
             // Surface through Binder would give it a new Java identity and
             // unnecessarily tear down and initialize EGL on the main thread.
             Bundle b=new Bundle();b.putInt("w",w);b.putInt("h",h);
+            b.putInt("target",serial);
             owner.send(PANEL_SIZE,b);
         }
         @Override public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){
