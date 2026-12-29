@@ -378,8 +378,8 @@ def live_module(reader,command,await_state,host,case,landing):
                 return shared,music
             shared,music=enter_car()
             opened_at=time.monotonic()
-            def rotation(turn,label,panel):
-                car_panel(reader,rn,turn,host,music,await_state,command,panel)
+            def rotation(turn,label,size):
+                car_panel(reader,rn,turn,host,music,await_state,command,size)
                 frames(label)
             viewport=os.getenv('CAR_VIEWPORT')
             if viewport in ('car-phone','car-tablet','car-return'):
@@ -388,22 +388,22 @@ def live_module(reader,command,await_state,host,case,landing):
                 # Check at least three *additional* frames after every orientation
                 # and once again after the 12 s launch watchdog has elapsed.
                 deadline=time.monotonic()+12
-                panel=(901,1275) if viewport=='car-tablet' else (540,1200)
-                tablet=panel[0]>=900
+                size=(901,1275) if viewport=='car-tablet' else (540,1200)
+                tablet=size[0]>=900
                 try:
                     if tablet:
-                        requested='%dx%d'%panel
+                        requested='%dx%d'%size
                         sh('wm','size',requested)
                         check('Override size: '+requested in sh('wm','size'),'tablet-size-unavailable')
                         values=re.findall(r'(?:Physical|Override) density: (\d+)',sh('wm','density'))
                         density=int(values[-1]) if values else 0
-                        check(0<density and panel[0]*160>=600*density,'tablet-density-mismatch')
-                        print('CHECK tablet viewport, logical width',requested,panel[0]*160//density,flush=True)
-                    rotation(0,'RN portrait '+str(panel[0]),panel)
+                        check(0<density and size[0]*160>=600*density,'tablet-density-mismatch')
+                        print('CHECK tablet viewport, logical width',requested,size[0]*160//density,flush=True)
+                    rotation(0,'RN portrait '+str(size[0]),size)
                     sh('wm','user-rotation','lock','1')
-                    rotation(1,'RN landscape '+str(panel[1]),panel)
+                    rotation(1,'RN landscape '+str(size[1]),size)
                     sh('wm','user-rotation','lock','0')
-                    rotation(0,'restored RN portrait '+str(panel[0]),panel)
+                    rotation(0,'restored RN portrait '+str(size[0]),size)
                     time.sleep(max(0,deadline-time.monotonic()))
                     check(probe['resumed'](rn),'car-exited')
                     frames('after launch watchdog')
@@ -461,11 +461,11 @@ def live_module(reader,command,await_state,host,case,landing):
                     packet,music=enter_car()
                     print('CHECK active car visit',trial,packet['frames'],packet['music'],flush=True)
                     try:
-                        rotation(0,'reentry portrait '+str(trial),panel)
+                        rotation(0,'reentry portrait '+str(trial),size)
                         sh('wm','user-rotation','lock','1')
-                        rotation(1,'reentry landscape '+str(trial),panel)
+                        rotation(1,'reentry landscape '+str(trial),size)
                         sh('wm','user-rotation','lock','0')
-                        rotation(0,'reentry return '+str(trial),panel)
+                        rotation(0,'reentry return '+str(trial),size)
                     finally:
                         sh('wm','user-rotation','lock','0')
                     car_back(reader,rn)

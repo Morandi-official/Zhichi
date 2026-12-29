@@ -85,4 +85,9 @@ if __name__=='__main__':
     except BaseException as e:
         msg=str(e) if isinstance(e,reader['ProbeError']) else 'ui check' if isinstance(e,SystemExit) else 'runner exception'
         label=msg if re.fullmatch('[a-z -]{1,55}',msg) else 'unexpected failure'
+        if label=='runner exception':
+            import traceback
+            safe=[(Path(row.filename).name,row.lineno) for row in traceback.extract_tb(e.__traceback__)
+                  if Path(row.filename).resolve().parent==ci.resolve()]
+            print('CHECK runner exception',type(e).__name__,safe[-6:],flush=True)
         sys.exit('FAIL handoff test / '+label)
