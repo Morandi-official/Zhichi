@@ -14,7 +14,7 @@ on:
       media_windows:
         description: 'Active partner call while switching app windows (offline tests only)'
         type: choice
-        options: [none, all, bt, xt, car, car-sizes, car-clock, car-jpeg, tree, reader]
+        options: [none, all, bt, xt, car, car-sizes, car-clock, car-jpeg, car-motion, tree, reader]
         default: none
         required: false
       baseline_166:
@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: ${{ fromJSON(inputs.media_windows == 'car-sizes' && '["car-phone","car-tablet"]' || inputs.media_windows == 'all' && '["bt","xt","car","tree","reader"]' || format('["{0}"]', inputs.media_windows || 'none')) }}
+        scene: ${{ fromJSON(inputs.media_windows == 'car-motion' && '["car-clock","car"]' || inputs.media_windows == 'car-sizes' && '["car-phone","car-tablet"]' || inputs.media_windows == 'all' && '["bt","xt","car","tree","reader"]' || format('["{0}"]', inputs.media_windows || 'none')) }}
     name: Android 15 handoff and call test (${{ matrix.scene }})
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -81,7 +81,11 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='2516a8d12df45e6a08c4b485686864d98b5b16f5'
+          pinned='1baa260be5eabe74133e04d48292f9c6aad79d28'
+          # Fixed comparison with ci.172, only its diagnostic run replaces the encoder.
+          if [[ "$CAR_VIEWPORT" == car-jpeg ]];then
+            pinned='2516a8d12df45e6a08c4b485686864d98b5b16f5'
+          fi
           if [[ '${{ inputs.baseline_166 }}' == true ]];then
             test "$FOCUS_HG" = true
             pinned='47898b5466d89e7e22efaba46f05d8dc2d513771'
