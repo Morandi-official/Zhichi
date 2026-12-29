@@ -25,11 +25,7 @@ traceMethod(RTCRtpSender.prototype,'setParameters')
 const room=()=>({code:'six',phase:'lobby',seat:who,players:[{name:'one',online:true},{name:'two',online:true}]})
 store('callQuality',window.testQuality==='auto'?0:5)
 const link={ws:{bufferedAmount:0},media(){return false},send(t,m){console.log('QA signal',who,m.op);
- if(t==='call')setTimeout(async()=>{
-   const p=parent.frames[1-who].phone;
-   await p.event(JSON.parse(JSON.stringify(m)))
-   if(m.op==='invite')p.action('video')
- },0)
+ if(t==='call')setTimeout(()=>window.deliver(JSON.parse(JSON.stringify(m))),0)
  return true
 }}
 const p=window.phone=new Phone(link,room,t=>console.log('QA '+t),()=>{})

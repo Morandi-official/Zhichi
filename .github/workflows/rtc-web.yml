@@ -16,8 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        share: ['off']
-        quality: ['auto']
+        share: ['off','live']
+        quality: ['auto','full']
         client: ['781adcf3df7ed4b088c288f9ee7d4b5a56bef62a']
     runs-on: ubuntu-24.04
     timeout-minutes: 5

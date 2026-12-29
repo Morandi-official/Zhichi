@@ -1,15 +1,29 @@
-// Actual production Phone, two isolated frame contexts, local signaling and synthetic A/V.
+// Actual production Phone, two independent browser processes, local signaling and synthetic A/V.
 // getStats counters and rVFC capture time estimates cover different pipeline stages.
 import {chromium} from 'playwright-core'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {availableParallelism} from 'node:os'
 const site='http://127.0.0.1:43129/',root=resolve(process.argv[2],'web')
-const b=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:[
+const start=()=>chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:[
  '--use-fake-device-for-media-stream=fps=60','--use-fake-ui-for-media-stream',
  '--mute-audio','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling']})
+const browsers=[],tabs=[]
 try{
- const p=await b.newPage({viewport:{width:1120,height:800}})
+ // Two tabs in one process share a physical capture session. A second
+ // 720p lease then blocks an otherwise valid 1080p track promotion.
+ for(const side of ['left','right']){
+ const b=await start()
+ browsers.push(b)
+ const p=await b.newPage({viewport:{width:516,height:720}})
+ const index=tabs.push(p)-1
+ await p.exposeFunction('deliver',async message=>{
+   const dest=tabs[1-index]
+   if(dest&&!dest.isClosed())await dest.evaluate(async m=>{
+    await window.phone.event(m)
+    if(m.op==='invite')window.phone.action('video')
+   },message).catch(e=>{if(!dest.isClosed())throw e})
+ })
  console.log('BENCH Chrome',b.version(),availableParallelism(),'vCPU')
  p.on('pageerror',e=>console.error(e.name))
  p.on('console',m=>{if(/^QA [\w .,:-]{1,140}$/.test(m.text())) console.log(m.text())})
@@ -17,7 +31,6 @@ try{
   const url=route.request().url()
   if(!url.startsWith(site))return route.abort()
   const name=new URL(url).pathname.slice(1)
-  if(name==='')return route.fulfill({contentType:'text/html',body:'<style>iframe{width:46vw;height:90vh}</style><iframe src="/left"></iframe><iframe src="/right"></iframe>'})
   if(name==='left'||name==='right')return route.fulfill({contentType:'text/html',body:'<link rel="stylesheet" href="calls/phone.css"><body>'})
   if(name==='screen.js')return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('./screen.js',import.meta.url))})
   if(name==='run.js')return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('./bench.js',import.meta.url))})
@@ -27,25 +40,27 @@ try{
  const mode=process.env.QUALITY==='auto'?'auto':'full'
  console.log('BENCH quality',mode)
  await p.addInitScript(mode=>{window.testQuality=mode},mode)
- await p.goto(site)
- await p.evaluate(async()=>{await Promise.all(Array.from(frames,f=>f.eval("import('/run.js')")));frames[0].phone.open()})
- await p.waitForFunction(()=>Array.from(frames).every(f=>f.phone?.s?.connected&&f.phone.view.remote.readyState>=2),null,{timeout:15000})
+ await p.goto(site+side)
+ await p.evaluate(async()=>{await import('/run.js')})
+ }
+ await tabs[0].evaluate(()=>window.phone.open())
+ await Promise.all(tabs.map(tab=>tab.waitForFunction(()=>window.phone?.s?.connected&&window.phone.view.remote.readyState>=2,null,{timeout:15000})))
  const share=process.env.SHARE||'off'
  let pass=true
  const reasons=[]
  function check(ok,reason){if(!ok){pass=false;reasons.push(reason)}}
- if(share!=='off')await p.evaluate(replay=>frames[1].eval("import('/screen.js').then(m=>{window.runShare=m.startScreen("+replay+")})"),share==='replay')
+ if(share!=='off')await tabs[1].evaluate(async replay=>{const m=await import('/screen.js');window.runShare=m.startScreen(replay)},share==='replay')
  console.log('BENCH concurrent synthetic AVC screen',share)
  const warm=30,duration=60
  for(let i=0;i<=warm+duration;i++){
-  if(i)await p.waitForTimeout(1000)
-  const d=await p.evaluate(()=>Promise.all(Array.from(frames,f=>f.report())))
+  if(i)await tabs[0].waitForTimeout(1000)
+  const d=await Promise.all(tabs.map(tab=>tab.evaluate(()=>window.report())))
   if(d.some(x=>!x))throw Error('media interrupted')
   if(i<6||i%5===0)console.log('BENCH',i,JSON.stringify(d))
  }
  if(share!=='off'){
-  const m=await p.evaluate(()=>{const s=frames[1].runShare;s.stop();return s.log})
-  const [a,z]=await p.evaluate(i=>[frames[1].logs.stats[i],frames[1].logs.stats.at(-1)],warm)
+  const m=await tabs[1].evaluate(()=>{const s=window.runShare;s.stop();return s.log})
+  const [a,z]=await tabs[1].evaluate(i=>[window.logs.stats[i],window.logs.stats.at(-1)],warm)
   const draw=m.paint.filter(x=>x[0]>=a.time&&x[0]<z.time)
   const delays=draw.map(x=>x[1]).sort((a,b)=>a-b)
   console.log('SCREEN',JSON.stringify({seen:m.seen,producerSkipped:m.skipped,repairs:m.repairs,error:m.error,
@@ -56,8 +71,8 @@ try{
   check(delays[0]>=0&&delays.at(-1)<200,'screen-latency')
   if(m.error||!draw.length)process.exitCode=1
  }
- const result=await p.evaluate(()=>Array.from(frames,f=>f.logs))
- await p.evaluate(()=>frames[0].phone.action("end"))
+ const result=await Promise.all(tabs.map(tab=>tab.evaluate(()=>window.logs)))
+ await tabs[0].evaluate(()=>window.phone.action("end"))
  for(const [i,{frames,stats}] of result.entries()){
   const a=stats[warm],z=stats.at(-1),sec=(z.time-a.time)/1000
   const set=frames.slice(a.n,z.n),hi=set.filter(x=>x[1]===1920&&x[2]===1080)
@@ -79,4 +94,4 @@ try{
  console.log('TARGET',share,pass?'MET':'NOT_MET',reasons.join(','))
  if(!pass)console.log('::warning::1080p60 under 200ms not met on this runner: '+reasons.join(','))
  if(!pass&&process.env.STRICT==='true')process.exitCode=1
-}finally{await b.close()}
+}finally{await Promise.all(browsers.map(b=>b.close()))}
