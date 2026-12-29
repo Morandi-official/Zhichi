@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        client: ['31e244ec4b84c25bf2eb1ab225507ba1e988f70c']
+        client: ['09df31e3889a040f662caacc64196eff20a42f9e']
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
