@@ -195,12 +195,36 @@ function validStill(buf){
 let peer,heartbeat,sid,bond,film,cid;
 const signal=(t,op,props)=>peer.send(JSON.stringify({t,op,...props}));
 const view={active:false,views:0,music:0,frames:0,bad:0,ended:false,cam:0,talk:false,dropped:false,cinema:false,closed:false,playing:0,progress:0};
+// One guest clock. These are inter-arrival times, not glass-to-glass
+// latency. The 1080p synthetic input can be resized by the real fallback.
+let firstCam,lastCam
+Object.assign(view,{maxGap:0,gaps400:0,firstToLast:0,lastWidth:0,lastHeight:0})
+function cameraPacket(data){
+ const t=performance.now()
+ if(lastCam!=null){
+  const gap=t-lastCam
+  view.maxGap=Math.max(view.maxGap,Math.round(gap))
+  if(gap>=400)view.gaps400++
+ }else firstCam=t
+ lastCam=t
+ view.firstToLast=Math.round(t-firstCam)
+ view.cam++
+ for(let i=20;i+9<data.length;){
+  if(data[i]!==255)break
+  const tag=data[i+1],len=data.readUInt16BE(i+2)
+  if(len<2||i+2+len>data.length||tag===218)break
+  if([192,193,194].includes(tag)&&len>=8){
+   view.lastHeight=data.readUInt16BE(i+5);view.lastWidth=data.readUInt16BE(i+7);break
+  }
+  i+=2+len
+ }
+}
 function arrive(data,binary){
  if(binary){
   if(data[0]===0x43){
    if(!cid||data.length<=10||data.toString('hex',2,10)!==cid){view.bad++;view.callError=true}
    else if(view.talk&&data[1]===1&&data.length>21&&data.readUInt16BE(18)===0xffd8&&
-           data.readUInt16BE(data.length-2)===0xffd9)view.cam++;
+           data.readUInt16BE(data.length-2)===0xffd9)cameraPacket(data);
    return
   }
   if(data[0]===0x57){

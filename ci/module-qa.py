@@ -242,6 +242,7 @@ def live_module(reader,command,await_state,host,case,landing):
         start=same()['cam']
         end=await_state(lambda s:s['cam']>=start+3 or s['dropped'],'no-moving-camera')
         same()
+        print('CHECK relay',case,label,'frames durationMs maxGapMs count400 lastWidth lastHeight',end['cam'],end['firstToLast'],end['maxGap'],end['gaps400'],end['lastWidth'],end['lastHeight'],flush=True)
         print('PASS live media',case,label,'new call frames',end['cam']-start,flush=True)
     try:
         check(command('hg-call').get('ok'),'call-request')

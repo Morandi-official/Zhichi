@@ -36,14 +36,14 @@ def inject(ci):
 }"""
     assert s.count(capture)==1 and s.count('const engine=nativeSupported();')==1
     phone.write_text(s.replace('const engine=nativeSupported();','const engine=false;').replace(capture,"""async function getTracks(mic,video){
- const c=document.createElement('canvas');c.width=320;c.height=180;
- const g=c.getContext('2d'),stream=c.captureStream(12);
+ const c=document.createElement('canvas');c.width=1920;c.height=1080;
+ const g=c.getContext('2d'),stream=c.captureStream(30);
  let n=0;
  const timer=setInterval(()=>{
   if(!stream.active){clearInterval(timer);return}
-  g.fillStyle='#135';g.fillRect(0,0,320,180);g.fillStyle='#acf';
-  g.fillRect((n++*7)%310,0,10,180)
- },85);
+  g.fillStyle='#135';g.fillRect(0,0,c.width,c.height);g.fillStyle='#acf';
+  g.fillRect((n++*29)%1860,0,60,c.height)
+ },33);
  if(mic){
   const ac=new AudioContext(),output=ac.createMediaStreamDestination();
   const source=ac.createConstantSource();source.offset.value=0;
@@ -149,6 +149,7 @@ def exercise(reader,command,await_state,host):
         if not after['cinema'] or not reader['hg_foreground']():fail('hg-delayed-return')
         check(after['cam']>state['cam']>view['cam'],'hg-no-call-after-entry')
         check(after['progress']>state['progress']+3000,'hg-no-continuous-playback')
+        print('CHECK hg synthetic HD source, relay arrivals',after['cam'],after['firstToLast'],after['maxGap'],after['gaps400'],after['lastWidth'],after['lastHeight'],flush=True)
         print('CHECK in-player progress ms, additional camera frames',after['progress'],after['cam']-state['cam'],flush=True)
         print('PASS paired Hongguo native play, moving episode clock and uninterrupted call ID',after['playing'],after['progress'],flush=True)
         check(command('hg-exit').get('ok'),'hg-guest-exit')
