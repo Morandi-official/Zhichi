@@ -91,6 +91,13 @@ def exercise(reader,command,await_state,host):
         def hit(rows):
             return next((k for k,x,y in rows if '红果TV' in ''.join(k.split()) and y<1030),None)
         rows=reader['wait_for'](hit,25)
+        # Mini video overlaps the rightmost theatre card on small screens.
+        pos=reader['locate'](rows,'展开通话')
+        if pos:
+            sh('input','swipe',str(pos[0]),str(pos[1]),'110','830','520')
+            time.sleep(.5)
+            rows=reader['wait_for'](hit,10)
+            print('CHECK mini moved',pos,reader['locate'](rows,'展开通话'),flush=True)
         def launch(rows):
             x,y=reader['locate'](rows,hit(rows))
             print('CHECK hg tile centre',x,y,flush=True)
