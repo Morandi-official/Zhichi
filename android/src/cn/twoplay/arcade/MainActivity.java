@@ -653,8 +653,8 @@ public final class MainActivity extends Activity {
     }
     private void hideVisible(){
         readerTouch=musicTouch=-5000;
-        foreground=false;music.miniClose();
-        sand.activity(false);cinema.pausePanel();gameRefresh();
+        sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
+        music.miniClose();
     }
     @Override protected void onPause() {
         readerVoice.stop();

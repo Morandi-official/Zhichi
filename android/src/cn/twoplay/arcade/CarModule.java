@@ -108,6 +108,10 @@ public final class CarModule {
 
                 }
                 @Override public void onActivityCreated(Activity a, Bundle b) {}
+                @Override public void onActivityPostCreated(Activity a, Bundle b) {
+                    if ("com.netease.cloudmusic.iot.app.LoadingActivity".equals(a.getClass().getName()))
+                        CarPrompt.watch(a);
+                }
                 @Override public void onActivityResumed(Activity a) {
                     if (Build.VERSION.SDK_INT<35 || !("cn.twoplay.arcade.CarHome".equals(a.getClass().getName())
                             || MAIN.equals(a.getClass().getName()))) return;
