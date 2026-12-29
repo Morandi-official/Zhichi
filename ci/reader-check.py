@@ -849,6 +849,28 @@ def measure_car(probe,car,phase,prior_pid,cutoff):
     isolated()
 
 
+def car_window_snapshot(tag,probe,car,loading,nodes):
+    # Restrict diagnostics to an offline test in the disposable AVD.
+    # Do not emit accessibility trees, URLs, identifiers or arbitrary text.
+    isolated()
+    sample=[]
+    chips=[]
+    for n in nodes:
+        bounds=n.get('bounds','')
+        if not re.fullmatch(r'\[\d+,\d+\]\[\d+,\d+\]',bounds):continue
+        cls=n.get('class','').split('.')[-1]
+        if not re.fullmatch('[A-Za-z]{1,25}',cls):cls='View'
+        flags=('C' if n.get('clickable')=='true' else '')+('S' if n.get('scrollable')=='true' else '')
+        if len(sample)<24:sample.append(cls+flags+bounds)
+        for key in ('text','content-desc'):
+            label=n.get(key,'').strip()
+            if re.fullmatch(r'[一-龥]{1,8}',label) and label not in chips and len(chips)<14:chips.append(label)
+    print('CHECK car display',tag,'RN, loading, nodes, short menu',probe['resumed'](car),
+          probe['resumed'](loading),len(nodes),chips,flush=True)
+    for i in range(0,len(sample),6):
+        print('CHECK car viewport',tag,*sample[i:i+6],flush=True)
+
+
 def test_car(landing,reopen=False,warm=False,back_only=False):
     check(os.getenv('CONFIRM_OFFLINE_CAR')=='true','no-car-opt-in')
     step('original car UI from signed-in fixture profile, offline')
@@ -872,6 +894,10 @@ def test_car(landing,reopen=False,warm=False,back_only=False):
         cutoff=max((r['IntendedVsync'] for r in car_gfx(previous,False)),default=0) if previous else 0
         open_profile_item('网易云')
         accepted=False
+        inspect_car=(os.getenv('MEDIA_CASE')=='car' and os.getenv('HANDOFF_TEST')=='true' and
+                     os.getenv('RUNNER_ENVIRONMENT')=='github-hosted')
+        short=0
+        inspected=False
         end=time.monotonic()+70
         while time.monotonic()<end:
             time.sleep(.8)
@@ -899,6 +925,23 @@ def test_car(landing,reopen=False,warm=False,back_only=False):
                 continue
             hits=sum(1 for t in ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM','每日推荐','排行榜','本地音乐','收藏') if t in labels)
             print('CHECK car controls',len(nodes),hits,flush=True)
+            if inspect_car and (accepted or reopen):
+                if short==0 and not inspected:
+                    car_window_snapshot('cold',probe,car,loading,nodes)
+                short=short+1 if hits<=1 else 0
+                if short>=2 and not inspected:
+                    inspected=True
+                    try:
+                        sh('wm','user-rotation','lock','1')
+                        time.sleep(5)
+                        rotated=[n for n in probe['ui']() if n.get('package')==APP]
+                        car_window_snapshot('landscape',probe,car,loading,rotated)
+                    finally:
+                        sh('wm','user-rotation','lock','0')
+                    time.sleep(5)
+                    restored=[n for n in probe['ui']() if n.get('package')==APP]
+                    car_window_snapshot('restored',probe,car,loading,restored)
+                    continue
             if active(car) and hits>=2 and len(nodes)>=5:
                 time.sleep(4)
                 check(active(car) and sh('pidof',APP+'.music',soft=True),'player-gone')
