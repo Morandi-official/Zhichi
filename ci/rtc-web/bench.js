@@ -1,6 +1,27 @@
 import {Phone} from './calls/phone.js'
 import {store} from './platform.js'
 const who=location.pathname==='/left'?0:1
+// Only log dimensions and exception classes if API calls fail. Do not log
+// device identifiers, SDP, media, ICE addresses or arbitrary errors.
+function traceMethod(owner,name){
+ const original=owner[name]
+ if(!original)return
+ owner[name]=function(req){
+  const onError=e=>console.log('QA '+[name,who,e?.name,e?.constraint].join(','))
+  try{
+   const result=original.call(this,req)
+   result.then(()=>{
+    if(name==='applyConstraints'){
+     const d=this.getSettings()
+     console.log('QA resize '+[who,req?.height?.ideal,req?.frameRate?.ideal,d.width,d.height,d.frameRate])
+    }
+   },onError)
+   return result
+  }catch(e){onError(e);throw e}
+ }
+}
+traceMethod(MediaStreamTrack.prototype,'applyConstraints')
+traceMethod(RTCRtpSender.prototype,'setParameters')
 const room=()=>({code:'six',phase:'lobby',seat:who,players:[{name:'one',online:true},{name:'two',online:true}]})
 store('callQuality',window.testQuality==='auto'?0:5)
 const link={ws:{bufferedAmount:0},media(){return false},send(t,m){console.log('QA signal',who,m.op);
@@ -36,5 +57,5 @@ window.report=async()=>{
    console.log('QA settings '+[d.width,d.height,d.frameRate,s.camera.getCapabilities().frameRate?.max,s.motion?.limit,s.motion?.canProbe,s.camera.getCapabilities()?.width?.max,s.camera.getCapabilities()?.height?.max])
  }
  log.stats.push(data);
- return [s.motion?.limit,Math.max(0,Math.round((s.motion?.hdUntil-performance.now())/1000)),s.sendFps,data.why,data.sourceFPS,data.sh,data.tx,data.h,data.rx,s.asked,data.n,Math.round(log.frames.at(-1)?.[6]-log.frames.at(-1)?.[5])]
+ return [s.motion?.limit,Math.max(0,Math.round((s.motion?.hdUntil-performance.now())/1000)),s.sendFps,data.why,data.sourceFPS,data.sh,s.quality,d.height,d.frameRate,data.tx,data.h,data.rx,s.asked,data.n,Math.round(log.frames.at(-1)?.[6]-log.frames.at(-1)?.[5])]
 }
