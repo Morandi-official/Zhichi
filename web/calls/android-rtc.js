@@ -68,7 +68,7 @@ export class AndroidRtc{
  configure(){
   if(!this.started||this.switching||this.ended)return;
   const options=mode(this.s,this.phone),next=JSON.stringify(options);
-  if(!options.stats)this.stats=null;
+  if(!options.stats)this.stats=this.pendingMetrics=null;
   if(next===this.settings)return;
   this.settings=next;
   this.write('configure',options)
@@ -76,7 +76,8 @@ export class AndroidRtc{
  sample(){
   const {s,phone}=this;
   if(!phone.perfActive||!s.connected||this.switching)return {};
-  const m=this.stats&&performance.now()-this.at<4000?this.stats:{};
+  const m=this.stats&&performance.now()-this.at<4000?{...this.stats,...this.pendingMetrics}:{};
+  this.pendingMetrics=null;
   return {...m,cPath:1,cHot:+!!s.hot,cLoad:+phone.congested,cTier:s.tier}
  }
  place(){
@@ -162,8 +163,16 @@ export class AndroidRtc{
     return;
    case 'stats':{
     if(!phone.perfActive||!s.connected)return;
+    if(performance.now()-this.at>=4000)this.pendingMetrics=null;
     this.stats={};this.at=performance.now();
     for(const [k,v] of Object.entries(data))if(k.startsWith('c')&&metric(k,v))this.stats[k]=v;
+    // Native polls run more often than paired uploads. A freeze in the
+    // first second of the window must survive the next healthy poll.
+    const pending=this.pendingMetrics??={};
+    if(this.stats.cViewMax!=null)pending.cViewMax=Math.max(pending.cViewMax??0,this.stats.cViewMax);
+    for(const key of ['cFreezeN','cNackN','cPliN']){
+     if(this.stats[key]!=null)pending[key]=Math.min(65535,(pending[key]??0)+this.stats[key])
+    }
     s.rtcSample={turn:data.cIce===2};
     if(data.cLimit===1||data.cLimit===2)s.rtcBusyUntil=this.at+2100;
     return

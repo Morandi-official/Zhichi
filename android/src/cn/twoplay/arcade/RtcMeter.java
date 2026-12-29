@@ -15,7 +15,7 @@ import org.webrtc.RTCStatsReport;
 final class RtcMeter {
     private static final class Window {
         String stream;
-        double stamp,frames,sent=Double.NaN,bytes,cost,delays,emitted,packets,sendDelay,lost,nack,pli,freezes;
+        double stamp,frames,sent=Double.NaN,bytes,cost,delays,target,minimum,emitted,packets,sendDelay,lost,nack,pli,freezes;
     }
     private final Window transmit=new Window(),receive=new Window(),voice=new Window();
     private long lastTime,local,remote;
@@ -23,6 +23,27 @@ final class RtcMeter {
     int reason,implementation;
     double sourceFps,txFps;
     boolean voiceArrived,voicePressure;
+    // Only outbound video counters can limit the sender. Inbound NACKs,
+    // the peer's slow camera and audio jitter do not describe this queue.
+    private int elevated,calm;
+    private long holdUntil,expire;
+    boolean easing(long now){return now<expire;}
+    private void observeQueue(long now,double delay){
+        if(!(delay>=0)){
+            elevated=calm=0;
+            holdUntil=expire=0;
+            return;
+        }
+        elevated=delay>=80?Math.min(2,elevated+1):0;
+        if(delay>=250||elevated>=2){
+            holdUntil=now+4500;
+            expire=now+8500;
+            calm=0;
+        }else if(easing(now)){
+            calm=delay<30?calm+1:0;
+            if(calm>=3&&now>=holdUntil)expire=0;
+        }
+    }
     private double bestRTT=Double.POSITIVE_INFINITY;
 
     private static int hardware(Object value) {
@@ -77,10 +98,19 @@ final class RtcMeter {
     }
     private void jitter(JSONObject out,Window prev,Map<String,Object> m,boolean valid,String key) throws JSONException {
         double delay=number(m,"jitterBufferDelay"),emitted=number(m,"jitterBufferEmittedCount");
-        if (emitted>prev.emitted) put(out,key,1000*delta(valid,delay,prev.delays)/(emitted-prev.emitted));
+        double count=delta(valid,emitted,prev.emitted);
+        if(count>0)put(out,key,1000*delta(valid,delay,prev.delays)/count);
+        if(prev==receive){
+            double goal=number(m,"jitterBufferTargetDelay"),min=number(m,"jitterBufferMinimumDelay");
+            if(count>0){
+                put(out,"cJgoal",1000*delta(valid,goal,prev.target)/count);
+                put(out,"cJmin",1000*delta(valid,min,prev.minimum)/count);
+            }
+            prev.target=goal;prev.minimum=min;
+        }
         prev.emitted=emitted;prev.delays=delay;
     }
-    private void video(JSONObject out,RTCStats current,Map<String,RTCStats> all,boolean tx) throws JSONException {
+    private void video(JSONObject out,RTCStats current,Map<String,RTCStats> all,boolean tx,long now) throws JSONException {
         if (current==null) return;
         Window prev=tx?transmit:receive;
         String prefix=tx?"cTx":"cRx";
@@ -114,7 +144,10 @@ final class RtcMeter {
             reason="none".equals(limit)?0:"cpu".equals(limit)?1:"bandwidth".equals(limit)?2:3;
             if (limit!=null) put(out,"cLimit",reason);
             double packets=number(m,"packetsSent"),delay=number(m,"totalPacketSendDelay");
-            if (packets>prev.packets) put(out,"cQMs",1000*delta(valid,delay,prev.sendDelay)/(packets-prev.packets));
+            double count=delta(valid,packets,prev.packets);
+            double queue=count>0?1000*delta(valid,delay,prev.sendDelay)/count:Double.NaN;
+            put(out,"cQMs",queue);
+            observeQueue(now,count>=12&&dt<=2500?queue:Double.NaN);
             prev.packets=packets;prev.sendDelay=delay;
         } else {
             jitter(out,prev,m,valid,"cJbuf");
@@ -177,7 +210,8 @@ final class RtcMeter {
                 if (!outbound && better(s,rx,false)) rx=s;
             }
         }
-        video(out,tx,all,true);video(out,rx,all,false);
+        if(tx==null)observeQueue(now,Double.NaN);
+        video(out,tx,all,true,now);video(out,rx,all,false,now);
         return out;
     }
 }

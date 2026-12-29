@@ -19,7 +19,7 @@ class Rect {
  Rect(int l,int t,int r,int b){this.l=l;this.t=t;this.r=r;this.b=b;}
 }
 class SurfaceTexture {void release(){}}
-class SystemClock {static long elapsedRealtime(){return 500;}}
+class SystemClock {static long now=500; static long elapsedRealtime(){return now;}}
 class Looper {static Looper getMainLooper(){return null;}}
 class Handler {Handler(Looper l){} void post(Runnable r){r.run();}}
 class Gravity {static int TOP=1,LEFT=2,BOTTOM=4,START=8,CENTER=16;}
@@ -135,6 +135,23 @@ public class Tile {
   RtcWindow window=new RtcWindow(web,new EglBase.Context());
   window.layout(position(400,880,true));
   FrameLayout box=tile(host,web);View partner=box.children.get(0);
+  TextureView.SurfaceTextureListener callbacks=(TextureView.SurfaceTextureListener)partner;
+  window.meter(true);
+  for(int i=0;i<31;i++){
+   SystemClock.now+=33;callbacks.onSurfaceTextureUpdated(null);
+  }
+  SystemClock.now+=410;
+  assert window.visibleFps()==22 && window.viewMax==410 && window.viewP95==33;
+  SystemClock.now+=600;
+  assert window.visibleFps()==0 && window.viewMax==1010 && window.viewP95==-1;
+  SystemClock.now+=20;callbacks.onSurfaceTextureUpdated(null);
+  for(int i=0;i<30;i++){SystemClock.now+=33;callbacks.onSurfaceTextureUpdated(null);}
+  assert window.visibleFps()>0 && window.viewMax==1030 && window.viewP95==33;
+  window.meter(false);SystemClock.now+=8000;callbacks.onSurfaceTextureUpdated(null);
+  assert window.visibleFps()==-1 && window.viewMax==-1;
+  window.meter(true);callbacks.onSurfaceTextureUpdated(null);
+  SystemClock.now+=500;callbacks.onSurfaceTextureUpdated(null);
+  assert window.visibleFps()==4 && window.viewMax==500;
   VideoSink remote=window.remote();
   VideoFrame wide=new VideoFrame(1920,1080),tall=new VideoFrame(1080,1920);
   remote.onFrame(wide);assert partner.pos.width==600&&partner.pos.height==1584;

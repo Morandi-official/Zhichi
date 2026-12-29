@@ -14,6 +14,11 @@ function notifyCamera(s){
  native?.cameraActive?.(!!s.camera);
  if(s.camera)native?.cameraBudget?.(s.sendFps===60?60:30)
 }
+function samplePower(s,now){
+ if(!s.thermalAt||now>=s.thermalAt){
+  s.hot=!!native?.powerLimited?.();s.thermalAt=now+3000
+ }
+}
 // Keep the wire and stored codes stable across releases. The two
 // intermediate tiers remain available to the congestion controller.
 function selectedTier(){
@@ -427,7 +432,12 @@ export class Phone{
   if(!s.android){s.output=speechOutput(s.ctx);s.output.gain.value=outputLevel('call')}
   s.phase='talk';s.since=performance.now();s.mini=true;
   this.mix(true);native?.callActive?.(true);notifyCamera(s);this.draw();
-  if(s.android)s.android.connect();
+  if(s.android){
+   // The first start must already reflect thermal and power-saver limits.
+   // A configure right after start would tear down the opening Camera2 session.
+   samplePower(s,performance.now());
+   s.android.connect()
+  }
   this.tune(s,true);s.tick=setInterval(()=>this.tune(s),1000);
   if(s.android)return;
   this.rtc(s).catch(()=>this.fallback(s))
@@ -625,8 +635,10 @@ export class Phone{
  }
  tune(s,force=false){
   if(s!==this.s)return;
+  const now=performance.now();
+  samplePower(s,now);
   this.syncPerf(s);
-  const now=performance.now(),queue=s.relay?
+  const queue=s.relay?
    (this.link.mediaPending?.('C')??this.link.ws?.bufferedAmount??0):0;
   if(s.modeRetries&&!s.changing&&now>=s.repeatMode&&(this.link.ws?.bufferedAmount??0)<8192){
    if(this.send(s,'mode',info(s)))s.modeRetries--;
@@ -637,9 +649,6 @@ export class Phone{
   // about available camera bandwidth. Only sustained stalls count on
   // the relay. While gaming, keep the stricter input/voice safeguards.
   const game=!!s.playing,transport=!!s.relay&&!game;
-  if(!s.thermalAt||now>=s.thermalAt){
-   s.hot=!!native?.powerLimited?.();s.thermalAt=now+3000
-  }
   if(s.android){
    s.android.configure();
    s.videoPath=this.videoPath(s);this.view.update(s);s.android.place();

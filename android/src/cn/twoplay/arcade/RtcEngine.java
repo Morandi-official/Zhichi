@@ -361,10 +361,17 @@ final class RtcEngine {
         if (h==0||h==360||h==540||h==720||h==1080) requested=h;
     }
 
+    private int captureHeight(){
+        int h=requested==0?1080:requested;
+        return hot?Math.min(h,720):h;
+    }
+
+    private int captureFps(){return captureHeight()>=720&&!hot?60:30;}
+
     void update(JSONObject o){
         post(()->{
             boolean enabled=video,wasFront=front,wasMuted=muted,wasHot=hot;
-            int old=requested;
+            int old=requested,oldHeight=captureHeight(),oldFps=captureFps();
             double previousVolume=volume;
             read(o);
             if (peer==null) return;
@@ -373,7 +380,12 @@ final class RtcEngine {
                 peer.setAudioRecording(!muted);
             }
             if (speaker!=null && volume!=previousVolume) speaker.setVolume(volume);
-            if (enabled!=video || wasFront!=front || requested!=old || wasHot!=hot){
+            // Auto and 1080p can request the same sensor stream, as can
+            // several tiers when hot. Keep the sensor, EGL and pace history.
+            // Explicit changes after a camera failure may still retry.
+            boolean retarget=(requested!=old || wasHot!=hot) &&
+                    (oldHeight!=captureHeight() || oldFps!=captureFps() || !camera.onPrimaryRequest());
+            if (enabled!=video || video && (wasFront!=front || retarget)){
                 capture();
             } else applyRate();
         });
@@ -391,10 +403,7 @@ final class RtcEngine {
         }
         if (!allowed(Manifest.permission.CAMERA)){fail("permission");return;}
         pace.reset(SystemClock.elapsedRealtime());
-        int h=requested==0?1080:requested;
-        if (hot) h=Math.min(h,720);
-        int fps=h>=720&&!hot?60:30;
-        camera.start(front,h,fps);
+        camera.start(front,captureHeight(),captureFps());
         applyRate();
     }
 
@@ -405,7 +414,10 @@ final class RtcEngine {
         int fps=pace.fps(camera.fps());
         int budget=height>=1080?(fps>30?6200000:3600000):
                 height>=720?(fps>30?3200000:1900000):height>=540?1150000:580000;
-        if (busy) budget=budget*4/5;
+        // Let the WebRTC controller keep its own lower estimate. On a
+        // verified send backlog reserve some headroom once, even at 30 Hz.
+        // Don't compound with the sharing limit or change capture format.
+        if (busy||meter.easing(SystemClock.elapsedRealtime())) budget=budget*4/5;
         String plan=height+"/"+fps+"/"+budget;
         if (plan.equals(lastPlan)) return;
         RtpParameters parameters=sender.getParameters();
