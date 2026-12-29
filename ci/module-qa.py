@@ -289,11 +289,19 @@ def live_module(reader,command,await_state,host,case,landing):
         check(s['online'] and s['active'] and not s['ended'] and not s['bad'],'unexpected-disconnect')
         check(s['talk'] and not s['dropped'],'dropped-call')
         return s
+    rn=app+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
+    def diag(label):
+        raw=sh('logcat','-d','-v','raw','-s','MotionQA:I','*:S',soft=True)
+        alive=sh('pidof',app,soft=True)==host
+        print('CHECK qa',label,'host',alive,'rn focused',probe['resumed'](rn),'events',
+              re.findall(r'^CS[0-9]{1,3}$',raw,re.M)[-34:],'web',re.findall(r'MQ[0-9,]{5,64}',raw)[-3:],
+              'host heartbeat',re.findall(r'^HQ[0-9,]{1,60}$',raw,re.M)[-3:],flush=True)
     def frames(label):
-        start=same()['cam']
+        snap=same()
+        start=snap['cam']
         print('CHECK waiting for camera after',label,'starting at',start,flush=True)
         try:
-            end=await_state(lambda s:s['cam']>=start+3 or s['dropped'],'no-moving-camera')
+            end=await_state(lambda s:(s['cam']>=start+3 and s['changes']>=snap['changes']+3) or s['dropped'],'no-moving-camera')
         except reader['ProbeError']:
             if case=='car':
                 # Query only the disposable AVD and keep aggregate counters.
@@ -356,13 +364,6 @@ def live_module(reader,command,await_state,host,case,landing):
             else:raise reader['ProbeError']('mini-reentry-unstable')
             tap(track_rows,'打开网易云音乐车机版')
             print('CHECK single tap on stable miniature title',flush=True)
-            rn=app+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
-            def diag(label):
-                raw=sh('logcat','-d','-v','raw','-s','MotionQA:I','*:S',soft=True)
-                alive=sh('pidof',app,soft=True)==host
-                print('CHECK qa',label,'host',alive,'rn focused',probe['resumed'](rn),'events',
-                      re.findall(r'^CS[0-9]{1,3}$',raw,re.M)[-34:],'web',re.findall(r'MQ[0-9,]{5,64}',raw)[-3:],
-                      'host heartbeat',re.findall(r'^HQ[0-9,]{1,60}$',raw,re.M)[-3:],flush=True)
             try:
                 shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-car-sharing')
             except reader['ProbeError']:
@@ -432,11 +433,15 @@ def live_module(reader,command,await_state,host,case,landing):
                 if viewport in ('car-jpeg','car-clock','car-bound','car'):
                     # Keep a fast path under the foreground player beyond
                     # the earlier stall as well. Retain 25 s per moving check.
-                    while time.monotonic()-opened_at<170:
+                    while time.monotonic()-opened_at<180:
+                        baseline=same()
                         time.sleep(10)
                         frames('sustained foreground car')
                         diag('rolling')
-                        print('CHECK shared',command('watch-state')['music'],command('watch-state')['frames'],flush=True)
+                        latest=same()
+                        print('CHECK shared heartbeat previews changes maxChangeGap maxStillGap maxHeartbeatGap',
+                              *[latest[k] for k in ('music','frames','changes','maxChangeGap','maxStillGap','maxHeartbeatGap')],flush=True)
+                        check(latest['music']>baseline['music'] and latest['frames']>baseline['frames'],'stalled-car-share')
                 time.sleep(12)
                 check(probe['resumed'](rn),'car-exited')
                 frames('after launch watchdog')
@@ -467,6 +472,9 @@ def live_module(reader,command,await_state,host,case,landing):
         hall=reader['wait_for'](lambda r:find(r,'大厅',True),25)
         if case=='car':tap(hall,'大厅',True)
         frames('returned to hall')
+        last=same()
+        print('CHECK final changes maxChangeGap maxStillGap maxHeartbeatGap',
+              *[last[k] for k in ('changes','maxChangeGap','maxStillGap','maxHeartbeatGap')],flush=True)
         check(app not in reader['adb']('logcat','-b','crash','-d','-v','raw',soft=True),'application-crash')
         sh('input','keyevent','KEYCODE_HOME')
         await_state(lambda s:s['dropped'] or s['ended'],'no-real-background-stop')

@@ -40,7 +40,7 @@ def instrument(folder):
     hook(session,'out.send(HIDDEN,null);',log(8))
     ui=folder/'CarWindow.java'
     hook(ui,'if(!room.equals(sid)){revoke();sid=room;', 'android.util.Log.i("MotionQA","CS"+(room.isEmpty()?10:9));')
-    if os.environ.get('CAR_VIEWPORT')=='car-bound':
+    if os.environ.get('CAR_VIEWPORT')=='car-bound' and not (folder/'RoomLink.java').exists():
         # Isolate process priority as a variable. Only a visible, in-app
         # window binds the host and releases it automatically on stop.
         (folder/'ProbeLink.java').write_text("""package cn.twoplay.arcade;

@@ -202,8 +202,8 @@ const signal=(t,op,props)=>peer.send(JSON.stringify({t,op,...props}));
 const view={active:false,views:0,music:0,frames:0,bad:0,ended:false,cam:0,talk:false,dropped:false,cinema:false,closed:false,playing:0,progress:0};
 // One guest clock. These are inter-arrival times, not glass-to-glass
 // latency. The 1080p synthetic input can be resized by the real fallback.
-let firstCam,lastCam
-Object.assign(view,{maxGap:0,gaps400:0,firstToLast:0,lastWidth:0,lastHeight:0})
+let firstCam,lastCam,lastBytes,lastChange,lastStill,lastMusic
+Object.assign(view,{maxGap:0,gaps400:0,changes:0,maxChangeGap:0,maxStillGap:0,maxHeartbeatGap:0,firstToLast:0,lastWidth:0,lastHeight:0})
 function cameraPacket(data){
  const t=performance.now()
  if(lastCam!=null){
@@ -214,6 +214,13 @@ function cameraPacket(data){
  lastCam=t
  view.firstToLast=Math.round(t-firstCam)
  view.cam++
+ // Only the disposable synthetic moving stripe, without timing or stream headers.
+ // Retain a single digest in process. Never print digests or media.
+ const code=createHash('sha256').update(data.subarray(18)).digest('hex')
+ if(code!==lastBytes){
+  if(lastChange!=null)view.maxChangeGap=Math.max(view.maxChangeGap,Math.round(t-lastChange))
+  lastBytes=code;lastChange=t;view.changes++
+ }
  for(let i=20;i+9<data.length;){
   if(data[i]!==255)break
   const tag=data[i+1],len=data.readUInt16BE(i+2)
@@ -237,7 +244,11 @@ function arrive(data,binary){
    return
   }
   if(!sid||!view.active||data[0]!==0x4d||data.toString('hex',1,17)!==sid||!validStill(data)){view.bad++;view.otherLane=data[0]}
-  else view.frames++;
+  else {
+   const at=performance.now()
+   if(lastStill!=null)view.maxStillGap=Math.max(view.maxStillGap,Math.round(at-lastStill))
+   lastStill=at;view.frames++
+  }
   return
  }
  const m=JSON.parse(data.toString());
@@ -270,7 +281,11 @@ function arrive(data,binary){
  if(m.t==='bond'&&m.op==='end'){view.active=false;view.ended=true}
  if(m.t==='follow'&&m.op==='start')sid=m.sid;
  if(m.t==='follow'&&m.op==='view'&&sid&&sid===m.sid){
-   if(m.d?.music===1)view.music++;
+   if(m.d?.music===1){
+    const at=performance.now()
+    if(lastMusic!=null)view.maxHeartbeatGap=Math.max(view.maxHeartbeatGap,Math.round(at-lastMusic))
+    lastMusic=at;view.music++
+   }
    else view.views++
  }
 }
