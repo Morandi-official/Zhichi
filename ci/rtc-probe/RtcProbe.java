@@ -3,6 +3,11 @@ package cn.twoplay.arcade;
 import android.Manifest;
 import android.app.Activity;
 import android.content.pm.PackageManager;
+import android.content.Intent;
+import android.graphics.BitmapFactory;
+import android.os.ResultReceiver;
+import android.os.SystemClock;
+import android.view.Surface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -30,7 +35,7 @@ public final class RtcProbe extends Activity {
     private WebView view;
     private RtcWindow window;
     private final RtcEngine[] peers=new RtcEngine[2];
-    private boolean refused,finished,stopping;
+    private boolean refused,finished,stopping,soak;
     private int round,up,down,off,opened,stats,shown,encoded,decoded,phase;
     private boolean picture,voice;
     private final AtomicInteger captured=new AtomicInteger(),received=new AtomicInteger();
@@ -38,16 +43,20 @@ public final class RtcProbe extends Activity {
     private final Intervals inputGaps=new Intervals(),decodedGaps=new Intervals();
     private static final class Intervals {
         private long last,max;
-        private int n,slow;
+        private int n,slow,stalls;
         private boolean recording;
-        synchronized void start(){last=max=n=slow=0;recording=true;}
+        synchronized void start(){last=max=n=slow=stalls=0;recording=true;}
         synchronized void add(){
             if(!recording)return;
             long now=android.os.SystemClock.elapsedRealtime();
-            if(last!=0){long gap=now-last;max=Math.max(max,gap);if(gap>=200)slow++;}
+            if(last!=0){long gap=now-last;max=Math.max(max,gap);if(gap>=200)slow++;if(gap>=400)stalls++;}
             last=now;n++;
         }
         synchronized String stop(){recording=false;return n+" max="+max+" ge200="+slow;}
+        synchronized String total(){
+            long gap=last>0?SystemClock.elapsedRealtime()-last:0;
+            return " n="+n+" maxMs="+Math.max(max,gap)+" ge200="+slow+" ge400="+stalls;
+        }
     }
 
     private boolean granted(String name){return checkSelfPermission(name)==PackageManager.PERMISSION_GRANTED;}
@@ -66,7 +75,8 @@ public final class RtcProbe extends Activity {
         root.addView(view,new FrameLayout.LayoutParams(-1,-1));
         setContentView(root);
         refused=!granted(Manifest.permission.CAMERA)||!granted(Manifest.permission.RECORD_AUDIO);
-        ui.postDelayed(()->fail("watchdog"),refused?15000:113000);
+        soak=!refused&&getIntent().getBooleanExtra("soak",false);
+        ui.postDelayed(()->fail("watchdog"),refused?15000:soak?250000:113000);
         view.post(this::begin);
     }
 
@@ -81,12 +91,17 @@ public final class RtcProbe extends Activity {
         if (!refused) {
             window=new RtcWindow(view,egl.getEglBaseContext());
             window.layout(fields("x",0,"y",0,"w",1,"h",1,"left",0,"top",0,"right",1,
-                    "bottom",1,"local",false,"remote",true,"mirror",false));
+                    "bottom",1,"local",soak,"remote",true,"mirror",false,
+                    "mx",.64,"my",.05,"mw",.30,"mh",.24));
             window.meter(true);
         }
+        final VideoSink preview=soak?window.local():null;
         for (int i=0;i<(refused?1:2);i++){
             final int index=i;
-            VideoSink local=f->{if(index==0){inputGaps.add();captured.incrementAndGet();}};
+            VideoSink local=f->{if(index==0){
+                inputGaps.add();captured.incrementAndGet();
+                if(preview!=null)preview.onFrame(f);
+            }};
             VideoSink remote=f->{
                 if(index==1) {
                     decodedGaps.add();received.incrementAndGet();
@@ -142,6 +157,10 @@ public final class RtcProbe extends Activity {
                     }
                     if(index==0 && data.optDouble("cSrcFps",0)>0 && data.optDouble("cTxFps",0)>0) {
                         stats|=1;encoded=data.optInt("cTxCodec");
+                        if (soak) {
+                            txHeight=Math.min(data.optInt("cTxW"),data.optInt("cTxH"));
+                            txFps=data.optInt("cTxFps");hw=data.optInt("cTxHw");
+                        }
                         if (phase==6) Log.i(TAG,"MEASURE tx height="+data.optInt("cTxH")+" fps="+data.optInt("cTxFps")+" hw="+data.optInt("cTxHw"));
                     }
                     if(index==1 && data.optDouble("cRxFps",0)>0) {
@@ -164,7 +183,11 @@ public final class RtcProbe extends Activity {
             } else if (down==3) {
                 clear();
                 if (!stopping) {fail("early-release");return;}
-                if (round==1) ui.postDelayed(RtcProbe.this::begin,1200);
+                if (soak){
+                    finished=true;
+                    Log.i(TAG,"PASS native car soak 180s two peers ten rotations return and teardown");
+                    finish();
+                }else if (round==1) ui.postDelayed(RtcProbe.this::begin,1200);
                 else {
                     finished=true;
                     Log.i(TAG,"PASS native pair Camera2 EGL audio video restart teardown");
@@ -210,6 +233,7 @@ public final class RtcProbe extends Activity {
         if (phase==0 && up==3 && voice && picture && stats==3 && shown>0 &&
                 opened==1 && captured.get()>=4 && received.get()>=3){
             if (encoded!=decoded || encoded==0){fail("codec");return;}
+            if(soak){startSoak();return;}
             phase=6;
             inputGaps.start();decodedGaps.start();
             for(int i=0;i<4;i++){
@@ -219,6 +243,14 @@ public final class RtcProbe extends Activity {
                 },900+2000*i);
             }
             ui.postDelayed(()->{if(!finished&&phase==6)phase=7;},9400);
+        } else if(phase==9){
+            if(hasWindowFocus()&&shown>0&&received.get()>=4&&captured.get()>=4&&stats==3&&up==3&&down==0){
+                Log.i(TAG,"MEASURE returned=1 fps="+fps+" source="+captured.get()+" decoded="+received.get());
+                if(bad>0||opened!=1||surfaces==0){fail("soak-segment");return;}
+                stopping=true;
+                for(RtcEngine e:peers)e.close();
+                return;
+            }
         } else if(phase==7){
             Log.i(TAG,"MEASURE round="+round+" opens="+opened+" source="+inputGaps.stop()+" sink="+decodedGaps.stop());
             if(opened!=1){fail("redundant-open");return;}
@@ -248,18 +280,101 @@ public final class RtcProbe extends Activity {
         }
         ui.postDelayed(this::check,1250);
     }
+    // Long mode uses the same peers and a real cross-process Surface.
+    // The only pixels in the popup are the decoded remote camera frames.
+    private static final String SID="0123456789abcdef0123456789abcdef";
+    private CarStage car;
+    private Surface output;
+    private int surfaces,resizes,segment=-1,bad,priorIn,priorOut,match,txHeight,txFps,hw;
+    private long mark,first;
+    private final Intervals shared=new Intervals(),slice=new Intervals();
+    private final ResultReceiver reports=new ResultReceiver(ui){
+        @Override protected void onReceiveResult(int code,Bundle b){
+            if(finished||stopping||phase!=8||b==null)return;
+            if(code==CarHome.START){
+                if(segment!=-1||!b.getBoolean("separate")){fail("wrong-process");return;}
+                inputGaps.start();decodedGaps.start();shared.start();
+                Log.i(TAG,"MEASURE soak=180 separate=1");
+            }else{
+                if(segment<0||segment!=b.getInt("seg")){fail("segment-order");return;}
+                int in=captured.get(),out=received.get();
+                if(in<=priorIn||out<=priorOut||match<3||b.getInt("match")<3)bad++;
+                Log.i(TAG,"MEASURE seg="+segment+" source="+(in-priorIn)+" sink="+(out-priorOut)+
+                        " txH="+txHeight+" fps="+txFps+" hw="+hw+" publish="+surfaces+" resizes="+resizes);
+                Log.i(TAG,"MEASURE seg="+segment+" jpegMatch="+match+" firstMs="+first+slice.total());
+                if(code==CarHome.END){
+                    if(segment!=CarHome.ROTATIONS||b.getLong("ms")<180000)bad++;
+                    totals();
+                    phase=9;
+                    car.close();car=null;output=null;
+                    shown=stats=0;received.set(0);captured.set(0);
+                    window.meter(false);window.meter(true);
+                    ui.postDelayed(RtcProbe.this::check,1100);
+                    return;
+                }
+            }
+            segment++;mark=SystemClock.elapsedRealtime();first=-1;match=0;
+            priorIn=captured.get();priorOut=received.get();
+            slice.start();
+        }
+    };
+    private void grant(){
+        if(finished||car==null)return;
+        car.follow(SID);
+        ui.postDelayed(this::grant,900);
+    }
+    private void startSoak(){
+        phase=8;
+        car=new CarStage(new CarStage.Output(){
+            public void panel(Surface s,int w,int h){
+                if(s!=null){
+                    if(output==s)resizes++;else surfaces++;
+                }
+                output=s;
+                window.musicSurface(s,w,h);
+            }
+            public void picture(String sid,byte[] jpeg){
+                if(phase!=8||segment<0||!SID.equals(sid))return;
+                BitmapFactory.Options o=new BitmapFactory.Options();
+                o.inJustDecodeBounds=true;
+                BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,o);
+                if(o.outWidth<1||o.outHeight<1||!"image/jpeg".equals(o.outMimeType)){bad++;return;}
+                shared.add();slice.add();
+                if((segment&1)==0?o.outHeight>o.outWidth:o.outWidth>o.outHeight){
+                    if(match++==0)first=SystemClock.elapsedRealtime()-mark;
+                }
+            }
+        });
+        car.call(true);grant();
+        startActivity(new Intent(this,CarHome.class)
+                .putExtra(CarWindow.KEY,CarStage.endpoint(car))
+                .putExtra("proof",CarStage.endpoint(reports)));
+    }
+    private void totals(){
+        Log.i(TAG,"MEASURE source"+inputGaps.total());
+        Log.i(TAG,"MEASURE sink"+decodedGaps.total());
+        Log.i(TAG,"MEASURE jpeg"+shared.total());
+        Log.i(TAG,"MEASURE segment="+segment+" bad="+bad+" opens="+opened+" publish="+surfaces+
+                " resizes="+resizes+" replacements="+Math.max(0,surfaces-1));
+    }
+    private void detachCar(){
+        if(car!=null){car.close();car=null;output=null;}
+    }
     private void clear(){
+        detachCar();
         if(window!=null){window.dispose();window=null;}
         if(egl!=null){egl.release();egl=null;}
     }
     private void fail(String reason){
         if(finished)return;
         finished=true;
+        if(soak){totals();detachCar();}
         Log.e(TAG,"FAIL native pair "+reason);
         for (RtcEngine e:peers) if(e!=null)e.close();
         finish();
     }
     @Override public void onDestroy(){
+        detachCar();
         ui.removeCallbacksAndMessages(null);
         for (RtcEngine e:peers) if(e!=null)e.close();
         super.onDestroy();

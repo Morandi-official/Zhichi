@@ -7,6 +7,10 @@ jobs:
       github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
       github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
       github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
+    strategy:
+      fail-fast: false
+      matrix:
+        client: ['1baa260be5eabe74133e04d48292f9c6aad79d28', 'f81749746355f5cdbcfc9eb60e29e68a98558fb5']
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -22,7 +26,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Check Android 15 permissions, camera, media loopback and restart
         env:
-          CLIENT_SHA: aa926d1cf9565dea8afc863cb782a4a867d4cbde
+          CLIENT_SHA: ${{ matrix.client }}
         run: |
           set -euo pipefail
           env -i GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \

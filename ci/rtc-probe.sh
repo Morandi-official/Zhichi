@@ -18,7 +18,8 @@ mkdir -p "$ANDROID_AVD_HOME" "$base/device"
 echo 'Pinning native engine sources and SDK'
 git init -q "$client"
 git -C "$client" remote add origin https://github.com/Morandi-official/Zhichi.git
-git -C "$client" sparse-checkout set --no-cone '/android/src/cn/twoplay/arcade/Rtc*.java' '/android/src/cn/twoplay/arcade/PlaybackLevel.java'
+git -C "$client" sparse-checkout set --no-cone '/android/src/cn/twoplay/arcade/Rtc*.java' '/android/src/cn/twoplay/arcade/PlaybackLevel.java' \
+    '/android/src/cn/twoplay/arcade/CarStage.java' '/android/src/cn/twoplay/arcade/CarWindow.java'
 git -C "$client" fetch -q --no-tags --depth 1 --filter=blob:none origin "$1"
 test "$(git -C "$client" rev-parse FETCH_HEAD)" = "$1"
 git -C "$client" checkout -q --detach "$1"
@@ -81,4 +82,4 @@ adb shell wm dismiss-keyguard
 echo 'Android 15 booted'
 fixture="$(realpath ci/rtc-probe/ci.sh)"
 cd "$base/device"
-timeout 420 bash "$fixture" "$client" "$aar"
+timeout 510 bash "$fixture" "$client" "$aar"

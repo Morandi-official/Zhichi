@@ -13,10 +13,10 @@ unzip -p "$aar" classes.jar >rtc.jar
 unzip -p "$aar" "jni/${native#lib/}" >"$native"
 echo '07448a43dc6631a29698f26f8a337af94c4fe24edc5986465624daa42b048686  rtc.jar' | sha256sum -c -
 echo "ef2dc44b37e826464022965daf9c8bf1c4d25efa7d9f0b8d692c6c90fc9ea80b  $native" | sha256sum -c -
-java_files=("$src"/Rtc{Camera,Engine,Meter,Pace,Window}.java "$src"/PlaybackLevel.java)
+java_files=("$src"/Rtc{Camera,Engine,Meter,Pace,Window}.java "$src"/PlaybackLevel.java "$src"/Car{Stage,Window}.java)
 echo 'Building standalone WebRTC test on Android 15'
 javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$ANDROID_JAR:$(dirname "$(command -v d8)")/core-lambda-stubs.jar" \
-    -classpath rtc.jar -d classes "${java_files[@]}" "$fixture/RtcProbe.java"
+    -classpath rtc.jar -d classes "${java_files[@]}" "$fixture/RtcProbe.java" "$fixture/CarHome.java"
 mapfile -t compiled < <(find classes -name '*.class' -type f)
 test "${#compiled[@]}" -gt 1
 d8 --lib "$ANDROID_JAR" --release --min-api 26 --output dex rtc.jar "${compiled[@]}"
@@ -39,7 +39,7 @@ pkg=cn.twoplay.arcade
 exercise() {
     local expected="$1" until=$((SECONDS + $2))
     adb logcat -c
-    adb shell am start -W -n "$pkg/.RtcProbe" > launch.txt
+    adb shell am start -W -n "$pkg/.RtcProbe" --ez soak "${3:-false}" > launch.txt
     grep -q 'Status: ok' launch.txt
     while (( SECONDS < until )); do
         adb logcat -d -v raw -s RtcProof:I '*:S' >probe.log
@@ -53,6 +53,7 @@ exercise() {
         sleep 1
     done
     echo 'Failed to confirm expected loopback result'
+    sed -nE '/^MEASURE [a-zA-Z0-9 .,=_-]{1,152}$/p' probe.log
     # Do not print raw logcat, addresses, SDP, ICE or media.
     sed -nE '/^((PASS|FAIL) |round=[12] phase=)[a-zA-Z0-9 .,=_-]{1,152}$/p' probe.log | tail -10
     adb logcat -b crash -d | sed -nE 's/.*(Rtc[A-Za-z]+[.]java:[0-9]+).*/\1/p' | head -6
@@ -64,3 +65,5 @@ for perm in CAMERA RECORD_AUDIO; do
     adb shell pm grant "$pkg" "android.permission.$perm"
 done
 exercise 'PASS native pair' 130
+adb shell am force-stop "$pkg"
+exercise 'PASS native car soak' 264 true
