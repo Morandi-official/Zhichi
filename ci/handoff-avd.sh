@@ -38,7 +38,9 @@ Path('android/res/raw/duo_ca.pem').write_bytes((Path(os.environ['RUNNER_TEMP'])/
 with (ci/'ephemeral-build.sh').open('x') as f:f.write(s)
 RECIPE
   cd source
-  env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$base" \
+  [[ "$HD_SOURCE" == true || "$HD_SOURCE" == false ]]
+  echo "Synthetic HD input: $HD_SOURCE"
+  env -i HD_SOURCE="$HD_SOURCE" PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$base" \
      JAVA_HOME="$JAVA_HOME_21_X64" bash "$ci/ephemeral-build.sh" "$base/inputs.tar.gz" "$base/test" 166 \
      >"$base/qa-build.log" 2>&1 || { grep -E '^CHECK [a-zA-Z ]+$' "$base/qa-build.log"|tail -3; exit 1; }
   mv "$base/test/unsigned.apk" "$base/unsigned.apk"

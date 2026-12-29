@@ -7,6 +7,10 @@ on:
         type: boolean
         required: true
         default: false
+      hd_source:
+        description: 'Stress with 1920x1080 synthetic input instead of 320x180, both target 30 Hz. Software-only WebView test.'
+        type: boolean
+        default: false
       media_windows:
         description: 'Active partner call while switching app windows (offline tests only)'
         type: choice
@@ -43,6 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
+      HD_SOURCE: ${{ inputs.hd_source }}
       MEDIA_CASE: ${{ matrix.scene }}
       CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
       FOCUS_HG: ${{ inputs.focus_hongguo }}
