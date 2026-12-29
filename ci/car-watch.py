@@ -9,8 +9,6 @@ def instrument(folder):
         assert s.count(mark)==1,mark
         p.write_text(s.replace(mark,mark+ins))
     def log(tag):return 'android.util.Log.i("MotionQA","CS'+str(tag)+'");'
-    hook(app,'private void musicEvent(String state){',
-        'android.util.Log.i("MotionQA","CS"+("shown".equals(state)?11:"background".equals(state)?12:13));')
     hook(app,'if(!"open".equals(op)||!musicLaunchGesture(tap)||!music.available())return false;',log(3))
     hook(app,'if("available".equals(op))return music.available();',log(2))
     hook(app,'readerTouch=musicTouch=-5000;\n                readerVoice.stop();',log(4))
