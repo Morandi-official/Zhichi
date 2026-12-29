@@ -16,7 +16,7 @@ export function negotiatedRepair(pc){
 // actual audio buffer as a bounded hint, not a constant wait or a sender
 // clock. Never delay audio. Ignore stale/cross-track samples and suppress
 // small fluctuations. The receiver still controls its minimum playout.
-export function alignPlayout(s,audio,now){
+export function alignPlayout(s,audio,now,video,roundTrip){
  const r=s.videoReceiver;
  if(!r||!s.peer.video)return;
  const prev=s.audioWindow;
@@ -28,7 +28,11 @@ export function alignPlayout(s,audio,now){
  if(!prev||ssrc!==prev.ssrc||now-prev.now<600||now-prev.now>4500||n<=prev.n||d<prev.d)return;
  const audioMs=1000*(d-prev.d)/(n-prev.n);
  if(!Number.isFinite(audioMs)||audioMs>600)return;
- const wanted=Math.round(Math.min(115,Math.max(0,audioMs)));
+ // At 60 Hz an otherwise clean path can miss display deadlines when
+ // Chromium sees a near-zero target. Leave about two refreshes for
+ // scheduling on low-RTT paths only. Do not grow the voice budget.
+ const high=video?.framesPerSecond>=50&&roundTrip>0&&roundTrip<.065;
+ const wanted=Math.round(Math.min(115,Math.max(high?38:0,audioMs)));
  const prior=s.asked||0;
  if(Math.abs(prior-wanted)<=12)return;
  const ms=prior+Math.max(-20,Math.min(30,wanted-prior));

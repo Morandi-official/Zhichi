@@ -625,7 +625,7 @@ export class Phone{
     s.bestTrip=Math.min((s.bestTrip??Infinity)+.003,roundTrip);
     if(roundTrip>s.bestTrip+.16&&roundTrip>.24)voiceRisk=true
    }
-   alignPlayout(s,audioIn,now);
+   alignPlayout(s,audioIn,now,selected.rx,roundTrip);
    paceCamera(s,videoOut,now,voiceRisk,sourceFps);
    observeRtc(s,videoOut,now);
    if(videoOut?.qualityLimitationReason==='cpu')s.cpuUntil=now+4500;
