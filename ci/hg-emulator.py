@@ -59,7 +59,7 @@ def inject(ci):
 }""")
     if os.environ.get("HD_SOURCE")!="true":
         config=config.replace("c.width=1920;c.height=1080;", "c.width=320;c.height=180;").replace("(n++*29)%1860,0,60,c.height","(n++*7)%310,0,10,c.height")
-    if os.environ.get('CAR_VIEWPORT') in ('car-clock','car-jpeg','car-bound'):
+    if os.environ.get('CAR_VIEWPORT') in ('car-clock','car-jpeg','car-bound','car-return'):
         # A/B control. Only replace the artificial camera. Unlike captureStream,
         # these frames are independent of browser animation and hidden JS timers.
         # Do not call the relay from the clock or touch its timers/transport.
@@ -123,7 +123,7 @@ def inject(ci):
   };
   pack(async blob=>{""")
             relay.write_text(code)
-    if os.environ.get('CAR_VIEWPORT') in ('car','car-clock','car-bound'):
+    if os.environ.get('CAR_VIEWPORT') in ('car','car-clock','car-bound','car-return'):
         entry=bridge.read_text()
         method='@JavascriptInterface public boolean hgReady()'
         entry=entry.replace(method,"""

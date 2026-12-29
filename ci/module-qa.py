@@ -353,32 +353,36 @@ def live_module(reader,command,await_state,host,case,landing):
             def title(rows):
                 if not (find(rows,'上一首') and find(rows,'下一首')):return None
                 return find(rows,'打开网易云音乐车机版')
-            at=None
-            for _ in range(6):
-                check(reader['foreground'](),'reentry-not-profile')
-                track_rows=reader['screen']()
-                target=title(track_rows)
-                if target and target==at:break
-                at=target
-                time.sleep(.3)
-            else:raise reader['ProbeError']('mini-reentry-unstable')
-            tap(track_rows,'打开网易云音乐车机版')
-            print('CHECK single tap on stable miniature title',flush=True)
-            try:
-                shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-car-sharing')
-            except reader['ProbeError']:
-                diag('no-car-sharing')
-                raise
-            diag('opened')
-            check(probe['resumed'](rn),'car-not-foreground')
-            music=sh('pidof',app+'.music')
-            check(music.isdigit(),'car-not-running')
+            def enter_car():
+                baseline=same()
+                at=None
+                for _ in range(6):
+                    check(reader['foreground'](),'reentry-not-profile')
+                    track_rows=reader['screen']()
+                    target=title(track_rows)
+                    if target and target==at:break
+                    at=target
+                    time.sleep(.3)
+                else:raise reader['ProbeError']('mini-reentry-unstable')
+                tap(track_rows,'打开网易云音乐车机版')
+                print('CHECK single tap on stable miniature title',flush=True)
+                try:
+                    shared=await_state(lambda s:s['active'] and s['frames']>baseline['frames'] and s['music']>baseline['music'],'no-car-sharing')
+                except reader['ProbeError']:
+                    diag('no-car-sharing')
+                    raise
+                diag('opened')
+                check(probe['resumed'](rn),'car-not-foreground')
+                music=sh('pidof',app+'.music')
+                check(music.isdigit(),'car-not-running')
+                return shared,music
+            shared,music=enter_car()
             opened_at=time.monotonic()
             def rotation(turn,label,panel):
                 car_panel(reader,rn,turn,host,music,await_state,command,panel)
                 frames(label)
             viewport=os.getenv('CAR_VIEWPORT')
-            if viewport in ('car-phone','car-tablet'):
+            if viewport in ('car-phone','car-tablet','car-return'):
                 # The host setup uses fixed physical coordinates. Resize only
                 # the foreground RN window in the tablet case, then restore them.
                 # Check at least three *additional* frames after every orientation
@@ -448,6 +452,24 @@ def live_module(reader,command,await_state,host,case,landing):
             diag('tested')
             print('PASS car shared JPEG count and heartbeat',shared['frames'],shared['music'],flush=True)
             car_back(reader,rn)
+            if viewport=='car-return':
+                for trial in range(2,5):
+                    reader['wait_for'](lambda r:find(r,'大厅',True),25)
+                    frames('returned to profile '+str(trial-1))
+                    # One new trusted tap per launch. A previous shared frame
+                    # can never satisfy the next opening or orientation gate.
+                    packet,music=enter_car()
+                    print('CHECK active car visit',trial,packet['frames'],packet['music'],flush=True)
+                    try:
+                        rotation(0,'reentry portrait '+str(trial),panel)
+                        sh('wm','user-rotation','lock','1')
+                        rotation(1,'reentry landscape '+str(trial),panel)
+                        sh('wm','user-rotation','lock','0')
+                        rotation(0,'reentry return '+str(trial),panel)
+                    finally:
+                        sh('wm','user-rotation','lock','0')
+                    car_back(reader,rn)
+                print('PASS four player launches during one call',flush=True)
         else:
             entry={'bt':('BT','B站'),'xt':('XT','小红书'),'tree':('星愿圣诞',)}[case]
             label=next((k for k,x,y in rows if any(tag in compact(k) for tag in entry) and 45<y<1050),None)
