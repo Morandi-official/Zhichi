@@ -5,6 +5,29 @@ import {CallStats} from '../web/calls/stats.js';
 import {CallRelay} from '../web/calls/relay.js';
 import {startCamera,sourceSample,observeRtc,assessCamera,backoff,wanted,sending,highGame,fastModes} from '../web/calls/rate.js';
 import {cameraPlan} from '../web/calls/hardware.js';
+// Max frame rate alone cannot promise 1080p60. Require an active FHD
+// track, and let actual send cadence decide whether to continue.
+{
+ const track=(frameRate=60)=>({getSettings:()=>({width:1920,height:1080,frameRate:30}),
+  getCapabilities:()=>({frameRate:{max:frameRate}})});
+ const s={camera:track(),front:true,captureHeight:1080,captureFps:60};
+ startCamera(s,{cameraHighRate:()=>720});assert.equal(wanted(s,1080,1),30);
+ startCamera(s,{cameraHighRate:()=>-1});assert.equal(wanted(s,1080,1),30);
+ s.camera=track(30);startCamera(s,null);assert.equal(wanted(s,1080,1),30);
+ s.camera=track();startCamera(s,null);assert.equal(wanted(s,1080,1),60);
+ let t=1000,n=0;
+ s.sendFps=sending(s,4,t,{frameRate:60});
+ const step=(delta,why='none')=>observeRtc(s,{ssrc:123,encoderImplementation:'libvpx',
+  qualityLimitationReason:why,framesSent:n+=delta},t+=2000);
+ for(let i=0;i<17;i++)step(120);
+ assert.equal(wanted(s,1080,t),60);assert.equal(s.motion.proven,1080);
+ step(120,'cpu');step(120,'cpu');assert.equal(wanted(s,1080,t),30);
+ assert.equal(wanted(s,1080,t+36000),60);
+ startCamera(s,null);s.sendFps=sending(s,4,t,{frameRate:60});
+ step(120);step(45);step(60);assert.equal(wanted(s,1080,t),30);
+ startCamera(s,null);assert.equal(sending(s,4,t,{frameRate:30}),30);
+ assert.equal(sending(s,4,t+2200,{frameRate:30}),30);assert.equal(s.motion.limit,720);
+}
 let now=1000,thermal=false;
 globalThis.performance={now:()=>now};
 globalThis.window=globalThis;

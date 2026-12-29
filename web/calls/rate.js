@@ -22,8 +22,12 @@ export function startCamera(s,native){
  // Some browsers expose a generic max of 30 even on a high-speed sensor.
  // Their limits must also be respected. An already active 60 Hz track can
  // override incomplete vendor tables for its current size.
+ // A generic capability is not guaranteed at every resolution. Only
+ // probe FHD on an actual FHD source without a known native ceiling.
+ // Rejected modes are demoted by resizeCamera/sending for this lens.
+ const probe=max>=58&&active===1080?1080:max>=58?720:0;
  const limit=live>=58&&active?active:
-   hw<0||max>0&&max<58?0:hw===1080||hw===720?hw:max>=58?720:0;
+   hw<0||max>0&&max<58?0:hw===1080||hw===720?hw:probe;
  // Keep initial ceilings distinct from temporary thermal/encoder backoff.
  // 0 unknown, 1 unavailable in a normal session, 2 up to 720p, 3 up to 1080p.
  const lens=hw===1080?3:hw===720?2:hw<0?1:0;
@@ -110,7 +114,11 @@ export function observeRtc(s,out,now){
  }
  const fps=n>=last.n?(n-last.n)*1000/(stamp-last.stamp):out.framesPerSecond;
  const software=/^(libvpx|OpenH264|libaom|c2\.android\.|OMX\.google\.|Software)/i.test(out.encoderImplementation||'');
- observeCamera(s,now,fps<=120?fps:undefined,software?'software':out.qualityLimitationReason)
+ // Software is not itself overload. Let delivered frames prove capacity
+ // and keep the CPU, thermal, bandwidth and stale-report safeguards.
+ // If counters are unavailable retain the conservative software default.
+ const measured=Number.isFinite(fps)&&fps>=0&&fps<=120;
+ observeCamera(s,now,measured?fps:undefined,software&&!measured?'software':out.qualityLimitationReason)
 }
 export function assessCamera(s,now,pressure){
  const r=s.motion;
