@@ -66,10 +66,22 @@ class View {
     void removeOnLayoutChangeListener(OnLayoutChangeListener l){ assert listener==l;listener=null; }
     void rotate(int w,int h){ listener.onLayoutChange(this,0,0,w,h,0,0,h,w); }
 }
-class Activity {
+class WindowManager {
+    static class LayoutParams {
+        static final int ROTATION_ANIMATION_SEAMLESS=3;
+        int rotationAnimation;
+    }
+}
+class Window {
+    WindowManager.LayoutParams p=new WindowManager.LayoutParams();
+    WindowManager.LayoutParams getAttributes(){return p;}
+    int updates;
+    void setAttributes(WindowManager.LayoutParams v){p=v;updates++;}
     View view=new View();
-    Activity getWindow(){ return this; }
     View getDecorView(){ return view; }
+}
+class Activity extends Window {
+    Window getWindow(){return this;}
 }
 class CarHome extends Activity {}
 class SystemClock { static long elapsedRealtime(){return 400;} }
@@ -99,8 +111,15 @@ class RotationTest {
     void test(){
         Activity reader=new Activity();
         show(reader); assert reader.view.listener==null;
+        rotation(true);assert reader.updates==0;
         CarHome player=new CarHome();
         show(player);show(player);
+        rotation(true);rotation(true);
+        assert player.updates==1&&player.p.rotationAnimation==3;
+        rotation(false);assert player.p.rotationAnimation==0;
+        rotation(true);player.p.rotationAnimation=2;rotation(false);
+        assert player.p.rotationAnimation==2;
+        rotation(true);
         View v=player.view;
         int old=generation;
         v.rotate(1080,2460);
@@ -120,6 +139,7 @@ class RotationTest {
         assert pictures==1 && lastHash==45;
         View.OnLayoutChangeListener late=v.listener;
         int prior=releases;hide(player); assert v.listener==null && releases==prior+1;
+        assert player.p.rotationAnimation==2&&savedRotation==null;
         show(new CarHome());
         assert v.observer.focus==null;
         int before=requests;

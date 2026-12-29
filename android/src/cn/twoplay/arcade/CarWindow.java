@@ -71,6 +71,31 @@ final class CarWindow {
     // fresh one, without touching the room lease or the call surface.
     private View watched;
     private boolean waitingFocus;
+    private Integer savedRotation;
+    // Ask for in-place rotation only while the live call covers CarHome.
+    // This does not change orientation policy, system bars, or FLAG_SECURE.
+    // The platform can decline the hint (e.g. in multi-window mode).
+    private void rotation(boolean on){
+        if(watched==null||current==null||on==(savedRotation!=null))return;
+        try{
+            Window w=current.getWindow();
+            WindowManager.LayoutParams p=w.getAttributes();
+            int before=p.rotationAnimation;
+            int seamless=WindowManager.LayoutParams.ROTATION_ANIMATION_SEAMLESS;
+            if(on){
+                if(before!=seamless){
+                    p.rotationAnimation=seamless;
+                    w.setAttributes(p);
+                }
+                savedRotation=before;
+            }else if(before==seamless&&savedRotation!=seamless){
+                // A newer preference set by the player takes precedence.
+                p.rotationAnimation=savedRotation;
+                w.setAttributes(p);
+            }
+        }catch(RuntimeException ignored){ /* window already detached */ }
+        finally{if(!on)savedRotation=null;}
+    }
     private int surfaceMisses;
     // A transient window-focus gap can cover the only layout callback of a
     // rotation. Wake the normal privacy-checked path instead of waiting 240ms.
@@ -111,6 +136,7 @@ final class CarWindow {
     void hide(Activity a){
         if(current==null||a!=current)return;
         if(watched!=null){
+            rotation(false);
             watched.removeOnLayoutChangeListener(resize);
             ViewTreeObserver tree=watched.getViewTreeObserver();
             if(tree.isAlive())tree.removeOnWindowFocusChangeListener(focus);
@@ -132,6 +158,7 @@ final class CarWindow {
     private boolean active(){return !closed&&current!=null&&!sid.isEmpty()&&SystemClock.elapsedRealtime()<leaseEnd;}
     private void update(){
         if(closed||current==null)return;
+        rotation(talking);
         dependency.update(current,talking,leaseEnd);
         View root=current.getWindow().getDecorView();
         if(wantCall&&popup==null)root.post(this::showPanel);
