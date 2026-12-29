@@ -29,6 +29,7 @@ class MainActivity extends Base {
         void video(boolean enable){preview=enable;}
         boolean switching(){return open;}
         void home(){open=false;}
+        void miniClose(){}
         void close(){open=false;}
     }
     static class JSONObject {static String quote(String s){return s;}}

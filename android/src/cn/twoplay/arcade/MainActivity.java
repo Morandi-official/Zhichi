@@ -654,6 +654,7 @@ public final class MainActivity extends Activity {
     private void hideVisible(){
         readerTouch=musicTouch=-5000;
         sand.activity(false);cinema.pausePanel();foreground=false;gameRefresh();
+        music.miniClose();
     }
     @Override protected void onPause() {
         readerVoice.stop();
@@ -834,6 +835,33 @@ public final class MainActivity extends Activity {
                     return Boolean.toString(music.control((String)type,(String)key,0));
             }catch(org.json.JSONException|RuntimeException ignored){}
             return "false";
+        }
+        // This is the local card, not a capability delegated to a room.
+        // Poll an in-memory snapshot only. Transport needs one fresh physical tap.
+        @JavascriptInterface public String musicMini(String token,String op,String track,int pos){
+            if(owner!=game||owner!=musicPage||op==null||track==null||!profile.memberAllows(token))return "null";
+            if("close".equals(op)){
+                runOnUiThread(()->{if(owner==musicPage)music.miniClose();});
+                return "true";
+            }
+            if(!foreground||music.visible())return "null";
+            if("status".equals(op))return music.miniStatus();
+            // As for opening the player, a call bubble elsewhere is fine.
+            // The gesture collector rejects a covered touch at any point.
+            long tap=musicTouch;
+            if(!musicLaunchGesture(tap)||track.isEmpty()||track.length()>64||!track.matches("[a-zA-Z0-9_-]+")||
+                    !("seek".equals(op)?pos>=0&&pos<86400000:pos==0&&
+                        ("play".equals(op)||"pause".equals(op)||"prev".equals(op)||"next".equals(op))))return "false";
+            runOnUiThread(()->{
+                if(owner!=musicPage||!trusted(owner)||!profile.memberAllows(token)||!foreground||
+                        !hasWindowFocus()||game.getParent()!=stage||music.switching()||sand.active()||
+                        cinema.active()||calls.prompting())return;
+                if(!musicLaunchGesture(tap))return;
+                readerTouch=musicTouch=-5000;
+                if(!music.miniControl(op,track,pos))
+                    owner.evaluateJavascript("window.dispatchEvent(new Event('duoMusicMiniRejected'))",null);
+            });
+            return "true";
         }
         @JavascriptInterface public boolean readerAction(String token,String op,String value){
             if(owner!=game||!profile.allows(token)||op==null||value==null||value.length()>("speak".equals(op)?240000:"fetch".equals(op)?8192:512)||op.length()>20)return false;

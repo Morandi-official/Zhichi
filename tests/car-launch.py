@@ -114,6 +114,7 @@ class MainActivity extends Base {
 """ + take(activity,'private volatile long musicTouch=', 'private boolean musicAway;') \
     + take(activity, 'private void musicInteraction(', '// Only the local WebView') \
     + take(activity, 'private boolean musicLaunchGesture(', '@JavascriptInterface public String musicSession') \
+    + take(activity, '@JavascriptInterface public String musicMini(', '@JavascriptInterface public boolean readerAction(') \
     + take(activity, '@JavascriptInterface public boolean readerAction(', '@JavascriptInterface public String dayAction') \
     + take(session, 'private volatile boolean privatePlayer;', 'private MediaBrowser') \
     + take(session, 'private boolean own(', 'private boolean allowed(') + """
@@ -122,6 +123,41 @@ class MainActivity extends Base {
     void tap(int down,int move,int up){send(0,down);send(2,move);send(1,up);}
     boolean open(){return musicAction("local","open","");}
     boolean read(){return readerAction("local","native","");}
+    int localControls;
+    boolean visible(){return false;}
+    void miniClose(){}
+    String miniStatus(){return "ok";}
+    boolean miniControl(String op,String track,int pos){localControls++;return true;}
+    void evaluateJavascript(String script,Object cb){throw new AssertionError();}
+    String local(){return musicMini("local","pause","4",0);}
+    void checkMini(){
+        assert "ok".equals(musicMini("local","status","",0));
+        assert !"true".equals(local());
+        for(int d=0;d<4;d++)for(int m=0;m<4;m++)for(int u=0;u<4;u++){
+            tap(d,m,u);
+            boolean clear=((d|m|u)&MotionEvent.FLAG_WINDOW_IS_OBSCURED)==0;
+            assert "true".equals(local())==clear;
+            if(clear){
+                int before=localControls;
+                ui.run();
+                assert localControls==before+1 && !"true".equals(local());
+            }
+        }
+        assert localControls==8;
+        tap(0,0,0);
+        assert !"true".equals(musicMini("remote","pause","4",0));
+        assert !"true".equals(musicMini("local","play","",0));
+        assert !"true".equals(musicMini("local","load","4",0));
+        assert !"true".equals(musicMini("local","seek","4",-1));
+        assert !"true".equals(musicMini("local","next","4",42000));
+        assert "true".equals(musicMini("local","seek","4",42000));
+        focused=false;ui.run();focused=true;
+        tap(0,0,0);assert "true".equals(local());authorized=false;ui.run();authorized=true;
+        tap(0,0,0);assert "true".equals(local());SystemClock.time+=2201;ui.run();
+        tap(0,0,0);assert "true".equals(local());foreground=false;ui.run();
+        assert localControls==8 && "null".equals(musicMini("local","status","",0));
+        System.out.println("PASS local playback tap / overlay, stale, background and cross-role rejection");
+    }
     void checkReader(){
         assert !read();
         for(int d=0;d<4;d++)for(int m=0;m<4;m++)for(int u=0;u<4;u++){
@@ -200,6 +236,7 @@ class MainActivity extends Base {
     public static void main(String[] args) throws Exception {
         new MainActivity().check();
         new MainActivity().checkReader();
+        new MainActivity().checkMini();
         ApplicationInfo info=new ApplicationInfo();
         for(String type:new String[]{"short", "long", "wrong"}){
             info.sourceDir=type+".zip";
