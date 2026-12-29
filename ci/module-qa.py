@@ -316,7 +316,24 @@ def live_module(reader,command,await_state,host,case,landing):
             frames('on reader')
         elif case=='car':
             tap(rows,'我的',True)
-            reader['open_profile_item']('打开网易云音乐车机版')
+            # The idle launcher and the live track intentionally share a
+            # label. A tap at the centre of the old full-width launcher can
+            # hit a transport key once the session comes back. Require a
+            # stable, actual miniature target. Send only one tap.
+            def title(rows):
+                if not (find(rows,'上一首') and find(rows,'下一首')):return None
+                return find(rows,'打开网易云音乐车机版')
+            at=None
+            for _ in range(6):
+                check(reader['foreground'](),'reentry-not-profile')
+                track_rows=reader['screen']()
+                target=title(track_rows)
+                if target and target==at:break
+                at=target
+                time.sleep(.3)
+            else:raise reader['ProbeError']('mini-reentry-unstable')
+            tap(track_rows,'打开网易云音乐车机版')
+            print('CHECK single tap on stable miniature title',flush=True)
             rn=app+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
             shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-car-sharing')
             check(probe['resumed'](rn),'car-not-foreground')
