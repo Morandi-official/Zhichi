@@ -123,6 +123,33 @@ def inject(ci):
   };
   pack(async blob=>{""")
             relay.write_text(code)
+    if os.environ.get('CAR_VIEWPORT') in ('car','car-clock'):
+        entry=bridge.read_text()
+        method='@JavascriptInterface public boolean hgReady()'
+        entry=entry.replace(method,"""
+        @JavascriptInterface public void qaCount(int t,int frames,int requests,int sent,int cost,int hidden){
+            android.util.Log.i("MotionQA","MQ"+t+","+frames+","+requests+","+sent+","+cost+","+hidden);
+        }
+        """+method)
+        bridge.write_text(entry)
+        measure="""  const t=performance.now();
+  const q=window.motionCounts??=( {at:t,last:0,frames:0,req:0,sent:0,cost:0} );
+  q.frames++;
+  if(t-q.last>=5000){
+   native.qaCount(Math.round(t-q.at),q.frames,q.req,q.sent,q.cost,document.hidden?1:0);q.last=t
+  }
+"""
+        assert config.count("  g.fillStyle='#135'")==1
+        config=config.replace("  g.fillStyle='#135'",measure+"  g.fillStyle='#135'")
+        relay=Path('web/calls/relay.js')
+        code=relay.read_text()
+        for marker,event in [
+            ('  const job=this.wait={jpegAt:now};','  if(window.motionCounts)window.motionCounts.req++;'),
+            ("    this.perf?.sent(w,h,3,false,buffer.byteLength,now);",
+             "    if(window.motionCounts){window.motionCounts.sent++;window.motionCounts.cost=Math.round(performance.now()-now)}")]:
+            assert code.count(marker)==1
+            code=code.replace(marker,event+chr(10)+marker)
+        relay.write_text(code)
     phone.write_text(config)
 
 def exercise(reader,command,await_state,host):

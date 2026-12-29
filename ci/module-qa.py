@@ -292,7 +292,28 @@ def live_module(reader,command,await_state,host,case,landing):
     def frames(label):
         start=same()['cam']
         print('CHECK waiting for camera after',label,'starting at',start,flush=True)
-        end=await_state(lambda s:s['cam']>=start+3 or s['dropped'],'no-moving-camera')
+        try:
+            end=await_state(lambda s:s['cam']>=start+3 or s['dropped'],'no-moving-camera')
+        except reader['ProbeError']:
+            if case=='car':
+                # Query only the disposable AVD and keep aggregate counters.
+                # Do not wake, rotate, or change foreground before collecting.
+                z=command('watch-state')
+                proc=sh('dumpsys','activity','processes',app,soft=True)
+                states=[v for v in proc.split('ProcessRecord{') if (host+':'+app+'/') in v[:112]]
+                focus=sh('dumpsys','window','windows',soft=True)
+                native=any(app+'/com.netease.cloudmusic.' in v for v in focus.splitlines() if 'mCurrentFocus=' in v)
+                print('CHECK stall music focus, awake, host alive',native,'mWakefulness=Awake' in sh('dumpsys','power',soft=True),
+                      sh('pidof',app,soft=True)==host,flush=True)
+                print('CHECK stall host states',sorted(set(re.findall(r'(?:curProcState|setProcState|curAdj|setAdj|frozen|isFrozen|cached|cachedIdle|isCached|shouldFreeze)=(?:[0-9-]{1,5}|true|false)', ' '.join(states)))),flush=True)
+                stamps=sh('logcat','-b','events','-d','-v','raw','-s','am_freeze:I','am_unfreeze:I','*:S',soft=True)
+                print('CHECK freeze events host, music, renderer',sum(host+','+app+',' in u or host+','+app+']' in u for u in stamps.splitlines()),stamps.count(app+'.music'),stamps.count('sandboxed_process'),flush=True)
+                raw=sh('logcat','-b','main','-d','-v','raw','-s','MotionQA:I','*:S',soft=True)
+                print('CHECK samples (elapsed ms, frames produced, JPEG requests, sends, last cost, isHidden)',re.findall(r'MQ[0-9,]{5,64}',raw)[-8:],flush=True)
+                time.sleep(3)
+                last=command('watch-state')
+                print('CHECK after stalled camera deltas camera, app previews, music heartbeat',*[last[key]-z[key] for key in ('cam','frames','music')],flush=True)
+            raise
         same()
         print('CHECK relay',case,label,'frames durationMs maxGapMs count400 lastWidth lastHeight',end['cam'],end['firstToLast'],end['maxGap'],end['gaps400'],end['lastWidth'],end['lastHeight'],flush=True)
         print('PASS live media',case,label,'new call frames',end['cam']-start,flush=True)
