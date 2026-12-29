@@ -78,7 +78,8 @@ final class CarStage extends ResultReceiver {
                 if(s!=null)s.release();
                 unpublish();
             }
-        }else if(code==CarWindow.PANEL_SIZE&&output!=null&&call&&published!=null&&b!=null){
+        }else if(code==CarWindow.PANEL_SIZE&&output!=null&&call&&published!=null&&b!=null&&
+                target==b.getInt("target")){
             int w=b.getInt("w"),h=b.getInt("h");
             if(w>0&&h>0&&published.isValid())output.panel(published,w,h);
         }else if(code==CarWindow.PANEL_SAMPLE&&b!=null&&output!=null&&call&&epoch!=0&&

@@ -109,6 +109,7 @@ class LifecycleCheck {
         final Session cinema=new Session(this);
         long musicTouch,readerTouch;
         static class IdleMusic {
+            void miniClose(){}
             boolean switching(){return false;}
             void close(){}
         }

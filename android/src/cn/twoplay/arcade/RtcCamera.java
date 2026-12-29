@@ -10,7 +10,10 @@ import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Process;
 import android.util.Range;
@@ -180,20 +183,57 @@ final class RtcCamera {
         } catch(Exception e){retry(token);}
     }
 
+    // Some camera HALs choose the sensor mode as they configure outputs.
+    // Supply the same AE range up front only if it is a declared session key.
+    // This is still a regular one-surface call, never a high-speed session.
+    @android.annotation.TargetApi(28)
+    private static final class FastSession {
+        static boolean create(CameraManager service,CameraDevice device,Mode mode,Surface surface,
+                              Handler owner,CameraCaptureSession.StateCallback callback) throws Exception {
+            java.util.List<CaptureRequest.Key<?>> keys=service.getCameraCharacteristics(mode.id)
+                    .getAvailableSessionKeys();
+            if(keys==null || !keys.contains(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE))return false;
+            SessionConfiguration config=new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
+                    Collections.singletonList(new OutputConfiguration(surface)),owner::post,callback);
+            CaptureRequest.Builder request=device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+            request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,mode.ae);
+            config.setSessionParameters(request.build());
+            device.createCaptureSession(config);
+            return true;
+        }
+    }
+
+    private int attempt;
     private void configure(CameraDevice device,int token,Mode selected){
-        if (token!=generation) {device.close();return;}
+        if(token!=generation){device.close();return;}
         camera=device;
-        try {
-            device.createCaptureSession(Collections.singletonList(surface),new CameraCaptureSession.StateCallback(){
-                @Override public void onConfigured(CameraCaptureSession current) {
-                    if (token!=generation) {current.close();return;}
-                    session=current;
-                    try {begin(selected,token);}
-                    catch(Exception e) {retry(token);}
-                }
-                @Override public void onConfigureFailed(CameraCaptureSession current){retry(token);}
-            },owner);
-        } catch(Exception e) {retry(token);}
+        configure(device,token,selected,Build.VERSION.SDK_INT>=28 && selected.fps==60);
+    }
+
+    private void configure(CameraDevice device,int token,Mode selected,boolean hint){
+        final int ticket=++attempt;
+        CameraCaptureSession.StateCallback callback=new CameraCaptureSession.StateCallback(){
+            @Override public void onConfigured(CameraCaptureSession current) {
+                if(token!=generation || ticket!=attempt){current.close();return;}
+                session=current;
+                try {begin(selected,token);}
+                catch(Exception e) {retry(token);}
+            }
+            @Override public void onConfigureFailed(CameraCaptureSession current){
+                if(token!=generation || ticket!=attempt)return;
+                // Retry the original 60 fps path before any 720p30 fallback.
+                if(hint)configure(device,token,selected,false);
+                else retry(token);
+            }
+        };
+        if(hint){
+            try {if(FastSession.create(service,device,selected,surface,owner,callback))return;}
+            catch(Exception ignored) { /* vendor rejected the optional hint */ }
+            configure(device,token,selected,false);
+            return;
+        }
+        try {device.createCaptureSession(Collections.singletonList(surface),callback,owner);}
+        catch(Exception e) {retry(token);}
     }
 
     private void begin(final Mode selected, int token) throws Exception {

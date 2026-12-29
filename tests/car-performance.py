@@ -262,6 +262,10 @@ class Test {
         m.stamp=SystemClock.now;stage.onReceiveResult(CarWindow.PANEL_SAMPLE,m);
         assert timings.equals(Arrays.asList(1000,1000));
         Bundle size=new Bundle();size.putInt("w",200);size.putInt("h",320);
+        size.putInt("target",4);
+        stage.onReceiveResult(CarWindow.PANEL_SIZE,size);
+        assert targets.size()==1; // late resize for a previous panel
+        size.putInt("target",5);
         stage.onReceiveResult(CarWindow.PANEL_SIZE,size);
         assert targets.size()==2&&targets.get(0)==targets.get(1);
         stage.call(false);
