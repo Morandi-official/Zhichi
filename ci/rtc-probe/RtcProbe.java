@@ -46,7 +46,7 @@ public final class RtcProbe extends Activity {
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        FrameLayout root=new FrameLayout(this);
+        FrameLayout root=stage=new FrameLayout(this);
         view=new WebView(this);
         root.addView(view,new FrameLayout.LayoutParams(-1,-1));
         setContentView(root);
@@ -154,6 +154,33 @@ public final class RtcProbe extends Activity {
             }
         }
     }
+    // Keep both native peers and their media tracks alive while the app view
+    // changes parents, then output to the player/reader Surface and back.
+    private FrameLayout stage;
+    private int playerFrames;
+    private android.view.TextureView external;
+    private void reparent(){
+        FrameLayout parent=(FrameLayout)view.getParent();
+        FrameLayout host=new FrameLayout(this);
+        stage.addView(host,new FrameLayout.LayoutParams(-1,-1));
+        parent.removeView(view);
+        host.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        if(parent!=stage)stage.removeView(parent);
+        shown=0;received.set(0);
+    }
+    private void inPlayer(){
+        playerFrames=0;
+        external=new android.view.TextureView(this);
+        external.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener(){
+            public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture s,int w,int h){
+                if(!finished&&window!=null)window.musicSurface(new android.view.Surface(s),w,h);
+            }
+            public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture s,int w,int h){}
+            public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture s){return true;}
+            public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture s){playerFrames++;}
+        });
+        stage.addView(external,new FrameLayout.LayoutParams(196,248));
+    }
     private void check(){
         if(finished||stopping)return;
         int fps=window.visibleFps();
@@ -174,7 +201,16 @@ public final class RtcProbe extends Activity {
             peers[1].update(fields("volume",0.25));
         } else if (phase==2 && opened>=2 && stats==3 && shown>0 &&
                 captured.get()>=4 && received.get()>=3){
-            Log.i(TAG,"PASS round "+round+" decoded camera frames, audio, EGL, close/reopen camera");
+            phase=3;reparent();
+        } else if (phase==3 && shown>0 && received.get()>=4){
+            phase=4;inPlayer();
+        } else if (phase==4 && playerFrames>=4){
+            phase=5;
+            window.musicSurface(null,0,0);
+            stage.removeView(external);external=null;
+            reparent();
+        } else if (phase==5 && shown>0 && received.get()>=4 && up==3 && down==0){
+            Log.i(TAG,"PASS round "+round+" decoded camera, audio, EGL, reopen, two view transfers and player surface frames="+playerFrames);
             stopping=true;
             for(RtcEngine e:peers)e.close();
             return;
