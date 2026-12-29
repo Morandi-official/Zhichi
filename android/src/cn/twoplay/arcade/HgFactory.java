@@ -75,7 +75,7 @@ public final class HgFactory extends ReaderFactory {
                     if(!valid(part,entry.getSize(),hash)||!part.renameTo(apk))throw new IOException("Hongguo integrity");
                 }finally{part.delete();}
             }
-            return module=new Module(apk,context.getClassLoader());
+            return module=new Module(apk);
         }
     }
 
@@ -109,8 +109,14 @@ public final class HgFactory extends ReaderFactory {
         final DelegateLastClassLoader loader;
         final ResourcesLoader resources=new ResourcesLoader();
         final java.lang.reflect.Method theme;
-        Module(File apk,ClassLoader parent) throws Exception {
-            loader=new DelegateLastClassLoader(apk.getAbsolutePath(),parent);
+        Module(File apk) throws Exception {
+            // Both BT and Hongguo package Media3 widgets with the same binary
+            // names. LayoutInflater caches constructors process-wide, keyed by
+            // name, and accepts constructors belonging to *any* parent loader.
+            // Delegate-last with the app as parent could therefore reuse a
+            // BT AspectRatioFrameLayout inside Hongguo's PlayerView. Use only
+            // the framework as parent. The module ships its own dependencies.
+            loader=new DelegateLastClassLoader(apk.getAbsolutePath(),Activity.class.getClassLoader());
             Class<?> screen=loader.loadClass(HgPlayer.ACTIVITY);
             if(screen.getClassLoader()!=loader||!Activity.class.isAssignableFrom(screen))
                 throw new ClassNotFoundException("Hongguo module");

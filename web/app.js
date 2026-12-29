@@ -850,7 +850,12 @@ function visibility(on){
 // when the application itself was hidden. Browser builds still use the DOM.
 let nativeVisibility=false;
 document.addEventListener('visibilitychange',()=>{if(nativeVisibility||cinema.active||document.hidden&&(native?.capturePrompt?.()||native?.sandWindowVisible?.()===true))return;visibility(document.hidden)});
-window.addEventListener('pagehide',()=>visibility(true));
+window.addEventListener('pagehide',()=>{
+ // In the embedded Hongguo window the app is still in the foreground.
+ // Only the Android lifecycle owner can suspend the call during this handoff.
+ if(nativeVisibility&&cinema.active&&cinema.hg)return;
+ visibility(true)
+});
 window.addEventListener('pageshow',()=>{if(!nativeVisibility)visibility(false)});
 window.duoVisibility=on=>{nativeVisibility=!!native;visibility(on)};
 window.duoBack=back;
