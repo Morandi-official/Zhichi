@@ -135,7 +135,7 @@ function geometry(){
 function paintGPU(theta){
  if(!gl){cpuDust(theta,zoom);return}
  gl.viewport(0,0,stage.width,stage.height);gl.clear(gl.COLOR_BUFFER_BIT);
- stepStars=light&&zoom>.31?2:1;planets(false);core();
+ stepStars=light===2?4:light&&zoom>.31?2:1;planets(false);core();
  gl.uniform3f(locs.view,panX,panY,mag);gl.uniform4f(locs.size,W,H,L,R);
  gl.uniform4f(locs.camera,clock,theta,Y,stretch);
  gl.uniform4f(locs.motion,prog,zoom,gal*.10,forward);
