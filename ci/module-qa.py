@@ -29,8 +29,8 @@ def controls(nodes,pkg):
         yield node,title,(x,y,u,v)
 
 
-def layout(nodes,app,module,turn):
-    w,h=(1200,540) if turn else (540,1200)
+def layout(nodes,app,module,turn,panel=(540,1200)):
+    w,h=panel[::-1] if turn else panel
     covers=False
     usable=0
     marked=False
@@ -227,12 +227,12 @@ def switch(reader,rows,expected):
     raise reader['ProbeError']('no-performance-switch')
 
 
-def car_panel(reader,target,turn,host,music,await_state,command):
+def car_panel(reader,target,turn,host,music,await_state,command,panel=(540,1200)):
     # Portrait and landscape are proved independently by system orientation,
     # original RN controls in the viewport and the actual JPEG at the guest.
     check,sh,app=reader['check'],reader['sh'],reader['APP']
     before=command('watch-state')['frames']
-    w,h=(1200,540) if turn else (540,1200)
+    w,h=panel[::-1] if turn else panel
     deadline=time.monotonic()+34
     last=None
     while time.monotonic()<deadline:
@@ -240,7 +240,7 @@ def car_panel(reader,target,turn,host,music,await_state,command):
         check(sh('pidof',app,soft=True)==host and sh('pidof',app+'.music',soft=True)==music,'car-orientation-restart')
         if not probe['resumed'](target):continue
         nodes,rotated=native_probe(reader,'car',turn)
-        cover,usable,_,_=layout(nodes,app,'car',turn)
+        cover,usable,_,_=layout(nodes,app,'car',turn,panel)
         labels=' '.join(t for _,t,(x,y,u,v) in controls(nodes,app) if x+8<=u<=w and y+8<=v<=h)
         hits=sum(key in labels for key in ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM',
                                            '每日推荐','排行榜','本地音乐','收藏'))
@@ -321,16 +321,30 @@ def live_module(reader,command,await_state,host,case,landing):
             check(probe['resumed'](rn),'car-not-foreground')
             music=sh('pidof',app+'.music')
             check(music.isdigit(),'car-not-running')
-            def rotation(turn,label):
-                car_panel(reader,rn,turn,host,music,await_state,command)
+            def rotation(turn,label,panel):
+                car_panel(reader,rn,turn,host,music,await_state,command,panel)
                 frames(label)
-            rotation(0,'on original RN portrait window with live sharing')
+            # Keep the phone-size emulator for activation, gesture targets,
+            # and host profile checks. Exercise a tablet-sized virtual display
+            # in the same process during the call, then verify the return.
+            # The reported override and the guest JPEG both have to agree.
+            phone=(540,1200)
+            tablet=(1060,1500)
+            rotation(0,'on original RN portrait window with live sharing',phone)
             try:
-                sh('wm','user-rotation','lock','1')
-                rotation(1,'on original RN landscape window')
+                for dims in (phone,tablet):
+                    if dims==tablet:
+                        sh('wm','size','1060x1500')
+                        check('Override size: 1060x1500' in sh('wm','size'),'tablet-size-unavailable')
+                        rotation(0,'resized RN tablet portrait',dims)
+                    sh('wm','user-rotation','lock','1')
+                    rotation(1,'RN landscape '+str(dims[1]),dims)
+                    sh('wm','user-rotation','lock','0')
+                    rotation(0,'restored RN portrait '+str(dims[0]),dims)
             finally:
                 sh('wm','user-rotation','lock','0')
-            rotation(0,'on restored RN portrait window')
+                sh('wm','size','reset')
+            rotation(0,'restored live phone viewport',phone)
             time.sleep(12)
             check(probe['resumed'](rn),'car-exited')
             frames('after launch watchdog')
