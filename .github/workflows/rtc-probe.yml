@@ -39,7 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         decode: ${{ fromJSON(inputs.decoder_comparison && inputs.latency_probe && '["production","software","bounded","software-bounded"]' || '["production"]') }}
-        client: ['428c93fdd19583ca3548d535e7192ab924d6851d']
+        client: ['6f6c978ef4059e364f7163239c5129780e818c6b']
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
