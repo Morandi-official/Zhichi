@@ -27,6 +27,17 @@ final class HgPlayerFixture {
         View decor=a.getWindow().getDecorView();
         decor.postDelayed(()->ready(a,0),1600);
     }
+    // Exercise a real framework inflater after the video component packaged
+    // with the host has been used. Never access any other app or its account.
+    private static void warm(Activity a) throws Exception {
+        android.content.Context host=a.getApplicationContext();
+        String widget="androidx.media3.ui.AspectRatioFrameLayout";
+        View view=android.view.LayoutInflater.from(host).cloneInContext(host)
+            .createView(widget,null,null);
+        if(view.getClass()==a.getClassLoader().loadClass(widget))
+            throw new IllegalStateException("shared widget");
+        Log.i(TAG,"HG_WARM");
+    }
     private static void ready(Activity a,int n) {
         if(a.isFinishing()||a.isDestroyed())return;
         ViewGroup decor=(ViewGroup)a.getWindow().getDecorView();
@@ -41,6 +52,7 @@ final class HgPlayerFixture {
             Log.i(TAG,"HG_TAP");
             decor.removeView(v);
             try {
+                warm(a);
                 play(a);
                 check(a,SystemClock.uptimeMillis());
             } catch(Throwable err) {

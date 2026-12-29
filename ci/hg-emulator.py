@@ -9,7 +9,7 @@ def inject(ci):
     assert Path('private/host.txt').read_text()=='127.0.0.1:29443'
     folder=Path('android/src/cn/twoplay/arcade')
     java=(ci/'HgPlayerFixture.java').read_bytes()
-    assert hashlib.sha256(java).hexdigest()=='f645b1f62d8a9f0c70b70d7f5004a8e271f1257fc0a49fdbe2cef4f692906b46'
+    assert hashlib.sha256(java).hexdigest()=='27789e5f4343c16cc0c9e9c398d85132665537062954b039f692adc7aae5357f'
     with (folder/'HgPlayerFixture.java').open('xb') as out:out.write(java)
     bridge=folder/'MainActivity.java'
     hook='@JavascriptInterface public boolean hgReady()'
@@ -74,7 +74,7 @@ def exercise(reader,command,await_state,host):
         # Print class and method names only, no values, media, user IDs or paths.
         raw=sh('logcat','-d','-v','raw','-s','ZhichiHg:I','AndroidRuntime:E','libc:F','*:S',soft=True)
         print('CHECK player',stage,'steps',re.findall('HG_STEP_[0-9]+',raw)[-10:],'native',reader['hg_foreground'](), 'probe stages',
-              [tag for tag in ('HG_READY','HG_TAP','HG_PLAYER_OPEN','HG_PLAYER_OK','HG_PLAYER_FAIL') if tag in raw],
+              [tag for tag in ('HG_READY','HG_TAP','HG_WARM','HG_PLAYER_OPEN','HG_PLAYER_OK','HG_PLAYER_FAIL') if tag in raw],
               'exceptions',re.findall(r'\b([A-Za-z0-9_.$]+(?:Exception|Error))\b',raw)[-6:],
               'frames',re.findall(r'\bat ((?:android\.|androidx\.|cn\.twoplay\.|com\.hongguotv\.|P0\.|java\.)[A-Za-z0-9_.$]+)\(',raw)[:15],
               'anonymous counters',command('watch-state'),flush=True)
@@ -139,7 +139,7 @@ def exercise(reader,command,await_state,host):
             if 'HG_PLAYER_FAIL' in msg:fail('hg-native-player')
             state=same()
             if not state['cinema'] or not reader['hg_foreground']():fail('hg-native-return')
-            if ('HG_PLAYER_OPEN' in msg and 'HG_PLAYER_OK' in msg and state['playing']
+            if ('HG_WARM' in msg and 'HG_PLAYER_OPEN' in msg and 'HG_PLAYER_OK' in msg and state['playing']
                     and state['progress']>=400):break
             time.sleep(.5)
         else:fail('hg-no-advancing-episode')
