@@ -139,6 +139,11 @@ def inject(ci):
    native.qaCount(Math.round(t-q.at),q.frames,q.req,q.sent,q.cost,document.hidden?1:0);q.last=t
   }
 """
+        if os.environ.get('MEDIA_CASE')=='tree':
+            # A/B only the fake camera's canvas backing store. This does
+            # not change the app's camera reader, relay or real WebGL scene.
+            assert config.count("const g=c.getContext('2d'),")==1
+            config=config.replace("const g=c.getContext('2d'),","const g=c.getContext('2d',{willReadFrequently:true}),")
         assert config.count("  g.fillStyle='#135'")==1
         config=config.replace("  g.fillStyle='#135'",measure+"  g.fillStyle='#135'")
         if os.environ.get('CAR_VIEWPORT')=='tree-yuv':
