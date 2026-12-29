@@ -11,11 +11,21 @@ def inject(ci):
     java=(ci/'HgPlayerFixture.java').read_bytes()
     assert hashlib.sha256(java).hexdigest()=='756ef4bfcc7b63deb478683b4514da7299ed06802aadddf2f7276a33e4ee4e9e'
     with (folder/'HgPlayerFixture.java').open('xb') as out:out.write(java)
+    bridge=folder/'MainActivity.java'
+    hook='@JavascriptInterface public boolean hgReady()'
+    assert bridge.read_text().count(hook)==1
+    bridge.write_text(bridge.read_text().replace(hook,
+        '@JavascriptInterface public void hgStep(int i){if(i>0&&i<20)android.util.Log.i("ZhichiHg","HG_STEP_"+i);}' + hook))
+    web=Path('web/together.js')
+    web.write_text(web.read_text().replace(" watch(channel){"," watch(channel){native.hgStep(this.sharing?1:2);")
+        .replace("  c.command('invite')","  native.hgStep(3);c.command('invite')"))
+    web=Path('web/cinema.js')
+    web.write_text(web.read_text().replace(" invite(){return"," invite(){native.hgStep(4);return"))
     factory=folder/'HgFactory.java'
     s=factory.read_text()
     hook='public void onActivityPostCreated(Activity a,Bundle b){'
     assert s.count(hook)==1
-    factory.write_text(s.replace(hook,hook+'\n            HgPlayerFixture.run(a);'))
+    factory.write_text(s.replace(hook,hook+'\n            android.util.Log.i("ZhichiHg","HG_STEP_5"); HgPlayerFixture.run(a);'))
     # Exercise the real call UI, signalling, relay and lifecycle paths with
     # synthetic tracks. No camera or RECORD_AUDIO permission on this runner.
     phone=Path('web/calls/phone.js')
@@ -63,7 +73,7 @@ def exercise(reader,command,await_state,host):
     def fail(stage):
         # Print class and method names only, no values, media, user IDs or paths.
         raw=sh('logcat','-d','-v','raw','-s','ZhichiHg:I','AndroidRuntime:E','libc:F','*:S',soft=True)
-        print('CHECK player',stage, 'probe stages',
+        print('CHECK player',stage,'steps',re.findall('HG_STEP_[0-9]+',raw)[-10:],'native',reader['hg_foreground'](), 'probe stages',
               [tag for tag in ('HG_READY','HG_PLAYER_OPEN','HG_PLAYER_OK','HG_PLAYER_FAIL') if tag in raw],
               'exceptions',re.findall(r'\b([A-Za-z0-9_.$]+(?:Exception|Error))\b',raw)[-6:],
               'frames',re.findall(r'\bat ((?:android\.|androidx\.|cn\.twoplay\.|com\.hongguotv\.|P0\.|java\.)[A-Za-z0-9_.$]+)\(',raw)[:15],
@@ -81,7 +91,19 @@ def exercise(reader,command,await_state,host):
         def hit(rows):
             return next((k for k,x,y in rows if '红果TV' in ''.join(k.split()) and y<1030),None)
         rows=reader['wait_for'](hit,25)
-        reader['tap'](rows,hit(rows))
+        def launch(rows):
+            x,y=reader['locate'](rows,hit(rows))
+            print('CHECK hg tile centre',x,y,flush=True)
+            reader['tap'](rows,hit(rows))
+        launch(rows)
+        time.sleep(1)
+        if not same()['cinema'] and not reader['hg_foreground']():
+            rows=reader['screen']()
+            known=['允许','接听','一起看','暂不','打开红果','同意','收起','返回','更新','关闭','取消','视频通话','发起邀请','确定']
+            print('CHECK hg hall labels',[k for k in known if any(k in t for t,x,y in rows)],
+                  'steps',re.findall('HG_STEP_[0-9]+',marks())[-8:],flush=True)
+            if hit(rows) and 'HG_STEP_' not in marks() and not same()['cinema']:
+                launch(rows)
         deadline=time.monotonic()+35
         while time.monotonic()<deadline:
             state=same()

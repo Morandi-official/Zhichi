@@ -218,6 +218,7 @@ function arrive(data,binary){
   }
   if(m.op==='end'||m.op==='decline'){view.dropped=true;view.talk=false}
  }
+ if(m.t==='cinema'&&m.op==='invite')view.invited=true;
  if(m.t==='cinema'&&m.op==='invite'&&m.app==='hg'&&view.talk&&!film){
   film=m.sid;signal('cinema','accept',{sid:film,app:'hg'})
  }
