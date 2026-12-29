@@ -23,7 +23,9 @@ window.report=async()=>{
  const s=p.s,pc=s?.pc
  if(!pc)return false
  const report=await pc.getStats()
- const data={time:performance.now(),n:log.frames.length}
+ const quality=v.getVideoPlaybackQuality()
+ const data={time:performance.now(),n:log.frames.length,presented:log.frames.at(-1)?.[4],
+  played:quality.totalVideoFrames-quality.droppedVideoFrames,drop:quality.droppedVideoFrames}
  for(const v of report.values())if(v.kind==='video'){
    if(v.type==='outbound-rtp')Object.assign(data,{tx:v.framesSent,impl:v.encoderImplementation,why:v.qualityLimitationReason,te:v.totalEncodeTime})
    if(v.type==='inbound-rtp')Object.assign(data,{rx:v.framesDecoded,w:v.frameWidth,h:v.frameHeight,td:v.totalDecodeTime,rendered:v.framesRendered})

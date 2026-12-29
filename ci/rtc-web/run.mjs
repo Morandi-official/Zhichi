@@ -26,7 +26,7 @@ try{
  await p.goto(site)
  await p.evaluate(async()=>{await Promise.all(Array.from(frames,f=>f.eval("import('/run.js')")));frames[0].phone.open()})
  await p.waitForFunction(()=>Array.from(frames).every(f=>f.phone?.s?.connected&&f.phone.view.remote.readyState>=2),null,{timeout:15000})
- const warm=10,duration=30
+ const warm=30,duration=60
  for(let i=0;i<=warm+duration;i++){
   if(i)await p.waitForTimeout(1000)
   const d=await p.evaluate(()=>Promise.all(Array.from(frames,f=>f.report())))
@@ -43,7 +43,7 @@ try{
   const pct=(vs,n)=>Math.round(vs[Math.ceil(vs.length*n/100)-1])
   const rate=k=>+((z[k]-a[k])/sec).toFixed(2)
   const valid=delays.length>=set.length*.95&&delays[0]>0&&delays.at(-1)<10000
-  console.log('RESULT',JSON.stringify({i,sec:+sec.toFixed(2),src:rate('src'),tx:rate('tx'),rx:rate('rx'),render:rate('rendered'),callbacks:set.length,fhdCallbacks:hi.length,callbackFps:+(set.length/sec).toFixed(2),estimates:delays.length,valid,p50:pct(delays,50),p95:pct(delays,95),p99:pct(delays,99),max:pct(delays,100),late:delays.filter(v=>v>=200).length,gap95:pct(gaps,95),gapMax:pct(gaps,100)}))
+  console.log('RESULT',JSON.stringify({i,sec:+sec.toFixed(2),src:rate('src'),tx:rate('tx'),rx:rate('rx'),presented:rate('presented'),played:rate('played'),dropped:rate('drop'),callbacks:set.length,fhdCallbacks:hi.length,callbackFps:+(set.length/sec).toFixed(2),estimates:delays.length,nonpositive:delays.filter(v=>v<=0).length,valid,min:pct(delays,0.01),p50:pct(delays,50),p95:pct(delays,95),p99:pct(delays,99),max:pct(delays,100),late:delays.filter(v=>v>=200).length,gap95:pct(gaps,95),gapMax:pct(gaps,100)}))
   if(!set.length||rate('rx')<1)throw Error('no media')
  }
 }finally{await b.close()}
