@@ -53,7 +53,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='47898b5466d89e7e22efaba46f05d8dc2d513771'
+          pinned='cf58d07d4c900336698798f3644cf6043734681c'
           [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]
           git -C source fetch --quiet --no-tags --filter=blob:none origin "$pinned"
           git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 "$pinned"
@@ -66,7 +66,7 @@ jobs:
           git init -q test-server
           git -C test-server remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C test-server sparse-checkout set --no-cone '/server/' '/tests/saves-loopback.cjs' '/web/*.js'
-          server='d7aac9b089cd5d4a1f89bf679483b62ad4302810'
+          server='778fa36d3e0a9dcc4304195ce46cd7fdc88a3a8a'
           git -C test-server fetch --quiet --no-tags --filter=blob:none origin "$server"
           git -C test-server checkout -q --detach "$server"
           test "$(git -C test-server rev-parse HEAD)" = "$server"

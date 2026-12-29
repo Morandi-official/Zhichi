@@ -107,7 +107,7 @@ def exercise(reader,command,await_state,host):
             time.sleep(.5)
         else:fail('hg-no-advancing-episode')
         # A successful first draw alone did not catch delayed process exits.
-        time.sleep(2)
+        time.sleep(11)
         after=same()
         if not after['cinema'] or not reader['hg_foreground']():fail('hg-delayed-return')
         check(after['cam']>view['cam'],'hg-no-call-after-entry')
