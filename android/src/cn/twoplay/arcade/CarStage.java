@@ -18,7 +18,10 @@ final class CarStage extends ResultReceiver {
     private ResultReceiver control;
     private String sid="";
     private long until;
-    private boolean call,published;
+    private boolean call;
+    // RtcWindow owns and releases this handle. Reuse its identity on resize,
+    // and forget it before detaching the sink or leaving the player.
+    private Surface published;
     CarStage(Output sink){
         super(new Handler(Looper.getMainLooper()));
         output=sink;
@@ -44,8 +47,8 @@ final class CarStage extends ResultReceiver {
         sendConfig();
     }
     private void unpublish(){
-        if(!published)return;
-        published=false;
+        if(published==null)return;
+        published=null;
         if(output!=null)output.panel(null,0,0);
     }
     private void sendConfig(){
@@ -60,12 +63,15 @@ final class CarStage extends ResultReceiver {
         if(code==CarWindow.PANEL){
             Surface s=b==null?null:b.getParcelable("output");
             if(output!=null&&call&&s!=null&&s.isValid()&&b.getInt("w")>0&&b.getInt("h")>0){
-                published=true;
+                published=s;
                 output.panel(s,b.getInt("w"),b.getInt("h"));
             }else{
                 if(s!=null)s.release();
                 unpublish();
             }
+        }else if(code==CarWindow.PANEL_SIZE&&output!=null&&call&&published!=null&&b!=null){
+            int w=b.getInt("w"),h=b.getInt("h");
+            if(w>0&&h>0&&published.isValid())output.panel(published,w,h);
         }else if(output!=null&&code==CarWindow.READY&&b!=null){
             control=b.getParcelable("control");
             sendConfig();

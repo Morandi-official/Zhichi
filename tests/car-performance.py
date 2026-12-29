@@ -121,7 +121,7 @@ class Bundle extends HashMap<String,Integer> {
     byte[] getByteArray(String key){return new byte[8];}
 }
 class Surface {int releases;boolean isValid(){return releases==0;}void release(){releases++;}}
-class CarWindow {static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704;}
+class CarWindow {static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, PANEL_SIZE=706;}
 class ResultReceiver {
     final List<Bundle> sent=new ArrayList<>();
     ResultReceiver(){}
@@ -225,8 +225,12 @@ class CarSession {
 class Test {
     static void stageTest(){
         List<String> events=new ArrayList<>();
+        List<Surface> targets=new ArrayList<>();
         CarStage stage=new CarStage(new CarStage.Output(){
-            public void panel(Surface s,int w,int h){events.add(s==null?"detach":"attach");}
+            public void panel(Surface s,int w,int h){
+                if(s!=null)targets.add(s);
+                events.add(s==null?"detach":w==200&&h==320?"resize":"attach");
+            }
             public void picture(String sid,byte[] data){events.add("picture");}
         });
         Bundle ready=new Bundle(),output=new Bundle(),image=new Bundle();
@@ -238,12 +242,16 @@ class Test {
         output.putInt("w",320);output.putInt("h",200);
         output.parcel=new Surface();
         stage.onReceiveResult(CarWindow.PANEL,output);
+        Bundle size=new Bundle();size.putInt("w",200);size.putInt("h",320);
+        stage.onReceiveResult(CarWindow.PANEL_SIZE,size);
+        assert targets.size()==2&&targets.get(0)==targets.get(1);
         stage.call(false);
+        stage.onReceiveResult(CarWindow.PANEL_SIZE,size);
         Surface late=new Surface();
         output.parcel=late;
         stage.onReceiveResult(CarWindow.PANEL,output);
         stage.onReceiveResult(CarWindow.PANEL,null);
-        assert late.releases==1 && events.equals(Arrays.asList("config","attach","detach","config"));
+        assert late.releases==1 && events.equals(Arrays.asList("config","attach","resize","detach","config"));
         image.sid="abc";
         stage.onReceiveResult(CarWindow.PICTURE,image);
         stage.follow("abc");
@@ -256,6 +264,7 @@ class Test {
         Surface expired=new Surface();output.parcel=expired;
         stage.onReceiveResult(CarWindow.READY,ready);
         stage.onReceiveResult(CarWindow.PANEL,output);
+        stage.onReceiveResult(CarWindow.PANEL_SIZE,size);
         assert expired.releases==1 && events.size()==n;
     }
     static final long MS=1000000;

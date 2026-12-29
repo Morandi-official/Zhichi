@@ -133,7 +133,10 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         web.addOnAttachStateChangeListener(this);
         web.addOnLayoutChangeListener(this);
     }
-    VideoSink local(){return near;}
+    // A player/reader popup replaces the covered call window and contains
+    // only the remote video. Don't retain the camera texture for another
+    // EGL pass under that activity. The WebRTC sender keeps its own sink.
+    VideoSink local(){return frame->{if(music==null)near.onFrame(frame);};}
     VideoSink remote(){return this::display;}
     private void display(VideoFrame f){
         int ratio=Math.round(10000f*f.getRotatedWidth()/Math.max(1,f.getRotatedHeight()));

@@ -121,8 +121,10 @@ function holdMenu(){
 }
 function launchMusic(button,fromPair=false){
  if(openingMusic||party.musicVisible||!button?.isConnected||(fromPair?!party.active:!['my','studio'].includes(s.page))||hidden||membership.locked())return;
- const caption=button.querySelector('small')||button.querySelector('span');
- if(!caption)return;
+ const label=button.querySelector('small')||button.querySelector('span');
+ if(!label)return;
+ // Keep the miniature's arrow and layout across retries and back gestures.
+ const caption=label.firstChild?.nodeType===3?label.firstChild:label;
  // The native receipt owns one launch for up to 12 seconds. Re-enabling
  // earlier lets a second tap invalidate a still-pending first launch.
  const launch=openingMusic={button,held:menuHeld,label:caption,text:caption.textContent};

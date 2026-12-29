@@ -62,15 +62,19 @@ class MotionEvent{
 }
 class Gravity{static final int TOP=1,LEFT=2;}
 class SystemClock{static long now=5000;static long elapsedRealtime(){return now;}}
-class Bundle{void putParcelable(String k,Object o){}void putInt(String k,int v){}}
-class Output{int sends,stops;void send(int id,Bundle b){if(b==null)stops++;else sends++;}}
+class Bundle{Object output;void putParcelable(String k,Object o){output=o;}void putInt(String k,int v){}}
+class Output{int sends,stops,sizes;void send(int id,Bundle b){
+ if(id==2){assert b!=null&&b.output==null;sizes++;return;}
+ assert id==1;
+ if(b==null)stops++;else{assert b.output!=null;sends++;}
+}}
 class Queue{
  Runnable timer;
  void postDelayed(Runnable r,long ms){timer=r;}
  void removeCallbacks(Runnable r){timer=null;}
 }
 public class PanelTest{
- Activity current=new Activity();boolean closed,wantCall=true;PopupWindow popup;Output owner=new Output();int PANEL=1;
+ Activity current=new Activity();boolean closed,wantCall=true;PopupWindow popup;Output owner=new Output();int PANEL=1,PANEL_SIZE=2;
  Queue main=new Queue();
  public static void main(String[] args){new PanelTest().check();}
  void check(){
@@ -92,14 +96,24 @@ public class PanelTest{
    assert win.x+win.w==anchor.w&&win.y+win.h==anchor.h&&win.x>=0&&win.y>=0;
    p.onSurfaceTextureSizeChanged(t,win.w,win.h);
   }
-  assert owner.sends==8;
+  assert owner.sends==1 : "surface publications "+owner.sends+" for one buffer queue";
+  assert owner.sizes==7&&owner.stops==0;
+  SurfaceTexture replacement=new SurfaceTexture();
+  p.onSurfaceTextureAvailable(replacement,win.w,win.h);
+  p.onSurfaceTextureDestroyed(t);p.onSurfaceTextureSizeChanged(t,99,55);
+  assert owner.sends==2&&owner.sizes==7&&owner.stops==0;
+  t=replacement;
   SystemClock.now+=3100;main.timer.run();assert !win.touchable&&p.box.alpha<.01;
   p.onSurfaceTextureUpdated(t);assert win.touchable;
   dismiss();assert owner.stops==1&&win.dismissed&&anchor.listener==null&&main.timer==null;
   p.onSurfaceTextureUpdated(t);p.onSurfaceTextureDestroyed(t);
   assert owner.stops==1&&main.timer==null;
   showPanel();Panel currentPanel=panel;panel.onSurfaceTextureAvailable(t,90,60);
-  currentPanel.onSurfaceTextureDestroyed(t);dismiss();assert owner.stops==2;
+  currentPanel.onSurfaceTextureDestroyed(t);
+  currentPanel.onSurfaceTextureSizeChanged(t,90,60);currentPanel.onSurfaceTextureUpdated(t);
+  assert main.timer==null&&owner.sizes==7;
+  dismiss();assert owner.stops==2;
+  System.out.println("PASS one surface publication across seven resizes, replacing texture, late resize");
   System.out.println("PASS player overlay first frame touch, drag bounds, 7 size changes, no-frame hide, resume, dismissal, late surface");
  }
 """

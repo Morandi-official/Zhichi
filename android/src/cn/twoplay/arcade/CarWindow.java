@@ -18,7 +18,7 @@ import java.util.zip.CRC32;
  * One in-flight read. A stopped activity and an expired lease cannot publish.
  */
 final class CarWindow {
-    static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, HIDE=705;
+    static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, HIDE=705, PANEL_SIZE=706;
     static final String KEY="cn.twoplay.arcade.MUSIC_PREVIEW";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ResultReceiver owner;
@@ -223,7 +223,8 @@ final class CarWindow {
         private final float density;
         private int x,y,width,height,spaceX,spaceY;
         private float dragX,dragY;
-        private boolean moved,visible,published;
+        private boolean moved,visible;
+        private SurfaceTexture published;
         private long lastFrame;
         private final Runnable expire=this::checkFrames;
         Panel(Activity a,View root){
@@ -305,26 +306,33 @@ final class CarWindow {
             if(wait>0)main.postDelayed(expire,wait);else reveal(false);
         }
         @Override public void onSurfaceTextureUpdated(SurfaceTexture t){
+            if(panel!=this||t!=published)return;
             lastFrame=SystemClock.elapsedRealtime();
             reveal(true);
         }
         @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){
-            onSurfaceTextureAvailable(t,w,h);
+            if(panel!=this||t!=published||w<=0||h<=0)return;
+            // Android resizes the existing buffer queue. Sending a new
+            // Surface through Binder would give it a new Java identity and
+            // unnecessarily tear down and initialize EGL on the main thread.
+            Bundle b=new Bundle();b.putInt("w",w);b.putInt("h",h);
+            owner.send(PANEL_SIZE,b);
         }
         @Override public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){
             if(panel!=this||w<=0||h<=0)return;
+            if(t==published){onSurfaceTextureSizeChanged(t,w,h);return;}
             Surface output=new Surface(t);
             try{
                 Bundle b=new Bundle();b.putParcelable("output",output);b.putInt("w",w);b.putInt("h",h);
-                published=true;
+                published=t;
                 owner.send(PANEL,b);
             }finally{output.release();}
         }
         private void unpublish(){
-            if(published){published=false;owner.send(PANEL,null);}
+            if(published!=null){published=null;owner.send(PANEL,null);}
         }
         @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture t){
-            if(panel==this){reveal(false);unpublish();}
+            if(panel==this&&t==published){reveal(false);unpublish();}
             return true;
         }
         void stop(){

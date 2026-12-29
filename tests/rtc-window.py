@@ -152,7 +152,8 @@ public class Tile {
   window.meter(true);callbacks.onSurfaceTextureUpdated(null);
   SystemClock.now+=500;callbacks.onSurfaceTextureUpdated(null);
   assert window.visibleFps()==4 && window.viewMax==500;
-  VideoSink remote=window.remote();
+  VideoSink remote=window.remote(),local=window.local();
+  EglRenderer preview=EglRenderer.last.get("Preview");
   VideoFrame wide=new VideoFrame(1920,1080),tall=new VideoFrame(1080,1920);
   remote.onFrame(wide);assert partner.pos.width==600&&partner.pos.height==1584;
   window.layout(position(400,880,false));assert partner.pos.width==600&&Math.abs(partner.pos.height-338)<=1;
@@ -172,17 +173,24 @@ public class Tile {
   Target out=new Target(),next=new Target(),invalid=new Target();invalid.valid=false;
   window.musicSurface(invalid,10,10);assert invalid.releases==1;
   EglRenderer main=EglRenderer.last.get("Partner");int before=main.count;
+  local.onFrame(wide);assert preview.frame==wide&&preview.count==1;
   window.musicSurface(out,320,240);
+  for(int i=0;i<30;i++)local.onFrame(tall);
+  assert preview.count==1 : "covered preview drew "+(preview.count-1)+" camera frames";
   EglRenderer music=EglRenderer.last.get("MusicPartner");
   remote.onFrame(tall);assert music.frame==tall && main.count==before && EglRenderer.active==3;
   window.musicSurface(out,200,400);assert music.ratio==.5f;
   window.musicSurface(next,400,200);assert out.releases==1&&music.released;
+  local.onFrame(tall);assert preview.count==1;
   window.musicSurface(null,0,0);assert next.releases==1&&EglRenderer.active==2;
+  local.onFrame(tall);assert preview.count==2&&preview.frame==tall;
   remote.onFrame(wide);assert main.frame==wide&&main.count==before+1;
   Target late=new Target(),active=new Target();
   window.musicSurface(active,200,400);
   window.dispose();window.dispose();window.musicSurface(late,200,400);
+  local.onFrame(wide);assert preview.count==2;
   assert active.releases==1&&late.releases==1&&EglRenderer.active==0;
+  System.out.println("PASS covered preview suppressed, first frame after return, late frame after disposal");
   System.out.println("PASS synthetic remote frame forwarded once, resized/replaced/released surfaces, return, late callback");
  }
 }

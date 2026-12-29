@@ -33,6 +33,34 @@ export function mountMusicCard(pages,notice,holdMenu,active){
   clearTimeout(timer)
   if(!disposed&&!document.hidden)timer=setTimeout(update,ms)
  }
+ // The whole launcher becomes several different tap targets when native
+ // metadata arrives. Keep the touched layout through the synthetic click.
+ // State/track changes on a visible transport are still handled immediately.
+ let held=null,releaseTimer=0,deferred=false
+ function release(){
+  clearTimeout(releaseTimer)
+  held=null
+  if(deferred){deferred=false;schedule(0)}
+ }
+ function press(e){
+  if(!e.isPrimary||e.button!==0)return
+  clearTimeout(releaseTimer)
+  held=e.pointerId
+ }
+ function lift(e){
+  if(held!==e.pointerId)return
+  // A canceled scroll has no click. A completed gesture may synthesize
+  // one after pointerup, or none at all if it ended outside the button.
+  if(e.type==='pointercancel')release()
+  else releaseTimer=setTimeout(release,400)
+ }
+ for(const target of [idle,card]){
+  target.addEventListener('pointerdown',press,true)
+  target.addEventListener('click',release,true)
+ }
+ window.addEventListener('pointerup',lift,true)
+ window.addEventListener('pointercancel',lift,true)
+ window.addEventListener('blur',release)
  function position(pos,duration){
   elapsed.textContent=clock(pos)
   total.textContent=clock(duration)
@@ -97,12 +125,16 @@ export function mountMusicCard(pages,notice,holdMenu,active){
   const s=miniNative('status')
   if(s?.track){
    missing=0
-   show(s)
+   if(held!==null&&!card.isConnected)deferred=true
+   else show(s)
    schedule(pending?125:s.playing||s.buffering?700:1150)
   }else{
    // Changing tracks may temporarily clear the session. Avoid replacing the
    // controls mid-gesture, but never retain stale transport indefinitely.
-   if(++missing>=5)reset()
+   if(++missing>=5){
+    if(held!==null&&card.isConnected)deferred=true
+    else reset()
+   }
    schedule(missing<=5?190:1800)
   }
  }
@@ -151,7 +183,10 @@ export function mountMusicCard(pages,notice,holdMenu,active){
  document.addEventListener('visibilitychange',update)
  schedule(0)
  function leave(){
-  disposed=true;clearTimeout(timer);stop()
+  disposed=true;clearTimeout(timer);clearTimeout(releaseTimer);stop()
+  window.removeEventListener('pointerup',lift,true)
+  window.removeEventListener('pointercancel',lift,true)
+  window.removeEventListener('blur',release)
   window.removeEventListener('duoMusicMiniRejected',reject)
   window.removeEventListener('duoMusic',update)
   document.removeEventListener('visibilitychange',update)
