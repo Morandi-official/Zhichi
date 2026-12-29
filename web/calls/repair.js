@@ -16,7 +16,7 @@ export function negotiatedRepair(pc){
 // actual audio buffer as a bounded hint, not a constant wait or a sender
 // clock. Never delay audio. Ignore stale/cross-track samples and suppress
 // small fluctuations. The receiver still controls its minimum playout.
-export function alignPlayout(s,audio,now,video,roundTrip){
+export function alignPlayout(s,audio,now,video,roundTrip,element){
  const r=s.videoReceiver;
  if(!r||!s.peer.video)return;
  const prev=s.audioWindow;
@@ -28,11 +28,26 @@ export function alignPlayout(s,audio,now,video,roundTrip){
  if(!prev||ssrc!==prev.ssrc||now-prev.now<600||now-prev.now>4500||n<=prev.n||d<prev.d)return;
  const audioMs=1000*(d-prev.d)/(n-prev.n);
  if(!Number.isFinite(audioMs)||audioMs>600)return;
- // At 60 Hz an otherwise clean path can miss display deadlines when
- // Chromium sees a near-zero target. Leave about two refreshes for
- // scheduling on low-RTT paths only. Do not grow the voice budget.
+ // Chromium can deliver 60 decoded frames but discard late frames
+ // before composition. Only spend extra slack when a fast, low-RTT
+ // stream actually misses display deadlines across consecutive windows.
  const high=video?.framesPerSecond>=50&&roundTrip>0&&roundTrip<.065;
- const wanted=Math.round(Math.min(115,Math.max(high?38:0,audioMs)));
+ const last=s.renderWindow;
+ s.renderWindow=null;
+ let extra=0;
+ if(high&&element?.getVideoPlaybackQuality)try{
+  const {totalVideoFrames:n,droppedVideoFrames:lost}=element.getVideoPlaybackQuality();
+  const w=s.renderWindow={n,lost,now,rx:video.ssrc,receiver:r,late:0,until:0};
+  if(last&&last.receiver===r&&last.rx===video.ssrc&&now-last.now>=600&&now-last.now<=4500&&
+     n>last.n+25&&lost>=last.lost&&lost-last.lost<=n-last.n){
+   w.late=(lost-last.lost)>(n-last.n)*.025?last.late+1:0;
+   w.until=w.late>=2?now+9000:last.until;
+   // Allow up to 60 ms total video buffering, independently of (and
+   // never added to) the bounded lip-sync correction below.
+   if(now<w.until)extra=60
+  }
+ }catch{}
+ const wanted=Math.round(Math.min(115,Math.max(extra,audioMs)));
  const prior=s.asked||0;
  if(Math.abs(prior-wanted)<=12)return;
  const ms=prior+Math.max(-20,Math.min(30,wanted-prior));
