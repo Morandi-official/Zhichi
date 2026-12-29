@@ -102,7 +102,7 @@ console.log('PASS paired Hongguo native handoff, unknown duration, no duplicate 
   const window=new EventTarget(),document=new EventTarget(),events=[];
   const cinema={active:true,hg:true,end(){events.push('exit')}};
   const code={
-    window,document,Event,native,cinema,hidden:false,
+    window,document,Event,native,cinema,hidden:false,unmountPage:null,
     finishMusicLaunch(){},party:{musicWindow(){events.push('music-reset')},linked:true,stop(){events.push('stop')}},
     bond:{pause(){events.push('pause')},sync(){}},phone:{finish(){events.push('hangup')}},
     link:{visibility(on){if(on)events.push('hide')}},sharedRoom:()=>true,diagnostics:{check(){}},
