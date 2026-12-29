@@ -43,7 +43,13 @@ RECIPE
   echo "Synthetic HD input: $HD_SOURCE"
   env -i CAR_VIEWPORT="$CAR_VIEWPORT" MEDIA_CASE="${MEDIA_CASE:-none}" HD_SOURCE="$HD_SOURCE" PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$base" \
      JAVA_HOME="$JAVA_HOME_21_X64" bash "$ci/ephemeral-build.sh" "$base/inputs.tar.gz" "$base/test" 166 \
-     >"$base/qa-build.log" 2>&1 || { grep -E '^CHECK [a-zA-Z ]+$' "$base/qa-build.log"|tail -3; exit 1; }
+     >"$base/qa-build.log" 2>&1 || {
+      grep -E '^CHECK [a-zA-Z ]+$' "$base/qa-build.log"|tail -3
+      for kind in 'curl:' 'java:.*error:' 'cannot find symbol' 'AssertionError' 'No space' 'OutOfMemoryError' 'not found' 'certificate' 'timed out' 'sha256sum:'; do
+        if grep -qi "$kind" "$base/qa-build.log";then echo "CHECK failure category $kind";fi
+      done
+      exit 1
+    }
   mv "$base/test/unsigned.apk" "$base/unsigned.apk"
   python3 -IB - "$base" <<'END'
 import sys
