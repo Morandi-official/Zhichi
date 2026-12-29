@@ -36,13 +36,26 @@ async def main():
  code=APK.read('assets/app.js')
  assert b'arcadeQA' not in code
  endpoint=re.search(rb'wss://[A-Za-z0-9.:-]+/v1/play',code).group().decode()
- table['CSP']=table['CSP'].replace('wss://games.example.invalid',endpoint[:-8])
+ host=urlsplit(endpoint).netloc
+ table['CSP']=table['CSP'].replace('games.example.invalid',host)
+ # Production rewrites HTTPS as well as WSS. Match the compiled policy.
+ assert table['CSP'].encode() in APK.read('classes.dex')
+ feed='https://'+host+'/v1/day/feed'
+ seen=[]
  assert endpoint in table['CSP']
  frames={table[k+'_RUNTIME']:table[k+'_CSP'] for k in ('CHRISTMAS','SAND')}
  frames[table['RUNTIME']]=table['FLASH_CSP']
  start=table['START']
  async def load(route,token):
   url=route.request.url.split('#')[0]
+  if url==feed and route.request.method=='POST':
+   assert re.fullmatch(r'ws://127[.]0[.]0[.]1:[0-9]+',LOOP)
+   op=json.loads(route.request.post_data)['op']
+   assert op in ('list','calendar')
+   reply=await route.fetch(url='http'+LOOP[2:]+'/v1/day/feed',max_redirects=0,headers={'Origin':ORIGIN.removesuffix('/ui/'),'Content-Type':'text/plain;charset=UTF-8'})
+   if reply.status==200:seen.append((op,token))
+   else:errors.append('synthetic feed error '+str(reply.status))
+   return await route.fulfill(response=reply)
   name=unquote(url[len(ORIGIN):].split('?')[0]) if url.startswith(ORIGIN) else ''
   if route.request.method!='GET' or not name or 'assets/'+name not in APK.NameToInfo or (name.endswith('.html') and url!=start and url not in frames):
    errors.append('unexpected resource '+urlsplit(url).path[:65])
@@ -208,6 +221,17 @@ async def main():
    await a.locator('#duocall [data-cmd=video]').click()
    await active()
    await pictures('both remote pictures active')
+   for key,selector in [('day','#day'),('priorShelf','#reader'),('station','.z-station'),('storage','.device-store'),('studio','.studio')]:
+    step('paired and in call '+key)
+    if key!='day':await click(a,'me')
+    await click(a,key)
+    await a.locator('#pages '+selector).wait_for(timeout=12000)
+    await active()
+    await pictures(key)
+    if key not in ('priorShelf','day'):await click(a,'me')
+    await click(a,'home')
+    await mirrored()
+    await pictures('return to lobby '+key)
    step('guest stop, independent call')
    assert await g.locator('#bondToggle').get_attribute('aria-checked')=='true'
    await g.locator('#bondToggle').click()
@@ -218,6 +242,7 @@ async def main():
    await a.locator('#duocall button[data-cmd=end]').click()
    for p in pages:await p.locator('#duocall').wait_for(state='hidden')
    for p in pages:await p.locator('#bondToggle[aria-checked=false]').wait_for()
+   assert len({key for op,key in seen if op=='list'})==2,'both clients must load the feed'
    if errors:raise AssertionError()
   try:await pair()
   except Exception:
@@ -243,7 +268,7 @@ if __name__=='__main__':
      LOOP=match[1]
      asyncio.run(main())
     finally:node.terminate()
-  log('PASS APK','bonded consent, reconnect, profile/studio/favorites, two-way remote pictures and independent exits')
+  log('PASS APK','bonded consent, reconnect, profile/studio/favorites, journal, shelf, storage and drive, two-way remote pictures and independent exits')
  except Exception as e:
   import traceback
   log('FAIL',stage,'line',traceback.extract_tb(e.__traceback__)[-1].lineno,'script lines',[f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename==__file__],type(e).__name__,errors[:5]);sys.exit(1)

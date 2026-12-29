@@ -7,6 +7,7 @@ import os
 base = Path('android/src/cn/twoplay/arcade')
 performance = (base / 'CarPerformance.java').read_text()
 session = (base / 'CarSession.java').read_text()
+stage = (base / 'CarStage.java').read_text()
 ecj = Path(os.environ.get('ECJ', 'tools/ecj.jar')).resolve(strict=True)
 assert all(s not in performance for s in ('getX(', 'getY(', 'getRawX(', 'getRawY(', 'getText(', 'getMetadata('))
 assert 'getStartUptimeMillis()' in performance
@@ -20,6 +21,7 @@ import java.util.function.*;
 class SystemClock {
     static long now=1000;
     static long uptimeMillis(){return now;}
+    static long elapsedRealtime(){return now;}
     static long started;
     static long getStartUptimeMillis(){return started;}
     static long nanoTime(){return now*1000000L;}
@@ -109,7 +111,17 @@ class Bundle extends HashMap<String,Integer> {
     IBinder life=new IBinder(),off;
     IBinder getBinder(String key){return key.equals("life")?life:off;}
     void putInt(String key,int value){put(key,value);}
+    int getInt(String key){return getOrDefault(key,0);}
+    Object parcel;
+    @SuppressWarnings("unchecked") <T>T getParcelable(String key){return (T)parcel;}
+    String sid;
+    void putString(String key,String value){sid=value;}
+    String getString(String key){return sid;}
+    void putBoolean(String key,boolean value){putInt(key,value?1:0);}
+    byte[] getByteArray(String key){return new byte[8];}
 }
+class Surface {int releases;boolean isValid(){return releases==0;}void release(){releases++;}}
+class CarWindow {static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704;}
 class ResultReceiver {
     final List<Bundle> sent=new ArrayList<>();
     ResultReceiver(){}
@@ -117,15 +129,21 @@ class ResultReceiver {
     protected void onReceiveResult(int code,Bundle b){}
     void send(int code,Bundle b){assert code==3;sent.add(b);onReceiveResult(code,b);}
 }
-""" + performance[performance.index('final class CarPerformance'):].replace(
+""" + stage[stage.index('final class CarStage'):stage.index('    static ResultReceiver endpoint(')] + stage[
+    stage.index('    void follow('):] + performance[performance.index('final class CarPerformance'):].replace(
     'android.os.Process.getStartUptimeMillis()', 'SystemClock.getStartUptimeMillis()').replace(
     'System.nanoTime()', 'SystemClock.nanoTime()') + r"""
 class CarSession {
     static final int SHOWN=1,HIDDEN=2;
-    Consumer<String> events=s->{};
+    final List<String> history=new ArrayList<>();
+    Consumer<String> events=history::add;
     boolean present;
     Receipt pending;
-    void finishWindow(String state){pending.cancel();pending=null;present=false;}
+    int closed,released;
+    void close(){closed++;}
+    void releaseStage(){released++;}
+""" + session[session.index('    void home()'):session.index('    void dispose()')] + session[
+    session.index('    private void finishWindow('):session.index('    private String lease=')] + r"""
 """ + session[session.index('    private BooleanSupplier enabled;'):session.index('    private CarStage.Output display;')] + session[
     session.index('    private static final class Receipt extends'):session.index('    private Receipt pending;')] + r"""
     static void cancelTest(){
@@ -156,6 +174,7 @@ class CarSession {
         first.onReceiveResult(3,new Bundle());
         assert rows.size()==1;
         car.finishWindow("returned");
+        car.events=car.history::add;
         allow[0]=true;
         Receipt stale=car.pending=new Receipt(car,ui);
         CarPerformance late=new CarPerformance(stale,stale.launchedAt);
@@ -165,13 +184,80 @@ class CarSession {
         hook.off=late.cancelHandle();
         stale.onReceiveResult(SHOWN,hook);
         assert home.w.listener==null;
+        car.events=car.history::add;
         Receipt death=car.pending=new Receipt(car,ui);
         death.onReceiveResult(SHOWN,new Bundle());
+        int before=car.released;
         death.binderDied();
-        assert rows.get(2).get("failure")==3;
+        assert rows.get(2).get("failure")==3 && rows.size()==3;
+        assert !car.present && car.pending==death && car.closed==1 && car.released==before+1;
+        Runnable delayed=Handler.next;
+        assert delayed==death;
+        death.onReceiveResult(HIDDEN,null);
+        death.binderDied();
+        assert car.pending==death && rows.size()==3;
+        car.home();
+        assert car.history.get(car.history.size()-1).equals("returned") && Handler.next==null;
+        // A stale death callback must not release a second launch.
+        car.events=car.history::add;
+        Receipt next=car.pending=new Receipt(car,ui);
+        next.onReceiveResult(SHOWN,new Bundle());
+        delayed.run();death.binderDied();
+        assert car.present && car.pending==next && car.closed==1;
+        // With no lobby resume the handoff must end once, in background.
+        next.binderDied();
+        assert !car.present && car.closed==2 && Handler.next==next;
+        Handler.next.run();
+        assert car.pending==null && Handler.next==null && rows.size()==4;
+        assert car.history.get(car.history.size()-1).equals("background");
+        car.events=car.history::add;
+        Receipt gone=car.pending=new Receipt(car,ui);
+        Bundle diedBeforeLink=new Bundle();
+        diedBeforeLink.life=new IBinder(){
+            @Override void linkToDeath(DeathRecipient d,int flags)throws RemoteException{throw new RemoteException();}
+        };
+        gone.onReceiveResult(SHOWN,diedBeforeLink);
+        assert !car.present && Handler.next==gone;
+        car.home();
+        assert rows.size()==5 && Handler.next==null && car.history.get(car.history.size()-1).equals("failed");
     }
 }
 class Test {
+    static void stageTest(){
+        List<String> events=new ArrayList<>();
+        CarStage stage=new CarStage(new CarStage.Output(){
+            public void panel(Surface s,int w,int h){events.add(s==null?"detach":"attach");}
+            public void picture(String sid,byte[] data){events.add("picture");}
+        });
+        Bundle ready=new Bundle(),output=new Bundle(),image=new Bundle();
+        ready.parcel=new ResultReceiver(){
+            @Override void send(int code,Bundle data){assert code==CarWindow.CONFIG;events.add("config");}
+        };
+        stage.call(true);
+        stage.onReceiveResult(CarWindow.READY,ready);
+        output.putInt("w",320);output.putInt("h",200);
+        output.parcel=new Surface();
+        stage.onReceiveResult(CarWindow.PANEL,output);
+        stage.call(false);
+        Surface late=new Surface();
+        output.parcel=late;
+        stage.onReceiveResult(CarWindow.PANEL,output);
+        stage.onReceiveResult(CarWindow.PANEL,null);
+        assert late.releases==1 && events.equals(Arrays.asList("config","attach","detach","config"));
+        image.sid="abc";
+        stage.onReceiveResult(CarWindow.PICTURE,image);
+        stage.follow("abc");
+        stage.onReceiveResult(CarWindow.PICTURE,image);
+        SystemClock.now+=4801;
+        stage.onReceiveResult(CarWindow.PICTURE,image);
+        assert Collections.frequency(events,"picture")==1;
+        stage.close();
+        int n=events.size();
+        Surface expired=new Surface();output.parcel=expired;
+        stage.onReceiveResult(CarWindow.READY,ready);
+        stage.onReceiveResult(CarWindow.PANEL,output);
+        assert expired.releases==1 && events.size()==n;
+    }
     static final long MS=1000000;
     static void testWindow(){
         SystemClock.started=1010;
@@ -255,7 +341,7 @@ class Test {
         assert !delayed.containsKey("samples") && !delayed.containsKey("touch50");
     }
     public static void main(String[] args){
-        testWindow();testTimeout();boundary();CarSession.cancelTest();
+        testWindow();testTimeout();boundary();CarSession.cancelTest();stageTest();
         System.out.println("PASS player frame timing, start vs loader, idle vs touch, " +
             "delayed callbacks, forwarding, pause, opt-out, stale responses and death");
     }

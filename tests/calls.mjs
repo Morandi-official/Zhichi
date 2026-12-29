@@ -88,14 +88,14 @@ import {Link} from '../web/relay.js';
    // During a Hongguo player handoff WebView can process native media
    // callbacks or messages, but starve its ordinary timers. A local
    // sample may request a ping. It cannot acknowledge that ping.
-   const film=()=>{
+   const film=(app='hg')=>{
      const a=Object.assign(Object.create(Link.prototype),{
        ev:{frame(){},signal(){}},lanes:{},tries:0,profile:{},history:[]
      });
      a.connect();const ws=a.ws;ws.onopen();ws.feed({t:'hello'});
      ws.feed({t:'room',phase:'lobby',players:[{online:true},{online:true}]});
-     ws.feed({t:'cinema',op:'invite',app:'hg',sid:'red'});
-     ws.feed({t:'cinema',op:'start',app:'hg',sid:'red'});
+     ws.feed({t:'cinema',op:'invite',app,sid:'red'});
+     ws.feed({t:'cinema',op:'start',app,sid:'red'});
      probes.length=0;return a
    };
    const red=film(),start=now;
@@ -117,7 +117,19 @@ import {Link} from '../web/relay.js';
    for(let j=0;j<19;j++){now+=500;timely.heartbeat()}
    assert.equal(timely.ws,null);
    const bg=film();bg.visibility(true,true);
-   now+=3200;assert(!bg.serviceControl());assert(!bg.hgActive);
+   now+=3200;assert(!bg.serviceControl());assert(!bg.pairedMedia);
+   for(const app of [null,'xt','tree']){
+    const p=film(app);
+    now+=2100;assert(p.serviceControl());
+    p.ws.feed({t:'follow',op:'start',sid:'same'});
+    p.ws.feed({t:'cinema',op:'end',sid:'red'});assert(p.pairedMedia);
+    p.ws.feed({t:'follow',op:'end',sid:'old'});assert(p.pairedMedia);
+    p.ws.feed({t:'follow',op:'end',sid:'same'});assert(!p.pairedMedia);
+    p.ws.feed({t:'call',op:'invite',id:'video'});
+    p.ws.feed({t:'call',op:'accept',id:'video'});
+    now+=2000;assert(p.serviceControl());
+    p.ws.feed({t:'call',op:'end',id:'video'});assert(!p.pairedMedia)
+   }
 
  }finally{
    globalThis.WebSocket=oldSocket;

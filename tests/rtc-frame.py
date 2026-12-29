@@ -27,7 +27,7 @@ boot=r"""async()=>{
  const {AndroidRtc}=await import('./calls/android-rtc.js');
  const view=new CallView(()=>{}),s={id:"frame",phase:"talk",since:performance.now(),picture:true,relay:true,
     connected:true,front:true,camera:true,peer:{video:true},tier:0,quality:2,name:"视频测试",videoPath:"发送 · 接收\n采集 · 显示"};
- const phone={view,s,link:{}},rtc=s.android=new AndroidRtc(phone,s);
+ const phone={view,s,link:{},tune(){}},rtc=s.android=new AndroidRtc(phone,s);
  const paint=(c,color,w,h)=>{
     c.width=w;c.height=h;const ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,w,h);
  };
@@ -40,7 +40,7 @@ boot=r"""async()=>{
   finally{clearInterval(priming)}
  }
  const frame=()=>new Promise(r=>requestAnimationFrame(r));
- rtc.connect();
+ rtc.connect();rtc.event('connected',{});
  window.test=async mode=>{
    s.mini=mode.startsWith('mini');s.playing=mode==='mini-game';s.details=mode==='details';s.relay=mode!=='large-video';
    const wide=mode!=='large';
@@ -63,6 +63,23 @@ boot=r"""async()=>{
      view.shell.scrollWidth>view.shell.clientWidth+1||r.left<c.left-.2||r.right>c.right+.2)
      throw Error("out of bounds: "+JSON.stringify({c,r,w:view.shell.scrollWidth,cw:view.shell.clientWidth}));
    return {r,c,p,clip:[b.left*b.vw,b.top*b.vh,b.right*b.vw,b.bottom*b.vh]};
+ };
+ const {Cinema}=await import('./cinema.js');
+ const intro=new Cinema({},()=>null,phone);
+ window.actions=async()=>{
+   s.mini=true;s.playing=false;s.details=false;view.draw(s);
+   for(const product of [false,'xt']){
+    intro.choose(product);intro.firstVisit();
+    const button=intro.el.querySelector('[data-bt=local]');
+    const a=button.getBoundingClientRect(),x=a.left+a.width/2,y=a.top+a.height/2;
+    const r=view.shell.getBoundingClientRect();
+    view.pos=[x-r.width/2,y-r.height/2];view.place();
+    if(document.elementFromPoint(x,y)===button)throw Error("fixture missing overlap");
+    intro.firstVisit();await frame();await frame();
+    if(document.elementFromPoint(x,y)!==intro.el.querySelector('[data-bt=local]'))
+      throw Error("call tile covered intro");
+    intro.el.hidden=true
+   }
  };
  window.clean=()=>{rtc.close();for(const v of [view.me,view.remote])v.srcObject.getTracks()[0].stop()};
 }"""
@@ -105,6 +122,10 @@ with sync_playwright() as pl:
             check(im,result['clip'],'far')
             p=result['p']
             check(im,[p[k] for k in ('left','top','right','bottom')],'near')
+    for w,h in [(270,600),(360,780),(800,1080),(1200,840)]:
+        page.set_viewport_size({'width':w,'height':h})
+        page.evaluate('actions()')
+    print('PASS BT/XT call tile avoids first-visit actions in 8 overlap scenarios')
     page.evaluate('clean()')
     browser.close()
     assert not errors,errors

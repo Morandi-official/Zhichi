@@ -58,7 +58,21 @@ class MainActivity extends Base {
     boolean launch(java.util.function.Consumer<String> listener){launches++;return true;}
     void musicEvent(String result){}
 
+    MainActivity readerCall=this,rtcRoom=this;
+    boolean inCall,hasCamera;
+    int panels;
+    static class CarStage {
+        interface Output {
+            void panel(android.view.Surface s,int w,int h);
+            void picture(String sid,byte[] data);
+        }
+    }
+    void attach(Intent target,CarStage.Output output){assert inCall && target!=null;output.panel(null,0,0);}
+    boolean musicVideo(){return inCall;}
+    void musicSurface(android.view.Surface s,int w,int h){panels++;}
+    void video(boolean on){hasCamera=on;}
     static class android {
+        static class view {static class Surface {}}
         static class content {
             static class ActivityNotFoundException extends RuntimeException {private static final long serialVersionUID=1L;}
         }
@@ -144,6 +158,10 @@ class MainActivity extends Base {
         Build.VERSION.SDK_INT=29;tap(0,0,0);assert !read();
         Build.VERSION.SDK_INT=30;tap(0,0,0);assert read();ui.run();assert readerLaunches==10;
         Build.VERSION.SDK_INT=35;
+        assert panels==0 && !hasCamera;
+        inCall=true;tap(2,2,2);assert read();ui.run();
+        assert readerLaunches==11 && panels==1 && hasCamera;
+        tap(1,1,1);assert !read() && !open() && panels==1;
         System.out.println("PASS reader 64 overlays, original activity, cancellation, strict import, API gate and single use");
     }
     void check(){

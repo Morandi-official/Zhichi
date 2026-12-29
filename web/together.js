@@ -52,12 +52,12 @@ export class Together{
     r?.code===this.carRoom&&this.pair&&(r.seat===r.host)===car.host&&
     !this.musicVisible&&!this.session()&&!this.tree&&!this.busy&&!this.cinema.active)
  }
- musicWindow(visible){
+ musicWindow(visible,publish=true){
   if(!!this.musicVisible===visible)return;
   this.musicVisible=visible;
   this.musicRoom?.reset();
   if(visible){this.car?.stop();this.carPanel?.close()}
-  if(this.active)this.update();
+  if(publish&&this.active)this.update();
   this.lastView=null
  }
  musicTick(){

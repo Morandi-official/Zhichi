@@ -2,11 +2,15 @@ package cn.twoplay.arcade;
 
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.webkit.WebView;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.webrtc.EglBase;
+import java.util.ArrayDeque;
 
 /** One foreground media grant per accepted local room. Only the existing
  * encrypted room channel transports SDP and short-lived ICE credentials. */
@@ -14,6 +18,12 @@ final class RtcRoom {
     private final MainActivity activity;
     private final CallMedia calls;
     private Session current;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private static final long HANDOFF_MS=1200;
+    private static final class Signal {
+        final String op, payload;
+        Signal(String op,String body){this.op=op;payload=body;}
+    }
 
     static boolean supported(){
         // Production ships the 64-bit ARM library. The independent test
@@ -47,32 +57,18 @@ final class RtcRoom {
             }
             if(s==null||web!=s.web||!s.id.equals(id))return;
             if(op.equals("end")){end();return;}
-            if(!s.allowed||!activity.visibleApp(web))return;
-            JSONObject data=new JSONObject(payload);
+            if(!s.allowed||!activity.trusted(web))return;
             if(op.equals("transfer")){
-                if(s.transfer)return;
-                s.transfer=true;
-                s.close();
+                // Always release native capture first. Authorization for the
+                // web fallback is checked separately after async shutdown.
+                if(!s.transfer){s.transfer=true;s.close();}
                 return;
             }
             if(s.closing)return;
-            if(op.equals("start")){
-                if(!s.started)s.start(data);
-            }else if(s.engine!=null){
-                switch(op){
-                    case "ice":case "offer":case "answer":
-                        s.engine.signal(op,data);break;
-                    case "configure":
-                        if(!s.video&&data.optBoolean("video")&&!calls.allowResumeCamera(web)){
-                            s.emit("blocked",new JSONObject());return;
-                        }
-                        s.options(data);
-                        s.engine.update(data);break;
-                    case "position":
-                        s.window.layout(data);break;
-                    default:break;
-                }
-            }
+            if(!activity.visibleApp(web)){s.defer(op,payload);return;}
+            // Drain older messages before handling a new visible command.
+            if(!s.pending.isEmpty())s.resumePending();
+            if(current==s&&!s.closing)s.apply(op,payload);
         }catch(JSONException|RuntimeException|LinkageError e){
             if(s!=null&&s==current){s.emit("failure",new JSONObject());s.close();}
         }
@@ -86,6 +82,94 @@ final class RtcRoom {
         RtcWindow window;
         RtcEngine engine;
         Session(WebView web,String id){this.web=web;this.id=id;}
+        // During an internal Activity switch there can be no focused window
+        // for a few frames. Buffer only this already granted session, never a
+        // permit. A real background or hangup calls end() and retires it.
+        final ArrayDeque<Signal> pending=new ArrayDeque<>();
+        final Runnable retry=this::resumePending;
+        int chars;
+        long until;
+        void discard(){
+            main.removeCallbacks(retry);
+            pending.clear();chars=0;until=0;
+        }
+        void defer(String op,String payload)throws JSONException{
+            // Preserve an explicit camera-off even if a transfer supersedes
+            // the queue. Only apply() can re-enable it after a visible check.
+            if("configure".equals(op)&&!new JSONObject(payload).optBoolean("video",true))video=false;
+            switch(op){
+                case "start":
+                    if(!started&&!new JSONObject(payload).getJSONObject("options").optBoolean("video",true))
+                        video=false;
+                    break;
+                case "offer":case "answer":case "ice":break;
+                case "position":case "configure":
+                    // Retain only the latest layout and mix, not every frame.
+                    for(java.util.Iterator<Signal> it=pending.iterator();it.hasNext();){
+                        Signal prior=it.next();
+                        if(prior.op.equals(op)){chars-=prior.payload.length();it.remove();break;}
+                    }
+                    break;
+                default:return;
+            }
+            if(pending.size()>=64 || chars+payload.length()>262144){
+                emit("failure",new JSONObject());close();return;
+            }
+            pending.addLast(new Signal(op,payload));chars+=payload.length();
+            if(until==0)resumePending();
+        }
+        void resumePending(){
+            if(current!=this||!allowed||!activity.trusted(web)){discard();return;}
+            main.removeCallbacks(retry);
+            long now=SystemClock.elapsedRealtime();
+            if(until!=0 && now>=until){
+                // No automatic capture restart after expiry. Discarding an
+                // old layout or ICE update needn't hang up a working call.
+                discard();
+                if(transfer||!started){
+                    emit("denied",new JSONObject());
+                    if(current==this)end();
+                }
+                return;
+            }
+            if(!activity.visibleApp(web)){
+                if(until==0)until=now+HANDOFF_MS;
+                main.postDelayed(retry,40);
+                return;
+            }
+            until=0;
+            if(transfer){
+                boolean ok=calls.transfer(web,video);
+                emit(ok?"transferred":"denied",new JSONObject());
+                if(current==this)current=null;
+                return;
+            }
+            try{
+                while(!pending.isEmpty() && current==this && !closing){
+                    Signal item=pending.removeFirst();
+                    chars-=item.payload.length();
+                    apply(item.op,item.payload);
+                }
+            }catch(JSONException|RuntimeException|LinkageError e){
+                emit("failure",new JSONObject());close();
+            }
+        }
+        void apply(String op,String payload)throws JSONException{
+            JSONObject data=new JSONObject(payload);
+            if(op.equals("start")){
+                if(!started)start(data);
+            }else if(engine!=null){
+                switch(op){
+                    case "ice":case "offer":case "answer":engine.signal(op,data);break;
+                    case "configure":
+                        if(!video&&data.optBoolean("video")&&!calls.allowResumeCamera(web)){
+                            emit("blocked",new JSONObject());return;
+                        }
+                        options(data);engine.update(data);break;
+                    case "position":window.layout(data);break;
+                }
+            }
+        }
         void emit(String type,JSONObject body){
             if(current!=this||!activity.trusted(web))return;
             String data=body==null?"{}":body.toString();
@@ -131,21 +215,17 @@ final class RtcRoom {
             emit(type,body);
         }
         void close(){
+            discard();
             closing=true;
             if(engine!=null)engine.close();else released();
         }
         @Override public void released(){
+            discard();
             engine=null;closing=true;
             if(window!=null){window.dispose();window=null;}
             if(egl!=null){egl.release();egl=null;}
             activity.musicVideo();
-            if(current==this&&transfer){
-                // A one-time hand-off to the existing fallback. Never keep
-                // both camera clients or both audio devices open at once.
-                boolean ok=calls.transfer(web,video);
-                emit(ok?"transferred":"denied",new JSONObject());
-                current=null;
-            }
+            if(current==this&&transfer)resumePending();
         }
     }
 }

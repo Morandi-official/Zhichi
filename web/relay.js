@@ -91,7 +91,7 @@ export class Link {
        }
      }
      if(m.t==='left'||m.t==='replace'){this.closeVideo();this.match=false;this.bootGrace=0;this.resetMedia()}
-     if(m.t==='call'||m.t==='spectate'||m.t==='cinema')this.lifecycle(m.t,m);
+     if(m.t==='call'||m.t==='spectate'||m.t==='cinema'||m.t==='follow')this.lifecycle(m.t,m);
      this.ev.frame(m);
    };
    sock.onerror=()=>{};
@@ -125,8 +125,9 @@ export class Link {
  // Chromium may deliver frames or socket events but starve ordinary
  // intervals for seconds. Both paths can service a missed ping, without
  // duplicating normal traffic or pretending to have received a response.
+ get pairedMedia(){return !!(this.cinemaActive||this.callReady||this.watchStarted||this.followId)}
  serviceControl(now=t()){
-   if(!(this.match||this.hgActive)||!this.hello||this.hidden||now-this.beat<=1400)return false;
+   if(!(this.match||this.pairedMedia)||!this.hello||this.hidden||now-this.beat<=1400)return false;
    if(now-this.pingAt>1700)this.probe();
    return true
  }
@@ -136,10 +137,10 @@ export class Link {
    if(!this.ws||this.ws.readyState>=2){this.connect();return}
    this.lanes.C?.check();this.lanes.G?.check();
    const now=t(),late=now-this.beat>1400;
-   // Hongguo uses the lobby clock (pings up to 3.57 s apart). A
+   // Shared media use the lobby clock (pings up to 3.57 s apart). A
    // first-frame stall can put an already queued pong behind this tick.
    const freshBeforeDelay=this.match?this.beat-this.last<=1000:
-     this.hgActive&&this.beat-this.last<=3600;
+     this.pairedMedia&&this.beat-this.last<=3600;
    this.beat=now;
    const timeout=this.hello&&this.match?(now<this.bootGrace?6500:4100):9400;
    if(now-this.last>timeout){
@@ -172,7 +173,7 @@ export class Link {
    this.callReady=this.cameraOff=this.switchPending=false
  }
  closeVideo(){
-   this.closeCall();this.closeGame();this.scope=null;this.cinemaId=null;this.hgActive=false
+   this.closeCall();this.closeGame();this.scope=null;this.cinemaId=this.followId=null;this.cinemaActive=false
  }
  roomScope({code,round,game,seat,host,phase,paused,players}){
    const prev=this.scope,paired=!!players?.every(p=>p?.online);
@@ -181,7 +182,7 @@ export class Link {
            (prev.phase==='lobby')!==(phase==='lobby')))this.closeGame();
    this.scope={code,round,game,seat,host,phase,paired,paused}
  }
- lifecycle(kind,{op,id,sid,seat,data,app},local=false){
+ lifecycle(kind,{op,id,sid,seat,data},local=false){
    if(kind==='call'){
      if(op==='invite'&&!this.callId)this.callId=id;
      if(!id||id!==this.callId)return;
@@ -201,10 +202,13 @@ export class Link {
      if(op==='start'&&!local&&sid===this.watchId&&this.watchReady)this.watchStarted=true;
      if(op==='end'&&sid&&this.watchId===sid)this.closeGame()
    }else if(kind==='cinema'){
-     if(op==='invite'&&sid){this.cinemaId=sid;this.hgActive=false}
+     if(op==='invite'&&sid){this.cinemaId=sid;this.cinemaActive=false}
      if(!sid||this.cinemaId!==sid)return;
-     if(op==='start'&&!local)this.hgActive=app==='hg';
-     if(op==='end'){this.cinemaId=null;this.hgActive=false}
+     if(op==='start'&&!local)this.cinemaActive=true;
+     if(op==='end'){this.cinemaId=null;this.cinemaActive=false}
+   }else if(kind==='follow'&&sid){
+     if(op==='start'&&!local)this.followId=sid;
+     if(op==='end'&&this.followId===sid)this.followId=null
    }
  }
  eligible(m){
@@ -299,7 +303,7 @@ export class Link {
      this.padHeld=!!(bits&(r.game==='blade'?191:r.game==='box'?127:63))&&
        !(r.game==='ice'&&bits>=129&&bits<=131)
    }else if(t==='leave'||t==='hide'&&data?.on===true)this.closeVideo();
-   else if(t==='call'||t==='spectate'||t==='cinema')this.lifecycle(t,data,true);
+   else if(t==='call'||t==='spectate'||t==='cinema'||t==='follow')this.lifecycle(t,data,true);
    return true
  }
  visibility(hidden,inRoom){

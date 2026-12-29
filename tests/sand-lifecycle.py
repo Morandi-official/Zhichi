@@ -23,7 +23,7 @@ class MainActivity extends Base {
     final Room rtcRoom=new Room();
     int clears;
     void clear(){clears++;}
-    final Music music = new Music();
+    final Music music = new Music(),readerCall = new Music();
     static class Music {
         boolean open,preview;
         void video(boolean enable){preview=enable;}
@@ -96,7 +96,15 @@ checks="""
         onStart();onResume();
         assert !musicAway && visible && !paused && ended==1;
     }
-    public static void main(String[] args){new MainActivity().check();new MainActivity().checkMusic();}
+    void checkReader(){
+        onStart();onResume();inCall=true;readerCall.open=true;musicVideo();
+        assert readerCall.preview;
+        onPause();onStop();assert visible&&ended==0&&!paused;
+        onStart();onResume();assert visible&&ended==0&&!readerCall.open;
+        onPause();onStop();assert !visible&&ended==1;
+        System.out.println("Owned reader call handoff and subsequent true background passed");
+    }
+    public static void main(String[] args){new MainActivity().checkReader();new MainActivity().check();new MainActivity().checkMusic();}
 }
 """
 Path('lab').mkdir(exist_ok=True)

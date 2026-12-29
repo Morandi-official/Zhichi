@@ -119,10 +119,17 @@ function holdMenu(){
  unmountPage?.pauseForMusic?.()
 }
 function launchMusic(button,fromPair=false){
- if(openingMusic||!button?.isConnected||(fromPair?!party.active:!['my','studio'].includes(s.page))||hidden||membership.locked())return;
+ if(openingMusic||party.musicVisible||!button?.isConnected||(fromPair?!party.active:!['my','studio'].includes(s.page))||hidden||membership.locked())return;
  const caption=button.querySelector('small')||button.querySelector('span');
  if(!caption)return;
- openingMusic={button,held:menuHeld,label:caption,text:caption.textContent,timer:setTimeout(finishMusicLaunch,2600)};
+ // The native receipt owns one launch for up to 12 seconds. Re-enabling
+ // earlier lets a second tap invalidate a still-pending first launch.
+ const launch=openingMusic={button,held:menuHeld,label:caption,text:caption.textContent};
+ launch.timer=setTimeout(()=>{
+  if(openingMusic!==launch)return;
+  finishMusicLaunch();
+  if(!launch.held&&!party.musicVisible)resumeMenu()
+ },12500);
  button.disabled=true;button.setAttribute('aria-busy','true');caption.textContent='正在打开…';
  carDiagnostics?.(prefs.perf);
  if(!musicNative?.('open')){
@@ -561,7 +568,7 @@ if(musicNative)window.addEventListener('duoMusicPicture',e=>party.musicRoom?.pub
 if(musicNative)window.addEventListener('duoMusic',event=>{
  const state=event.detail?.state;
  if(!['shown','returned','failed','background'].includes(state))return;
- party.musicWindow(state==='shown'||state==='background');
+ party.musicWindow(state==='shown',state!=='background');
  if(state==='failed'){
   if(openingMusic&&!openingMusic.held)resumeMenu();
   notice('网易云音乐暂时无法打开')
@@ -827,8 +834,10 @@ document.addEventListener('pointerup',e=>{
 },{passive:true});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='GoBack'){e.preventDefault();back()}});
 function visibility(on){
- if(!on){finishMusicLaunch();party.musicWindow(false)}
+ // Android sends multiple visible callbacks while it reparents the
+ // existing WebView. Only a real return can clear a native handoff.
  if(hidden===!!on)return;hidden=!!on;
+ if(!hidden){finishMusicLaunch();party.musicWindow(false)}
  if(hidden){bond.pause();party.stop(!party.linked);closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();
@@ -851,9 +860,11 @@ function visibility(on){
 let nativeVisibility=false;
 document.addEventListener('visibilitychange',()=>{if(nativeVisibility||cinema.active||document.hidden&&(native?.capturePrompt?.()||native?.sandWindowVisible?.()===true))return;visibility(document.hidden)});
 window.addEventListener('pagehide',()=>{
- // In the embedded Hongguo window the app is still in the foreground.
- // Only the Android lifecycle owner can suspend the call during this handoff.
- if(nativeVisibility&&cinema.active&&cinema.hg)return;
+ // A detached or reattached Android WebView can issue pagehide even
+ // after the media session has ended. Once the host owns visibility,
+ // let its actual background notification revoke calls and sharing.
+ // Browsers and Android before its first callback keep the fail-safe.
+ if(nativeVisibility)return;
  visibility(true)
 });
 window.addEventListener('pageshow',()=>{if(!nativeVisibility)visibility(false)});

@@ -57,3 +57,12 @@ for(let i=0;i<70;i++)step();
 assert.equal(actions('load').length,missed+3);
 guest.reset();
 console.log('PASS bonded music screen, peer ID, blocked stale JPEG, single load, same version seek, pause, expiry and revoke');
+// Controller not yet attached. Back off and recover on the same track.
+let refused=0;
+const native=guest.api;
+guest.api=(op,data)=>{if(op==='load'&&++refused<4)return false;return native(op,data)};
+for(let i=0;i<8;i++)step();
+assert.equal(refused,3);
+for(let i=0;i<12;i++)step();
+assert.equal(refused,4);assert.equal(guest.owned,id);
+guest.reset()

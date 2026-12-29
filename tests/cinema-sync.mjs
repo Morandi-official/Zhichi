@@ -393,7 +393,23 @@ async function sessionRecovery(){
  t+=180;xt.sample({...episode,id:'hg:123456:1001:1030'});
  assert.equal(other.opened,episode.id,'do not launch on an immediate duplicate navigation burst');
  t+=270;xt.sample({...episode,id:'hg:123456:1001:1031'});
- assert.equal(other.opened,'hg:123456:1001:1031','ready XT guest can follow a new episode inside 1.55 s')
+ assert.equal(other.opened,'hg:123456:1001:1031','ready XT guest can follow a new episode inside 1.55 s');
+ const blocked={...episode,id:other.opened};
+ for(let j=0;j<3;j++){
+  assert.equal(other.opened,blocked.id);
+  other.receive('defer',blocked.id);other.incoming({kind:'loading'});
+  t+=1700;xt.sample({...blocked})
+ }
+ assert.equal(other.skipped,blocked.id);
+ const total=received.length;
+ t+=2200;xt.sample({...blocked});assert.equal(received.length,total);
+ other.command('menu');t+=200;xt.sample({...blocked});
+ assert.equal(received.length,total+1);assert.equal(other.opened,blocked.id);
+ other.receive('returned');assert.equal(other.skipped,blocked.id);
+ t+=2500;xt.sample({...blocked});assert.equal(received.length,total+1);
+ other.command('menu');t+=200;xt.sample({...blocked});
+ assert.equal(received.length,total+2);assert.equal(other.opened,blocked.id)
+
 }
 const realClock=globalThis.performance;
 try{await sessionRecovery()}

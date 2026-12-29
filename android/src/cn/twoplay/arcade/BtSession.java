@@ -256,7 +256,15 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private Glass glass;
     private boolean xt, hg, host, privateVisit, covered, inPlayer, reported, preview;
     private boolean hgPrepared, hgFirst, hgLaunching;
-    private long hgMissingSince=-1;
+    private long hgMissingSince=-1, noteMissingSince=-1;
+    // Native guest starts are asynchronous. An older Intent can arrive after
+    // the owner changed episodes, left playback, or reopened this module.
+    private static final String LAUNCH="cn.twoplay.arcade.cinema.launch";
+    private long guestTicket=System.nanoTime();
+    private boolean guestLaunching;
+    private final Runnable initialTimeout=()->{
+        if(active() && front==null && screens.isEmpty())failed();
+    };
     private int hgLaunchToken;
     private Runnable hgStart, hgMonitor;
     private long openedAt;
@@ -465,7 +473,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         xt = role.startsWith("xt:");
         hg = role.startsWith("hg:");
         hgPrepared=xtOpened=hgLaunching=false;
-        hgMissingSince=-1;
+        hgMissingSince=noteMissingSince=-1;
+        cancelGuestLaunch();
         if (xt||hg) role = role.substring(3);
         if (!("host".equals(role)||"guest".equals(role)||"local".equals(role))) return;
         web=owner;sid=id;host="host".equals(role);privateVisit="local".equals(role);
@@ -473,13 +482,39 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         // Registration happens after the owner's onStart.
         started.add(home);
         home.getApplication().registerActivityLifecycleCallbacks(this);
-        if (!privateVisit && (!agreed() || xt && !host && !warmGuest())) { failed();return; }
+        // XT also initializes in the Activity constructor. Catch a missing
+        // runtime on this side of startActivity, for both seats.
+        if ((!privateVisit && !agreed()) || (xt && !warmGuest())) { failed();return; }
         if(hg){hgStart.run();return;}
         if (host||privateVisit) {
             try {
                 home.startActivity(new Intent().setClassName(home,(xt ? "com.chinasoul.xt." : BT)+"NativeMainActivity"));
-                handler.postDelayed(()->{if(front==null&&screens.isEmpty())failed();},10000);
+                handler.postDelayed(initialTimeout,10000);
             } catch(RuntimeException | LinkageError e) { failed();return; }
+        }
+    }
+
+    private void cancelGuestLaunch(){
+        guestLaunching=false;
+        guestTicket++;
+    }
+    private void launchGuest(Intent intent){
+        long token=++guestTicket;
+        guestLaunching=true;
+        try {
+            home.startActivity(intent.putExtra(LAUNCH,token));
+            for(Activity a:new ArrayList<>(screens))if(!a.isFinishing()&&!a.isDestroyed())a.finish();
+            handler.postDelayed(()->{
+                if(!guestLaunching||guestTicket!=token||!active())return;
+                cancelGuestLaunch();
+                if(pendingOpen==null && opening!=null){
+                    opening=null;
+                    event("unavailable","null");
+                }
+            },10000);
+        } catch(RuntimeException | LinkageError unavailable) {
+            cancelGuestLaunch();
+            event("unavailable","null");opening=null;
         }
     }
 
@@ -595,12 +630,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                     if(!visible()&&!home.visibleApp(web)){
                         opening=null;event("defer",JSONObject.quote(target));return;
                     }
-                    try {
-                        home.startActivity(intent);
-                        for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
-                    } catch(RuntimeException | LinkageError unavailable) {
-                        event("unavailable","null");opening=null;
-                    }
+                    launchGuest(intent);
                 })) {
                     pendingOpen=null;event("unavailable","null");opening=null;
                 }
@@ -621,9 +651,9 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 break;
             case "browse":
                 if(host||privateVisit)return;
-                pendingOpen=null;opening=null;
+                pendingOpen=null;opening=null;cancelGuestLaunch();
                 if(hg){hgMissingSince=-1;xtOpened=false;}
-                for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
+                for(Activity a:new ArrayList<>(screens))if(!a.isFinishing()&&!a.isDestroyed())a.finish();
                 break;
             }
         }catch(Exception | LinkageError ignored) {
@@ -689,8 +719,18 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     // that a call can mix a newly attached player. Never sample it privately.
     private final Runnable noteMode = new Runnable() {
         @Override public void run() {
-            if(!active() || !xt || !XtPlayer.detail(front))return;
+            if(!active() || !xt || !XtPlayer.detail(front) || front.isDestroyed() || front.isFinishing())return;
             boolean video=XtPlayer.player(front);
+            // XT replaces the Media3 instance inside the same note. A brief
+            // null slot is not navigation back to the shared catalogue.
+            if(!video && inPlayer){
+                long now=SystemClock.elapsedRealtime();
+                if(noteMissingSince<0)noteMissingSince=now;
+                if(now-noteMissingSince<700){
+                    handler.postDelayed(this,80);return;
+                }
+            }
+            noteMissingSince=-1;
             if(video!=inPlayer){
                 clearListener();
                 browse.stop();
@@ -727,7 +767,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         // delayed lostForeground callback. Closing cancels that callback.
         // Apply its privacy cutoff only when every app window has stopped.
         boolean stopped=started.isEmpty() && !home.atHome();
-        pendingOpen=null;
+        pendingOpen=null;cancelGuestLaunch();
         clearListener();
         handler.removeCallbacksAndMessages(null);
         home.getApplication().unregisterActivityLifecycleCallbacks(this);
@@ -736,7 +776,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         restore();
         web=null;front=null;sid=null;hitboxes="[]";
         refreshKeys();
-        for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
+        for(Activity a:new ArrayList<>(screens))if(!a.isFinishing()&&!a.isDestroyed())a.finish();
         screens.clear();started.clear();
         if(stopped)home.cinemaBackground();
     }
@@ -763,7 +803,9 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             handler.postDelayed(lostForeground,1100);
         }
     }
-    @Override public void onActivityCreated(Activity a,Bundle b){if(isBt(a))screens.add(a);}
+    @Override public void onActivityCreated(Activity a,Bundle b){
+        if(active() && isBt(a))screens.add(a);
+    }
     @Override public void onActivityStarted(Activity a){
         if(active() && (a==home||isBt(a)))markStarted(a);
     }
@@ -779,6 +821,23 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     @Override public void onActivityResumed(Activity a){
         if(!active() || (a!=home && !isBt(a)))return;
         markStarted(a);
+        if(a!=home){
+            if(a.isFinishing()||a.isDestroyed())return;
+            if(!hg){
+                if(!host&&!privateVisit){
+                    long token;
+                    try { token=a.getIntent()==null?0:a.getIntent().getLongExtra(LAUNCH,0L); }
+                    catch(RuntimeException | LinkageError invalid){a.finish();return;}
+                    if(opening==null || (token!=0 && token!=guestTicket)){
+                        a.finish();return;
+                    }
+                }
+                guestLaunching=false;
+                // The first window succeeded. Never let its 10s watchdog
+                // tear down the call during a later window replacement.
+                handler.removeCallbacks(initialTimeout);
+            }
+        }
         clearLevels();
         handler.removeCallbacks(applyVolume);
         if(a==home){
@@ -786,16 +845,21 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             front=null;inPlayer=false;browse.stop();refreshKeys();
             event("surface","false");restore();
             if(host||privateVisit){event("returned","null");close();}
-            else if(opening!=null){pendingOpen=null;opening=null;event("returned","null");}
+            else if(opening!=null && (hg || (!guestLaunching && pendingOpen==null))){
+                cancelGuestLaunch();pendingOpen=null;opening=null;event("returned","null");
+            }
             return;
         }
         screens.add(a);front=a;
+        boolean sameNote=xt && inPlayer && glass!=null &&
+                glass.getParent()==a.getWindow().getDecorView() && XtPlayer.detail(a);
+        noteMissingSince=-1;
         if(hg){
             hgLaunching=false;hgMissingSince=-1;
             // A late guest launch after the host returned to browsing must
             // not cover the live screen with an unrelated local catalogue.
             if(!host&&!privateVisit&&opening==null){front=null;a.finish();return;}
-        }else inPlayer=xt ? XtPlayer.player(a) : BtPlayer.player(a);
+        }else inPlayer=xt ? sameNote || XtPlayer.player(a) : BtPlayer.player(a);
         reported=preview=false;tick=0;
         if(!hg&&!host&&!privateVisit&&!inPlayer&&!(xt&&XtPlayer.detail(a))){a.finish();return;}
         try {
@@ -806,7 +870,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 glass=new Glass(a);glass.update(hitboxes);
                 web.setBackgroundColor(Color.TRANSPARENT);
                 glass.addView(web,new FrameLayout.LayoutParams(-1,-1));
-                decor.addView(glass,new ViewGroup.LayoutParams(-1,-1));
+                decor.addView(glass,new FrameLayout.LayoutParams(-1,-1));
             }
             web.onResume();
             home.cinemaForeground();
@@ -825,7 +889,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             syncSource();
             handler.removeCallbacks(noteMode);
             if(xt && XtPlayer.detail(a)) handler.postDelayed(noteMode,60);
-        }catch(RuntimeException e){failed();}
+        }catch(RuntimeException | LinkageError e){failed();}
     }
     @Override public void onActivityPaused(Activity a){
         if(front==a){

@@ -53,7 +53,12 @@ class LifecycleCheck {
     static class Bundle {}
     static class JSONObject {static String quote(String s){return s;}}
     static class Color {static int TRANSPARENT;}
-    static class Intent {Intent setClassName(Activity a,String name){return this;}}
+    static class Intent {
+        long launch;
+        Intent setClassName(Activity a,String name){return this;}
+        Intent putExtra(String key,long value){launch=value;return this;}
+        long getLongExtra(String key,long fallback){return launch==0?fallback:launch;}
+    }
     static class WindowManager {static class LayoutParams {static int FLAG_KEEP_SCREEN_ON;}}
     static class View {
         ViewGroup parent;
@@ -80,6 +85,8 @@ class LifecycleCheck {
     }
     static class Activity {
         boolean finishing,player,note,focus=true,catalog;
+        Intent intent=new Intent();
+        Intent getIntent(){return intent;}
         boolean hasWindowFocus(){return focus;}
         boolean isDestroyed(){return false;}
         int fitRequests;
@@ -106,6 +113,7 @@ class LifecycleCheck {
             void close(){}
         }
         final IdleMusic music=new IdleMusic();
+        final IdleMusic readerCall=new IdleMusic();
         MainActivity(){restoreWeb(game);}
         App getApplication(){return app;}
         boolean visibleApp(WebView v){return foreground;}
@@ -167,7 +175,8 @@ class LifecycleCheck {
         int streamFps;
         List<String> events=new ArrayList<>();
         boolean agreed(){return true;}
-        boolean warmGuest(){return true;}
+        boolean xtAvailable=true;
+        boolean warmGuest(){return xtAvailable;}
         boolean visible(){return front!=null && !front.finishing;}
         static class XtPlayer {
             static boolean player(Activity a){return a.player;}
@@ -307,7 +316,72 @@ class LifecycleCheck {
         s.onActivityResumed(late);
         assert late.finishing && s.active() && home.callsEnded==0;
     }
+    static void replacement(String role){
+        // The initial startup timeout must retire on successful launch. Later,
+        // all activities can disappear briefly while changing players.
+        Run r=new Run(role);
+        Session s=r.s;
+        s.handler.advance(7750);
+        s.onActivityPaused(r.player);s.onActivityStopped(r.player);
+        s.onActivityDestroyed(r.player);s.onActivityDestroyed(r.page);
+        s.handler.advance(500); // past the original 10s startup deadline
+        assert s.active() && r.h.callsEnded==0 && !s.events.contains("fail") : "stale launch timeout";
+        Activity next=new Activity();next.player=true;
+        s.onActivityCreated(next,null);s.onActivityStarted(next);s.onActivityResumed(next);
+        s.handler.advance(2200);
+        assert s.active() && s.front==next && !r.h.hidden && r.h.callsEnded==0;
+    }
+    static void noteGap(){
+        Run r=new Run("xt:host");
+        Session s=r.s;
+        SystemClock.looper=s.handler;
+        Activity a=r.player;a.note=true;
+        int transitions=Collections.frequency(s.events,"mode");
+        a.player=false;s.handler.advance(380);
+        assert s.inPlayer && s.browse.source==null : "XT lost transient player";
+        a.player=true;s.handler.advance(350);
+        assert Collections.frequency(s.events,"mode")==transitions;
+        a.player=false;s.handler.advance(1800);
+        assert !s.inPlayer && s.browse.source==a && r.h.callsEnded==0;
+    }
+    static void lateGuest(String role){
+        MainActivity h=new MainActivity();
+        Session s=h.cinema;
+        s.begin(h.game,"0123456789abcdef0123456789abcdef",role);
+        Activity late=new Activity();late.player=true;
+        s.onActivityCreated(late,null);s.onActivityStarted(late);s.onActivityResumed(late);
+        assert late.finishing && s.front==null && s.active() && h.callsEnded==0 : "late player covered browse";
+    }
+    static void superseded(String role){
+        MainActivity h=new MainActivity();
+        Session s=h.cinema;
+        s.begin(h.game,"0123456789abcdef0123456789abcdef",role);
+        Activity old=new Activity(),next=new Activity();old.player=next.player=true;
+        s.opening="one";s.launchGuest(old.intent);
+        s.handler.advance(100);
+        s.opening="two";s.launchGuest(next.intent);
+        s.onActivityResumed(h); // Android briefly resumes the host during handoff.
+        assert !s.events.contains("returned");
+        s.onActivityCreated(old,null);s.onActivityStarted(old);s.onActivityResumed(old);
+        assert old.finishing && s.front==null && "two".equals(s.opening);
+        s.onActivityCreated(next,null);s.onActivityStarted(next);s.onActivityResumed(next);
+        s.handler.advance(10100);
+        assert s.active() && !next.finishing && s.front==next && !s.events.contains("unavailable");
+        s.onActivityPaused(next);s.onActivityStopped(next);s.onActivityResumed(h);
+        assert s.events.contains("returned") && s.opening==null && s.active();
+        s.opening="three";s.launchGuest(new Intent());s.handler.advance(10010);
+        assert s.opening==null && s.events.contains("unavailable") && s.active() && h.callsEnded==0;
+    }
     public static void main(String[] args){
+        for(String role:List.of("xt:host","xt:local","xt:guest")){
+            MainActivity h=new MainActivity();h.cinema.xtAvailable=false;
+            h.cinema.begin(h.game,"0123456789abcdef0123456789abcdef",role);
+            assert h.launches==0 && !h.cinema.active() && h.cinema.events.contains("fail");
+            assert h.callsEnded==0 && !h.paused && !h.app.registered;
+        }
+        superseded("guest");superseded("xt:guest");
+        for(String role:List.of("host","xt:host","local","xt:local"))replacement(role);
+        noteGap();lateGuest("guest");lateGuest("xt:guest");
         hongguo(true);hongguo(false);guestTimeout();
         for (String role:List.of("xt:host","xt:local","host","local")){
             Run view=new Run(role);view.s.handler.advance(320);
@@ -332,6 +406,7 @@ class LifecycleCheck {
             MainActivity h=new MainActivity();
             Session viewer=h.cinema;
             viewer.begin(h.game,"0123456789abcdef0123456789abcdef","xt:guest");
+            viewer.opening="xhs:test";
             Activity note=new Activity();
             note.player=ready;note.note=true;
             viewer.onActivityCreated(note,null);viewer.onActivityStarted(note);viewer.onActivityResumed(note);
@@ -382,7 +457,7 @@ class LifecycleCheck {
         assert s.active() && guest.callsEnded==0;
         guest.onStop();s.onActivityStopped(guest);s.handler.advance(2000);
         assert !s.active() && guest.callsEnded==1;
-        System.out.println("BT/XT/Hongguo lifecycle: single launch, player gaps, late open, warning, handoff, private stop/return, shared stop, late end and guest privacy OK");
+        System.out.println("BT/XT/Hongguo lifecycle: single launch, player gaps, superseded windows, delayed startup timeout, late open, warning, handoff, private stop/return, shared stop, late end and guest privacy OK");
     }
 }
 """
