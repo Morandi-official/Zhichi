@@ -149,6 +149,18 @@ def inject(ci):
              "    if(window.motionCounts){window.motionCounts.sent++;window.motionCounts.cost=Math.round(performance.now()-now)}")]:
             assert code.count(marker)==1
             code=code.replace(marker,event+chr(10)+marker)
+        # A/B in the isolated build only: try a CPU-backed rescue canvas
+        # after a measured GPU readback of more than 65 ms, retaining the
+        # same 230 ms deadline and the same frame content.
+        if os.environ.get('MEDIA_CASE')=='tree':
+            marker='if(small&&(document.hidden||document.hasFocus?.()===false)){'
+            assert code.count(marker)==1
+            code=code.replace(marker,'if(small&&(document.hidden||document.hasFocus?.()===false||now<this.readbackUntil)){')
+            marker='   if(cost>10)this.jpegRest'
+            assert code.count(marker)==1
+            code=code.replace(marker,'''   if(cost>65)this.readbackUntil=performance.now()+15000;
+   if(window.motionCounts)window.motionCounts.cost=Math.round(cost);
+   if(cost>10)this.jpegRest''')
         relay.write_text(code)
         import runpy
         runpy.run_path(str(ci/'car-watch.py'))['instrument'](folder)
