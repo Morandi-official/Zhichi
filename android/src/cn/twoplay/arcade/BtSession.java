@@ -255,7 +255,9 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     private Activity front;
     private Glass glass;
     private boolean xt, hg, host, privateVisit, covered, inPlayer, reported, preview;
-    private boolean hgPrepared, hgFirst;
+    private boolean hgPrepared, hgFirst, hgLaunching;
+    private long hgMissingSince=-1;
+    private int hgLaunchToken;
     private Runnable hgStart, hgMonitor;
     private long openedAt;
     private boolean trackPlayer;
@@ -381,17 +383,39 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         },"drama-loader").start();
     }
     private void launchHg(){
-        if(!home.visibleApp(web)||home.isFinishing()||home.isDestroyed()){failed();return;}
+        if(hgLaunching)return;
+        if(!home.visibleApp(web)||home.isFinishing()||home.isDestroyed()){hgLaunchFailed();return;}
+        hgLaunching=true;
+        int token=++hgLaunchToken;
         try{
             home.startActivity(new Intent().setClassName(home,HgPlayer.ACTIVITY));
-            handler.postDelayed(()->{if(front==null&&screens.isEmpty()&&(host||privateVisit||opening!=null))failed();},10000);
-        }catch(RuntimeException | LinkageError error){failed();}
+            handler.postDelayed(()->{
+                if(!active()||!hg||!hgLaunching||hgLaunchToken!=token)return;
+                hgLaunching=false;
+                if(front==null&&screens.isEmpty()&&(host||privateVisit||opening!=null))hgLaunchFailed();
+            },10000);
+        }catch(RuntimeException | LinkageError error){hgLaunchFailed();}
+    }
+    private void hgLaunchFailed(){
+        hgLaunching=false;
+        if(host||privateVisit){failed();return;}
+        // A guest can still receive the shared window and stay on the call.
+        // A failed episode is not a failed cinema invitation.
+        pendingOpen=null;opening=null;xtOpened=false;
+        event("unavailable","null");
     }
     // Hongguo has a single Activity for browsing, loading and playback.
     // Re-use it across episode changes instead of replacing the window.
     private void checkHg(){
         handler.removeCallbacks(hgMonitor);
         if(!hg||!active()||front==null||front.isFinishing()||front.isDestroyed())return;
+        // A focus transition (a system sheet, rotate, or a newly attached
+        // decoder surface) is not a navigation back to the catalogue.
+        if(!front.hasWindowFocus()){
+            hgMissingSince=-1;
+            handler.postDelayed(hgMonitor,100);
+            return;
+        }
         if(pendingOpen instanceof HgPlayer.Request){
             HgPlayer.Request request=(HgPlayer.Request)pendingOpen;
             try{
@@ -403,6 +427,19 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             }
         }
         boolean video=HgPlayer.player(front);
+        if(!video && (inPlayer || (!host&&xtOpened&&opening!=null))){
+            // duoId can be absent for a few frames while changing episodes
+            // or recovering playback. Do not publish a spurious 'browse'
+            // packet, which would finish the guest Activity and lose sync.
+            long now=SystemClock.elapsedRealtime();
+            if(hgMissingSince<0)hgMissingSince=now;
+            long settle=HgPlayer.publicPage(front)?280L:1600L;
+            if(now-hgMissingSince<settle){
+                handler.postDelayed(hgMonitor,70);
+                return;
+            }
+        }
+        hgMissingSince=-1;
         if(hgFirst||video!=inPlayer){
             hgFirst=false;
             clearListener();browse.stop();
@@ -427,7 +464,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         if (web!=null || !id.matches("[a-f0-9]{32}")) return;
         xt = role.startsWith("xt:");
         hg = role.startsWith("hg:");
-        hgPrepared=xtOpened=false;
+        hgPrepared=xtOpened=hgLaunching=false;
+        hgMissingSince=-1;
         if (xt||hg) role = role.substring(3);
         if (!("host".equals(role)||"guest".equals(role)||"local".equals(role))) return;
         web=owner;sid=id;host="host".equals(role);privateVisit="local".equals(role);
@@ -523,6 +561,15 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
                 // A matching ready frame confirms the previous navigation.
                 // Keep the original guard on cold opens and repeated retries.
                 int guard=(xt||hg) && xtOpened && !target.equals(opening) ? 300 : 1200;
+                if(hg&&hgLaunching&&front==null&&pendingOpen instanceof HgPlayer.Request){
+                    // Coalesce a newer episode into the launch already in flight.
+                    HgPlayer.Request latest=HgPlayer.Request.read(args);
+                    if(latest!=null){
+                        if(!target.equals(opening))openedAt=now;
+                        pendingOpen=latest;opening=target;
+                    }
+                    return;
+                }
                 if((hg&&(!hgPrepared||front==null&&!screens.isEmpty())) || (!visible()&&!home.visibleApp(web)) || (opening!=null && now-openedAt<guard)){
                     event("defer",JSONObject.quote(target));return;
                 }
@@ -575,6 +622,7 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             case "browse":
                 if(host||privateVisit)return;
                 pendingOpen=null;opening=null;
+                if(hg){hgMissingSince=-1;xtOpened=false;}
                 for(Activity a:new ArrayList<>(screens))if(!a.isFinishing())a.finish();
                 break;
             }
@@ -741,7 +789,14 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
             else if(opening!=null){pendingOpen=null;opening=null;event("returned","null");}
             return;
         }
-        screens.add(a);front=a;inPlayer=!hg && (xt ? XtPlayer.player(a) : BtPlayer.player(a));reported=preview=false;tick=0;
+        screens.add(a);front=a;
+        if(hg){
+            hgLaunching=false;hgMissingSince=-1;
+            // A late guest launch after the host returned to browsing must
+            // not cover the live screen with an unrelated local catalogue.
+            if(!host&&!privateVisit&&opening==null){front=null;a.finish();return;}
+        }else inPlayer=xt ? XtPlayer.player(a) : BtPlayer.player(a);
+        reported=preview=false;tick=0;
         if(!hg&&!host&&!privateVisit&&!inPlayer&&!(xt&&XtPlayer.detail(a))){a.finish();return;}
         try {
             ViewGroup decor=(ViewGroup)a.getWindow().getDecorView();

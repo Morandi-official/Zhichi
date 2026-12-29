@@ -6,7 +6,7 @@ import {open,lstat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {setImmediate as yieldLoop} from 'node:timers/promises';
 
-const allowed=new Set(['air','blade','box','ice','drift','sand','papa','slime','rabbit','bt','xt','call']);
+const allowed=new Set(['air','blade','box','ice','drift','sand','papa','slime','rabbit','bt','xt','hg','call']);
 const DAY=86400000, BYTES=512*1024, LINES=1000, GROUPS=32, TTL=15000;
 const flags=constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK;
 const cache=new Map();
@@ -35,7 +35,7 @@ function record(groups,row,day,now){
   // Count each window once. Prefer actual mini-window rendering to received
   // or sent rates. Camera requests and local game draw rates aren't streams.
   add(g.callFps,valid(m.cViewFps)??valid(m.cRxFps)??valid(m.cTxFps));
-  if(activity==='bt'||activity==='xt'){
+  if(activity==='bt'||activity==='xt'||activity==='hg'){
     // bMode=3 players fetch their own media. bSrcFps is metadata only.
     if(m.bMode!==3)add(g.syncFps,valid(m.bFps));
   }else if(activity!=='call')add(g.syncFps,valid(m.gRxFps)??valid(m.gTxFps));

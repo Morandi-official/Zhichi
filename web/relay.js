@@ -126,7 +126,7 @@ export class Link {
  // intervals for seconds. Both paths can service a missed ping, without
  // duplicating normal traffic or pretending to have received a response.
  serviceControl(now=t()){
-   if(!this.match||!this.hello||this.hidden||now-this.beat<=1400)return false;
+   if(!(this.match||this.hgActive)||!this.hello||this.hidden||now-this.beat<=1400)return false;
    if(now-this.pingAt>1700)this.probe();
    return true
  }
@@ -136,7 +136,10 @@ export class Link {
    if(!this.ws||this.ws.readyState>=2){this.connect();return}
    this.lanes.C?.check();this.lanes.G?.check();
    const now=t(),late=now-this.beat>1400;
-   const freshBeforeDelay=this.match&&this.beat-this.last<=1000;
+   // Hongguo uses the lobby clock (pings up to 3.57 s apart). A
+   // first-frame stall can put an already queued pong behind this tick.
+   const freshBeforeDelay=this.match?this.beat-this.last<=1000:
+     this.hgActive&&this.beat-this.last<=3600;
    this.beat=now;
    const timeout=this.hello&&this.match?(now<this.bootGrace?6500:4100):9400;
    if(now-this.last>timeout){
@@ -169,7 +172,7 @@ export class Link {
    this.callReady=this.cameraOff=this.switchPending=false
  }
  closeVideo(){
-   this.closeCall();this.closeGame();this.scope=null;this.cinemaId=null
+   this.closeCall();this.closeGame();this.scope=null;this.cinemaId=null;this.hgActive=false
  }
  roomScope({code,round,game,seat,host,phase,paused,players}){
    const prev=this.scope,paired=!!players?.every(p=>p?.online);
@@ -178,7 +181,7 @@ export class Link {
            (prev.phase==='lobby')!==(phase==='lobby')))this.closeGame();
    this.scope={code,round,game,seat,host,phase,paired,paused}
  }
- lifecycle(kind,{op,id,sid,seat,data},local=false){
+ lifecycle(kind,{op,id,sid,seat,data,app},local=false){
    if(kind==='call'){
      if(op==='invite'&&!this.callId)this.callId=id;
      if(!id||id!==this.callId)return;
@@ -198,8 +201,10 @@ export class Link {
      if(op==='start'&&!local&&sid===this.watchId&&this.watchReady)this.watchStarted=true;
      if(op==='end'&&sid&&this.watchId===sid)this.closeGame()
    }else if(kind==='cinema'){
-     if(op==='invite'&&sid)this.cinemaId=sid;
-     if(op==='end'&&this.cinemaId===sid)this.cinemaId=null
+     if(op==='invite'&&sid){this.cinemaId=sid;this.hgActive=false}
+     if(!sid||this.cinemaId!==sid)return;
+     if(op==='start'&&!local)this.hgActive=app==='hg';
+     if(op==='end'){this.cinemaId=null;this.hgActive=false}
    }
  }
  eligible(m){

@@ -85,6 +85,40 @@ import {Link} from '../web/relay.js';
    const offline=stalled(0,13700);now+=801;offline.heartbeat();assert.equal(offline.ws,null);
    assert.equal(stalled(3000,13700).ws,null); // already stale before the timer delay
    assert.equal(stalled(3700,500).ws,null); // timely timer, no incoming traffic
+   // During a Hongguo player handoff WebView can process native media
+   // callbacks or messages, but starve its ordinary timers. A local
+   // sample may request a ping. It cannot acknowledge that ping.
+   const film=()=>{
+     const a=Object.assign(Object.create(Link.prototype),{
+       ev:{frame(){},signal(){}},lanes:{},tries:0,profile:{},history:[]
+     });
+     a.connect();const ws=a.ws;ws.onopen();ws.feed({t:'hello'});
+     ws.feed({t:'room',phase:'lobby',players:[{online:true},{online:true}]});
+     ws.feed({t:'cinema',op:'invite',app:'hg',sid:'red'});
+     ws.feed({t:'cinema',op:'start',app:'hg',sid:'red'});
+     probes.length=0;return a
+   };
+   const red=film(),start=now;
+   for(let j=0;j<64;j++){now+=125;red.serviceControl()}
+   assert.deepEqual(probes.map(p=>p-start),[1750,3500,5250,7000]);
+   assert.equal(red.last,start);
+   red.ws.feed({t:'cinema',op:'end',sid:'old'});
+   now+=2000;assert(red.serviceControl());
+   red.ws.feed({t:'cinema',op:'end',sid:'red'});
+   now+=2000;assert(!red.serviceControl());
+   const queued=film();
+   now+=11700;queued.heartbeat();
+   assert(queued.ws&&queued.grace>now);assert.equal(probes.length,1);
+   now+=100;queued.ws.feed({t:'pong',time:probes[0]});
+   assert(queued.ws&&!queued.grace);
+   const missing=film();now+=11700;missing.heartbeat();
+   now+=801;missing.heartbeat();assert.equal(missing.ws,null);
+   const timely=film();
+   for(let j=0;j<19;j++){now+=500;timely.heartbeat()}
+   assert.equal(timely.ws,null);
+   const bg=film();bg.visibility(true,true);
+   now+=3200;assert(!bg.serviceControl());assert(!bg.hgActive);
+
  }finally{
    globalThis.WebSocket=oldSocket;
    Object.defineProperty(globalThis,'performance',oldClock)

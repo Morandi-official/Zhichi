@@ -82,3 +82,23 @@ test('tail byte, row and group budgets are independent',async t=>{
   assert.equal(rows.length,32);
   assert.ok(rows.every(x=>x.build>=105));
 });
+
+test('Hongguo uses the negotiated lane, never the app label from telemetry, and stays separate from BT',async t=>{
+  const {validate}=await import('../server/diagnostics.mjs');
+  const {dir,file}=await setup(t);
+  const p=[0,1].map(seat=>({hello:true,ws:{readyState:1},seat}));
+  const room={p,host:0,phase:'lobby',cinema:{active:true,sid:'session',app:'hg'}};
+  p[0].room=room;
+  const message={kind:'browse',v:1,build:167,ref:'session',activity:'bt',call:null,
+    data:{span:5000,bMode:2,bFps:47}};
+  const hg=validate(p[0],message,base);
+  assert.equal(hg.activity,'hg');
+  room.cinema.app=undefined;
+  const bt=validate(p[0],{...message,activity:'hg',data:{span:5000,bMode:1,bFps:30}},base);
+  assert.equal(bt.activity,'bt');
+  await writeFile(file(base),[hg,bt].map(x=>JSON.stringify(x)+'\n').join(''));
+  const report=await metrics(dir);
+  assert.equal(report.length,2);
+  assert.equal(report.find(x=>x.activity==='hg').syncFps,47);
+  assert.equal(report.find(x=>x.activity==='bt').syncFps,30);
+});

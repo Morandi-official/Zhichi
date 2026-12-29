@@ -67,7 +67,10 @@ final class HgPlayer implements BtSession.MediaGain {
         return id!=null&&ID.matcher(id).matches()?id:null;
     }
     static boolean player(Activity a){
-        try{return state(a)!=null||identity(a)!=null;}
+        // The bridge exposes the episode before Media3 has its audio session,
+        // and while it replaces its decoder. Never probe a transient AudioTrack
+        // in order to decide whether to tear down the partner's video.
+        try{return identity(a)!=null;}
         catch(ReflectiveOperationException | RuntimeException | LinkageError e){return false;}
     }
     static JSONObject sample(Activity a){
@@ -80,7 +83,7 @@ final class HgPlayer implements BtSession.MediaGain {
             if(ms>MAX_MS||!(speed>=.125f&&speed<=5f))return null;
             return new JSONObject().put("id",id).put("live",false).put("room",0).put("bvid","")
                     .put("aid",0).put("cid",0).put("ep",0).put("cached",false)
-                    .put("ms",Math.max(0L,ms)).put("duration",duration>0?duration:-1)
+                    .put("ms",Math.max(0L,ms)).put("duration",duration>0&&duration<=MAX_MS?duration:0L)
                     .put("ready",b!=null&&b.getBoolean("ready")).put("running",b!=null&&b.getBoolean("running"))
                     .put("play",b!=null&&b.getBoolean("play")).put("speed",speed);
         }catch(Exception | LinkageError e){return null;}

@@ -589,6 +589,9 @@ export class Cinema {
  sample(v,local){
   const t=now(),at=t-Math.min(200,Math.max(0,Date.now()-(v.stamp||Date.now())));
   delete v.stamp;
+  // Episode changes may defer the WebView heartbeat. A native player
+  // sample can prompt a real ping but is never evidence of connectivity.
+  if(this.hg)this.link.serviceControl?.(t);
   // Native decoder measurements arrive separately. Never include them in
   // either the BT or XT media object, even during a cache/track switch.
   if(this.perfActive&&this.mode==='player'&&!this.skipped&&
@@ -604,6 +607,9 @@ export class Cinema {
    // XT sessions exchange only a public identifier and playback state.
    const {id,ms,speed,ready,running,play,duration}=v;
    const sample=this.xt?{id,ms,speed,ready,running,play,duration,live:false,room:0,bvid:'',aid:0,cid:0,ep:0}:v;
+   // Media3 can announce an episode before its duration is known.
+   // The room accepts zero for an unknown duration, never a negative value.
+   if(this.hg&&(duration===-1||duration==null))sample.duration=0;
    if(!this.data('media',{...sample,when,latency:this.link.ping??0}))return;
    this.sent={...v,at};this.statusAt=t;
    if(t-this.lastPeer>4000||!this.lastPeer)this.status(v.live?'同看直播':'同步播放中')

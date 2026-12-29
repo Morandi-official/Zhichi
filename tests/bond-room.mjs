@@ -252,6 +252,35 @@ async function voice(a,b,id){
  const blob=Buffer.concat([Buffer.from([67,5]),Buffer.from(id,'hex'),Buffer.from([248,255,254])]);
  a.ws.send(blob);await a.flush();await b.flush();assert(b.wire.some(x=>x.equals(blob)));b.wire=[]
 }
+await fixture('paired Hongguo playback, episode change, returning to browse and ending playback preserve the call',async d=>{
+ const {v,h,code}=await start(d);
+ const room=d.hub.rooms.get(code),id=token(8);
+ h.send('call',{op:'invite',id,data:{video:true}});
+ await v.take('call',m=>m.op==='invite'&&m.id===id);
+ v.send('call',{op:'accept',id,data:{video:true}});
+ await h.take('call',m=>m.op==='accept'&&m.id===id);
+ const call=room.call,follow=room.follow;
+ assert(call.active&&follow);
+ h.send('cinema',{op:'invite',app:'hg'});
+ const {sid}=await v.take('cinema',m=>m.op==='invite'&&m.app==='hg');
+ v.send('cinema',{op:'accept',app:'hg',sid});
+ await h.take('cinema',m=>m.op==='start'&&m.sid===sid);
+ const episode={kind:'media',id:'hg:100:1001:901',live:false,room:0,bvid:'',aid:0,cid:0,ep:0,
+   ms:0,speed:1,duration:0,ready:false,running:false,play:true,when:Date.now(),latency:5};
+ const browse={kind:'browse',picture:'',stalled:false,v:2};
+ for(const frame of [browse,{kind:'loading'},episode,
+     {...episode,ms:180,duration:13500,ready:true,running:true},
+     {...episode,id:'hg:100:1001:902'},browse]){
+   h.send('cinema',{op:'data',sid,d:frame});
+   assert.deepEqual((await v.take('cinema',m=>m.op==='data'&&m.sid===sid)).d,frame);
+   assert.equal(room.call,call);assert.equal(room.follow,follow);
+   await voice(v,h,id)
+ }
+ h.send('cinema',{op:'end',sid});
+ await v.take('cinema',m=>m.op==='end'&&m.sid===sid);
+ assert(!room.cinema&&room.call===call&&room.follow===follow);
+ await voice(h,v,id)
+});
 async function manual(d,game){
  const a=await d.play(d.A),b=await d.play(d.B);await d.bind();
  a.send('create',{game});const {code}=await a.take('room');

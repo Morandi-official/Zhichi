@@ -20,7 +20,7 @@ export function validate(p,m,now){
      group='g';activity=r.spectate.game;host=r.spectate.seat;break;
    case 'browse':
      if(r.phase!=='lobby'||!r.cinema?.active||r.cinema.sid!==m.ref)return;
-     group='b';activity=r.cinema.app==='xt'?'xt':'bt';break;
+     group='b';activity=r.cinema.app==='hg'?'hg':r.cinema.app==='xt'?'xt':'bt';break;
    case 'call':
      if(!m.call||m.ref!==0||r.phase!=='lobby'||r.cinema?.active||r.spectate?.active)return;
      group='c';activity='call';break;

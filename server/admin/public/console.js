@@ -9,7 +9,7 @@
  };
  const activities = {air:'飞机大战', blade:'双刃战士', box:'僵尸危机 3', ice:'坏蛋冰淇淋',
    drift:'漂移竞速', sand:'沙画消消消', papa:'老爹汉堡店', slime:'史莱姆实验室',
-   rabbit:'兔子过河', bt:'BT 一起看', xt:'XT 一起看', call:'视频通话'};
+   rabbit:'兔子过河', bt:'BT 一起看', xt:'XT 一起看', hg:'红果一起看', call:'视频通话'};
  const date = new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', hour12:false,
    month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit'});
  const when = ms => Number.isFinite(ms) ? date.format(ms) : '—';
