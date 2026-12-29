@@ -38,6 +38,18 @@ class LifecycleCheck {
             now=end;
         }
     }
+    static class SystemClock {
+        static Handler looper;
+        static long elapsedRealtime(){return looper.now;}
+    }
+    static class HgPlayer {
+        static String ACTIVITY="com.hongguotv.nativeapp.MainActivity";
+        static boolean player(Activity a){return a.player;}
+        static boolean publicPage(Activity a){return a.catalog;}
+        static class Request {
+            boolean open(Activity a){a.player=true;return true;}
+        }
+    }
     static class Bundle {}
     static class JSONObject {static String quote(String s){return s;}}
     static class Color {static int TRANSPARENT;}
@@ -67,7 +79,9 @@ class LifecycleCheck {
         void addFlags(int flags){}
     }
     static class Activity {
-        boolean finishing,player,note;
+        boolean finishing,player,note,focus=true,catalog;
+        boolean hasWindowFocus(){return focus;}
+        boolean isDestroyed(){return false;}
         int fitRequests;
         Window window=new Window();
         Window getWindow(){return window;}
@@ -94,7 +108,9 @@ class LifecycleCheck {
         final IdleMusic music=new IdleMusic();
         MainActivity(){restoreWeb(game);}
         App getApplication(){return app;}
-        void startActivity(Intent i){}
+        boolean visibleApp(WebView v){return foreground;}
+        int launches;
+        void startActivity(Intent i){launches++;}
         void restoreWeb(WebView v){window.decor.addView(v,new ViewGroup.LayoutParams(-1,-1));}
         Object storageOwner;
         boolean foreground=true,paused,hidden;
@@ -135,7 +151,11 @@ class LifecycleCheck {
     }
     static class Session implements Events {
         MainActivity home;
-        Session(MainActivity h){home=h;}
+        Session(MainActivity h){
+            home=h;
+            hgStart=()->{hgPrepared=true;if(host||privateVisit)launchHg();};
+            hgMonitor=this::checkHg;
+        }
         Handler handler=new Handler();
         Browse browse=new Browse();
         static class Lift { void clear(){} }
@@ -168,6 +188,7 @@ class LifecycleCheck {
     session, '    private boolean sharing()', '    // Both seats') + section(
     session, '    boolean active()', '    boolean visible()') + section(
     session, '    private void failed()', '    private boolean isBt(') + section(
+    session, '    private void launchHg()', '    void begin(WebView') + section(
     session, '    void begin(WebView', '    // Runs on the UI thread') + section(
     session, '    private void beginSharing(', '    private final Runnable samplePlayer=') + section(
     session, '    private final Runnable noteMode =', '    // Window.Callback') + """
@@ -225,7 +246,69 @@ class LifecycleCheck {
             assertSameWindow();
         }
     }
+    static void hongguo(boolean host){
+        MainActivity home=new MainActivity();
+        Session s=home.cinema;
+        SystemClock.looper=s.handler;
+        s.begin(home.game,"0123456789abcdef0123456789abcdef",host?"hg:host":"hg:guest");
+        if(!host) {
+            s.opening="hg:4:1001:9";
+            s.pendingOpen=new HgPlayer.Request();
+            s.launchHg();
+            s.launchHg();
+        }
+        assert home.launches==1;
+        Activity screen=new Activity();
+        screen.focus=false;
+        home.onPause();s.onActivityPaused(home);
+        s.onActivityCreated(screen,null);s.onActivityStarted(screen);s.onActivityResumed(screen);
+        home.onStop();s.onActivityStopped(home);
+        s.handler.advance(800);
+        assert !screen.player && !s.inPlayer && !screen.finishing;
+        screen.focus=true;
+        if(host)screen.player=true;
+        s.handler.advance(200);
+        assert s.inPlayer && screen.player && s.pendingOpen==null && s.browse.source==null;
+        if(!host)s.xtOpened=true;  // matching ready sample
+        int events=s.events.size();
+        // A brief identity gap or a transient player error must never
+        // publish browse or finish the partner's player.
+        screen.player=false;
+        s.handler.advance(600);
+        assert s.inPlayer && !screen.finishing && s.events.size()==events;
+        screen.player=true;
+        s.handler.advance(500);
+        s.onActivityPaused(screen);screen.focus=false;
+        s.handler.advance(700);
+        s.onActivityResumed(screen);
+        s.handler.advance(1400);
+        assert s.inPlayer && !screen.finishing;
+        screen.focus=true;
+        s.handler.advance(10000);
+        assert s.inPlayer && !screen.finishing && home.callsEnded==0 && !home.paused;
+        screen.player=false;screen.catalog=true;
+        s.handler.advance(500);
+        assert !s.inPlayer;
+        assert host ? s.browse.source==screen : screen.finishing;
+        assert home.callsEnded==0 && s.active();
+    }
+    static void guestTimeout(){
+        MainActivity home=new MainActivity();
+        Session s=home.cinema;
+        s.begin(home.game,"0123456789abcdef0123456789abcdef","hg:guest");
+        s.opening="hg:4:1001:10";
+        s.pendingOpen=new HgPlayer.Request();
+        s.launchHg();s.handler.advance(10001);
+        assert s.active() && !s.hgLaunching && s.opening==null && s.pendingOpen==null;
+        assert s.events.contains("unavailable") && !s.events.contains("fail");
+        assert home.callsEnded==0;
+        Activity late=new Activity();
+        s.onActivityCreated(late,null);s.onActivityStarted(late);
+        s.onActivityResumed(late);
+        assert late.finishing && s.active() && home.callsEnded==0;
+    }
     public static void main(String[] args){
+        hongguo(true);hongguo(false);guestTimeout();
         for (String role:List.of("xt:host","xt:local","host","local")){
             Run view=new Run(role);view.s.handler.advance(320);
             assert view.page.fitRequests==0 && view.player.fitRequests==0;
@@ -299,7 +382,7 @@ class LifecycleCheck {
         assert s.active() && guest.callsEnded==0;
         guest.onStop();s.onActivityStopped(guest);s.handler.advance(2000);
         assert !s.active() && guest.callsEnded==1;
-        System.out.println("BT/XT lifecycle: warning, handoff, private stop/return, shared stop, late end and guest privacy OK");
+        System.out.println("BT/XT/Hongguo lifecycle: single launch, player gaps, late open, warning, handoff, private stop/return, shared stop, late end and guest privacy OK");
     }
 }
 """

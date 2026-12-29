@@ -383,8 +383,8 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
         },"drama-loader").start();
     }
     private void launchHg(){
-        if(!home.visibleApp(web)||home.isFinishing()||home.isDestroyed()){failed();return;}
         if(hgLaunching)return;
+        if(!home.visibleApp(web)||home.isFinishing()||home.isDestroyed()){hgLaunchFailed();return;}
         hgLaunching=true;
         int token=++hgLaunchToken;
         try{
