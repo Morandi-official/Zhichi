@@ -32,12 +32,16 @@ def run():
                 server.stdin.write(verb+'\n')
                 server.stdin.flush()
                 return json.loads(server.stdout.readline())
-            if os.getenv('FOCUS_HG')=='true':
+            case=os.getenv('MEDIA_CASE','none')
+            if case!='none' or os.getenv('FOCUS_HG')=='true':
                 check(os.environ.get('CONFIRM_OFFLINE_CAR')=='true','missing-pair-opt-in')
-                print('CHECK focused run: bind, pair and exercise only the offline episode',flush=True)
+                print('CHECK isolated paired test',case,flush=True)
                 runpy.run_path(str(ci/'transfer-ui.py'))['Transfer'](reader).run(ready['code'])
                 os.environ.pop('QA_GRANT',None)
                 os.environ.pop('QA_OPENLIST',None)
+                if case=='car':
+                    page=reader['wait_for'](lambda r:reader['locate'](r,'我的',True))
+                    reader['test_car'](page,back_only=True)
                 reader['sh']('logcat','-c')
                 runpy.run_path(str(ci/'module-qa.py'))['paired_music'](reader,command,True)
                 reader['isolated']()

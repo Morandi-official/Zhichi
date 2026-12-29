@@ -7,6 +7,12 @@ on:
         type: boolean
         required: true
         default: false
+      media_windows:
+        description: 'Active partner call while switching app windows (offline tests only)'
+        type: choice
+        options: [none, all, bt, xt, car, tree, reader]
+        default: none
+        required: false
       baseline_166:
         description: 'Replay the same offline player checks against the pinned pre-fix ci.166 source'
         type: boolean
@@ -29,10 +35,15 @@ jobs:
       inputs.confirm_offline_handoff && github.repository == 'Morandi-official/Zhichi' && github.repository_id == '1505056345' &&
       github.ref == 'refs/heads/main' && github.actor_id == '204281968' &&
       github.actor == 'Morandi-official' && github.triggering_actor == 'Morandi-official'
-    name: One-use handoff and in-place recovery on a disposable API 35 emulator
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: ${{ fromJSON(inputs.media_windows == 'all' && '["bt","xt","car","tree","reader"]' || format('["{0}"]', inputs.media_windows || 'none')) }}
+    name: Android 15 handoff and call test (${{ matrix.scene }})
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
+      MEDIA_CASE: ${{ matrix.scene }}
       CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
       FOCUS_HG: ${{ inputs.focus_hongguo }}
       HANDOFF_TEST: ${{ inputs.confirm_offline_handoff }}
@@ -64,7 +75,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='085fc33fd402b468783ed69d55e0266422042db6'
+          pinned='5bbb6887b149b39fbe22a31f1f5bfa705792194b'
           if [[ '${{ inputs.baseline_166 }}' == true ]];then
             test "$FOCUS_HG" = true
             pinned='47898b5466d89e7e22efaba46f05d8dc2d513771'

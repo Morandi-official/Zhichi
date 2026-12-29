@@ -226,6 +226,95 @@ def switch(reader,rows,expected):
     raise reader['ProbeError']('no-performance-switch')
 
 
+def live_module(reader,command,await_state,host,case,landing):
+    # The partner never requests login, playback of provider content or camera permissions.
+    sh,check,app,tap,find=(reader[k] for k in ('sh','check','APP','tap','locate'))
+    reader['isolated']()
+    check(case in ('bt','xt','car','reader','tree'),'unknown-case')
+    def same():
+        s=command('watch-state')
+        check(sh('pidof',app,soft=True)==host,'app-restarted')
+        check(s['online'] and s['active'] and not s['ended'] and not s['bad'],'unexpected-disconnect')
+        check(s['talk'] and not s['dropped'],'dropped-call')
+        return s
+    def frames(label):
+        start=same()['cam']
+        end=await_state(lambda s:s['cam']>=start+3 or s['dropped'],'no-moving-camera')
+        same()
+        print('PASS live media',case,label,'new call frames',end['cam']-start,flush=True)
+    try:
+        check(command('hg-call').get('ok'),'call-request')
+        rows=reader['wait_for'](lambda r:find(r,'视频接听'),25)
+        tap(rows,'视频接听')
+        await_state(lambda s:s['talk'] and s['cam']>0,'no-camera')
+        rows=reader['wait_for'](lambda r:find(r,'我的',True))
+        pos=find(rows,'展开通话')
+        if pos:
+            sh('input','swipe',str(pos[0]),str(pos[1]),'95','845','530')
+            time.sleep(.6)
+            rows=reader['wait_for'](lambda r:find(r,'我的',True))
+        frames('before entry')
+        if case=='reader':
+            reader['reader_tab'](rows)
+            time.sleep(11)
+            check(probe['resumed'](app+'/io.legado.app.'),'reader-not-visible')
+            check(not probe['resumed'](app+'/io.legado.app.ui.about.CrashReportActivity'),'reader-crashed')
+            frames('on reader')
+        elif case=='car':
+            tap(rows,'我的',True)
+            reader['open_profile_item']('网易云')
+            rn=app+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
+            shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-car-sharing')
+            check(probe['resumed'](rn),'car-not-foreground')
+            frames('on original RN window with live sharing')
+            time.sleep(12)
+            check(probe['resumed'](rn),'car-exited')
+            frames('after launch watchdog')
+            print('PASS car shared JPEG count and heartbeat',shared['frames'],shared['music'],flush=True)
+            for _ in range(3):
+                if reader['foreground']():break
+                check(probe['resumed'](app+'/com.netease.cloudmusic.'),'car-back-target')
+                sh('input','keyevent','KEYCODE_BACK')
+                time.sleep(1.2)
+        else:
+            entry={'bt':('BT','B站'),'xt':('XT','小红书'),'tree':('星愿圣诞',)}[case]
+            label=next((k for k,x,y in rows if any(tag in compact(k) for tag in entry) and 45<y<1050),None)
+            check(label,'no-app-entry')
+            tap(rows,label)
+            if case!='tree':private_entry(reader,case,host)
+            panel(reader,case,0,host)
+            frames('portrait')
+            try:
+                sh('wm','user-rotation','lock','1')
+                panel(reader,case,1,host)
+                frames('landscape')
+            finally:
+                sh('wm','user-rotation','lock','0')
+            panel(reader,case,0,host)
+            frames('restored portrait')
+            if case=='tree':
+                sh('input','keyevent','KEYCODE_BACK')
+        if case in ('reader','bt','xt'):
+            # Return to the existing root task. Do not interact with third-party terms.
+            sh('am','start','-W','-n',reader['MAIN'],'-f','0x24000000')
+        hall=reader['wait_for'](lambda r:find(r,'大厅',True),25)
+        if case=='car':tap(hall,'大厅',True)
+        frames('returned to hall')
+        check(app not in reader['adb']('logcat','-b','crash','-d','-v','raw',soft=True),'application-crash')
+        sh('input','keyevent','KEYCODE_HOME')
+        await_state(lambda s:s['dropped'] or s['ended'],'no-real-background-stop')
+        count=command('watch-state')['cam']
+        time.sleep(2)
+        check(command('watch-state')['cam']==count,'frames-after-background')
+        print('PASS live media',case,'same process, partner and call until actual Android Home',flush=True)
+    except BaseException:
+        raw=sh('logcat','-b','crash','-d','-v','raw',soft=True)
+        print('CHECK live media',case,'counters',command('watch-state'),
+              'exceptions',re.findall(r'\b([A-Za-z0-9_.$]+(?:Exception|Error))\b',raw)[-6:],
+              'frames',re.findall(r'\bat ((?:android\.|androidx\.|cn\.twoplay\.|com\.chinasoul\.|java\.)[A-Za-z0-9_.$]+)\(',raw)[:10],flush=True)
+        raise
+
+
 def paired_music(reader,command,only_hg=False):
     # This runs only after the existing first-run test on the disposable
     # emulator. Never open a login flow, press playback, or grant permissions.
@@ -254,6 +343,9 @@ def paired_music(reader,command,only_hg=False):
     check(watch['frames']==0 and watch['music']==0,'frames-before-share')
     landing=reader['wait_for'](lambda r:locate(r,'我的',True) and not locate(r,'允许并记住'))
     print('PASS resumed identity, single viewer request, host consent and hall view',flush=True)
+    case=os.getenv('MEDIA_CASE','none')
+    if case!='none':
+        return live_module(reader,command,await_state,host,case,landing)
     if not only_hg:
         tap(landing,'我的',True)
         reader['open_profile_item']('网易云')
