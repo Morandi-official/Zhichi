@@ -100,6 +100,7 @@ with sync_playwright() as pw:
     p.wait_for_timeout(100)
     p.evaluate("trackInfo.title='悬浮控制 · 很长很长的歌名'.repeat(15);trackInfo.canSeek=false;motion('returned')")
     p.wait_for_function("document.querySelector('.mini-music input').disabled")
+    assert root.locator('.mini-open small svg').count()==1
     assert root.evaluate('r=>r.scrollWidth<=r.clientWidth+1')
     assert p.evaluate('calls')==['open','pause','play','next','prev','seek','open']
     # Repaint, stop and navigations must not create additional operations.
@@ -119,8 +120,45 @@ with sync_playwright() as pw:
     assert p.evaluate('count')==n
     tap('[data-action=me]')
     root.wait_for()
+    # Reproduce a physical press while the private service answers. The
+    # right of the idle launcher becomes "next" in the miniature. A single
+    # gesture on the original launcher must never switch tracks.
+    p.set_viewport_size({'width':379,'height':842})
+    p.wait_for_timeout(200)
+    next_rect=root.locator('[data-mini=next]').bounding_box()
     p.evaluate('trackInfo=null')
     idle.wait_for()
+    cdp=p.context.new_cdp_session(p)
+    rect=idle.bounding_box()
+    x=next_rect['x']+next_rect['width']*.5
+    y=rect['y']+rect['height']*.5
+    assert rect['x']<x<rect['x']+rect['width']
+    assert next_rect['y']<y<next_rect['y']+next_rect['height']
+    cdp.send('Input.dispatchTouchEvent',dict(type='touchStart',touchPoints=[dict(x=x,y=y)]))
+    p.wait_for_timeout(55)
+    p.evaluate("trackInfo={...sample};motion('returned')")
+    p.wait_for_timeout(105)
+    cdp.send('Input.dispatchTouchEvent',dict(type='touchEnd',touchPoints=[]))
+    p.wait_for_function('calls.length>7')
+    assert p.evaluate('calls.slice(7)')==['open']
+    p.evaluate("motion('returned')")
+    root.wait_for()
+    # The reverse transition must not take a transport press and open the app.
+    cdp.send('Input.dispatchTouchEvent',dict(type='touchStart',touchPoints=[dict(x=x,y=y)]))
+    p.wait_for_timeout(55)
+    p.evaluate("trackInfo=null;for(let i=0;i<6;i++)motion('returned')")
+    p.wait_for_timeout(105)
+    cdp.send('Input.dispatchTouchEvent',dict(type='touchEnd',touchPoints=[]))
+    idle.wait_for()
+    assert p.evaluate('calls.slice(7)')==['open']
+    cdp.send('Input.dispatchTouchEvent',dict(type='touchStart',touchPoints=[dict(x=x,y=y)]))
+    p.wait_for_timeout(55)
+    p.evaluate("trackInfo={...sample};motion('returned')")
+    p.wait_for_timeout(85)
+    cdp.send('Input.dispatchTouchEvent',dict(type='touchCancel',touchPoints=[]))
+    root.wait_for()
+    assert p.evaluate('calls.slice(7)')==['open']
+    print('PASS launcher touch survives late service attach, detach and cancel')
     assert not errors,errors
     print('PASS profile mini launch, return, progress, local transport, seek, reentry, 5 sizes, stop observing, end')
     b.close()

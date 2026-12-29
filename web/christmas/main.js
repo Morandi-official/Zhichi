@@ -17,12 +17,39 @@ let lastStamp,raf,shift=0,light=0,slowSamples=0,animD=1;
 function motionResolution(){
  // Only moving particles lower fill rate on persistently slow GPUs. Photos,
  // the sky exposure, branches, foreground text and touch bounds stay native.
- animD=light?min(D,sqrt(1150000/(W*H))):D;
+ animD=light?min(D,sqrt((light===2?145000:1150000)/(W*H))):D;
  front.width=stage.width=Math.round(W*animD);
  front.height=stage.height=Math.round(H*animD)
 }
 function letterOpen(){return duetRole==='solo'&&post.open()}
+// A software compositor can keep the camera readback waiting behind
+// consecutive particle passes. Judge raw animation callbacks, not the
+// spacing we deliberately introduce when the GPU is overloaded.
+let motionStamp=0,severe=0,coolFrame=0,healthySince=0;
+function motionReady(ms){
+ const gap=motionStamp?ms-motionStamp:0;
+ motionStamp=ms;
+ if(light===2){
+  if(!gap||gap>45)healthySince=0;
+  else if(!healthySince)healthySince=ms;
+  else if(ms-healthySince>=4000){
+   light=1;severe=0;healthySince=0;motionResolution();return true
+  }
+  return ms>=coolFrame
+ }
+ if(light===1){
+  if(gap>65)healthySince=0;
+  else if(!healthySince)healthySince=ms;
+  else if(ms-healthySince>=4000){
+   light=0;slowSamples=0;healthySince=0;motionResolution()
+  }
+ }
+ severe=clamp(severe+(gap>250?2:gap>145?1:-1),0,4);
+ if(severe===4){light=2;healthySince=0;motionResolution()}
+ return true
+}
 function tick(ms){
+ if(!motionReady(ms)){raf=requestAnimationFrame(tick);return}
  const elapsed=lastStamp?clamp((ms-lastStamp)/1000,0,.4):0,dt=min(.095,elapsed);
  lastStamp=ms;
  if(letterOpen()){raf=requestAnimationFrame(tick);return}
@@ -44,6 +71,7 @@ function tick(ms){
  coast(dt);followTick(dt);
  const theta=rot+clock*[.088,.151,.094][v];
  paintGPU(theta);atmosphere(ctx,theta,dt);place(zoom);post.update(elapsed*1000);
+ if(light===2)coolFrame=performance.now()+105;
  raf=requestAnimationFrame(tick)
 }
 function setup(){
@@ -93,7 +121,7 @@ document.addEventListener('keydown',e=>{
 });
 let resizeTimer;
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(W!==world.clientWidth||H!==world.clientHeight)setup()},125)});
-document.addEventListener('visibilitychange',()=>{lastStamp=0;if(document.hidden){cancelAnimationFrame(raf)}else{cancelAnimationFrame(raf);raf=requestAnimationFrame(tick)}});
+document.addEventListener('visibilitychange',()=>{lastStamp=motionStamp=severe=healthySince=coolFrame=0;if(document.hidden){cancelAnimationFrame(raf)}else{cancelAnimationFrame(raf);raf=requestAnimationFrame(tick)}});
 async function init(){
  try{setupGPU()}catch(e){
   console.warn('低功耗绘制模式');

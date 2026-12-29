@@ -13,12 +13,19 @@ final class CarStage extends ResultReceiver {
     interface Output {
         void panel(Surface surface,int width,int height);
         void picture(String sid,byte[] jpeg);
+        default boolean talking(){return false;}
+        default boolean measuring(){return false;}
+        default void timing(Surface s,int fps,int p95,int max){}
     }
     private Output output;
     private ResultReceiver control;
     private String sid="";
     private long until;
-    private boolean call,published;
+    private boolean call;
+    // RtcWindow owns and releases this handle. Reuse its identity on resize,
+    // and forget it before detaching the sink or leaving the player.
+    private Surface published;
+    private int epoch,sequence,target;
     CarStage(Output sink){
         super(new Handler(Looper.getMainLooper()));
         output=sink;
@@ -44,14 +51,19 @@ final class CarStage extends ResultReceiver {
         sendConfig();
     }
     private void unpublish(){
-        if(!published)return;
-        published=false;
+        if(published==null)return;
+        published=null;
         if(output!=null)output.panel(null,0,0);
     }
     private void sendConfig(){
         if(control==null)return;
         Bundle b=new Bundle();
         b.putBoolean("call",call);
+        // Native video can be absent during an accepted relay call.
+        b.putBoolean("talking",call||(output!=null&&output.talking()));
+        if(!call||output==null||!output.measuring())epoch=0;
+        else if(epoch==0)epoch=++sequence;
+        b.putInt("epoch",epoch);
         b.putString("sid",SystemClock.elapsedRealtime()<until?sid:"");
         control.send(CarWindow.CONFIG,b);
     }
@@ -60,12 +72,22 @@ final class CarStage extends ResultReceiver {
         if(code==CarWindow.PANEL){
             Surface s=b==null?null:b.getParcelable("output");
             if(output!=null&&call&&s!=null&&s.isValid()&&b.getInt("w")>0&&b.getInt("h")>0){
-                published=true;
+                published=s;target=b.getInt("target");
                 output.panel(s,b.getInt("w"),b.getInt("h"));
             }else{
                 if(s!=null)s.release();
                 unpublish();
             }
+        }else if(code==CarWindow.PANEL_SIZE&&output!=null&&call&&published!=null&&b!=null){
+            int w=b.getInt("w"),h=b.getInt("h");
+            if(w>0&&h>0&&published.isValid())output.panel(published,w,h);
+        }else if(code==CarWindow.PANEL_SAMPLE&&b!=null&&output!=null&&call&&epoch!=0&&
+                epoch==b.getInt("epoch")&&target==b.getInt("target")&&published!=null&&
+                published.isValid()&&output.measuring()){
+            long age=SystemClock.elapsedRealtime()-b.getLong("at");
+            int fps=b.getInt("fps"),tail=b.getInt("p95"),max=b.getInt("max");
+            if(age>=0&&age<2000&&fps>=0&&fps<=240&&tail>=-1&&tail<=max&&max>=0&&max<=60000)
+                output.timing(published,fps,tail,max);
         }else if(output!=null&&code==CarWindow.READY&&b!=null){
             control=b.getParcelable("control");
             sendConfig();
@@ -76,8 +98,10 @@ final class CarStage extends ResultReceiver {
         }
     }
     void close(){
-        call=false;follow("");
+        call=false;
         unpublish();
-        output=null;control=null;
+        output=null;
+        follow("");
+        control=null;
     }
 }

@@ -62,17 +62,47 @@ class MotionEvent{
 }
 class Gravity{static final int TOP=1,LEFT=2;}
 class SystemClock{static long now=5000;static long elapsedRealtime(){return now;}}
-class Bundle{void putParcelable(String k,Object o){}void putInt(String k,int v){}}
-class Output{int sends,stops;void send(int id,Bundle b){if(b==null)stops++;else sends++;}}
+class Bundle extends HashMap<String,Integer>{
+ Object output;void putParcelable(String k,Object o){output=o;}
+ void putInt(String k,int v){put(k,v);}void putLong(String k,long t){assert t==SystemClock.now;}
+}
+class Output{int sends,stops,sizes;
+ List<Bundle> reports=new ArrayList<>();
+ void send(int id,Bundle b){
+ if(id==3){reports.add(b);return;}
+ if(id==2){assert b!=null&&b.output==null;sizes++;return;}
+ assert id==1;
+ if(b==null)stops++;else{assert b.output!=null;sends++;}
+}}
 class Queue{
  Runnable timer;
  void postDelayed(Runnable r,long ms){timer=r;}
  void removeCallbacks(Runnable r){timer=null;}
 }
 public class PanelTest{
- Activity current=new Activity();boolean closed,wantCall=true;PopupWindow popup;Output owner=new Output();int PANEL=1;
+ Activity current=new Activity();boolean closed,wantCall=true;PopupWindow popup;Output owner=new Output();int PANEL=1,PANEL_SIZE=2,PANEL_SAMPLE=3;
  Queue main=new Queue();
- public static void main(String[] args){new PanelTest().check();}
+ public static void main(String[] args){new PanelTest().check();new PanelTest().metrics();}
+ void metrics(){
+  showPanel();Panel p=panel;SurfaceTexture t=new SurfaceTexture();
+  p.onSurfaceTextureAvailable(t,180,120);
+  assert p.sample==null;
+  measureEpoch=3;p.meter();
+  for(int i=0;i<30;i++){SystemClock.now+=33;p.onSurfaceTextureUpdated(t);}
+  SystemClock.now+=10;assert owner.reports.isEmpty();p.sample.run();
+  Bundle r=owner.reports.get(0);
+  assert r.get("fps")==30&&r.get("p95")==33&&r.get("max")==33&&r.get("epoch")==3;
+  SystemClock.now+=1000;p.sample.run();
+  r=owner.reports.get(1);
+  assert r.get("fps")==0&&r.get("p95")==-1&&r.get("max")==1010;
+  p.onSurfaceTextureSizeChanged(t,320,100);SystemClock.now+=1000;p.sample.run();
+  assert owner.reports.get(2).get("max")==2010;
+  Runnable stale=p.sample;measureEpoch=0;p.meter();stale.run();p.onSurfaceTextureUpdated(t);
+  assert p.sample==null&&owner.reports.size()==3;
+  measureEpoch=4;p.meter();Runnable last=p.sample;dismiss();last.run();
+  assert owner.reports.size()==3;
+  System.out.println("PASS popup metrics opt-in, pause gate, 30 frames, two empty windows, resize, stale timer");
+ }
  void check(){
   showPanel();View anchor=current.root;Panel p=panel;PopupWindow win=popup;
   SurfaceTexture t=new SurfaceTexture();
@@ -92,14 +122,24 @@ public class PanelTest{
    assert win.x+win.w==anchor.w&&win.y+win.h==anchor.h&&win.x>=0&&win.y>=0;
    p.onSurfaceTextureSizeChanged(t,win.w,win.h);
   }
-  assert owner.sends==8;
+  assert owner.sends==1 : "surface publications "+owner.sends+" for one buffer queue";
+  assert owner.sizes==7&&owner.stops==0;
+  SurfaceTexture replacement=new SurfaceTexture();
+  p.onSurfaceTextureAvailable(replacement,win.w,win.h);
+  p.onSurfaceTextureDestroyed(t);p.onSurfaceTextureSizeChanged(t,99,55);
+  assert owner.sends==2&&owner.sizes==7&&owner.stops==0;
+  t=replacement;
   SystemClock.now+=3100;main.timer.run();assert !win.touchable&&p.box.alpha<.01;
   p.onSurfaceTextureUpdated(t);assert win.touchable;
   dismiss();assert owner.stops==1&&win.dismissed&&anchor.listener==null&&main.timer==null;
   p.onSurfaceTextureUpdated(t);p.onSurfaceTextureDestroyed(t);
   assert owner.stops==1&&main.timer==null;
   showPanel();Panel currentPanel=panel;panel.onSurfaceTextureAvailable(t,90,60);
-  currentPanel.onSurfaceTextureDestroyed(t);dismiss();assert owner.stops==2;
+  currentPanel.onSurfaceTextureDestroyed(t);
+  currentPanel.onSurfaceTextureSizeChanged(t,90,60);currentPanel.onSurfaceTextureUpdated(t);
+  assert main.timer==null&&owner.sizes==7;
+  dismiss();assert owner.stops==2;
+  System.out.println("PASS one surface publication across seven resizes, replacing texture, late resize");
   System.out.println("PASS player overlay first frame touch, drag bounds, 7 size changes, no-frame hide, resume, dismissal, late surface");
  }
 """

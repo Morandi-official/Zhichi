@@ -12,6 +12,7 @@ function mode(s,phone){
  return {video:!!s.camera,front:s.front,mute:!!s.muted,volume:s.quiet?0:outputLevel('call'),
   height:({2:360,4:720,5:1080})[s.tier]||0,hot:!!s.hot,
   busy:!!(phone.urgent||performance.now()<s.slowUntil||s.playing&&phone.link?.lanes?.G?.busy),
+  remoteVideo:!!s.peer?.video,
   stats:!!(phone.perfActive&&s.connected&&phone.ready)}
 }
 function number(value){return Math.round(value*100000)/100000}

@@ -144,6 +144,9 @@ public final class MainActivity extends Activity {
             @Override public void panel(android.view.Surface surface,int w,int h){
                 rtcRoom.musicSurface(surface,w,h);
             }
+            public boolean talking(){return inCall;}
+            public boolean measuring(){return rtcRoom.musicMeasuring();}
+            public void timing(android.view.Surface s,int fps,int p95,int max){rtcRoom.musicSample(s,fps,p95,max);}
             @Override public void picture(String sid,byte[] jpeg){
                 if(!trusted(game)||!music.visible()||game!=musicPage)return;
                 String key=musicFrames.offer(sid,jpeg,SystemClock.elapsedRealtime());
@@ -456,6 +459,11 @@ public final class MainActivity extends Activity {
     }
     boolean atHome() {return foreground;}
     boolean captureFocus(){return hasWindowFocus()||cinema.visible()||sand.keyFocus();}
+    // Only a previously granted call can move from native RTC to WebView.
+    // The player and reader each own a separate focused Android window.
+    boolean mayContinueCapture(WebView owner){
+        return inCall&&visibleApp(owner)&&(captureFocus()||music.visible()||readerCall.visible());
+    }
     void sandFocused(){
         if(sand.keyFocus()&&visibleApp(game)){calls.resume();resumeCallAudio();}
     }
@@ -886,6 +894,9 @@ public final class MainActivity extends Activity {
                         if(inCall){
                             readerCall.attach(target,new CarStage.Output(){
                                 public void panel(android.view.Surface s,int w,int h){rtcRoom.musicSurface(s,w,h);}
+                                public boolean talking(){return inCall;}
+                                public boolean measuring(){return rtcRoom.musicMeasuring();}
+                                public void timing(android.view.Surface s,int fps,int p95,int max){rtcRoom.musicSample(s,fps,p95,max);}
                                 public void picture(String sid,byte[] data){} // No book-page capture.
                             });
                             readerCall.video(rtcRoom.musicVideo());

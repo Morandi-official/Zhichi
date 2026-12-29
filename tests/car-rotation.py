@@ -73,7 +73,9 @@ class RotationTest {
     long lastHash=3,lastPublication,lastChange;
     int PICTURE=1;
     Object next=new Object();
-    RotationTest main=this,owner=this;
+    RotationTest main=this,owner=this,dependency=this;
+    int releases;
+    void release(){releases++;}
     void schedule(long delay){ assert !reading;requests++;scheduled=true; }
     void removeCallbacks(Object o){ assert o==next;scheduled=false; }
     void send(int code,Bundle data){ assert code==PICTURE;pictures++; }
@@ -107,7 +109,7 @@ class RotationTest {
         done(generation,300,500,new byte[17],45);
         assert pictures==1 && lastHash==45;
         View.OnLayoutChangeListener late=v.listener;
-        hide(player); assert v.listener==null;
+        int prior=releases;hide(player); assert v.listener==null && releases==prior+1;
         show(new CarHome());
         int before=requests;
         late.onLayoutChange(v,0,0,3000,2120,0,0,2120,3000);
@@ -122,3 +124,65 @@ with TemporaryDirectory() as tmp:
                     '-source','8','-target','8','-proc:none','-d',tmp,j],check=True)
     subprocess.run(['java','-ea','-cp',tmp,'cn.twoplay.arcade.RotationTest'],check=True)
 print('PASS four music windows, rotation during encode, new frame, stale view and private mode')
+
+# Exercise the real lifetime logic without starting a service or touching a device.
+src = Path('android/src/cn/twoplay/arcade/RoomLink.java').read_text()
+manifest = ET.parse('android/AndroidManifest.xml')
+service, = [x for x in manifest.findall('./application/service')
+            if x.get(android+'name') == 'cn.twoplay.arcade.RoomLink']
+assert service.get(android+'exported') == 'false' and not service.get(android+'process')
+code = """
+class Binder implements IBinder {}
+interface IBinder {}
+class Service {public IBinder onBind(Intent intent){return null;}}
+class ComponentName {}
+class Intent {Intent(Context c,Class<?> target){assert target==RoomLink.class;}}
+interface ServiceConnection {}
+class Context {
+    static int BIND_AUTO_CREATE=1;
+    int starts,ends;
+    boolean available=true;
+    Context getApplicationContext(){return this;}
+    boolean bindService(Intent i, ServiceConnection c, int flags){
+        assert flags==1; starts++; return available;
+    }
+    void unbindService(ServiceConnection c){ends++;}
+}
+class Handler {
+    Runnable stop;
+    long delay;
+    void removeCallbacks(Runnable r){if(stop==r)stop=null;}
+    void postDelayed(Runnable r,long t){assert stop==null;stop=r;delay=t;}
+}
+class SystemClock {static long now=150;static long elapsedRealtime(){return now;}}
+""" + src[src.index('public final class RoomLink'):] + """
+class Life {
+    public static void main(String[] args) {
+        Handler ui=new Handler();
+        Context app=new Context();
+        RoomLink.Binding b=new RoomLink.Binding(ui);
+        b.update(app,false,0);assert app.starts==0;
+        b.update(app,true,0);
+        for(int i=0;i<20;i++)b.update(app,true,5000);
+        assert app.starts==1&&ui.stop==null;
+        b.update(app,false,5000);assert ui.delay==4850;
+        b.update(app,false,5100);assert ui.delay==4950&&app.starts==1;
+        b.update(app,true,0);assert ui.stop==null;
+        b.update(null,true,0);b.release();assert app.ends==1;
+        b.update(app,false,5100);
+        SystemClock.now=5100;ui.stop.run();
+        assert ui.stop==null&&app.ends==2;
+        b.update(app,false,5100);assert app.starts==2;
+        app.available=false;b.update(app,true,0);
+        app.available=true;b.update(app,true,0);
+        b.update(app,false,0);assert app.starts==4&&app.ends==4;
+    }
+}
+"""
+with TemporaryDirectory() as tmp:
+    j=Path(tmp)/'RoomLink.java'
+    j.write_text(code)
+    subprocess.run(['java','-Xmx96m','-jar',os.environ.get('ECJ','tools/ecj.jar'),
+                    '-source','8','-target','8','-proc:none','-d',tmp,j],check=True)
+    subprocess.run(['java','-ea','-cp',tmp,'Life'],check=True)
+print('PASS private room dependency, call and preview lifetimes, revoke, bind failure and reentry')

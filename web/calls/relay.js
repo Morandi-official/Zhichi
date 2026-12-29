@@ -605,7 +605,23 @@ export class CallRelay{
     this.ve.encode(frame,{keyFrame:key});return
    }catch{this.videoError(full);return}finally{frame?.close()}
   }
-  if(!this.orient(source,v,w,h))return;
+  // In a hidden WebView the compositor's GPU readback can cost more than
+  // JPEG itself. Keep a separate, CPU-backed surface for the small rescue
+  // image. Never switch the regular camera / hardware canvas to software.
+  const begin=performance.now();
+  let photo=this.sheet,context=this.g;
+  if(small&&(document.hidden||document.hasFocus?.()===false)){
+   if(!this.rescue){
+    const canvas=document.createElement('canvas');
+    const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
+    if(ctx)this.rescue={canvas,ctx}
+   }
+   if(this.rescue){
+    photo=this.rescue.canvas;context=this.rescue.ctx;
+    if(photo.width!==w||photo.height!==h){photo.width=w;photo.height=h}
+   }
+  }
+  if(!this.orient(source,v,w,h,context))return;
   const job=this.wait={jpegAt:now};
   const stale=()=>this.wait!==job||this.done||!this.o.camera();
   const release=()=>{
@@ -638,8 +654,8 @@ export class CallRelay{
     },'image/jpeg',this.jpeg??.68);
     return
    }
-   const begin=performance.now(),prefix='data:image/jpeg;base64,';
-   const url=this.sheet.toDataURL('image/jpeg',this.jpeg??.68);
+   const prefix='data:image/jpeg;base64,';
+   const url=photo.toDataURL('image/jpeg',this.jpeg??.68);
    if(!url.startsWith(prefix))throw Error('JPEG unavailable');
    const raw=url.length>prefix.length+4*Math.ceil(MAX/3)?null:atob(url.slice(prefix.length));
    const read=()=>{
@@ -650,7 +666,9 @@ export class CallRelay{
    send(raw==null?MAX:raw.length,read).catch(()=>{}).finally(release);
    // Keep input responsive on devices where even a small readback is costly.
    const cost=performance.now()-begin;
-   if(cost>10)this.jpegRest=now+(cost>20?1200:380)
+   // Allow about one tenth of one CPU core for expensive rescues. A
+   // single 21 ms read should not suspend the call for a full second.
+   if(cost>10)this.jpegRest=now+Math.min(1200,Math.max(380,Math.ceil(cost*10)))
   }catch{
    release();
    if(small){this.jpegRest=now+1000;this.jpegUntil=0}
@@ -660,8 +678,8 @@ export class CallRelay{
  // drawImage honours a VideoFrame's presentation rotation and flip.
  // The encoded Annex B payload has no orientation field, so never pass
  // an untransformed rotated sensor buffer directly to VideoEncoder.
- orient(frame,preview,w,h){
-  try{this.g.drawImage(frame||preview,0,0,w,h);return true}
+ orient(frame,preview,w,h,context=this.g){
+  try{context.drawImage(frame||preview,0,0,w,h);return true}
   catch{
    if(!frame)return false;
    // A WebView may expose the processor but reject a GPU-backed frame

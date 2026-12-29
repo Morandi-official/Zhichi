@@ -18,7 +18,7 @@ import java.util.zip.CRC32;
  * One in-flight read. A stopped activity and an expired lease cannot publish.
  */
 final class CarWindow {
-    static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, HIDE=705;
+    static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, HIDE=705, PANEL_SIZE=706, PANEL_SAMPLE=707;
     static final String KEY="cn.twoplay.arcade.MUSIC_PREVIEW";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ResultReceiver owner;
@@ -26,7 +26,8 @@ final class CarWindow {
     private PopupWindow popup;
     private HandlerThread thread;
     private Handler worker;
-    private boolean wantCall,closed;
+    private boolean wantCall,closed,talking;
+    private final RoomLink.Binding dependency=new RoomLink.Binding(main);
     private volatile long leaseEnd;
     private volatile int generation;
     private String sid="";
@@ -48,6 +49,12 @@ final class CarWindow {
         @Override protected void onReceiveResult(int code,Bundle b){
             if(closed||code!=CONFIG||b==null)return;
             wantCall=b.getBoolean("call");
+            talking=b.getBoolean("talking");
+            int epoch=wantCall?b.getInt("epoch"):0;
+            if(epoch!=measureEpoch){
+                measureEpoch=epoch;
+                if(panel!=null)panel.meter();
+            }
             String room=b.getString("sid","");
             if(!room.isEmpty()&&!room.matches("[0-9a-f]{32}"))return;
             leaseEnd=room.isEmpty()?0:SystemClock.elapsedRealtime()+5000;
@@ -84,6 +91,7 @@ final class CarWindow {
     void hide(Activity a){
         if(current==null||a!=current)return;
         if(watched!=null){watched.removeOnLayoutChangeListener(resize);watched=null;}
+        dependency.release();
         current=null;revoke();dismiss();
     }
     void close(){
@@ -98,6 +106,7 @@ final class CarWindow {
     private boolean active(){return !closed&&current!=null&&!sid.isEmpty()&&SystemClock.elapsedRealtime()<leaseEnd;}
     private void update(){
         if(closed||current==null)return;
+        dependency.update(current,talking,leaseEnd);
         View root=current.getWindow().getDecorView();
         if(wantCall&&popup==null)root.post(this::showPanel);
         else if(!wantCall)dismiss();
@@ -205,6 +214,7 @@ final class CarWindow {
     // A separate non-focusable application window prevents recursive capture.
     // The receiving process renders decoded WebRTC textures onto our Surface.
     private Panel panel;
+    private int measureEpoch,panelSerial;
     private void showPanel(){
         Activity a=current;
         if(a==null||closed||popup!=null||!wantCall||a.isFinishing()||a.isDestroyed())return;
@@ -223,7 +233,46 @@ final class CarWindow {
         private final float density;
         private int x,y,width,height,spaceX,spaceY;
         private float dragX,dragY;
-        private boolean moved,visible,published;
+        private boolean moved,visible;
+        private SurfaceTexture published;
+        private int serial;
+        private Sample sample;
+        // One small aggregate per second. Use only actual texture updates,
+        // including the elapsed wait across windows with no new frames.
+        private final class Sample implements Runnable {
+            final int[] gaps=new int[256];
+            long from=SystemClock.elapsedRealtime(),previous;
+            int frames,count,peak;
+            void frame(long now){
+                if(previous!=0){
+                    int gap=(int)Math.min(60000,now-previous);
+                    peak=Math.max(peak,gap);gaps[count++%gaps.length]=gap;
+                }
+                frames++;previous=now;
+            }
+            public void run(){
+                if(panel!=Panel.this||sample!=this||published==null||measureEpoch==0)return;
+                long now=SystemClock.elapsedRealtime();
+                // Do not infer a stall before the first remote image.
+                if(previous!=0){
+                    int n=Math.min(count,gaps.length);
+                    java.util.Arrays.sort(gaps,0,n);
+                    Bundle b=new Bundle();
+                    b.putInt("epoch",measureEpoch);b.putInt("target",serial);
+                    b.putInt("fps",Math.round(frames*1000f/Math.max(1,now-from)));
+                    b.putInt("p95",n>0?gaps[(95*n-1)/100]:-1);
+                    b.putInt("max",Math.max(peak,(int)Math.min(60000,now-previous)));
+                    b.putLong("at",now);
+                    owner.send(PANEL_SAMPLE,b);
+                }
+                from=now;frames=count=peak=0;
+                main.postDelayed(this,1000);
+            }
+        }
+        private void meter(){
+            if(sample!=null){main.removeCallbacks(sample);sample=null;}
+            if(published!=null&&measureEpoch!=0)main.postDelayed(sample=new Sample(),1000);
+        }
         private long lastFrame;
         private final Runnable expire=this::checkFrames;
         Panel(Activity a,View root){
@@ -305,26 +354,36 @@ final class CarWindow {
             if(wait>0)main.postDelayed(expire,wait);else reveal(false);
         }
         @Override public void onSurfaceTextureUpdated(SurfaceTexture t){
+            if(panel!=this||t!=published)return;
             lastFrame=SystemClock.elapsedRealtime();
+            if(sample!=null)sample.frame(lastFrame);
             reveal(true);
         }
         @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){
-            onSurfaceTextureAvailable(t,w,h);
+            if(panel!=this||t!=published||w<=0||h<=0)return;
+            // Android resizes the existing buffer queue. Sending a new
+            // Surface through Binder would give it a new Java identity and
+            // unnecessarily tear down and initialize EGL on the main thread.
+            Bundle b=new Bundle();b.putInt("w",w);b.putInt("h",h);
+            owner.send(PANEL_SIZE,b);
         }
         @Override public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){
             if(panel!=this||w<=0||h<=0)return;
+            if(t==published){onSurfaceTextureSizeChanged(t,w,h);return;}
             Surface output=new Surface(t);
             try{
                 Bundle b=new Bundle();b.putParcelable("output",output);b.putInt("w",w);b.putInt("h",h);
-                published=true;
+                published=t;
+                b.putInt("target",serial=++panelSerial);
+                meter();
                 owner.send(PANEL,b);
             }finally{output.release();}
         }
         private void unpublish(){
-            if(published){published=false;owner.send(PANEL,null);}
+            if(published!=null){published=null;meter();owner.send(PANEL,null);}
         }
         @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture t){
-            if(panel==this){reveal(false);unpublish();}
+            if(panel==this&&t==published){reveal(false);unpublish();}
             return true;
         }
         void stop(){
