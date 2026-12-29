@@ -57,6 +57,17 @@ globalThis.CanvasRenderingContext2D=class {};
 const budgets=[];
 globalThis.Duo={cameraHighRate:front=>front?1080:720,cameraBudget:r=>budgets.push(r),powerLimited:()=>thermal};
 const {Phone}=await import('../web/calls/phone.js');
+{
+ let constraints;
+ const camera={applyConstraints(c){constraints=c;return Promise.reject(Error('unsupported'))}};
+ const s={front:true,camera,peer:{fhd:true},tier:0,warming:false,captureHeight:720,captureFps:60,
+  motion:{track:camera,probingFHD:true,limit:1080,hdUntil:0,pauseUntil:0,misses:{720:0,1080:0}}};
+ let updated=0;
+ Phone.prototype.resizeCamera.call({s,tune(){updated++}},s);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(constraints.height.min,1080);assert.equal(constraints.frameRate.min,58);
+ assert.equal(s.motion.limit,720);assert.equal(updated,1);assert.equal(s.camera,camera);
+}
 const wait=()=>new Promise(resolve=>setImmediate(resolve));
 const canvas=()=>({getContext:()=>({drawImage(){}})});
 globalThis.document={createElement:canvas};
