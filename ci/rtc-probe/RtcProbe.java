@@ -221,6 +221,7 @@ public final class RtcProbe extends Activity {
             ui.postDelayed(()->{if(!finished&&phase==6)phase=7;},9400);
         } else if(phase==7){
             Log.i(TAG,"MEASURE round="+round+" opens="+opened+" source="+inputGaps.stop()+" sink="+decodedGaps.stop());
+            if(opened!=1){fail("redundant-open");return;}
             phase=1;
             peers[0].update(fields("video",false,"mute",true,"stats",false));
             peers[1].update(fields("volume",0));
