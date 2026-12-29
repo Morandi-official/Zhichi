@@ -4,6 +4,10 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.content.Intent;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.params.StreamConfigurationMap;
+import android.media.MediaCodecInfo;
+import android.util.Size;
 import android.graphics.BitmapFactory;
 import android.os.ResultReceiver;
 import android.os.SystemClock;
@@ -59,6 +63,144 @@ public final class RtcProbe extends Activity {
         }
     }
 
+    // CI allows only bounded, ASCII MEASURE records. No camera identifiers,
+    // implementation names, hardware IDs, exception strings or frames.
+    private static void cap(String text){
+        if(text.length()<=152&&text.matches("[a-zA-Z0-9 .,=_-]+"))Log.i(TAG,"MEASURE "+text);
+    }
+    @SuppressWarnings("deprecation")
+    private void environment(){
+        try{
+            android.os.PowerManager p=getSystemService(android.os.PowerManager.class);
+            android.app.ActivityManager a=getSystemService(android.app.ActivityManager.class);
+            cap("env api="+android.os.Build.VERSION.SDK_INT+" cpus="+Runtime.getRuntime().availableProcessors()
+                    +" lowRam="+a.isLowRamDevice()+" powerSave="+p.isPowerSaveMode()
+                    +" thermal="+(android.os.Build.VERSION.SDK_INT>=29?p.getCurrentThermalStatus():-1)
+                    +" accelerated="+view.isHardwareAccelerated());
+            android.view.Display d=android.os.Build.VERSION.SDK_INT>=30?getDisplay():getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode m=d.getMode();
+            float peak=0;
+            for(android.view.Display.Mode s:d.getSupportedModes())
+                if(s.getPhysicalWidth()==m.getPhysicalWidth()&&s.getPhysicalHeight()==m.getPhysicalHeight())
+                    peak=Math.max(peak,s.getRefreshRate());
+            cap("display w="+m.getPhysicalWidth()+" h="+m.getPhysicalHeight()
+                    +" density="+getResources().getDisplayMetrics().densityDpi
+                    +" appMilliHz="+Math.round(d.getRefreshRate()*1000)
+                    +" modeMilliHz="+Math.round(m.getRefreshRate()*1000)+" maxMilliHz="+Math.round(peak*1000));
+        }catch(RuntimeException unavailable){cap("env unavailable=1");}
+        try{
+            android.hardware.camera2.CameraManager manager=getSystemService(android.hardware.camera2.CameraManager.class);
+            String[] cameras=manager.getCameraIdList();
+            cap("cameraCount="+cameras.length);
+            for(int i=0;i<cameras.length;i++){
+                try{camera(i,manager.getCameraCharacteristics(cameras[i]));}
+                catch(Exception unavailable){cap("lens n="+i+" unavailable=1");}
+            }
+        }catch(Exception unavailable){cap("cameraCount=-1");}
+        try{codecs();}catch(RuntimeException unavailable){cap("codecCount=-1");}
+    }
+    private static void camera(int n,CameraCharacteristics c){
+        Integer f=c.get(CameraCharacteristics.LENS_FACING);
+        String face=f==null?"unknown":f==CameraCharacteristics.LENS_FACING_FRONT?"front":
+            f==CameraCharacteristics.LENS_FACING_BACK?"back":"external";
+        android.util.Range<Integer>[] rates=c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+        cap("lens n="+n+" facing="+face+" level="+c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
+                +" aeCount="+(rates==null?-1:rates.length));
+        // Normal AE ranges are camera-wide. Do not infer 1080p60 from AE
+        // alone, nor from a constrained high-speed session the app never uses.
+        String row="";
+        if(rates!=null)for(android.util.Range<Integer> r:rates){
+            if(row.length()>90){cap("ae n="+n+" fps="+row);row="";}
+            row+=(row.isEmpty()?"":",")+r.getLower()+"-"+r.getUpper();
+        }
+        if(!row.isEmpty())cap("ae n="+n+" fps="+row);
+        StreamConfigurationMap map=c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        Size[] sizes=map==null?null:map.getOutputSizes(android.graphics.SurfaceTexture.class);
+        if(sizes==null){cap("texture n="+n+" available=-1");return;}
+        Size best=null,hd=null,full=null;
+        for(Size s:sizes){
+            int w=s.getWidth(),h=s.getHeight();
+            if(w==1920&&h==1080)full=s;
+            if(w==1280&&h==720)hd=s;
+            if(w>=h&&w<=1920&&h<=1080&&h>=144&&((w|h)&1)==0
+                    &&(best==null||w*h>best.getWidth()*best.getHeight()))best=s;
+        }
+        stream(n,map,full,1920,1080);
+        stream(n,map,hd,1280,720);
+        if(best!=null&&best!=full&&best!=hd)stream(n,map,best,best.getWidth(),best.getHeight());
+    }
+    private static void stream(int n,StreamConfigurationMap map,Size s,int w,int h){
+        long ns=-1;
+        if(s!=null)try{
+            ns=map.getOutputMinFrameDuration(android.graphics.SurfaceTexture.class,s);
+        }catch(RuntimeException ignored){}
+        // A zero min duration means absent timing metadata, not infinite FPS.
+        cap("texture n="+n+" w="+w+" h="+h+" present="+(s!=null)
+                +" minNs="+ns+" durationMilliFps="+(ns>0?Math.round(1e12/ns):-1));
+    }
+    private static void codecs(){
+        MediaCodecInfo[] entries=new android.media.MediaCodecList(
+                android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos();
+        int count=0,hwEnc=0,hwDec=0;
+        for(MediaCodecInfo entry:entries){
+            if(android.os.Build.VERSION.SDK_INT>=29&&entry.isAlias())continue;
+            for(String mime:entry.getSupportedTypes()){
+                String codec;
+                switch(mime){
+                    case "video/avc":codec="avc";break;
+                    case "video/x-vnd.on2.vp8":codec="vp8";break;
+                    case "video/x-vnd.on2.vp9":codec="vp9";break;
+                    case "video/av01":codec="av1";break;
+                    case "video/hevc":codec="hevc";break;
+                    default:continue;
+                }
+                boolean enc=entry.isEncoder();
+                String impl=android.os.Build.VERSION.SDK_INT<29?"unknown":entry.isHardwareAccelerated()?"hw":
+                        entry.isSoftwareOnly()?"sw":"unknown";
+                if("hw".equals(impl)){if(enc)hwEnc++;else hwDec++;}
+                int n=count++;
+                String prefix="codec n="+n+" kind="+codec+" dir="+(enc?"enc":"dec")+" impl="+impl;
+                try{
+                    MediaCodecInfo.CodecCapabilities c=entry.getCapabilitiesForType(mime);
+                    MediaCodecInfo.VideoCapabilities v=c.getVideoCapabilities();
+                    boolean surface=false;
+                    for(int color:c.colorFormats)if(color==MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)surface=true;
+                    cap(prefix+" surface="+surface+" instances="+c.getMaxSupportedInstances()
+                            +" fhd30="+v.areSizeAndRateSupported(1920,1080,30)
+                            +" fhd60="+v.areSizeAndRateSupported(1920,1080,60)
+                            +" hd60="+v.areSizeAndRateSupported(1280,720,60));
+                    if(!v.isSizeSupported(1920,1080))continue;
+                    double limit=v.getSupportedFrameRatesFor(1920,1080).getUpper();
+                    android.util.Range<Double> estimated=null;
+                    try{estimated=v.getAchievableFrameRatesFor(1920,1080);}catch(RuntimeException ignored){}
+                    cap("codecRate n="+n+" fhdMax="+Math.round(limit)
+                            +" estimatedLow="+(estimated==null?-1:Math.round(estimated.getLower()))
+                            +" estimatedHigh="+(estimated==null?-1:Math.round(estimated.getUpper()))
+                            +" portrait60="+v.areSizeAndRateSupported(1080,1920,60));
+                }catch(RuntimeException unavailable){cap(prefix+" unavailable=1");}
+            }
+        }
+        cap("codecCount="+count+" hwEncEntries="+hwEnc+" hwDecEntries="+hwDec);
+    }
+    // App callbacks during the live call, distinct from the active display
+    // mode and the independent capture, RTP and video presentation counters.
+    private void sampleVsync(){
+        final android.view.Choreographer clock=android.view.Choreographer.getInstance();
+        clock.postFrameCallback(new android.view.Choreographer.FrameCallback(){
+            long start=-1,prev,max;
+            int intervals;
+            @Override public void doFrame(long ns){
+                if(finished||stopping)return;
+                if(start<0)start=ns;
+                else{intervals++;max=Math.max(max,ns-prev);}
+                prev=ns;
+                if(ns-start<2500000000L){clock.postFrameCallback(this);return;}
+                cap("vsync intervals="+intervals+" spanMs="+Math.round((ns-start)/1e6)
+                        +" observedMilliHz="+Math.round(intervals*1e12/(ns-start))+" maxGapMs="+Math.round(max/1e6));
+            }
+        });
+    }
+
     private boolean granted(String name){return checkSelfPermission(name)==PackageManager.PERMISSION_GRANTED;}
     private static JSONObject fields(Object... args) {
         JSONObject o=new JSONObject();
@@ -86,6 +228,7 @@ public final class RtcProbe extends Activity {
         up=down=off=opened=stats=shown=encoded=decoded=phase=0;
         picture=voice=stopping=false;
         captured.set(0);received.set(0);
+        if(!refused&&round==1)environment();
         RtcEngine.initialize(this);
         egl=EglBase.create();
         if (!refused) {
@@ -156,6 +299,9 @@ public final class RtcProbe extends Activity {
                         }
                     }
                     if(index==0 && data.optDouble("cSrcFps",0)>0 && data.optDouble("cTxFps",0)>0) {
+                        if((stats&1)==0)cap("active txCodec="+data.optInt("cTxCodec")+" txHw="+data.optInt("cTxHw")
+                                +" srcFps="+data.optInt("cSrcFps")+" txFps="+data.optInt("cTxFps")
+                                +" w="+data.optInt("cTxW")+" h="+data.optInt("cTxH"));
                         stats|=1;encoded=data.optInt("cTxCodec");
                         if (soak) {
                             txHeight=Math.min(data.optInt("cTxW"),data.optInt("cTxH"));
@@ -164,6 +310,8 @@ public final class RtcProbe extends Activity {
                         if (phase==6) Log.i(TAG,"MEASURE tx height="+data.optInt("cTxH")+" fps="+data.optInt("cTxFps")+" hw="+data.optInt("cTxHw"));
                     }
                     if(index==1 && data.optDouble("cRxFps",0)>0) {
+                        if((stats&2)==0)cap("active rxCodec="+data.optInt("cRxCodec")+" rxHw="+data.optInt("cRxHw")
+                                +" rxFps="+data.optInt("cRxFps")+" w="+data.optInt("cRxW")+" h="+data.optInt("cRxH"));
                         stats|=2;decoded=data.optInt("cRxCodec");
                     }
                     break;
@@ -233,6 +381,7 @@ public final class RtcProbe extends Activity {
         if (phase==0 && up==3 && voice && picture && stats==3 && shown>0 &&
                 opened==1 && captured.get()>=4 && received.get()>=3){
             if (encoded!=decoded || encoded==0){fail("codec");return;}
+            if(round==1&&!soak)sampleVsync();
             if(soak){startSoak();return;}
             phase=6;
             inputGaps.start();decodedGaps.start();

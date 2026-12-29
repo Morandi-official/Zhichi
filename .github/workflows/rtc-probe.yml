@@ -1,5 +1,11 @@
 name: Android native WebRTC loopback
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      short_probe:
+        description: 'Measure camera and pair only (omits the long rotation test)'
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   loopback:
@@ -26,10 +32,11 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Check Android 15 permissions, camera, media loopback and restart
         env:
+          SHORT_PROBE: ${{ inputs.short_probe }}
           CLIENT_SHA: ${{ matrix.client }}
         run: |
           set -euo pipefail
-          env -i GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+          env -i SHORT_PROBE="$SHORT_PROBE" GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
             RUNNER_TEMP="$RUNNER_TEMP" HOME="$HOME" LANG=C.UTF-8 ANDROID_HOME="$ANDROID_HOME" \
             PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" JAVA_HOME="$JAVA_HOME_21_X64" \
             bash ci/rtc-probe.sh "$CLIENT_SHA"

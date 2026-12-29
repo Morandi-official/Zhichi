@@ -67,4 +67,8 @@ for perm in CAMERA RECORD_AUDIO; do
 done
 exercise 'PASS native pair' 130
 adb shell am force-stop "$pkg"
+if [[ "${SHORT_PROBE:-false}" == true ]]; then
+    echo 'Short capability check only. Soak NOT tested.'
+    exit 0
+fi
 exercise 'PASS native car soak' 684 true
