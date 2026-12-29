@@ -44,7 +44,7 @@ window.report=async()=>{
  const data={time:performance.now(),n:log.frames.length,presented:log.frames.at(-1)?.[4],
   played:quality.totalVideoFrames-quality.droppedVideoFrames,drop:quality.droppedVideoFrames}
  for(const v of report.values())if(v.kind==='video'){
-   if(v.type==='outbound-rtp')Object.assign(data,{tx:v.framesSent,impl:v.encoderImplementation,why:v.qualityLimitationReason,te:v.totalEncodeTime})
+   if(v.type==='outbound-rtp')Object.assign(data,{tx:v.framesSent,impl:v.encoderImplementation,codec:report.get(v.codecId)?.mimeType,why:v.qualityLimitationReason,te:v.totalEncodeTime})
    if(v.type==='inbound-rtp')Object.assign(data,{rx:v.framesDecoded,w:v.frameWidth,h:v.frameHeight,td:v.totalDecodeTime,rendered:v.framesRendered})
    if(v.type==='media-source')Object.assign(data,{src:v.frames,sh:v.height,sourceFPS:v.framesPerSecond})
  }

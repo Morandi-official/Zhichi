@@ -65,21 +65,23 @@ export function startScreen(replay=false){
  const worker=new Worker(url),canvas=document.createElement('canvas')
  canvas.style='width:100%;position:absolute;top:0;left:0'
  document.body.prepend(canvas)
- const timing=new Map(),log={seen:0,skipped:0,repairs:0,paint:[],error:null}
+ const timing=new Map(),log={seen:0,skipped:0,repairs:0,paint:[],delivery:[],error:null}
  const c={active:true,host:false,detail:true,mode:'browse',phone:window.phone,
   canvas,bytes:new Uint8Array(16),hint:{hidden:true},call(){},clearJpeg(){},waitNote(){},
   data(op,msg){if(msg?.key){log.repairs++;worker.postMessage('refresh')}},
   countScreen(w,h,_,local,n){
-   const at=timing.get(n)
+   const sample=timing.get(n),at=sample?.[0]
    if(w!==1920||h!==1080||!at){log.error='sizeOrTimestamp';return}
-   log.paint.push([performance.now(),performance.timeOrigin+performance.now()-at])
+   log.paint.push([performance.now(),performance.timeOrigin+performance.now()-at,performance.now()-sample[1]])
   }}
  const decoder=new BrowseVideo(c,60)
  decoder.generation(1)
  worker.onmessage=({data})=>{
   if(data.error){log.error=data.error;return}
   log.seen++;log.skipped=data.skip
-  timing.set(data.seq,data.at);timing.delete(data.seq-64)
+  const now=performance.now()
+  log.delivery.push(performance.timeOrigin+now-data.at)
+  timing.set(data.seq,[data.at,now]);timing.delete(data.seq-64)
   decoder.decode(data.payload)
   if(decoder.failed)log.error='decoder'
  }

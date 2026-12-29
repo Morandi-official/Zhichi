@@ -2,6 +2,11 @@ name: Browser production call measurements
 on:
   workflow_dispatch:
     inputs:
+      adapter:
+        description: 'Call client codec selection (WebView uses the AVC preference, no Android camera bridge)'
+        type: choice
+        options: [webview, browser]
+        default: webview
       strict:
         description: 'Fail the measurement job when either direction misses 1080p60 or 200 ms'
         type: boolean
@@ -30,8 +35,9 @@ jobs:
           sparse-checkout: ci/rtc-web
       - name: Measure local video in both directions
         env:
+          ADAPTER: ${{ inputs.adapter }}
           QUALITY: ${{ matrix.quality }}
           STRICT: ${{ inputs.strict }}
           SHARE: ${{ matrix.share }}
           CLIENT_SHA: ${{ matrix.client }}
-        run: env -i QUALITY="$QUALITY" STRICT="$STRICT" SHARE="$SHARE" PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 bash ci/rtc-web/test.sh "$CLIENT_SHA"
+        run: env -i ADAPTER="$ADAPTER" QUALITY="$QUALITY" STRICT="$STRICT" SHARE="$SHARE" PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 bash ci/rtc-web/test.sh "$CLIENT_SHA"
