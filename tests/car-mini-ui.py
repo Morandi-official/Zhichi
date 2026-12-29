@@ -77,6 +77,11 @@ with sync_playwright() as pw:
              r.querySelector('b').clientWidth>=50&&Array.from(r.querySelectorAll('button')).every(
                 n=>n.clientWidth>=40&&n.clientHeight>=40)&&
              r.querySelector('.mini-keys').getBoundingClientRect().left>=r.querySelector('.mini-open').getBoundingClientRect().right-1}"""),w
+        assert p.locator('.my-profile').evaluate("""r=>{
+            const cells=Array.from(r.querySelectorAll('.musicpass,.cloud-pass,.device-link'),n=>n.getBoundingClientRect())
+            return cells.length===5&&cells.every((a,i)=>cells.slice(i+1).every(b=>
+              a.bottom<=b.top||b.bottom<=a.top||a.right<=b.left||b.right<=a.left))
+        }"""),w
         if out:p.screenshot(path=str(Path(out)/('mini-'+str(w)+'.png')))
     p.set_viewport_size({'width':393,'height':852})
     for op in ('pause','play','next','prev'):
@@ -97,6 +102,17 @@ with sync_playwright() as pw:
     p.wait_for_function("document.querySelector('.mini-music input').disabled")
     assert root.evaluate('r=>r.scrollWidth<=r.clientWidth+1')
     assert p.evaluate('calls')==['open','pause','play','next','prev','seek','open']
+    # Repaint, stop and navigations must not create additional operations.
+    p.evaluate("trackInfo.playing=false;motion('returned')")
+    root.locator('[data-mini=play]').wait_for()
+    p.evaluate('duoVisibility(true)')
+    p.wait_for_timeout(50)
+    count=p.evaluate('count')
+    p.wait_for_timeout(1350)
+    assert p.evaluate('count')==count
+    p.evaluate("trackInfo.playing=true;duoVisibility(false)")
+    root.locator('[data-mini=pause]').wait_for()
+    assert len(p.evaluate('calls'))==7
     tap('[data-action=home]')
     n=p.evaluate('count')
     p.wait_for_timeout(1400)

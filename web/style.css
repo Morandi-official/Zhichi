@@ -735,9 +735,8 @@ nav .present:after{content:'';width:7px;height:7px;position:absolute;top:0;left:
  .ds-legend>div,.ds-legend b{font-size:14px}
  .ds-chart{gap:16px}
  .ds-ring strong{font-size:20px}
- .my-profile .musicpass,.my-profile .device-link{grid-row:3;min-height:95px;margin:12px 0 0}
- .my-profile .musicpass{grid-column:1}
- .my-profile .device-link{grid-column:2}
+ /* In flow order, including when the optional car entry is absent. */
+ .my-profile>.musicpass,.my-profile>.device-link{grid-column:auto;min-height:95px;margin:12px 0 0}
 }
 
 /* Keep one main action per row. The game HUD and the in-game menus are separate. */
@@ -1769,9 +1768,8 @@ body{background:var(--paper-base)}
  .my-profile .cloud-pass{min-height:100px;padding:20px 24px}
 }
 @media(min-width:950px) and (min-height:700px) and (orientation:landscape){
- .my-profile>.cloud-pass{grid-row:3;grid-column:2;min-height:95px}
- .my-profile>.cloud-pass~.device-link{grid-row:4;grid-column:1}
- .my-profile>.cloud-pass~.device-link+.device-link{grid-column:2}
+ .my-profile>.cloud-pass{grid-column:auto;min-height:95px}
+ .my-profile>.cloud-pass+.device-link+.device-link+.device-link{grid-column:1/-1}
 }
 
 /* Above the passive mirror, below the independently managed call panel. */
