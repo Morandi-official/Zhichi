@@ -32,6 +32,31 @@ public final class CarHome extends Activity {
     private long started,changed,last;
     private static long now(){return SystemClock.elapsedRealtime();}
 
+    // Both processes run on this AVD, with the same elapsedRealtime time
+    // base. Never subtract the two segment callbacks (different IPC times).
+    private long requestedAt=-1,layoutAt=-1,panelAt=-1;
+    private static boolean direction(int turn,int w,int h){
+        return w>0&&h>0&&((turn&1)==0?h>w:w>h);
+    }
+    private static long interval(long from,long until){
+        return from>=0&&until>=from?until-from:-1;
+    }
+    private final View.OnLayoutChangeListener layout=(v,l,t,r,b,ol,ot,or,ob)->{
+        if(!done&&v==root&&segment>0&&requestedAt>=0&&layoutAt<0&&direction(segment,r-l,b-t))
+            layoutAt=now();
+    };
+    // First correctly shaped JPEG accepted by CarStage in the main process.
+    // No network transfer, client decode or display latency is inferred.
+    static void reportPreview(int turn,Bundle b,long firstJpegAt){
+        if(turn<=0)return;
+        boolean same=b!=null&&b.getInt("seg",-1)==turn;
+        long request=same?b.getLong("turnAt",-1):-1;
+        long layout=same?b.getLong("layoutAt",-1):-1;
+        long delay=interval(request,layout)>=0?interval(layout,firstJpegAt):-1;
+        Log.i(TAG,"MEASURE turn="+turn+" layoutJpegMs="+delay+
+                " requestJpegMs="+(delay>=0?interval(request,firstJpegAt):-1));
+    }
+
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -54,6 +79,7 @@ public final class CarHome extends Activity {
             }
         });
         root=getWindow().getDecorView();
+        root.addOnLayoutChangeListener(layout);
         ui.post(this::observe);
         ui.postDelayed(()->{
             if(started==0&&!done){
@@ -74,6 +100,7 @@ public final class CarHome extends Activity {
     }
     @Override protected void onDestroy(){
         done=true;ui.removeCallbacksAndMessages(null);
+        if(root!=null)root.removeOnLayoutChangeListener(layout);
         if(popup!=null)popup.close();
         super.onDestroy();
     }
@@ -117,7 +144,10 @@ public final class CarHome extends Activity {
             if(gap>=400)ge400++;
             total++;presented++;
             int w=root.getWidth(),h=root.getHeight();
-            if(w>0&&h>0&&((segment&1)==0?h>w:w>h)){
+            if(direction(segment,w,h)){
+                // This proves a texture update after the root changed, not
+                // a new camera capture or an end-to-end display timestamp.
+                if(layoutAt>=0&&at>=layoutAt&&panelAt<0)panelAt=at;
                 matching++;
                 if(first<0)first=(int)(at-changed);
             }
@@ -132,12 +162,20 @@ public final class CarHome extends Activity {
         Bundle b=new Bundle();
         b.putInt("seg",segment);b.putInt("match",matching);
         b.putLong("ms",at-started);
+        if(end)b.putInt("panelTotal",total);
+        if(segment>0){
+            b.putLong("turnAt",requestedAt);b.putLong("layoutAt",layoutAt);
+            Log.i(TAG,"MEASURE turn="+segment+" requestLayoutMs="+interval(requestedAt,layoutAt)+
+                    " layoutPanelMs="+interval(layoutAt,panelAt)+" requestPanelMs="+interval(requestedAt,panelAt));
+        }
         report.send(end?END:SEGMENT,b);
         if(end){
             Log.i(TAG,"MEASURE durationMs="+(at-started)+" panel="+total+" maxMs="+Math.max(peak,gap)+" ge400="+ge400);
             done=true;finish();return;
         }
         segment++;changed=at;presented=matching=maxGap=0;first=-1;
+        layoutAt=panelAt=-1;
+        requestedAt=now();
         setRequestedOrientation((segment&1)==0?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         // Segment zero holds portrait for 30 seconds. Alternate orientation
         // 38 times at 15s intervals, correcting accumulated scheduler drift.

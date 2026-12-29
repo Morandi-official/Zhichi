@@ -201,6 +201,113 @@ public final class RtcProbe extends Activity {
         });
     }
 
+    // This counter runs only inside the measured window, independently of
+    // the startup, camera toggle, view replacement and shutdown checks.
+    // One callback corresponds to a delivered track frame, not a panel vsync.
+    // Keep actual buffer sizes (before display rotation), never pixel data.
+    private static final class TrackRate {
+        private final int[] sizes=new int[16],counts=new int[16];
+        private int distinct,other,portrait,n;
+        private long start,end;
+        synchronized void start(){
+            distinct=other=portrait=n=0;
+            end=0;start=SystemClock.elapsedRealtimeNanos();
+        }
+        synchronized void take(org.webrtc.VideoFrame frame){
+            if(start==0||end!=0)return;
+            n++;
+            org.webrtc.VideoFrame.Buffer b=frame.getBuffer();
+            int w=b.getWidth(),h=b.getHeight();
+            if(frame.getRotation()%180==0?h>w:w>h)portrait++;
+            int key=(w<<16)|h;
+            for(int i=0;i<distinct;i++)if(key==sizes[i]){counts[i]++;return;}
+            if(distinct==sizes.length){other++;return;}
+            sizes[distinct]=key;counts[distinct++]=1;
+        }
+        synchronized void stop(){end=SystemClock.elapsedRealtimeNanos();}
+        void report(String stage,String run){
+            // The open and close instants are independent of callbacks.
+            // Count all events in this window, including any final silence.
+            rate(stage,run,n,end-start);
+            for(int i=0;i<distinct;i++)cap("pixels stage="+stage+" run="+run+" w="+(sizes[i]>>>16)
+                    +" h="+(sizes[i]&65535)+" frames="+counts[i]);
+            cap("pixels stage="+stage+" run="+run+" portrait="+portrait+" other="+other);
+        }
+    }
+    private static void rate(String stage,String run,long frames,long elapsedNs){
+        if(elapsedNs<=0||frames<0){cap("rate stage="+stage+" run="+run+" unavailable=1");return;}
+        long fps=Math.round(frames*1e12/elapsedNs);
+        cap("rate stage="+stage+" run="+run+" frames="+frames+" spanUs="+Math.round(elapsedNs/1e3)
+                +" milliFps="+fps+" gap60MilliFps="+Math.max(0,60000-fps));
+    }
+    private final TrackRate localRate=new TrackRate(),remoteRate=new TrackRate();
+    private long panelStart;
+    private int panelFrames;
+    private PanelTap panelTap;
+    // Short test only. Layout disables local preview, so the sole visible
+    // TextureView outside the WebView is the remote sink. Preserve ownership.
+    private final class PanelTap implements android.view.TextureView.SurfaceTextureListener {
+        final android.view.TextureView tv;
+        final android.view.TextureView.SurfaceTextureListener original;
+        PanelTap(android.view.TextureView v){
+            tv=v;original=v.getSurfaceTextureListener();v.setSurfaceTextureListener(this);
+        }
+        void close(){if(tv.getSurfaceTextureListener()==this)tv.setSurfaceTextureListener(original);}
+        public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture s,int w,int h){original.onSurfaceTextureAvailable(s,w,h);}
+        public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture s,int w,int h){original.onSurfaceTextureSizeChanged(s,w,h);}
+        public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture s){return original.onSurfaceTextureDestroyed(s);}
+        public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture s){
+            original.onSurfaceTextureUpdated(s);
+            if(panelTap==this&&tv.isShown())panelFrames++;
+        }
+    }
+    private void watchPanel(android.view.View node){
+        if(node==view||panelTap!=null||!node.isShown())return;
+        if(node instanceof android.view.TextureView){
+            android.view.TextureView tv=(android.view.TextureView)node;
+            if(tv.getSurfaceTextureListener()!=null)panelTap=new PanelTap(tv);
+        }else if(node instanceof android.view.ViewGroup){
+            android.view.ViewGroup g=(android.view.ViewGroup)node;
+            for(int i=0;i<g.getChildCount();i++)watchPanel(g.getChildAt(i));
+        }
+    }
+    // Only in this test APK: read our own RtcCamera's monotonic input
+    // counter twice. Never inspect platform internals or modify the engine.
+    private RtcCamera source;
+    private long sourceFrom,sourceBefore;
+    private void startRates(){
+        source=null;
+        try{
+            java.lang.reflect.Field field=RtcEngine.class.getDeclaredField("camera");
+            field.setAccessible(true);
+            source=(RtcCamera)field.get(peers[0]);
+        }catch(ReflectiveOperationException|RuntimeException unavailable){source=null;}
+        panelFrames=0;
+        if(!soak)watchPanel(stage);
+        sourceBefore=source==null?0:source.frames();
+        sourceFrom=panelStart=SystemClock.elapsedRealtimeNanos();
+        localRate.start();remoteRate.start();
+    }
+    private void stopRates(Bundle summary){
+        localRate.stop();remoteRate.stop();
+        long end=SystemClock.elapsedRealtimeNanos();
+        long raw=source==null?-1:source.frames()-sourceBefore;
+        source=null;
+        String run=soak?"soak":"pair"+round;
+        rate("camera2",run,raw,end-sourceFrom);
+        if(soak){
+            // The player starts on its first TextureView update. That update
+            // is the left boundary, not a completed interval. Include the
+            // final gap to END; don't use the nominal 600 s or binder time.
+            long panel=summary.getInt("panelTotal",-1);
+            rate("popup",run,panel-1,1000000L*summary.getLong("ms",-1));
+        }else if(panelTap!=null){
+            panelTap.close();panelTap=null;
+            rate("display",run,panelFrames,end-panelStart);
+        }else cap("rate stage=display unavailable=1");
+        localRate.report("localTrack",run);remoteRate.report("decoded",run);
+    }
+
     private boolean granted(String name){return checkSelfPermission(name)==PackageManager.PERMISSION_GRANTED;}
     private static JSONObject fields(Object... args) {
         JSONObject o=new JSONObject();
@@ -242,12 +349,12 @@ public final class RtcProbe extends Activity {
         for (int i=0;i<(refused?1:2);i++){
             final int index=i;
             VideoSink local=f->{if(index==0){
-                inputGaps.add();captured.incrementAndGet();
+                localRate.take(f);inputGaps.add();captured.incrementAndGet();
                 if(preview!=null)preview.onFrame(f);
             }};
             VideoSink remote=f->{
                 if(index==1) {
-                    decodedGaps.add();received.incrementAndGet();
+                    remoteRate.take(f);decodedGaps.add();received.incrementAndGet();
                     window.remote().onFrame(f);
                 }
             };
@@ -299,6 +406,9 @@ public final class RtcProbe extends Activity {
                         }
                     }
                     if(index==0 && data.optDouble("cSrcFps",0)>0 && data.optDouble("cTxFps",0)>0) {
+                        if((stats&1)==0)cap("capture w="+data.optInt("cCamW",-1)+" h="+data.optInt("cCamH",-1)
+                                +" srcFps="+data.optInt("cSrcFps",-1)+" nominal="+data.optInt("cCamFps",-1)
+                                +" txTarget="+data.optInt("cWantFps",-1));
                         if((stats&1)==0)cap("active txCodec="+data.optInt("cTxCodec")+" txHw="+data.optInt("cTxHw")
                                 +" srcFps="+data.optInt("cSrcFps")+" txFps="+data.optInt("cTxFps")
                                 +" w="+data.optInt("cTxW")+" h="+data.optInt("cTxH"));
@@ -384,7 +494,7 @@ public final class RtcProbe extends Activity {
             if(round==1&&!soak)sampleVsync();
             if(soak){startSoak();return;}
             phase=6;
-            inputGaps.start();decodedGaps.start();
+            inputGaps.start();decodedGaps.start();startRates();
             for(int i=0;i<4;i++){
                 final int height=i%2==0?0:1080;
                 ui.postDelayed(()->{
@@ -401,6 +511,7 @@ public final class RtcProbe extends Activity {
                 return;
             }
         } else if(phase==7){
+            stopRates(null);
             Log.i(TAG,"MEASURE round="+round+" opens="+opened+" source="+inputGaps.stop()+" sink="+decodedGaps.stop());
             if(opened!=1){fail("redundant-open");return;}
             phase=1;
@@ -436,17 +547,18 @@ public final class RtcProbe extends Activity {
     private Surface output;
     private int samples,priorSamples,importance,live,peakMs;
     private int surfaces,resizes,segment=-1,bad,priorIn,priorOut,match,txHeight,txFps,hw;
-    private long mark,first;
+    private long mark,first,firstJpegAt=-1;
     private final Intervals shared=new Intervals(),slice=new Intervals();
     private final ResultReceiver reports=new ResultReceiver(ui){
         @Override protected void onReceiveResult(int code,Bundle b){
             if(finished||stopping||phase!=8||b==null)return;
             if(code==CarHome.START){
                 if(segment!=-1||!b.getBoolean("separate")){fail("wrong-process");return;}
-                inputGaps.start();decodedGaps.start();shared.start();
+                inputGaps.start();decodedGaps.start();shared.start();startRates();
                 Log.i(TAG,"MEASURE soak=600 separate=1");
             }else{
                 if(segment<0||segment!=b.getInt("seg")){fail("segment-order");return;}
+                if(code==CarHome.END)stopRates(b);
                 int in=captured.get(),out=received.get();
                 if(in<=priorIn||out<=priorOut||match<3||b.getInt("match")<3)bad++;
                 android.app.ActivityManager.RunningAppProcessInfo state=new android.app.ActivityManager.RunningAppProcessInfo();
@@ -456,6 +568,7 @@ public final class RtcProbe extends Activity {
                 priorSamples=samples;
                 Log.i(TAG,"MEASURE seg="+segment+" source="+(in-priorIn)+" sink="+(out-priorOut)+
                         " txH="+txHeight+" fps="+txFps+" hw="+hw+" publish="+surfaces+" resizes="+resizes);
+                if(segment>0)CarHome.reportPreview(segment,b,firstJpegAt);
                 Log.i(TAG,"MEASURE seg="+segment+" jpegMatch="+match+" firstMs="+first+slice.total());
                 if(code==CarHome.END){
                     if(segment!=CarHome.ROTATIONS||b.getLong("ms")<CarHome.DURATION)bad++;
@@ -468,7 +581,7 @@ public final class RtcProbe extends Activity {
                     return;
                 }
             }
-            segment++;mark=SystemClock.elapsedRealtime();first=-1;match=0;
+            segment++;mark=SystemClock.elapsedRealtime();first=-1;firstJpegAt=-1;match=0;
             priorIn=captured.get();priorOut=received.get();
             slice.start();
         }
@@ -503,7 +616,7 @@ public final class RtcProbe extends Activity {
                 if(o.outWidth<1||o.outHeight<1||!"image/jpeg".equals(o.outMimeType)){bad++;return;}
                 shared.add();slice.add();
                 if((segment&1)==0?o.outHeight>o.outWidth:o.outWidth>o.outHeight){
-                    if(match++==0)first=SystemClock.elapsedRealtime()-mark;
+                    if(match++==0){firstJpegAt=SystemClock.elapsedRealtime();first=firstJpegAt-mark;}
                 }
             }
         });
@@ -524,6 +637,7 @@ public final class RtcProbe extends Activity {
         if(car!=null){car.close();car=null;output=null;}
     }
     private void clear(){
+        if(panelTap!=null){panelTap.close();panelTap=null;}
         detachCar();
         if(window!=null){window.dispose();window=null;}
         if(egl!=null){egl.release();egl=null;}
