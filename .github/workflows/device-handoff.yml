@@ -75,7 +75,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='5bbb6887b149b39fbe22a31f1f5bfa705792194b'
+          pinned='f454f06a2d3d1acda4508a52574e195d3b3fd6f1'
           if [[ '${{ inputs.baseline_166 }}' == true ]];then
             test "$FOCUS_HG" = true
             pinned='47898b5466d89e7e22efaba46f05d8dc2d513771'

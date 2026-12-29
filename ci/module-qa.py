@@ -282,14 +282,7 @@ def live_module(reader,command,await_state,host,case,landing):
             label=next((k for k,x,y in rows if any(tag in compact(k) for tag in entry) and 45<y<1050),None)
             check(label,'no-app-entry')
             tap(rows,label)
-            if case!='tree':
-                time.sleep(.7)
-                if reader['foreground']():
-                    pos=find(reader['screen'](),'展开通话')
-                    if pos:
-                        sh('input','swipe',str(pos[0]),str(pos[1]),'426','156','580')
-                        time.sleep(.7)
-                private_entry(reader,case,host)
+            if case!='tree':private_entry(reader,case,host)
             panel(reader,case,0,host)
             frames('portrait')
             try:
