@@ -31,7 +31,8 @@ site=Path('android/src/cn/twoplay/arcade/LocalSite.java')
 site.write_text(site.read_text().replace('games.example.invalid',host))
 cfg=Path('android/res/xml/network_security_config.xml')
 cfg.write_text('<network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="@raw/duo_ca"/></trust-anchors></base-config></network-security-config>')
-import os
+import os,runpy
+runpy.run_path(str(Path(sys.argv[4])/'hg-emulator.py'))['inject'](Path(sys.argv[4]))
 Path('android/res/raw/duo_ca.pem').write_bytes((Path(os.environ['RUNNER_TEMP'])/'device.pem').read_bytes())
 """+s[b:]
 with (ci/'ephemeral-build.sh').open('x') as f:f.write(s)

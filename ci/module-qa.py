@@ -283,6 +283,7 @@ def paired_music(reader,command):
     tap(page,'大厅',True)
     count=command('watch-state')['views']
     await_state(lambda s:s['active'] and s['views']>count,'no-mirror-after-player')
+    runpy.run_path(str(ci/'hg-emulator.py'))['exercise'](reader,command,await_state,host)
     check(command('watch-end').get('ok'),'guest-refused-stop')
     ended=await_state(lambda s:s['ended'] and not s['active'],'follow-did-not-stop')
     time.sleep(1.3)

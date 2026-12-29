@@ -42,7 +42,7 @@ def run():
                 ('preview','upload','rename','mkdir','download','move','share','keep'),1),'incomplete drive test')
             print('PASS exact folder operations, native document bytes and two independent stored copies',flush=True)
             def command(verb):
-                check(verb in {'metrics','watch','watch-state','watch-end'},'unknown-command')
+                check(verb in {'metrics','watch','watch-state','watch-end','hg-call','hg-exit','hg-hangup'},'unknown-command')
                 server.stdin.write(verb+'\n')
                 server.stdin.flush()
                 return json.loads(server.stdout.readline())

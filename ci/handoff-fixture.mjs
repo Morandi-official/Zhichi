@@ -192,15 +192,46 @@ function validStill(buf){
  }
  return false
 }
-let peer,heartbeat,sid,bond;
-const view={active:false,views:0,music:0,frames:0,bad:0,ended:false};
+let peer,heartbeat,sid,bond,film,cid;
+const signal=(t,op,props)=>peer.send(JSON.stringify({t,op,...props}));
+const view={active:false,views:0,music:0,frames:0,bad:0,ended:false,cam:0,talk:false,dropped:false,cinema:false,closed:false,playing:0,progress:0};
 function arrive(data,binary){
  if(binary){
+  if(data[0]===0x43){
+   if(!cid||data.length<=18||data.toString('hex',2,10)!==cid)view.bad++;
+   else if(view.talk&&data[1]===1&&data.readUInt16BE(18)===0xffd8&&
+           data.readUInt16BE(data.length-2)===0xffd9)view.cam++;
+   return
+  }
+  if(data[0]===0x57){
+   if(!film||data.toString('hex',1,17)!==film)view.bad++;
+   return
+  }
   if(!sid||!view.active||data[0]!==0x4d||data.toString('hex',1,17)!==sid||!validStill(data))view.bad++;
   else view.frames++;
   return
  }
  const m=JSON.parse(data.toString());
+ if(m.t==='call'&&cid&&m.id===cid){
+  if(m.op==='accept'&&m.data?.video===true){
+   view.talk=true;signal('call','fallback',{id:cid,data:{}})
+  }
+  if(m.op==='end'||m.op==='decline'){view.dropped=true;view.talk=false}
+ }
+ if(m.t==='cinema'&&m.op==='invite'&&m.app==='hg'&&view.talk&&!film){
+  film=m.sid;signal('cinema','accept',{sid:film,app:'hg'})
+ }
+ if(m.t==='cinema'&&film&&m.sid===film){
+  if(m.op==='start'&&m.app==='hg')view.cinema=true;
+  if(m.op==='end'){view.cinema=false;view.closed=true}
+  if(m.op==='data'&&view.cinema&&m.d?.kind==='media'){
+   if(m.d.id!=='hg:92837465023981:1001:92837465023982')view.bad++;
+   else if(m.d.ready&&m.d.running){
+    view.playing++;
+    view.progress=Math.max(view.progress,m.d.ms)
+   }
+  }
+ }
  if(m.t==='bond'&&m.op==='active'&&m.role==='guest'){bond=m.id;view.active=true}
  if(m.t==='bond'&&m.op==='end'){view.active=false;view.ended=true}
  if(m.t==='follow'&&m.op==='start')sid=m.sid;
@@ -221,7 +252,7 @@ async function watch(){
   }
  });
  await waitUntil(()=>peer.readyState===1);
- peer.send(JSON.stringify({t:'hello',v:2,follow:1,bond:1,build:166,flash:1,call:1,cinema:1,...buddy}));
+ peer.send(JSON.stringify({t:'hello',v:2,follow:1,bond:1,build:166,flash:1,call:1,cinema:1,hg:1,...buddy}));
  await waitUntil(()=>ready);
  peer.send(JSON.stringify({t:'bond',op:'ready',on:true}));
  peer.send(JSON.stringify({t:'bond',op:'watch'}));
@@ -284,6 +315,19 @@ for await(const op of stream){
  if(op==='stop')break;
  if(enabled&&op==='watch'){await watch();reply({ok:true})}
  if(enabled&&op==='watch-state')reply({...view,online:peer?.readyState===1});
+ if(enabled&&op==='hg-call'){
+  assert(view.active&&peer?.readyState===1&&bond&&!cid);
+  cid=rnd(8);signal('call','invite',{id:cid,data:{video:true,mute:true}});
+  reply({ok:true})
+ }
+ if(enabled&&op==='hg-exit'){
+  assert(view.active&&view.talk&&view.cinema&&film);
+  signal('cinema','end',{sid:film});reply({ok:true})
+ }
+ if(enabled&&op==='hg-hangup'){
+  assert(view.active&&view.talk&&cid&&!view.dropped&&view.closed);
+  signal('call','end',{id:cid,data:{}});view.talk=false;reply({ok:true})
+ }
  if(enabled&&op==='watch-end'){
   assert(peer?.readyState===1&&bond);
   peer.send(JSON.stringify({t:'bond',op:'stop',id:bond}));

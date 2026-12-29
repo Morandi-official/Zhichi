@@ -1,0 +1,128 @@
+"""Only used in the offline, ephemeral handoff variant. No physical media input."""
+from pathlib import Path
+import hashlib
+import re
+import time
+
+def inject(ci):
+    # Called only in the scratch copy made by ci/build.sh, never in source.
+    assert Path('private/host.txt').read_text()=='127.0.0.1:29443'
+    folder=Path('android/src/cn/twoplay/arcade')
+    java=(ci/'HgPlayerFixture.java').read_bytes()
+    assert hashlib.sha256(java).hexdigest()=='d8152333b136e6bf878316c703f1a2b235746d6e7e69766492d3ffc4d58fa8bf'
+    with (folder/'HgPlayerFixture.java').open('xb') as out:out.write(java)
+    factory=folder/'HgFactory.java'
+    s=factory.read_text()
+    hook='public void onActivityPostCreated(Activity a,Bundle b){'
+    assert s.count(hook)==1
+    factory.write_text(s.replace(hook,hook+'\n            HgPlayerFixture.run(a);'))
+    # Exercise the real call UI, signalling, relay and lifecycle paths with
+    # synthetic tracks. No camera or RECORD_AUDIO permission on this runner.
+    phone=Path('web/calls/phone.js')
+    s=phone.read_text()
+    capture="""function getTracks(mic,video){
+ native?.prepareCapture?.(mic,!!video);
+ return navigator.mediaDevices.getUserMedia({audio:mic?audio:false,video})
+}"""
+    assert s.count(capture)==1 and s.count('const engine=nativeSupported();')==1
+    phone.write_text(s.replace('const engine=nativeSupported();','const engine=false;').replace(capture,"""async function getTracks(mic,video){
+ const c=document.createElement('canvas');c.width=320;c.height=180;
+ const g=c.getContext('2d'),stream=c.captureStream(12);
+ let n=0;
+ const timer=setInterval(()=>{
+  if(!stream.active){clearInterval(timer);return}
+  g.fillStyle='#135';g.fillRect(0,0,320,180);g.fillStyle='#acf';
+  g.fillRect((n++*7)%310,0,10,180)
+ },85);
+ if(mic){
+  const ac=new AudioContext(),output=ac.createMediaStreamDestination();
+  const source=ac.createConstantSource();source.offset.value=0;
+  source.connect(output);source.start();ac.resume().catch(()=>{});
+  const track=output.stream.getAudioTracks()[0];
+  stream.addTrack(track);
+  const clean=setInterval(()=>{if(track.readyState==='ended'){
+   clearInterval(clean);source.stop();ac.close().catch(()=>{})
+  }},200)
+ }
+ return stream
+}"""))
+
+def exercise(reader,command,await_state,host):
+    check,sh,app=reader['check'],reader['sh'],reader['APP']
+    reader['guard']()
+    reader['isolated']()
+    def same():
+        check(sh('pidof',app,soft=True)==host,'hg-host-restarted')
+        state=command('watch-state')
+        check(state['online'] and state['active'] and not state['ended'] and not state['bad'],
+              'hg-lost-follow')
+        check(state['talk'] and not state['dropped'],'hg-lost-call')
+        return state
+    def marks():
+        return sh('logcat','-d','-v','raw','-s','ZhichiHg:I','*:S',soft=True)
+    def fail(stage):
+        # Print class and method names only, no values, media, user IDs or paths.
+        raw=sh('logcat','-d','-v','raw','-s','ZhichiHg:I','AndroidRuntime:E','libc:F','*:S',soft=True)
+        print('CHECK player',stage, 'probe stages',
+              [tag for tag in ('HG_READY','HG_PLAYER_OPEN','HG_PLAYER_OK','HG_PLAYER_FAIL') if tag in raw],
+              'exceptions',re.findall(r'\b([A-Za-z0-9_.$]+(?:Exception|Error))\b',raw)[-6:],
+              'frames',re.findall(r'\bat ((?:android\.|androidx\.|cn\.twoplay\.|com\.hongguotv\.|P0\.|java\.)[A-Za-z0-9_.$]+)\(',raw)[:15],
+              'anonymous counters',command('watch-state'),flush=True)
+        raise reader['ProbeError'](stage)
+    # Synthetic paired peer calls the real WebView, which must display the
+    # incoming invitation. A scripted tap answers it on the isolated AVD.
+    check(command('hg-call').get('ok'),'hg-caller')
+    rows=reader['wait_for'](lambda r:reader['locate'](r,'视频接听'),25)
+    reader['tap'](rows,'视频接听')
+    view=await_state(lambda s:s['talk'] and s['cam']>0 and not s['dropped'],'hg-no-first-call-frame')
+    print('PASS video invitation accepted and synthetic camera frames reached the guest',flush=True)
+    sh('settings','put','global','zhichi_hg_fixture','1')
+    try:
+        def hit(rows):
+            return next((k for k,x,y in rows if '红果TV' in ''.join(k.split()) and y<1030),None)
+        rows=reader['wait_for'](hit,25)
+        reader['tap'](rows,hit(rows))
+        deadline=time.monotonic()+35
+        while time.monotonic()<deadline:
+            state=same()
+            if state['cinema'] and 'HG_READY' in marks() and reader['hg_foreground']():break
+            time.sleep(.6)
+        else:fail('hg-paired-activity')
+        # Dismiss the Android full-screen tutorial if this is the first entry.
+        hits,_,_=reader['hg_tree']()
+        if 'fullscreen' in hits:
+            sh('input','tap',*map(str,hits['fullscreen']))
+            time.sleep(1)
+        check(reader['hg_foreground'](),'hg-no-play-target')
+        same()
+        sh('input','tap','270','600')
+        deadline=time.monotonic()+25
+        while time.monotonic()<deadline:
+            msg=marks()
+            if 'HG_PLAYER_FAIL' in msg:fail('hg-native-player')
+            state=same()
+            if not state['cinema'] or not reader['hg_foreground']():fail('hg-native-return')
+            if ('HG_PLAYER_OPEN' in msg and 'HG_PLAYER_OK' in msg and state['playing']
+                    and state['progress']>=400):break
+            time.sleep(.5)
+        else:fail('hg-no-advancing-episode')
+        # A successful first draw alone did not catch delayed process exits.
+        time.sleep(2)
+        after=same()
+        if not after['cinema'] or not reader['hg_foreground']():fail('hg-delayed-return')
+        check(after['cam']>view['cam'],'hg-no-call-after-entry')
+        print('PASS paired Hongguo native play, moving episode clock and uninterrupted call ID',after['playing'],after['progress'],flush=True)
+        check(command('hg-exit').get('ok'),'hg-guest-exit')
+        await_state(lambda s:not s['cinema'] and s['closed'],'hg-cinema-stuck')
+        reader['wait_for'](lambda r:reader['locate'](r,'大厅',True),25)
+        after=same()
+        await_state(lambda s:s['talk'] and s['cam']>after['cam'] and not s['dropped'],'hg-no-frames-on-return')
+        check(command('hg-hangup').get('ok'),'hg-hangup')
+        check(not re.search(r'FATAL EXCEPTION|Fatal signal',sh('logcat','-d','-s','AndroidRuntime:E','libc:F','*:S',soft=True)),'hg-fatal')
+        print('PASS ending only cinema returned to the same host and camera stream until explicit hangup',flush=True)
+    except Exception as e:
+        if not isinstance(e,reader['ProbeError']) or str(e) not in ('hg-native-player','hg-native-return','hg-delayed-return','hg-paired-activity','hg-no-advancing-episode'):
+            fail('hg-'+str(e) if isinstance(e,reader['ProbeError']) else 'hg-unknown')
+        raise
+    finally:
+        sh('settings','delete','global','zhichi_hg_fixture',soft=True)
