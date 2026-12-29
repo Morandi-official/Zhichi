@@ -28,6 +28,28 @@ import {cameraPlan} from '../web/calls/hardware.js';
  startCamera(s,null);assert.equal(sending(s,4,t,{frameRate:30}),30);
  assert.equal(sending(s,4,t+2200,{frameRate:30}),30);assert.equal(s.motion.limit,720);
 }
+// Auto starts at 720. Only an eligible, uncongested direct sender that
+// actually delivers the requested cadence may probe the larger mode.
+{
+ const track={getSettings:()=>({width:1280,height:720,frameRate:30}),getCapabilities:()=>({
+  frameRate:{max:60},width:{max:1920},height:{max:1080}})};
+ const run=(hw=0,tier=0,rate=60,size=720,reason='none',count=10)=>{
+  const s={camera:track,captureHeight:720,captureFps:60,quality:3,tier,peer:{fhd:true}};
+  startCamera(s,{cameraHighRate:()=>hw});
+  s.sendFps=sending(s,3,1000,{frameRate:60});
+  for(let n=0;n<count;n++)observeRtc(s,{ssrc:8,framesSent:n*rate*2,
+   frameWidth:1280,frameHeight:size,qualityLimitationReason:reason},1000+n*2000);
+  return s
+ };
+ for(const state of [run(720),run(0,4),run(0,0,50),run(0,0,60,540),run(0,0,60,720,'bandwidth'),run(0,0,60,720,'none',6)])
+  assert.equal(wanted(state,1080,22000),30);
+ const s=run();assert.equal(wanted(s,1080,22000),60);
+ s.captureHeight=1080;
+ const smaller={width:1280,height:720,frameRate:60};
+ sending(s,3,23000,smaller);sending(s,3,26000,smaller);
+ assert.equal(s.motion.limit,720);assert.equal(s.motion.canProbe,false);
+ assert.equal(wanted(s,1080,400000),30);
+}
 let now=1000,thermal=false;
 globalThis.performance={now:()=>now};
 globalThis.window=globalThis;
