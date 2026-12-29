@@ -587,3 +587,71 @@ console.log('Rotated 1080p capture, game overlap, bounded decoder burst and fres
  r.close()
 }
 console.log('Camera codec stalls: bounded retries, true rejection, key-frame recovery passed');
+// Simulate Chrome leaving a JPEG in the idle queue behind another activity.
+// Exercise old callbacks, active codec handoff and low-power recovery without
+// actually scheduling timers or accessing a real camera.
+{
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ const {o,relay:r}=setup();
+ const photo=new Blob(['stale']);
+ const sent=[];
+ o.send=b=>{sent.push(b);return true};
+ o.level=3;o.cap.vp=false;
+ o.local={videoWidth:720,videoHeight:1280};
+ let reads=0,pending=0,slow=0;
+ const data='data:image/jpeg;base64,'+btoa('new-frame');
+ r.sheet.toDataURL=()=>{reads++;clock+=slow;return data};
+ r.sheet.toBlob=cb=>{pending++;r.sheet.finish=cb};
+ r.draw(clock+=100);
+ assert.equal(r.sheet.height,1280);
+ const late=r.sheet.finish;
+ r.draw(clock+=225);
+ assert.equal(reads,0);
+ o.queue=9000;r.draw(clock+=15);assert.equal(reads,0);
+ o.queue=0;r.draw(clock+=100);await tick();
+ assert.equal(reads,1);assert.equal(pending,1);
+ assert.equal(r.sheet.height,640);assert.equal(r.sheet.width,360);
+ assert.equal(sent.length,1);assert.equal(sent[0][1],1);
+ assert.equal(Buffer.from(sent[0].slice(18)).toString(),'new-frame');
+ r.draw(clock+=4900);await tick();
+ assert.equal(reads,2);assert.equal(pending,1,'never pile up idle JPEGs');
+ await late(photo);assert.equal(sent.length,2,'old callback cannot send');
+ r.draw(clock+=4500);assert.equal(pending,2);assert.equal(r.sheet.height,1280);
+ const resumed=r.sheet.finish;
+ await late(photo);assert.ok(r.wait,'old callback cannot destroy a new job');
+ clock+=290;await resumed(photo);assert.equal(sent.length,2,'expired JPEG');
+ slow=12;
+ r.draw(clock+=100);await tick();assert.equal(reads,3);
+ r.draw(clock+=220);await tick();assert.equal(reads,3,'slow sync readback has a cooldown');
+ slow=0;
+ r.draw(clock+=190);await tick();assert.equal(reads,4);
+ o.cap.vp=true;r.draw(clock+=150);assert(r.ve,'codec can recover despite JPEG delay');r.close()
+}
+{
+ const {o,relay:r}=setup();
+ o.cap.vp=false;
+ r.sheet.toDataURL=()=>'data:image/jpeg;base64,'+btoa('new-frame');
+ r.draw(clock+=100);const late=r.sheet.finish;
+ r.draw(clock+=300);r.close();await late(new Blob(['late']));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(o.packets.length,0,'no JPEG after closing the call')
+}
+console.log('PASS stalled idle JPEG, delayed completion, packet bounds, codec recovery and call end')
+{
+ const {o,relay:r}=setup();
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ o.cap.vp=false;
+ let available=1;
+ r.sheet.toDataURL=()=>available?'data:image/jpeg;base64,'+btoa('x'.repeat(available)):'data:,';
+ r.draw(clock+=120);const late=r.sheet.finish;
+ available=99000;
+ r.draw(clock+=235);await tick();assert.equal(o.packets.length,0,'oversize never goes on wire');
+ assert.ok(!r.wait);
+ available=0;
+ r.draw(clock+=400);await tick();
+ assert.equal(o.packets.length,0,'invalid data URL is not a camera packet');
+ await late(new Blob(['old']));
+ r.draw(clock+=1200);assert.ok(r.wait);
+ await r.sheet.finish(new Blob(['recovered']));
+ assert.deepEqual(o.packets,[1]);r.close()
+}

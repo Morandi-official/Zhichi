@@ -412,6 +412,13 @@ export class CallRelay{
   if(this.done||!this.o.camera())return;
   const measure=this.perf?.capture;
   if(source||mediaTime!=null)measure?.input(now,source?'相机':'预览');
+  // Android WebView can leave a main-thread JPEG queued for an idle
+  // slice for several seconds behind a native activity. Detach one such
+  // request and ignore its eventual completion. Never cancel a codec job.
+  if(this.wait?.jpegAt!=null&&now-this.wait.jpegAt>=230){
+   this.lateJpeg=this.wait;this.wait=null;
+   this.jpegUntil=now+4000
+  }
   if(this.wait){measure?.skip('busy');return}
   // A busy UI thread may deliver one camera callback 16 ms late and
   // the next on time. Pace by the sensor timeline instead of mistaking
@@ -449,6 +456,11 @@ export class CallRelay{
   }
   this.busyAt=overlapWrite?now:undefined;
   const vp=!(now<this.peerWait)&&!this.noVP&&this.o.cap.vp&&globalThis.VideoEncoder&&globalThis.VideoFrame&&!(now<this.retryEncoderAt);
+  // Normal JPEG stays asynchronous and full tier. A tiny synchronous
+  // encode is a last resort for a proven stall, never a codec replacement.
+  const small=!vp&&(!!this.lateJpeg||now<this.jpegUntil);
+  if(small&&now<this.jpegRest)return;
+  if(small&&(document.hidden||document.hasFocus?.()===false))this.jpegUntil=now+4000;
   const short=Math.min(vw,vh);
   const q=now<this.coolUntil||now<this.peerWait+3500?Math.min(this.o.quality(),1):this.o.quality();
   let p=profiles[q===4&&this.fullHD&&short>=1080&&!(now<this.avoidFullUntil)?4:Math.min(3,q)];
@@ -461,7 +473,8 @@ export class CallRelay{
    if(this.upgrade!==p){this.upgrade=p;this.changeAt=now+320}
    if(now<this.changeAt)p=this.plan
   }else this.upgrade=null;
-  const factor=Math.min(1,p.height/short,(p.height===1080?1920:1280)/Math.max(vw,vh));
+  const factor=small?Math.min(1,p.height/short,360/short,640/Math.max(vw,vh)):
+   Math.min(1,p.height/short,(p.height===1080?1920:1280)/Math.max(vw,vh));
   let w=Math.max(2,Math.floor(vw*factor/2)*2),h=Math.max(2,Math.floor(vh*factor/2)*2);
   // Probe a higher mode without interrupting the existing stream. Only
   // reuse the old encoder on a genuine promotion with matching aspect.
@@ -593,28 +606,56 @@ export class CallRelay{
    }catch{this.videoError(full);return}finally{frame?.close()}
   }
   if(!this.orient(source,v,w,h))return;
-  const job=this.wait={};
+  const job=this.wait={jpegAt:now};
   const stale=()=>this.wait!==job||this.done||!this.o.camera();
-  this.sheet.toBlob(async blob=>{
-   try{
-    if(!blob||stale())return;
-    this.due=Math.max(this.due,now+blob.size*8000/p.rate);
-    const limit=this.o.playing?.()?8200:32768;
-    if(blob.size+HEADER>MAX){
-     this.jpeg=Math.max(.36,(this.jpeg??.68)-.12);
-     this.due=performance.now()+100;
-     return this.pressure(performance.now())
-    }
-    if(blob.size<MAX*.48)this.jpeg=Math.min(.68,(this.jpeg??.68)+.02);
-    if(this.o.queued()>limit)return this.pressure(performance.now());
-    const buffer=await blob.arrayBuffer();
-    if(stale()||this.o.queued()>limit)return;
-    const data=this.out(1,buffer.byteLength,w,h);data.set(new Uint8Array(buffer),HEADER);if(this.o.send(data)){
-     this.perf?.sent(w,h,3,false,buffer.byteLength,now);
-     this.tx.add(w,h,'JPEG')
-    }
-   }catch{}finally{if(this.wait===job)this.wait=null}
-  },'image/jpeg',this.jpeg??.68)
+  const release=()=>{
+   if(this.lateJpeg===job)this.lateJpeg=null;
+   if(this.wait===job)this.wait=null
+  };
+  const send=async (size,read)=>{
+   if(stale()||!size)return;
+   this.due=Math.max(this.due,now+size*8000/p.rate);
+   const limit=this.o.playing?.()?8200:32768;
+   if(size+HEADER>MAX){
+    this.jpeg=Math.max(.36,(this.jpeg??.68)-.12);
+    this.due=performance.now()+100;
+    return this.pressure(performance.now())
+   }
+   if(size<MAX*.48)this.jpeg=Math.min(.68,(this.jpeg??.68)+.02);
+   if(this.o.queued()>limit)return this.pressure(performance.now());
+   const buffer=await read();
+   if(stale()||this.o.queued()>limit)return;
+   if(performance.now()-now>=230){this.jpegUntil=performance.now()+4000;return}
+   const data=this.out(1,buffer.byteLength,w,h);data.set(new Uint8Array(buffer),HEADER);if(this.o.send(data)){
+    this.perf?.sent(w,h,3,false,buffer.byteLength,now);
+    this.tx.add(w,h,'JPEG')
+   }
+  };
+  try{
+   if(!small){
+    this.sheet.toBlob(async blob=>{
+     try{if(blob)await send(blob.size,()=>blob.arrayBuffer())}catch{}finally{release()}
+    },'image/jpeg',this.jpeg??.68);
+    return
+   }
+   const begin=performance.now(),prefix='data:image/jpeg;base64,';
+   const url=this.sheet.toDataURL('image/jpeg',this.jpeg??.68);
+   if(!url.startsWith(prefix))throw Error('JPEG unavailable');
+   const raw=url.length>prefix.length+4*Math.ceil(MAX/3)?null:atob(url.slice(prefix.length));
+   const read=()=>{
+    const bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+    return bytes
+   };
+   send(raw==null?MAX:raw.length,read).catch(()=>{}).finally(release);
+   // Keep input responsive on devices where even a small readback is costly.
+   const cost=performance.now()-begin;
+   if(cost>10)this.jpegRest=now+(cost>20?1200:380)
+  }catch{
+   release();
+   if(small){this.jpegRest=now+1000;this.jpegUntil=0}
+   else this.jpegUntil=now+4000
+  }
  }
  // drawImage honours a VideoFrame's presentation rotation and flip.
  // The encoded Annex B payload has no orientation field, so never pass
