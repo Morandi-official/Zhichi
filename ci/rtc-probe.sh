@@ -82,4 +82,4 @@ adb shell wm dismiss-keyguard
 echo 'Android 15 booted'
 fixture="$(realpath ci/rtc-probe/ci.sh)"
 cd "$base/device"
-timeout 510 bash "$fixture" "$client" "$aar"
+timeout 930 bash "$fixture" "$client" "$aar"

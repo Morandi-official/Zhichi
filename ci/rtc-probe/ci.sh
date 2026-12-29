@@ -67,4 +67,4 @@ for perm in CAMERA RECORD_AUDIO; do
 done
 exercise 'PASS native pair' 130
 adb shell am force-stop "$pkg"
-exercise 'PASS native car soak' 264 true
+exercise 'PASS native car soak' 684 true

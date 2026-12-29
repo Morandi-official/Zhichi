@@ -20,7 +20,8 @@ import android.view.inspector.WindowInspector;
 /** Test-only pixels in a separate process. No player APK or media source.
  * The real CarWindow watches this activity by its normal class name. */
 public final class CarHome extends Activity {
-    static final int START=1,SEGMENT=2,END=3,ROTATIONS=10;
+    static final int START=1,SEGMENT=2,END=3,ROTATIONS=38;
+    static final long DURATION=30000L+15000L*ROTATIONS;
     private static final String TAG="RtcProof";
     private final Handler ui=new Handler(Looper.getMainLooper());
     private ResultReceiver report;
@@ -139,7 +140,7 @@ public final class CarHome extends Activity {
         segment++;changed=at;presented=matching=maxGap=0;first=-1;
         setRequestedOrientation((segment&1)==0?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         // Segment zero holds portrait for 30 seconds. Alternate orientation
-        // ten times at 15s intervals, correcting accumulated scheduler drift.
+        // 38 times at 15s intervals, correcting accumulated scheduler drift.
         ui.postDelayed(this::advance,Math.max(1,started+30000L+15000L*segment-now()));
     }
 }

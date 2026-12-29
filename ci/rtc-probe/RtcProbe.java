@@ -76,7 +76,7 @@ public final class RtcProbe extends Activity {
         setContentView(root);
         refused=!granted(Manifest.permission.CAMERA)||!granted(Manifest.permission.RECORD_AUDIO);
         soak=!refused&&getIntent().getBooleanExtra("soak",false);
-        ui.postDelayed(()->fail("watchdog"),refused?15000:soak?250000:113000);
+        ui.postDelayed(()->fail("watchdog"),refused?15000:soak?CarHome.DURATION+70000:113000);
         view.post(this::begin);
     }
 
@@ -185,7 +185,7 @@ public final class RtcProbe extends Activity {
                 if (!stopping) {fail("early-release");return;}
                 if (soak){
                     finished=true;
-                    Log.i(TAG,"PASS native car soak 180s two peers ten rotations return and teardown");
+                    Log.i(TAG,"PASS native car soak 600s two peers 38 rotations return and teardown");
                     finish();
                 }else if (round==1) ui.postDelayed(RtcProbe.this::begin,1200);
                 else {
@@ -295,7 +295,7 @@ public final class RtcProbe extends Activity {
             if(code==CarHome.START){
                 if(segment!=-1||!b.getBoolean("separate")){fail("wrong-process");return;}
                 inputGaps.start();decodedGaps.start();shared.start();
-                Log.i(TAG,"MEASURE soak=180 separate=1");
+                Log.i(TAG,"MEASURE soak=600 separate=1");
             }else{
                 if(segment<0||segment!=b.getInt("seg")){fail("segment-order");return;}
                 int in=captured.get(),out=received.get();
@@ -309,7 +309,7 @@ public final class RtcProbe extends Activity {
                         " txH="+txHeight+" fps="+txFps+" hw="+hw+" publish="+surfaces+" resizes="+resizes);
                 Log.i(TAG,"MEASURE seg="+segment+" jpegMatch="+match+" firstMs="+first+slice.total());
                 if(code==CarHome.END){
-                    if(segment!=CarHome.ROTATIONS||b.getLong("ms")<180000)bad++;
+                    if(segment!=CarHome.ROTATIONS||b.getLong("ms")<CarHome.DURATION)bad++;
                     totals();
                     phase=9;
                     car.close();car=null;output=null;
