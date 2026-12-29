@@ -59,6 +59,7 @@ final class HgPlayerFixture {
         Class<?> type=a.getClassLoader().loadClass(name);
         for (Constructor<?> c:type.getDeclaredConstructors()) {
             if(c.getParameterTypes().length!=args.length)continue;
+            if("P0.Y1".equals(name)&&c.getParameterTypes()[0]!=int.class)continue;
             c.setAccessible(true);
             return c.newInstance(args);
         }

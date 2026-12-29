@@ -27,6 +27,21 @@ def run():
             os.environ['QA_GRANT']=ready['code']
             check(bool(re.fullmatch('[a-f0-9]{16}',ready['pass'])),'fixture password')
             os.environ['QA_OPENLIST']=ready['pass']
+            def command(verb):
+                check(verb in {'metrics','watch','watch-state','watch-end','hg-call','hg-exit','hg-hangup'},'unknown-command')
+                server.stdin.write(verb+'\n')
+                server.stdin.flush()
+                return json.loads(server.stdout.readline())
+            if os.getenv('FOCUS_HG')=='true':
+                check(os.environ.get('CONFIRM_OFFLINE_CAR')=='true','missing-pair-opt-in')
+                print('CHECK focused run: bind, pair and exercise only the offline episode',flush=True)
+                runpy.run_path(str(ci/'transfer-ui.py'))['Transfer'](reader).run(ready['code'])
+                os.environ.pop('QA_GRANT',None)
+                os.environ.pop('QA_OPENLIST',None)
+                reader['sh']('logcat','-c')
+                runpy.run_path(str(ci/'module-qa.py'))['paired_music'](reader,command,True)
+                reader['isolated']()
+                return
             runpy.run_path(str(ci/'transfer-ui.py'))['main'](reader)
             for _ in range(25):
                 server.stdin.write('status\n')
@@ -41,11 +56,6 @@ def run():
             check(row.get('valid') and row['drive']==dict.fromkeys(
                 ('preview','upload','rename','mkdir','download','move','share','keep'),1),'incomplete drive test')
             print('PASS exact folder operations, native document bytes and two independent stored copies',flush=True)
-            def command(verb):
-                check(verb in {'metrics','watch','watch-state','watch-end','hg-call','hg-exit','hg-hangup'},'unknown-command')
-                server.stdin.write(verb+'\n')
-                server.stdin.flush()
-                return json.loads(server.stdout.readline())
             def counters():return command('metrics')
             os.environ.pop('QA_GRANT',None)
             os.environ.pop('QA_OPENLIST',None)

@@ -226,7 +226,7 @@ def switch(reader,rows,expected):
     raise reader['ProbeError']('no-performance-switch')
 
 
-def paired_music(reader,command):
+def paired_music(reader,command,only_hg=False):
     # This runs only after the existing first-run test on the disposable
     # emulator. Never open a login flow, press playback, or grant permissions.
     check,sh,app=reader['check'],reader['sh'],reader['APP']
@@ -254,35 +254,36 @@ def paired_music(reader,command):
     check(watch['frames']==0 and watch['music']==0,'frames-before-share')
     landing=reader['wait_for'](lambda r:locate(r,'我的',True) and not locate(r,'允许并记住'))
     print('PASS resumed identity, single viewer request, host consent and hall view',flush=True)
-    tap(landing,'我的',True)
-    reader['open_profile_item']('网易云')
-    rn=app+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
-    deadline=time.monotonic()+60
-    while time.monotonic()<deadline:
-        time.sleep(.8)
-        if not probe['resumed'](rn):continue
-        tree=probe['ui']()
-        check(not any(n.get('package')=='com.android.permissioncontroller' for n in tree),'unexpected-permission')
-        labels=' '.join(title for n,title,rect in controls(tree,app))
-        if sum(k in labels for k in ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM',
-                '每日推荐','排行榜','本地音乐','收藏'))>=2 and probe['resumed'](rn):
-            break
-    else:raise reader['ProbeError']('paired-car-not-open')
-    shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-music-follow')
-    check(probe['resumed'](rn) and sh('pidof',app)==host,'paired-player-lost')
-    print('PASS paired car activity visible and guest received a valid session-bound JPEG and heartbeat',
-          shared['frames'],shared['music'],flush=True)
-    # Send only Android Back, then verify the hall resumes on the same lease.
-    for _ in range(3):
-        if reader['foreground']():break
-        check(probe['resumed'](app+'/com.netease.cloudmusic.'),'wrong-car-return-target')
-        sh('input','keyevent','KEYCODE_BACK')
-        time.sleep(1.3)
-    check(reader['foreground']() and sh('pidof',app)==host,'pair-host-restarted')
-    page=reader['wait_for'](lambda r:locate(r,'大厅',True))
-    tap(page,'大厅',True)
-    count=command('watch-state')['views']
-    await_state(lambda s:s['active'] and s['views']>count,'no-mirror-after-player')
+    if not only_hg:
+        tap(landing,'我的',True)
+        reader['open_profile_item']('网易云')
+        rn=app+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
+        deadline=time.monotonic()+60
+        while time.monotonic()<deadline:
+            time.sleep(.8)
+            if not probe['resumed'](rn):continue
+            tree=probe['ui']()
+            check(not any(n.get('package')=='com.android.permissioncontroller' for n in tree),'unexpected-permission')
+            labels=' '.join(title for n,title,rect in controls(tree,app))
+            if sum(k in labels for k in ('首页','发现','推荐','我的','歌单','搜索','播客','电台','私人FM',
+                    '每日推荐','排行榜','本地音乐','收藏'))>=2 and probe['resumed'](rn):
+                break
+        else:raise reader['ProbeError']('paired-car-not-open')
+        shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-music-follow')
+        check(probe['resumed'](rn) and sh('pidof',app)==host,'paired-player-lost')
+        print('PASS paired car activity visible and guest received a valid session-bound JPEG and heartbeat',
+              shared['frames'],shared['music'],flush=True)
+        # Send only Android Back, then verify the hall resumes on the same lease.
+        for _ in range(3):
+            if reader['foreground']():break
+            check(probe['resumed'](app+'/com.netease.cloudmusic.'),'wrong-car-return-target')
+            sh('input','keyevent','KEYCODE_BACK')
+            time.sleep(1.3)
+        check(reader['foreground']() and sh('pidof',app)==host,'pair-host-restarted')
+        page=reader['wait_for'](lambda r:locate(r,'大厅',True))
+        tap(page,'大厅',True)
+        count=command('watch-state')['views']
+        await_state(lambda s:s['active'] and s['views']>count,'no-mirror-after-player')
     runpy.run_path(str(ci/'hg-emulator.py'))['exercise'](reader,command,await_state,host)
     check(command('watch-end').get('ok'),'guest-refused-stop')
     ended=await_state(lambda s:s['ended'] and not s['active'],'follow-did-not-stop')

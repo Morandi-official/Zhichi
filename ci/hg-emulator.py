@@ -9,7 +9,7 @@ def inject(ci):
     assert Path('private/host.txt').read_text()=='127.0.0.1:29443'
     folder=Path('android/src/cn/twoplay/arcade')
     java=(ci/'HgPlayerFixture.java').read_bytes()
-    assert hashlib.sha256(java).hexdigest()=='d8152333b136e6bf878316c703f1a2b235746d6e7e69766492d3ffc4d58fa8bf'
+    assert hashlib.sha256(java).hexdigest()=='756ef4bfcc7b63deb478683b4514da7299ed06802aadddf2f7276a33e4ee4e9e'
     with (folder/'HgPlayerFixture.java').open('xb') as out:out.write(java)
     factory=folder/'HgFactory.java'
     s=factory.read_text()
