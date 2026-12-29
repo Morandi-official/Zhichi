@@ -101,6 +101,7 @@ public class ReaderFactory extends AppComponentFactory {
                 assets.addProvider(numericTable(app,product,"reader/values.arsc"));
             }catch(IOException e){throw new IllegalStateException("Reader assets unavailable",e);}
             app.getResources().addLoaders(assets);
+            app.registerActivityLifecycleCallbacks(new ReaderCall.Windows());
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks(){
                 @Override public void onActivityPreCreated(Activity a,Bundle state){
                     a.getResources().addLoaders(assets);

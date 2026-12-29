@@ -103,7 +103,7 @@ console.log('PASS paired Hongguo native handoff, unknown duration, no duplicate 
   const cinema={active:true,hg:true,end(){events.push('exit')}};
   const code={
     window,document,Event,native,cinema,hidden:false,
-    finishMusicLaunch(){},party:{musicWindow(){},linked:true,stop(){events.push('stop')}},
+    finishMusicLaunch(){},party:{musicWindow(){events.push('music-reset')},linked:true,stop(){events.push('stop')}},
     bond:{pause(){events.push('pause')},sync(){}},phone:{finish(){events.push('hangup')}},
     link:{visibility(on){if(on)events.push('hide')}},sharedRoom:()=>true,diagnostics:{check(){}},
     desk:{suspend(){}},live:{end(){}},closeKeys:null,session:null,together(){},resize(){}
@@ -122,7 +122,15 @@ console.log('PASS paired Hongguo native handoff, unknown duration, no duplicate 
  assert.deepEqual(events,end);
  const browser=scene(null);browser.window.dispatchEvent(new Event('pagehide'));
  assert.deepEqual(browser.events,end);
- const outside=scene({});outside.cinema.hg=false;
- outside.window.dispatchEvent(new Event('pagehide'));assert.deepEqual(outside.events,end)
+ for(const active of [true,false]){
+  // BT, XT and other native windows can also emit late pagehide
+  // callbacks after a session has already returned to the lobby.
+  const outside=scene({});outside.cinema.hg=false;outside.cinema.active=active;
+  outside.window.dispatchEvent(new Event('pagehide'));outside.window.duoVisibility(false);
+  assert.deepEqual(outside.events,[]);
+  outside.window.duoVisibility(true);assert.deepEqual(outside.events,end)
+ }
+ const cold=scene(null);cold.window.dispatchEvent(new Event('pagehide'));
+ cold.window.duoVisibility(false);assert.equal(cold.events.filter(e=>e==='music-reset').length,1)
 }
 console.log('PASS native foreground transition versus true background / browser exit');

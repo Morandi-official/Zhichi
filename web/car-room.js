@@ -59,6 +59,7 @@ export class MusicRoom {
  host(t){
   if(!this.valid(true)){if(this.live)this.reset();return}
   if(!this.live){this.live=true;this.mode='host'}
+  this.party.link.serviceControl?.(t);
   this.pulse(t,true);
   if(t<this.due||this.party.link.ws?.bufferedAmount>14000)return;
   this.due=t+360;
@@ -95,7 +96,7 @@ export class MusicRoom {
   if(target&&this.sync.receive(target,stamp)){
    if(this.wanted!==target.id){
     this.pauseOwned();this.requested='';this.wanted=target.id;
-    this.started=t;this.poll=0;this.retryAt=0;this.attempts=0;
+    this.started=t;this.poll=0;this.retryAt=0;this.attempts=this.refused=0;
    }
    if(target.pos===target.duration){this.pauseOwned();this.wanted=''}
    this.trackAt=t;
@@ -133,7 +134,10 @@ export class MusicRoom {
    if(this.requested===id&&local?.id)return;
    this.party.music.hold();
    if(this.api('load',{id,sid})){
-    this.requested=id;this.owned=id;this.retryAt=t+12500;this.attempts++
+    this.requested=id;this.owned=id;this.retryAt=t+12500;this.attempts++;this.refused=0
+   }else{
+    // An unready controller must not be woken on every player poll.
+    this.retryAt=t+Math.min(2600,450*2**Math.min(3,this.refused++))
    }
    return
   }

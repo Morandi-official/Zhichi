@@ -81,7 +81,7 @@ final class BtPlayer {
         int audioSession(){return session;}
         private int publishedSession(Object player){
             try{
-                if(sessionHolder==null){
+                if(sessionHolder==null || !sessionHolder.getDeclaringClass().isInstance(player)){
                     Class<?> holder=player.getClass().getField("M").getType();
                     if(!"a.G0".equals(holder.getName()))return 0;
                     sessionUi=holder.getField("e");
@@ -130,7 +130,7 @@ final class BtPlayer {
             try {
                 Object instance = instance(owner);
                 if (instance == null || !"a.gl".equals(instance.getClass().getName())) return false;
-                if (setVolume == null) {
+                if (setVolume == null || !setVolume.getDeclaringClass().isInstance(instance)) {
                     volumeField = instance.getClass().getField("p0");
                     setVolume = instance.getClass().getMethod("h0", float.class);
                 }
@@ -305,7 +305,8 @@ final class BtPlayer {
         Class<?> type = a.getClass();
         Object p = type.getField(live ? "l" : "k").get(a);
         if (p == null || !"a.gl".equals(p.getClass().getName())) return null;
-        if (controls == null) controls = new Controls(p.getClass());
+        if (controls == null || !controls.ad.getDeclaringClass().isInstance(p))
+            controls = new Controls(p.getClass());
         return (boolean) controls.ad.invoke(p) ? null : p;
     }
 

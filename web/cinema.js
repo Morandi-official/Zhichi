@@ -207,7 +207,11 @@ export class Cinema {
     const box=this.el.querySelector('.bt-actions');
     this.end();this.action(op,op==='create'?'blade':undefined,box);return
    }
-   case 'menu':this.expand(!this.expanded);return;
+   case 'menu':
+    // The guest badge itself offers to resume. An ordinary sample or
+    // a loading marker must never override a deliberate back gesture.
+    if(!this.host&&!this.local&&this.skipped)return this.command('retry');
+    this.expand(!this.expanded);return;
    case 'fold':this.dock?.fold();this.expand(false);return;
    case 'shrink':this.expand(false);return;
    case 'hide':
@@ -216,7 +220,7 @@ export class Cinema {
     if(this.hide)this.video?.pause();else this.video?.resume();
     this.refreshHost();this.toggle();return;
    case 'retry':
-    this.skipped=null;this.opened=null;this.follow.reset();
+    this.skipped=null;this.opened=null;this.deferred=null;this.follow.reset();
     this.data('sync');this.status('正在重新跟随');this.expand(false);return;
   }
  }
@@ -312,7 +316,7 @@ export class Cinema {
   this.active=true;this.surface=false;this.mode='browse';this.nativeSid=this.sid;
   this.pending=null;this.privateState='';this.canCall=false;this.keepAt=0;
   this.hide=false;this.protected=false;this.stalled=false;this.waitSince=0;this.busy=false;this.lastStatus='';this.statusAt=0;
-  this.sent=null;this.opened=null;this.skipped=null;this.recent=null;this.openAfter=0;this.lastPeer=0;this.displayAt=0;this.lastImage=now();
+  this.sent=null;this.opened=null;this.skipped=null;this.recent=null;this.deferred=null;this.openAfter=0;this.lastPeer=0;this.displayAt=0;this.lastImage=now();
   this.shown=this.ack=this.uploaded='';this.flying=new Map();this.nextPictureRequest=0;
   this.bytes=ident(this.sid);this.follow.reset();
   this.quiet(true);
@@ -573,7 +577,14 @@ export class Cinema {
    // A native transition can deny a launch briefly. Only retry the same
    // target on a fresh room sample, keeping the existing rate limit.
    if(!this.host&&!this.local&&this.opened===v&&this.follow.ref?.id===v){
-    this.opened=null;this.status('等待播放器就绪')
+    this.opened=null;
+    const attempts=this.deferred?.id===v?this.deferred.attempts+1:1;
+    this.deferred={id:v,attempts};
+    if(attempts<3)this.status('等待播放器就绪');
+    else{
+     this.skipped=v;this.waitNote();this.status('播放器未就绪 · 点此重试');
+     this.syncPlayerStats();this.report('error')
+    }
    }
    break;
   case 'unavailable':
@@ -591,7 +602,7 @@ export class Cinema {
   delete v.stamp;
   // Episode changes may defer the WebView heartbeat. A native player
   // sample can prompt a real ping but is never evidence of connectivity.
-  if(this.hg)this.link.serviceControl?.(t);
+  this.link.serviceControl?.(t);
   // Native decoder measurements arrive separately. Never include them in
   // either the BT or XT media object, even during a cache/track switch.
   if(this.perfActive&&this.mode==='player'&&!this.skipped&&
@@ -609,7 +620,7 @@ export class Cinema {
    const sample=this.xt?{id,ms,speed,ready,running,play,duration,live:false,room:0,bvid:'',aid:0,cid:0,ep:0}:v;
    // Media3 can announce an episode before its duration is known.
    // The room accepts zero for an unknown duration, never a negative value.
-   if(this.hg&&(duration===-1||duration==null))sample.duration=0;
+   if(this.xt&&(duration===-1||duration==null))sample.duration=0;
    if(!this.data('media',{...sample,when,latency:this.link.ping??0}))return;
    this.sent={...v,at};this.statusAt=t;
    if(t-this.lastPeer>4000||!this.lastPeer)this.status(v.live?'同看直播':'同步播放中')
@@ -619,6 +630,7 @@ export class Cinema {
     if(ref&&this.opened===ref.id&&t>this.openAfter+2500)this.report('error');
     return
    }
+   if(v.ready)this.deferred=null;
    this.recent={...v,at};this.followNow(this.recent,t)
   }
  }
@@ -692,6 +704,7 @@ export class Cinema {
     const warm=this.xt&&this.opened&&this.recent?.id===this.opened&&this.recent.ready;
     if(t<(warm?this.switchAfter:this.openAfter))return;
     this.switchAfter=t+380;
+    if(this.deferred?.id!==d.id)this.deferred=null;
     this.openAfter=t+1550;this.opened=d.id;this.skipped=null;this.recent=null;
     this.status('正在跟随房主');this.report('open');
     const {id,live,room,bvid,aid,cid,ep}=d;
@@ -704,7 +717,7 @@ export class Cinema {
   // Let Android replace a visible player directly on retry. Closing it here
   // can drop the next open during the activity transition. Also preserve
   // a guest's explicit exit until a new video or a deliberate retry.
-  if(d.kind==='loading'&&this.mode==='player'&&(this.opened||this.surface||this.skipped))return;
+  if(d.kind==='loading'&&this.mode==='player'&&(this.opened||this.surface||this.skipped||this.deferred))return;
   const changed=this.mode!==d.kind;
   if(d.kind==='browse'&&d.stalled===true){
    if(!this.waitSince)this.waitSince=now()
@@ -717,7 +730,7 @@ export class Cinema {
   if(d.kind==='browse')this.video?.generation(d.v||0);
   else this.video?.pause();
   if(this.opened||this.surface){this.opened=null;this.call('browse')}
-  this.skipped=null;this.recent=null;this.follow.reset();
+  this.skipped=null;this.recent=null;this.deferred=null;this.follow.reset();
   if(d.kind==='browse'&&d.picture&&(!this.url||this.shown!==d.picture&&now()-this.lastImage>3000))return this.requestPicture();
   if(d.kind==='browse'&&this.waitSince)return this.status('等待房主画面恢复');
   this.status(d.kind==='browse'?'跟随房主浏览':d.kind==='hidden'?(d.reason==='manual'?'房主已暂停共享':d.reason==='privacy'?'此页面已启用隐私保护':'暂时无法共享此页面'):d.kind==='loading'?'房主正在打开视频':'该内容暂不支持同步')

@@ -49,3 +49,21 @@ assert.equal(timers.size,1)
 leave()
 assert.equal(timers.size,0)
 console.log('PASS studio handoff, stale load cancellation, progress resume, no orphan redraws')
+
+// Real launch guard, without a native player or music.
+{
+ const app=readFileSync(new URL('../web/app.js',import.meta.url),'utf8')
+ let opens=0,wake,timeout
+ const party={musicVisible:false}
+ const harness={s:{page:'my'},party,hidden:false,membership:{locked:()=>false},
+  carDiagnostics:null,prefs:{},musicNative:()=>{opens++;return true},toast:{textContent:''},
+  desk:{scene(){}},unmountPage:null,setTimeout(fn,ms){timeout=ms;wake=fn;return 1},clearTimeout(){}}
+ runInNewContext(app.slice(app.indexOf('let menuHeld=false'),app.indexOf('let fullGame=false')),harness)
+ const label={textContent:'打开'},button={isConnected:true,querySelector:()=>label,setAttribute(){},removeAttribute(){}}
+ harness.launchMusic(button);harness.launchMusic(button)
+ assert.equal(opens,1);assert(button.disabled);assert(timeout>=12000)
+ party.musicVisible=true;harness.finishMusicLaunch();harness.launchMusic(button)
+ assert.equal(opens,1);assert(!button.disabled);assert.equal(label.textContent,'打开')
+ party.musicVisible=false;harness.launchMusic(button);assert.equal(opens,2)
+ wake();assert(!button.disabled);assert.equal(label.textContent,'打开')
+}

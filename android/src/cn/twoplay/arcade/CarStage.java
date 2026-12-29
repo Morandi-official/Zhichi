@@ -18,7 +18,7 @@ final class CarStage extends ResultReceiver {
     private ResultReceiver control;
     private String sid="";
     private long until;
-    private boolean call;
+    private boolean call,published;
     CarStage(Output sink){
         super(new Handler(Looper.getMainLooper()));
         output=sink;
@@ -38,7 +38,16 @@ final class CarStage extends ResultReceiver {
         sid=session;until=session.isEmpty()?0:SystemClock.elapsedRealtime()+4800;
         sendConfig();
     }
-    void call(boolean on){call=on;sendConfig();}
+    void call(boolean on){
+        call=on;
+        if(!on)unpublish();
+        sendConfig();
+    }
+    private void unpublish(){
+        if(!published)return;
+        published=false;
+        if(output!=null)output.panel(null,0,0);
+    }
     private void sendConfig(){
         if(control==null)return;
         Bundle b=new Bundle();
@@ -50,13 +59,14 @@ final class CarStage extends ResultReceiver {
     @Override protected void onReceiveResult(int code,Bundle b){
         if(code==CarWindow.PANEL){
             Surface s=b==null?null:b.getParcelable("output");
-            if(output!=null&&call&&s!=null&&s.isValid()){
+            if(output!=null&&call&&s!=null&&s.isValid()&&b.getInt("w")>0&&b.getInt("h")>0){
+                published=true;
                 output.panel(s,b.getInt("w"),b.getInt("h"));
             }else{
                 if(s!=null)s.release();
-                if(output!=null)output.panel(null,0,0);
+                unpublish();
             }
-        }else if(code==CarWindow.READY&&b!=null){
+        }else if(output!=null&&code==CarWindow.READY&&b!=null){
             control=b.getParcelable("control");
             sendConfig();
         }else if(output!=null&&code==CarWindow.PICTURE&&b!=null&&
@@ -67,7 +77,7 @@ final class CarStage extends ResultReceiver {
     }
     void close(){
         call=false;follow("");
-        if(output!=null)output.panel(null,0,0);
+        unpublish();
         output=null;control=null;
     }
 }

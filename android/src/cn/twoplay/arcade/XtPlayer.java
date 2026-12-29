@@ -92,7 +92,8 @@ final class XtPlayer {
     static boolean noteComplete(Activity a) {
         if (a == null || !NOTE.equals(a.getClass().getName())) return false;
         try {
-            if (noteView == null) noteView = a.getClass().getField("f");
+            if (noteView == null || !noteView.getDeclaringClass().isInstance(a))
+                noteView = a.getClass().getField("f");
             Object page = noteView.get(a);
             return page != null && !page.getClass().getField("I").getBoolean(page);
         } catch (Exception | LinkageError unavailable) { return false; }
@@ -101,13 +102,16 @@ final class XtPlayer {
     private static Object instance(Activity a) throws ReflectiveOperationException {
         if (!detail(a) || a.isFinishing() || a.isDestroyed()) return null;
         if (NOTE.equals(a.getClass().getName())) {
-            if (noteView == null) noteView = a.getClass().getField("f");
+            if (noteView == null || !noteView.getDeclaringClass().isInstance(a))
+                noteView = a.getClass().getField("f");
             Object view = noteView.get(a);
             if (view == null) return null;
-            if (noteVideo == null) noteVideo = view.getClass().getField("c0");
+            if (noteVideo == null || !noteVideo.getDeclaringClass().isInstance(view))
+                noteVideo = view.getClass().getField("c0");
             return noteVideo.get(view);
         }
-        if (showVideo == null) showVideo = a.getClass().getField("H");
+        if (showVideo == null || !showVideo.getDeclaringClass().isInstance(a))
+            showVideo = a.getClass().getField("H");
         return showVideo.get(a);
     }
 
@@ -149,7 +153,8 @@ final class XtPlayer {
     }
 
     private static Controls api(Object p) throws ReflectiveOperationException {
-        if (controls == null) controls = new Controls(p.getClass());
+        if (controls == null || !controls.listeners.getDeclaringClass().isInstance(p))
+            controls = new Controls(p.getClass());
         return controls;
     }
 
@@ -363,6 +368,10 @@ final class XtPlayer {
             }
             if (remove == null) return null;
             Class<?> listener = remove.getParameterTypes()[0];
+            // A proxy returning null for a primitive method would crash the
+            // player when it dispatches an event on a different ABI.
+            for (Method m : listener.getMethods())
+                if (m.getDeclaringClass()!=Object.class && m.getReturnType()!=void.class) return null;
             Observation ticket = new Observation(a, p, onChange, remove);
             ticket.proxy = Proxy.newProxyInstance(listener.getClassLoader(), new Class<?>[]{listener}, ticket);
             list.getClass().getMethod("a", Object.class).invoke(list, ticket.proxy);

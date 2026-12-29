@@ -89,6 +89,10 @@ public final class MainActivity extends Activity {
     private volatile boolean foreground;
     private boolean paused, edgeToEdge;
     private CarSession music;
+    private final ReaderCall readerCall=new ReaderCall(this::readerBackground);
+    private void readerBackground(){
+        if(!foreground&&!cinema.active()&&!music.switching()&&!isDestroyed())pauseGame();
+    }
     private CarUpload musicLog;
     private volatile WebView musicPage;
     private volatile long musicTouch=-5000;
@@ -396,7 +400,7 @@ public final class MainActivity extends Activity {
         return owner!=null&&game==owner&&!isFinishing()&&!isDestroyed()&&LocalSite.isStart(owner.getUrl());
     }
     boolean visibleApp(WebView owner) {
-        return (foreground || cinema.visible() || (inCall && music.visible())) && trusted(owner);
+        return (foreground || cinema.visible() || (inCall && (music.visible()||readerCall.visible()))) && trusted(owner);
     }
     boolean mayPickPhotos(WebView owner) {
         return foreground && hasWindowFocus() && trusted(owner) && owner.getParent()==stage
@@ -613,7 +617,7 @@ public final class MainActivity extends Activity {
         if(!foreground&&sand.windowActive())resumeVisible();
     }
     @Override protected void onResume() {
-        super.onResume();resumeVisible();
+        super.onResume();readerCall.close();resumeVisible();
         music.home();
         // Recents can restore the embedded window first. Its original
         // receipt was already retired when the user left the app.
@@ -630,6 +634,7 @@ public final class MainActivity extends Activity {
     }
     void musicVideo(){
         if(music!=null)music.video(inCall&&rtcRoom.musicVideo());
+        if(readerCall.switching())readerCall.video(inCall&&rtcRoom.musicVideo());
     }
     private void musicEvent(String state){
         if("shown".equals(state)){musicVideo();resumeCallAudio();}
@@ -664,16 +669,16 @@ public final class MainActivity extends Activity {
         // dialogs and navigation between the lobby and player.
         // The embedded player has its own process. Only its per-launch
         // acknowledgement may keep the current room alive across this switch.
-        if(!music.switching()&&!cinema.active()&&!calls.prompting()&&!dayMedia.prompting())pauseGame();
+        if(!music.switching()&&!readerCall.switching()&&!cinema.active()&&!calls.prompting()&&!dayMedia.prompting())pauseGame();
         super.onPause();
     }
     @Override protected void onStop() {
         if(foreground)hideVisible();
-        if(!music.switching()&&!cinema.active())pauseGame();
+        if(!music.switching()&&!readerCall.switching()&&!cinema.active())pauseGame();
         super.onStop();
     }
     @Override protected void onDestroy() {
-        musicLog.close();musicPage=null;music.dispose();
+        readerCall.close();musicLog.close();musicPage=null;music.dispose();
         readerFetch.destroy();readerVoice.stop();readerFiles.destroy();station.close();
         dayMedia.destroy();
         photos.cancel();
@@ -849,8 +854,17 @@ public final class MainActivity extends Activity {
                     readerTouch=musicTouch=-5000;
                     readerVoice.stop();
                     try {
-                        startActivity(new Intent().setClassName(getPackageName(),"io.legado.app.ui.main.MainActivity"));
-                    } catch(android.content.ActivityNotFoundException | SecurityException unavailable) {
+                        Intent target=new Intent().setClassName(getPackageName(),"io.legado.app.ui.main.MainActivity");
+                        if(inCall){
+                            readerCall.attach(target,new CarStage.Output(){
+                                public void panel(android.view.Surface s,int w,int h){rtcRoom.musicSurface(s,w,h);}
+                                public void picture(String sid,byte[] data){} // No book-page capture.
+                            });
+                            readerCall.video(rtcRoom.musicVideo());
+                        }
+                        startActivity(target);
+                    } catch(RuntimeException unavailable) {
+                        readerCall.close();
                         android.widget.Toast.makeText(MainActivity.this,"阅读暂不可用，可从「我的」打开原书架",android.widget.Toast.LENGTH_LONG).show();
                     }
                 } else if("pick".equals(op))readerFiles.pick();

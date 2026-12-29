@@ -175,7 +175,7 @@ public final class CarSession {
         final WeakReference<CarSession> session;
         IBinder process,off;
         private final long launchedAt;
-        private boolean muted,firstFrame,dead;
+        private boolean muted,firstFrame,dead,shown;
         Receipt(CarSession c,Handler ui){
             super(ui);this.ui=ui;session=new WeakReference<>(c);
             launchedAt=c.measuring()?SystemClock.uptimeMillis():0;
@@ -199,7 +199,7 @@ public final class CarSession {
         }
         @Override protected void onReceiveResult(int code,Bundle data){
             CarSession c=session.get();
-            if(c==null||c.pending!=this){
+            if(dead||c==null||c.pending!=this){
                 // A delayed process can answer after the host was disposed
                 // or the existing launch timeout retired this receipt.
                 if(code==SHOWN&&data!=null)CarPerformance.cancel(data.getBinder("off"));
@@ -213,16 +213,30 @@ public final class CarSession {
             off=data.getBinder("off");
             if(muted||launchedAt==0||!c.measuring())mute();
             try{life.linkToDeath(this,0);}
-            catch(RemoteException ignored){dead=true;run();return;}
+            catch(RemoteException ignored){lostProcess();return;}
             process=life;ui.removeCallbacks(this);
-            c.present=true;c.events.accept("shown");
+            shown=true;c.present=true;c.events.accept("shown");
         }
-        @Override public void binderDied(){ui.post(()->{dead=true;run();});}
+        @Override public void binderDied(){ui.post(this::lostProcess);}
+        private void lostProcess(){
+            CarSession c=session.get();
+            if(dead||c==null||c.pending!=this)return;
+            dead=true;
+            failure(c,3);
+            // The player's binder can die before Android resumes the lobby.
+            // Drop its surface and controller immediately. Keep only the
+            // handoff receipt so a same-task return doesn't hang up the call.
+            c.present=false;
+            c.releaseStage();
+            c.close();
+            ui.removeCallbacks(this);
+            ui.postDelayed(this,500);
+        }
         @Override public void run(){
             CarSession c=session.get();
             if(c!=null&&c.pending==this){
-                if(dead||!c.present)failure(c,dead?3:2);
-                c.finishWindow(c.present?"background":"failed");
+                if(!dead&&!c.present)failure(c,2);
+                c.finishWindow(shown?"background":"failed");
             }
         }
         void cancel(){
@@ -260,12 +274,15 @@ public final class CarSession {
             finishWindow(null);return false;
         }
     }
-    void home(){if(pending!=null)finishWindow(present?"returned":"failed");}
+    void home(){if(pending!=null)finishWindow(pending.shown?"returned":"failed");}
     void dispose(){finishWindow(null);close();}
+    private void releaseStage(){
+        if(stage!=null){stage.close();stage=null;}
+    }
     private void finishWindow(String state){
         Receipt old=pending;Consumer<String> observer=events;
         pending=null;events=null;present=false;
-        if(stage!=null){stage.close();stage=null;}
+        releaseStage();
         if(old!=null)old.cancel();
         if(state!=null&&observer!=null)observer.accept(state);
     }
