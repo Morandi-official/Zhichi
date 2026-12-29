@@ -18,7 +18,7 @@ jobs:
       matrix:
         share: ['off','live']
         quality: ['auto']
-        client: ['6f6c978ef4059e364f7163239c5129780e818c6b','70c61225626f9fa071aa426840b67637f79819ae']
+        client: ['781adcf3df7ed4b088c288f9ee7d4b5a56bef62a']
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
