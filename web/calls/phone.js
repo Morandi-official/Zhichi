@@ -1,6 +1,7 @@
 import {key,native,read,store} from '../platform.js';
 import {volume} from './volume.js';
 import {CallView} from './view.js';
+import {SmoothMeter} from './smooth.js';
 import {CallRelay,profiles,capabilities} from './relay.js';
 
 const info=s=>({video:!!s.camera,mute:!!s.muted,...capabilities()});
@@ -124,7 +125,43 @@ export class Phone{
  send(s,op,data={}){
   return this.s===s&&this.link.send('call',{op,id:s.id,data})
  }
- draw(){this.view.draw(this.s)}
+ // Count only actual remote presentation callbacks in the inset. Preserve
+ // the snapshot while reading settings, not the time spent in the dialog.
+ insetState(s){
+  const video=s.phase==='talk'&&s.peer.video;
+  if(!video)s.insetSnapshot='';
+  if(video&&s.mini){
+   if(!s.insetMeter){s.insetMeter=new SmoothMeter();s.insetSnapshot=''}
+  }else if(s.insetMeter){
+   if(video)s.insetSnapshot=s.insetMeter.read();
+   s.insetMeter=null
+  }
+  const v=this.view.remote,pc=s.pc;
+  if(!s.insetMeter||!pc){this.stopInset(s);return}
+  if(s.insetFrame||!v?.requestVideoFrameCallback)return;
+  const next=()=>{
+   if(this.s!==s||s.pc!==pc||s.insetFrame!==next)return;
+   s.insetMeter.add();
+   try{s.insetID=v.requestVideoFrameCallback(next)}catch{this.stopInset(s)}
+  };
+  s.insetFrame=next;
+  try{s.insetID=v.requestVideoFrameCallback(next)}catch{this.stopInset(s)}
+ }
+ stopInset(s){
+  if(!s.insetFrame)return;
+  s.insetFrame=null;
+  try{this.view.remote.cancelVideoFrameCallback?.(s.insetID)}catch{}
+  s.insetID=null
+ }
+ videoPath(s){
+  return s.details&&!s.mini?
+   [s.relay?.summary?.()||this.rtcSummary,s.insetSnapshot].filter(Boolean).join('\n'):''
+ }
+ draw(){
+  const s=this.s;
+  if(s){this.insetState(s);s.videoPath=this.videoPath(s)}
+  this.view.draw(s)
+ }
  open(incoming){
   const peer=this.peer(),r=this.room();
   if(!peer?.online){if(!incoming)this.notice('请先等伙伴进入房间');return}
@@ -306,6 +343,7 @@ export class Phone{
   const pc=s.pc=new RTCPeerConnection({iceServers:[],bundlePolicy:'max-bundle'});
   const v=this.view.remote;
   const stream=new MediaStream();v.muted=true;v.srcObject=stream;
+  this.insetState(s);
   pc.ontrack=e=>{
    if(s.pc!==pc)return;
    if(e.track.kind==='audio'){
@@ -341,12 +379,13 @@ export class Phone{
  fallback(s,notify=true){
   if(s!==this.s||s.relay||!this.ready)return;
   clearTimeout(s.deadline);
+  this.stopInset(s);
   const pc=s.pc;s.pc=null;s.sender=null;pc?.close();
   s.direct?.disconnect();s.direct=null;this.view.remote.srcObject=null;s.connected=true;s.picture=false;
   if(notify)this.send(s,'fallback');
   const relay=s.relay=new CallRelay({
    id:s.id,ctx:s.ctx,output:s.output,cap:s.peer,mic:s.mic,local:this.view.me,remote:this.view.canvas,
-   small:()=>!!s.mini,camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,playing:()=>s.playing,
+   stagger:!s.caller,small:()=>!!s.mini,camera:()=>!!s.camera,quality:()=>s.quality,listening:()=>!s.quiet,playing:()=>s.playing,
    queued:()=>this.link.ws?.bufferedAmount??Infinity,
    send:bytes=>this.s===s&&this.link.media(bytes),
    requestKey:()=>{
@@ -360,6 +399,7 @@ export class Phone{
     else this.send(s,'mode',k==='avc'?{noAvc:true}:k==='vp'?{noVP:true}:k==='fhd'?{noFHD:true}:{noOpus:true})
    },
    audioLag:()=>{if(s.peer.fhd&&!s.playing)this.send(s,'mode',{audioLag:true})},
+   paintInset:()=>{if(this.s===s)s.insetMeter?.add()},
    painted:()=>{if(this.s===s&&!s.picture){s.picture=true;this.draw()}}
   });
   try{relay.start();this.draw();this.tune(s,true)}catch{this.finish('当前设备无法转接通话',true)}
@@ -501,13 +541,14 @@ export class Phone{
     }catch{}
    }
   }
-  s.videoPath=s.details&&!s.mini?(s.relay?.summary?.()||this.rtcSummary):'';
+  s.videoPath=this.videoPath(s);
   this.view.update(s)
  }
  finish(text,notify=false){
   const s=this.s;if(!s)return;
   if(notify&&s.phase!=='start')this.send(s,s.phase==='incoming'?'decline':'end');
   this.s=null;
+  this.stopInset(s);s.insetMeter=null;s.insetSnapshot='';
   clearTimeout(s.deadline);clearTimeout(s.timer);clearInterval(s.tick);
   const pc=s.pc;s.pc=null;pc?.close();s.relay?.close();
   hangup(s.camera);hangup(s.mic);

@@ -353,7 +353,10 @@ export class Cinema {
    if(this.retryPipe&&t>this.retryPipe&&this.mode==='browse'&&!this.hide&&!this.protected){
     this.retryPipe=t+15000;this.send('pipe')
    }
-   const busy=t-this.lastBusy<2000||!!this.phone?.congested;
+   // The AVC controller already reacts to camera pacing. Only urgent
+   // voice, heat or queue pressure should also clamp native capture.
+   const busy=t-this.lastBusy<2000||!!(this.video?.epoch?
+    (this.phone?.urgent??this.phone?.congested):this.phone?.congested);
    if(busy||busy!==this.busy){this.call('pressure',busy?'1':'0');this.busy=busy}
    if(t-this.statusAt>1600)this.refreshHost();
    if(this.mode==='player'&&!this.hide&&this.sent&&t-this.sent.at>2200)this.sent=null

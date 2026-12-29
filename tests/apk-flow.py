@@ -105,7 +105,7 @@ def start_bridge(route,p):
 async def browser(play):
  media=any(flag in sys.argv for flag in ('--calls','--cinema','--spectate'))
  return await play.chromium.launch(executable_path='/usr/bin/chromium',headless=True,
- args=(['--ignore-certificate-errors-spki-list='+os.environ['QA_TLS_SPKI']]+(['--no-proxy-server','--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1:4523'] if os.getenv('QA_WORKLET') else []) if direct else [])+(['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'] if media else [])+['--no-sandbox','--disable-dev-shm-usage','--disable-background-timer-throttling','--disable-renderer-backgrounding',
+ args=(['--ignore-certificate-errors-spki-list='+os.environ['QA_TLS_SPKI']]+(['--no-proxy-server','--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1:4523'] if os.getenv('QA_WORKLET') else []) if direct else [])+(['--use-fake-device-for-media-stream'+('=fps=30' if '--camera30' in sys.argv else ''),'--use-fake-ui-for-media-stream'] if media else [])+['--no-sandbox','--disable-dev-shm-usage','--disable-background-timer-throttling','--disable-renderer-backgrounding',
        '--disable-gpu-compositing','--disable-accelerated-2d-canvas','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required'])
 async def create(b,slot,storage=None):
  p=await b.new_page(storage_state=storage,viewport={'width':393,'height':852},is_mobile=True,has_touch=True,device_scale_factor=1)
@@ -119,6 +119,7 @@ async def create(b,slot,storage=None):
   # track replacements and the canvas path during rotation/recovery.
   await p.add_init_script("""(()=>{
     window.insetTimes=[];
+    window.incomingHeights={};
     let last=-1;
     const log=()=>{
      const t=performance.timeOrigin+performance.now();
@@ -153,7 +154,14 @@ async def create(b,slot,storage=None):
     this.addEventListener('message',e=>{
      if(e.data instanceof ArrayBuffer){
       const b=new Uint8Array(e.data);
-      if(b[0]===67)counts[b[1]===2||b[1]===5?0:1]++
+      if(b[0]===67){
+       const audio=b[1]===2||b[1]===5;
+       counts[audio?0:1]++;
+       if(!audio&&window.incomingHeights&&b.length>=18){
+        const h=new DataView(b.buffer).getUint16(16);
+        incomingHeights[h]=(incomingHeights[h]||0)+1
+       }
+      }
      }
     })
    }
@@ -803,7 +811,7 @@ async def cinema(p,q):
   await asyncio.sleep(.12)
   call_audio.clear();call_video.clear()
   if direct:
-   for j in (p,q):await j.evaluate("counts=[0,0]")
+   for j in (p,q):await j.evaluate("counts=[0,0]; if(window.incomingHeights)incomingHeights={}")
   await p.evaluate("""()=>{window.sendScroll=async(ms=4350)=>{
     const start=performance.now();
     window.resolutions=[];
@@ -835,7 +843,14 @@ async def cinema(p,q):
     assert len(times)>3, 'no remote inset refreshes'
     gaps=sorted(y-x for x,y in zip(times,times[1:]))
     print('inset', 'host' if j==p else 'guest',len(times),'fps',round(len(times)*1000/duration,1),
-     'p95 gap ms',round(gaps[len(gaps)*95//100],1),'max ms',round(gaps[-1],1))
+     'p95 gap ms',round(gaps[len(gaps)*95//100],1),'max ms',round(gaps[-1],1),
+     'over 400 ms',sum(x>400 for x in gaps))
+    settings=await j.evaluate('''()=>{
+     const {width,height,frameRate}=document.querySelector('.cw-me')?.srcObject?.getVideoTracks()[0]?.getSettings()||{};
+     return [width,height,frameRate]
+    }''')
+    print('capture',settings,'received packets by height',await j.evaluate('incomingHeights'))
+    if '--camera30' in sys.argv:assert settings[2]==30, settings
   counts=await q.evaluate('paints')
   stamps=await p.evaluate('started')
   rates=await p.evaluate('br.filter(x=>x.k==="stream").map(x=>x.v)')
