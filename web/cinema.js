@@ -53,7 +53,10 @@ export class Cinema {
  }
  send(op,d){return !this.local&&this.link.send('cinema',{sid:this.sid,op,d})}
  data(kind,d={}){return this.send('data',{...d,kind})}
- modal(content){this.el.className='bt-sheet';this.el.innerHTML=content;this.el.hidden=false}
+ modal(content){
+  this.el.className='bt-sheet';this.el.innerHTML=content;this.el.hidden=false;
+  this.phone?.view?.clearActions?.(this.el.querySelector('.bt-actions'))
+ }
  // Both independent players exchange public identifiers, never cookies or stream URLs.
  get product(){return this.hg?'红果 TV':this.xt?'XT':'BT'}
  choose(channel){

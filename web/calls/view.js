@@ -63,6 +63,17 @@ export class CallView{
    this.bounds.observe(this.shell)
   }
  }
+ // Only nudge the floating tile when a newly opened sheet would hide
+ // its actions. Keep the normal drag position on either side of the sheet.
+ clearActions(actions){
+  if(!actions||this.root.hidden||!this.mini||this.drag)return;
+  const b=this.shell.getBoundingClientRect(),a=actions.getBoundingClientRect();
+  if(!a.width||b.right<=a.left||b.left>=a.right||b.bottom<=a.top||b.top>=a.bottom)return;
+  const safe=window.duoSafeInsets||{};
+  const above=a.top-(safe.top||0),below=innerHeight-(safe.bottom||0)-a.bottom;
+  this.pos=[b.left,above>=below?0:innerHeight];
+  this.place()
+ }
  place(){
   const style=this.shell.style;
   if(!this.mini||!this.pos){style.left=style.top='';return}
