@@ -334,7 +334,11 @@ def live_module(reader,command,await_state,host,case,landing):
         rows=reader['wait_for'](lambda r:find(r,'我的',True))
         pos=find(rows,'展开通话')
         if pos:
-            sh('input','swipe',str(pos[0]),str(pos[1]),'95','845','530')
+            # Only the launcher position changes while the service binds.
+            # Park the draggable call preview away from the title, not at
+            # the edge of its action area. Do not retry failed launches.
+            stop='415' if case=='car' else '845'
+            sh('input','swipe',str(pos[0]),str(pos[1]),'95',stop,'530')
             time.sleep(.6)
             rows=reader['wait_for'](lambda r:find(r,'我的',True))
         frames('before entry')
@@ -366,6 +370,9 @@ def live_module(reader,command,await_state,host,case,landing):
                 else:raise reader['ProbeError']('mini-reentry-unstable')
                 print('CHECK target centres title, tile',target,find(track_rows,'展开通话'),flush=True)
                 print('CHECK buttons (previous, next), tile matches',find(track_rows,'上一首'),find(track_rows,'下一首'),[(x,y) for k,x,y in track_rows if k=='展开通话'],flush=True)
+                # The portrait AVD is 228 dpi, mini call shell 108x136 dp.
+                tile=find(track_rows,'展开通话')
+                check(not tile or abs(tile[0]-target[0])>80 or abs(tile[1]-target[1])>100,'tap-obstructed-by-manually-positioned-tile')
                 if os.getenv('CAR_VIEWPORT')=='car-contact':
                     check(reader['foreground'](),'wrong-tap-target')
                     x,y=map(str,target)
