@@ -14,7 +14,7 @@ on:
       media_windows:
         description: 'Active partner call while switching app windows (offline tests only)'
         type: choice
-        options: [none, all, others, bt, xt, car, car-sizes, car-clock, car-jpeg, car-motion, car-state, car-return, car-tap, tree, tree-test, reader]
+        options: [none, all, others, bt, xt, car, car-sizes, car-clock, car-jpeg, car-motion, car-state, car-return, car-tap, tree, tree-clock, tree-test, reader]
         default: none
         required: false
       baseline_166:

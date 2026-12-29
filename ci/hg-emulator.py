@@ -63,7 +63,7 @@ def inject(ci):
         # A/B control. Only replace the artificial camera. Unlike captureStream,
         # these frames are independent of browser animation and hidden JS timers.
         # Do not call the relay from the clock or touch its timers/transport.
-        assert os.environ['MEDIA_CASE']=='car'
+        assert os.environ['MEDIA_CASE']==('tree' if os.environ.get('CAR_VIEWPORT')=='tree-clock' else 'car')
         entry=bridge.read_text()
         hook='@JavascriptInterface public boolean hgReady()'
         assert entry.count(hook)==1
