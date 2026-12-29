@@ -316,8 +316,10 @@ public final class RtcProbe extends Activity {
         return o;
     }
 
+    private boolean compare;
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        compare=getIntent().getBooleanExtra("rotationAB",false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root=stage=new FrameLayout(this);
         view=new WebView(this);
@@ -325,7 +327,7 @@ public final class RtcProbe extends Activity {
         setContentView(root);
         refused=!granted(Manifest.permission.CAMERA)||!granted(Manifest.permission.RECORD_AUDIO);
         soak=!refused&&getIntent().getBooleanExtra("soak",false);
-        ui.postDelayed(()->fail("watchdog"),refused?15000:soak?CarHome.DURATION+70000:113000);
+        ui.postDelayed(()->fail("watchdog"),refused?15000:soak?(compare?CarHome.AB_DURATION:CarHome.DURATION)+70000:113000);
         view.post(this::begin);
     }
 
@@ -443,7 +445,7 @@ public final class RtcProbe extends Activity {
                 if (!stopping) {fail("early-release");return;}
                 if (soak){
                     finished=true;
-                    Log.i(TAG,"PASS native car soak 600s two peers 38 rotations return and teardown");
+                    Log.i(TAG,compare?"PASS native rotation comparison 16 turns":"PASS native car soak 600s two peers 38 rotations return and teardown");
                     finish();
                 }else if (round==1) ui.postDelayed(RtcProbe.this::begin,1200);
                 else {
@@ -555,7 +557,7 @@ public final class RtcProbe extends Activity {
             if(code==CarHome.START){
                 if(segment!=-1||!b.getBoolean("separate")){fail("wrong-process");return;}
                 inputGaps.start();decodedGaps.start();shared.start();startRates();
-                Log.i(TAG,"MEASURE soak=600 separate=1");
+                Log.i(TAG,compare?"MEASURE rotationAB=1 separate=1":"MEASURE soak=600 separate=1");
             }else{
                 if(segment<0||segment!=b.getInt("seg")){fail("segment-order");return;}
                 if(code==CarHome.END)stopRates(b);
@@ -571,7 +573,8 @@ public final class RtcProbe extends Activity {
                 if(segment>0)CarHome.reportPreview(segment,b,firstJpegAt);
                 Log.i(TAG,"MEASURE seg="+segment+" jpegMatch="+match+" firstMs="+first+slice.total());
                 if(code==CarHome.END){
-                    if(segment!=CarHome.ROTATIONS||b.getLong("ms")<CarHome.DURATION)bad++;
+                    if(segment!=(compare?CarHome.AB_TURNS:CarHome.ROTATIONS)||
+                            b.getLong("ms")<(compare?CarHome.AB_DURATION:CarHome.DURATION))bad++;
                     totals();
                     phase=9;
                     car.close();car=null;output=null;
@@ -622,6 +625,7 @@ public final class RtcProbe extends Activity {
         });
         car.call(true);grant();
         startActivity(new Intent(this,CarHome.class)
+                .putExtra("rotationAB",compare)
                 .putExtra(CarWindow.KEY,CarStage.endpoint(car))
                 .putExtra("proof",CarStage.endpoint(reports)));
     }

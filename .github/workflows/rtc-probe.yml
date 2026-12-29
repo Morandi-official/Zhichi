@@ -2,6 +2,10 @@ name: Android native WebRTC loopback
 on:
   workflow_dispatch:
     inputs:
+      rotation_ab:
+        description: 'Compare rotation policies in one call, instead of the release soak'
+        type: boolean
+        default: false
       marker_mode:
         description: 'Only for latency_probe. Stages samples an existing I420 plane or falls back to display-only sampling.'
         type: choice
@@ -56,10 +60,11 @@ jobs:
           TEST_DECODER: ${{ matrix.decode }}
           LATENCY_PROBE: ${{ inputs.latency_probe }}
           SHORT_PROBE: ${{ inputs.short_probe }}
+          ROTATION_AB: ${{ inputs.rotation_ab }}
           CLIENT_SHA: ${{ matrix.client }}
         run: |
           set -euo pipefail
-          env -i MARKER_MODE="$MARKER_MODE" MARKER_HEIGHT="$MARKER_HEIGHT" TEST_DECODER="$TEST_DECODER" LATENCY_PROBE="$LATENCY_PROBE" SHORT_PROBE="$SHORT_PROBE" GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+          env -i ROTATION_AB="$ROTATION_AB" MARKER_MODE="$MARKER_MODE" MARKER_HEIGHT="$MARKER_HEIGHT" TEST_DECODER="$TEST_DECODER" LATENCY_PROBE="$LATENCY_PROBE" SHORT_PROBE="$SHORT_PROBE" GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
             RUNNER_TEMP="$RUNNER_TEMP" HOME="$HOME" LANG=C.UTF-8 ANDROID_HOME="$ANDROID_HOME" \
             PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" JAVA_HOME="$JAVA_HOME_21_X64" \
             bash ci/rtc-probe.sh "$CLIENT_SHA"

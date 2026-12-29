@@ -22,6 +22,24 @@ import android.view.inspector.WindowInspector;
 public final class CarHome extends Activity {
     static final int START=1,SEGMENT=2,END=3,ROTATIONS=38;
     static final long DURATION=30000L+15000L*ROTATIONS;
+    // Diagnostic only. Compare the two policies on the same VM, in both
+    // directions, without shortening the release soak.
+    static final int AB_TURNS=16;
+    static final long AB_INTERVAL=6000L, AB_DURATION=30000L+AB_INTERVAL*AB_TURNS;
+    private boolean compare;
+    private int defaultRotation;
+    private void chooseNext(){
+        if(!compare||done||segment>=AB_TURNS)return;
+        // ABBA in two-turn blocks to balance direction and initial load.
+        boolean hint=((segment+2)/4)%2==1;
+        WindowManager.LayoutParams attrs=getWindow().getAttributes();
+        int request=hint?WindowManager.LayoutParams.ROTATION_ANIMATION_SEAMLESS:defaultRotation;
+        if(attrs.rotationAnimation!=request){
+            attrs.rotationAnimation=request;
+            getWindow().setAttributes(attrs);
+        }
+        Log.i(TAG,"MEASURE change="+(segment+1)+" hint="+(hint?1:0)+" requested="+request);
+    }
     private static final String TAG="RtcProof";
     private final Handler ui=new Handler(Looper.getMainLooper());
     private ResultReceiver report;
@@ -59,6 +77,8 @@ public final class CarHome extends Activity {
 
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
+        compare=getIntent().getBooleanExtra("rotationAB",false);
+        defaultRotation=getWindow().getAttributes().rotationAnimation;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ResultReceiver pipe=getIntent().getParcelableExtra(CarWindow.KEY);
         report=getIntent().getParcelableExtra("proof");
@@ -137,6 +157,7 @@ public final class CarHome extends Activity {
                 Bundle b=new Bundle();
                 b.putBoolean("separate", (getPackageName()+":music").equals(android.app.Application.getProcessName()));
                 report.send(START,b);
+                if(compare)ui.postDelayed(CarHome.this::chooseNext,29000);
                 ui.postDelayed(CarHome.this::advance,30000);
             }
             int gap=(int)(at-last);
@@ -156,7 +177,7 @@ public final class CarHome extends Activity {
     private void advance(){
         if(done)return;
         long at=now();
-        boolean end=segment==ROTATIONS;
+        boolean end=segment==(compare?AB_TURNS:ROTATIONS);
         int gap=(int)Math.max(maxGap,at-last);
         Log.i(TAG,"MEASURE seg="+segment+" panel="+presented+" match="+matching+" firstMs="+first+" maxMs="+gap);
         Bundle b=new Bundle();
@@ -179,6 +200,8 @@ public final class CarHome extends Activity {
         setRequestedOrientation((segment&1)==0?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         // Segment zero holds portrait for 30 seconds. Alternate orientation
         // 38 times at 15s intervals, correcting accumulated scheduler drift.
-        ui.postDelayed(this::advance,Math.max(1,started+30000L+15000L*segment-now()));
+        long delay=started+30000L+(compare?AB_INTERVAL:15000L)*segment-now();
+        if(compare)ui.postDelayed(this::chooseNext,Math.max(1,delay-1000));
+        ui.postDelayed(this::advance,Math.max(1,delay));
     }
 }

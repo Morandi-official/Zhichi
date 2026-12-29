@@ -117,4 +117,9 @@ if [[ "${SHORT_PROBE:-false}" == true ]]; then
     echo 'Short capability check only. Soak NOT tested.'
     exit 0
 fi
-exercise 'PASS native car soak' 684 true
+if [[ "${ROTATION_AB:-false}" == true ]]; then
+    stage_args=(--ez rotationAB true)
+    exercise 'PASS native rotation comparison' 210 true
+else
+    exercise 'PASS native car soak' 684 true
+fi
