@@ -141,19 +141,6 @@ def inject(ci):
 """
         assert config.count("  g.fillStyle='#135'")==1
         config=config.replace("  g.fillStyle='#135'",measure+"  g.fillStyle='#135'")
-        if os.environ.get('CAR_VIEWPORT')=='tree-clock':
-            # A camera without GPU rendering work. Same resolution, scheduling,
-            # timing limits, real VideoFrame, track generator and full transport.
-            a=config.index("  g.fillStyle='#135'")
-            b=config.index('  busy=true;',a)
-            config=config[:a]+"""
-  const w=c.width,h=c.height,pixels=w*h;
-  const stripe=(n++*30)%(w-60);
-  const yuv=new Uint8Array(pixels*3/2);
-  yuv.fill(128,pixels);yuv.fill(52,0,pixels);
-  for(let i=stripe;i<pixels;i+=w)yuv.fill(196,i,i+60);
-  const f=new VideoFrame(yuv,{format:'I420',codedWidth:w,codedHeight:h,timestamp:Math.floor(performance.now()*1000)});
-"""+config[b:]
         relay=Path('web/calls/relay.js')
         code=relay.read_text()
         for marker,event in [
@@ -163,6 +150,20 @@ def inject(ci):
             assert code.count(marker)==1
             code=code.replace(marker,event+chr(10)+marker)
         if os.environ.get('MEDIA_CASE')=='tree':
+            # Compare motion layer pressure only. Do not adjust stale frame
+            # thresholds, signalling, JPEG, synthetic media or test gates.
+            scene=Path('web/christmas/main.js')
+            gfx=scene.with_name('gpu.js')
+            assert 'function tick(ms){' in scene.read_text()
+            scene.write_text(scene.read_text().replace('function tick(ms){','''let severe=0,coolFrame=0;
+function tick(ms){
+ if(light===2&&ms<coolFrame){raf=requestAnimationFrame(tick);return}
+ if(lastStamp&&light!==2){
+  severe=clamp(severe+(ms-lastStamp>145?1:-1),0,4);
+  if(severe===4){light=2;motionResolution()}
+ }''').replace('sqrt(1150000/(W*H))','sqrt((light===2?145000:1150000)/(W*H))')
+              .replace('post.update(elapsed*1000);','post.update(elapsed*1000);if(light===2)coolFrame=performance.now()+105;'))
+            gfx.write_text(gfx.read_text().replace('stepStars=light&&zoom>.31?2:1;', 'stepStars=light===2?4:light&&zoom>.31?2:1;'))
             marker='   if(cost>10)this.jpegRest'
             assert code.count(marker)==1
             code=code.replace(marker,'   if(window.motionCounts)window.motionCounts.cost=Math.round(cost);'+chr(10)+marker)
