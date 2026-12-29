@@ -2,7 +2,7 @@ import {Phone} from './calls/phone.js'
 import {store} from './platform.js'
 const who=location.pathname==='/left'?0:1
 const room=()=>({code:'six',phase:'lobby',seat:who,players:[{name:'one',online:true},{name:'two',online:true}]})
-store('callQuality',5)
+store('callQuality',window.testQuality==='auto'?0:5)
 const link={ws:{bufferedAmount:0},media(){return false},send(t,m){console.log('QA signal',who,m.op);
  if(t==='call')setTimeout(async()=>{
    const p=parent.frames[1-who].phone;
@@ -33,7 +33,7 @@ window.report=async()=>{
  }
  const d=s.camera.getSettings()
  if(!log.stats.length){
-   console.log('QA settings '+[d.width,d.height,d.frameRate,s.camera.getCapabilities().frameRate?.max,s.motion?.limit])
+   console.log('QA settings '+[d.width,d.height,d.frameRate,s.camera.getCapabilities().frameRate?.max,s.motion?.limit,s.motion?.canProbe,s.camera.getCapabilities()?.width?.max,s.camera.getCapabilities()?.height?.max])
  }
  log.stats.push(data);
  return [s.motion?.limit,Math.max(0,Math.round((s.motion?.hdUntil-performance.now())/1000)),s.sendFps,data.why,data.sourceFPS,data.sh,data.tx,data.h,data.rx,s.asked,data.n,Math.round(log.frames.at(-1)?.[6]-log.frames.at(-1)?.[5])]

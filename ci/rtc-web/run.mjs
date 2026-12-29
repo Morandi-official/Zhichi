@@ -24,6 +24,9 @@ try{
   if(!/^[a-zA-Z0-9_/-]+\.(css|js)$/.test(name)||!resolve(root,name).startsWith(root+'/'))return route.abort()
   return route.fulfill({path:resolve(root,name)}).catch(()=>route.abort())
  })
+ const mode=process.env.QUALITY==='auto'?'auto':'full'
+ console.log('BENCH quality',mode)
+ await p.addInitScript(mode=>{window.testQuality=mode},mode)
  await p.goto(site)
  await p.evaluate(async()=>{await Promise.all(Array.from(frames,f=>f.eval("import('/run.js')")));frames[0].phone.open()})
  await p.waitForFunction(()=>Array.from(frames).every(f=>f.phone?.s?.connected&&f.phone.view.remote.readyState>=2),null,{timeout:15000})
