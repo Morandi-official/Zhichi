@@ -259,6 +259,13 @@ function arrive(data,binary){
   if(m.op==='end'||m.op==='decline'){view.dropped=true;view.talk=false}
  }
  if(m.t==='cinema'&&m.op==='invite')view.invited=true;
+ if(m.t==='cinema'&&m.op==='invite'&&m.app==='tree'&&view.talk&&!film){
+  film=m.sid;signal('cinema','accept',{sid:film,app:'tree'})
+ }
+ if(m.t==='cinema'&&film&&m.sid===film&&m.op==='data'&&m.d?.kind==='tree'){
+  if(!Array.isArray(m.d.c)||m.d.c.length!==13||!m.d.c.every(Number.isFinite))view.bad++;
+  else view.poses=(view.poses||0)+1
+ }
  if(m.t==='cinema'&&m.op==='invite'&&m.app==='hg'&&view.talk&&!film){
   film=m.sid;signal('cinema','accept',{sid:film,app:'hg'})
  }

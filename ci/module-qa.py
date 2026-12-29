@@ -494,6 +494,8 @@ def live_module(reader,command,await_state,host,case,landing):
             panel(reader,case,0,host)
             frames('restored portrait')
             if case=='tree':
+                print('CHECK tree poses',same().get('poses',0),flush=True)
+                check(same().get('poses',0)>=3,'no-tree-motion')
                 sh('input','keyevent','KEYCODE_BACK')
         if case in ('reader','bt','xt'):
             # Return to the existing root task. Do not interact with third-party terms.

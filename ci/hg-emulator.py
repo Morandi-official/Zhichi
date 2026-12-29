@@ -141,6 +141,19 @@ def inject(ci):
 """
         assert config.count("  g.fillStyle='#135'")==1
         config=config.replace("  g.fillStyle='#135'",measure+"  g.fillStyle='#135'")
+        if os.environ.get('CAR_VIEWPORT')=='tree-clock':
+            # A camera without GPU rendering work. Same resolution, scheduling,
+            # timing limits, real VideoFrame, track generator and full transport.
+            a=config.index("  g.fillStyle='#135'")
+            b=config.index('  busy=true;',a)
+            config=config[:a]+"""
+  const w=c.width,h=c.height,pixels=w*h;
+  const stripe=(n++*30)%(w-60);
+  const yuv=new Uint8Array(pixels*3/2);
+  yuv.fill(128,pixels);yuv.fill(52,0,pixels);
+  for(let i=stripe;i<pixels;i+=w)yuv.fill(196,i,i+60);
+  const f=new VideoFrame(yuv,{format:'I420',codedWidth:w,codedHeight:h,timestamp:Math.floor(performance.now()*1000)});
+"""+config[b:]
         relay=Path('web/calls/relay.js')
         code=relay.read_text()
         for marker,event in [
@@ -149,18 +162,10 @@ def inject(ci):
              "    if(window.motionCounts){window.motionCounts.sent++;window.motionCounts.cost=Math.round(performance.now()-now)}")]:
             assert code.count(marker)==1
             code=code.replace(marker,event+chr(10)+marker)
-        # A/B in the isolated build only: try a CPU-backed rescue canvas
-        # after a measured GPU readback of more than 65 ms, retaining the
-        # same 230 ms deadline and the same frame content.
         if os.environ.get('MEDIA_CASE')=='tree':
-            marker='if(small&&(document.hidden||document.hasFocus?.()===false)){'
-            assert code.count(marker)==1
-            code=code.replace(marker,'if(small&&(document.hidden||document.hasFocus?.()===false||now<this.readbackUntil)){')
             marker='   if(cost>10)this.jpegRest'
             assert code.count(marker)==1
-            code=code.replace(marker,'''   if(cost>65)this.readbackUntil=performance.now()+15000;
-   if(window.motionCounts)window.motionCounts.cost=Math.round(cost);
-   if(cost>10)this.jpegRest''')
+            code=code.replace(marker,'   if(window.motionCounts)window.motionCounts.cost=Math.round(cost);'+chr(10)+marker)
         relay.write_text(code)
         import runpy
         runpy.run_path(str(ci/'car-watch.py'))['instrument'](folder)
