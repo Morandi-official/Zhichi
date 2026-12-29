@@ -59,12 +59,31 @@ final class CarWindow {
         this.owner=owner;
         Bundle b=new Bundle();b.putParcelable("control",CarStage.endpoint(input));owner.send(READY,b);
     }
+    // The RN activity reflows in place. A rotation can finish while the worker
+    // is encoding a frame of the old shape. Drop that result and request a
+    // fresh one, without touching the room lease or the call surface.
+    private View watched;
+    private final View.OnLayoutChangeListener resize=(v,l,t,r,b,ol,ot,or,ob)->{
+        if(v!=watched||!active()||(r-l==or-ol&&b-t==ob-ot))return;
+        generation++;
+        lastHash=-1;
+        main.removeCallbacks(next);scheduled=false;
+        if(!reading)schedule(0);
+    };
     void show(Activity a){
-        if(current!=a){hide(current);current=a;}
+        if(current!=a){
+            hide(current);current=a;
+            // The reader also uses CarWindow but owns a different lifecycle.
+            if("cn.twoplay.arcade.CarHome".equals(a.getClass().getName())){
+                watched=a.getWindow().getDecorView();
+                watched.addOnLayoutChangeListener(resize);
+            }
+        }
         update();
     }
     void hide(Activity a){
         if(current==null||a!=current)return;
+        if(watched!=null){watched.removeOnLayoutChangeListener(resize);watched=null;}
         current=null;revoke();dismiss();
     }
     void close(){

@@ -16,6 +16,7 @@ import {Cinema} from './cinema.js';
 import {arrangeFlash} from './flash-layout.js';
 import {openGameKeyboard} from './game-keyboard.js';
 import {arrange} from './games/flash/arrange.js';
+import {mountMusicCard} from './car-mini.js';
 import {mountStudio} from './studio.js';
 import {recorded} from './album.js';
 import {now,native,id,esc,key,read,store,icon as I} from './platform.js';
@@ -241,6 +242,8 @@ function goto(page,keep=false){
  if(page==='station')unmountPage=mountStation(pages,notice,()=>!!phone.s);
  if(page==='storage')unmountPage=mountStorage(pages,notice);
  if(page==='day')unmountPage=mountDay(id('day'),self,notice,buzz);
+ if(page==='my')unmountPage=mountMusicCard(pages,notice,holdMenu,
+     ()=>!hidden&&!openingMusic&&!party.musicVisible&&!party.following&&!party.tree&&!cinema.active&&!membership.locked());
  if(page==='studio')unmountPage=mountStudio(desk,notice,resumeMenu);
  bond.paint();
  resize(knownTablet);
@@ -580,7 +583,7 @@ if(musicNative)window.addEventListener('duoMusic',event=>{
   if(openingMusic&&!openingMusic.held)resumeMenu();
   notice('网易云音乐暂时无法打开')
  }
- finishMusicLaunch()
+ finishMusicLaunch();unmountPage?.refreshMusic?.()
 });
 const diagnostics=new PairedPerformance({
  link,phone,live,cinema,room:sharedRoom,session:()=>session,audio:()=>btLevels(native),
@@ -845,6 +848,7 @@ function visibility(on){
  // existing WebView. Only a real return can clear a native handoff.
  if(hidden===!!on)return;hidden=!!on;
  if(!hidden){finishMusicLaunch();party.musicWindow(false)}
+ unmountPage?.refreshMusic?.();
  if(hidden){bond.pause();party.stop(!party.linked);closeKeys?.();live.end(true);together();if(!cinema.local)cinema.end('',true);else if(cinema.pending)cinema.withdraw();phone.finish('',true)}
  session?.visibility(hidden);
  if(hidden||cinema.active)desk.suspend();else desk.resume();

@@ -203,22 +203,29 @@ def add_music(app):
         <service android:name="com.netease.cloudmusic.service.PlayService"
             android:exported="false" android:process="cn.twoplay.arcade.unity.music" android:foregroundServiceType="mediaPlayback"/>
         <activity android:name="com.netease.cloudmusic.iot.app.LoadingActivity"
-            android:process="cn.twoplay.arcade.unity.music" android:exported="false" android:screenOrientation="sensorLandscape"/>
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false"/>
         <activity android:name="com.netease.cloudmusic.iot.app.LoadingAudioActivity"
-            android:process="cn.twoplay.arcade.unity.music" android:exported="false" android:screenOrientation="sensorLandscape"/>
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false"/>
         <activity android:name="com.netease.cloudmusic.home.MainActivity"
-            android:process="cn.twoplay.arcade.unity.music" android:exported="false"
-            android:screenOrientation="sensorLandscape" />
+            android:process="cn.twoplay.arcade.unity.music" android:exported="false"/>
         <activity android:name="com.netease.cloudmusic.activity.CloudMusicRNActivity"
             android:process="cn.twoplay.arcade.unity.music" android:exported="false"
-            android:launchMode="singleTask" android:screenOrientation="sensorLandscape"
-            android:configChanges="keyboardHidden|locale|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale"
+            android:launchMode="singleTask"
+            android:configChanges="locale|uiMode|fontScale"
             android:windowSoftInputMode="stateHidden|adjustResize" />
     </application>'''
     for node in ET.fromstring(xml):
         if node.tag!='meta-data':
             check(node.get('{'+NS+'}exported')=='false' and
                   node.get('{'+NS+'}process')==APPLICATION_ID+'.music','Unsafe player entry')
+        if node.tag=='activity':
+            # Every step, including cold start and consent, follows the same
+            # rotation policy. Keep the vendor's RN instance alive: its own
+            # configuration handler passes the new dimensions to JS.
+            node.set('{'+NS+'}screenOrientation','fullUser')
+            changes='{'+NS+'}configChanges'
+            resizing='keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize'
+            node.set(changes,'|'.join(filter(None,(node.get(changes),resizing))))
         app.append(node)
 
 

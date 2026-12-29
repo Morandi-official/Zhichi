@@ -84,6 +84,22 @@ public final class CarSession {
     void display(CarStage.Output output){display=output;}
     void video(boolean enabled){if(stage!=null)stage.call(enabled);}
     void scope(String session){if(stage!=null)stage.follow(session);}
+
+    // Acknowledged by our private music process. Keep only its liveness
+    // handle across activity recreation, never a controller or song metadata.
+    private static volatile IBinder openedProcess;
+    private final CarMini mini=new CarMini();
+    String miniStatus(){
+        IBinder life=openedProcess;
+        if(present||life==null||!life.isBinderAlive()){miniClose();return "null";}
+        return mini.status(host,new ComponentName(pkg,BROWSER),life,this::allowed);
+    }
+    boolean miniControl(String op,String track,long pos){
+        IBinder life=openedProcess;
+        return !present&&life!=null&&life.isBinderAlive()&&mini.control(op,track,pos);
+    }
+    void miniClose(){mini.close();}
+
     private static final String EXTRA="cn.twoplay.arcade.MUSIC_VISIBILITY";
     private static final int SHOWN=1,HIDDEN=2;
     private static boolean installed;
@@ -256,7 +272,12 @@ public final class CarSession {
     boolean launch(Consumer<String> observer){
         if(!available()||pending!=null)return false;
         Handler ui=new Handler(Looper.getMainLooper());
-        pending=new Receipt(this,ui);events=observer;
+        miniClose();
+        pending=new Receipt(this,ui);
+        events=state->{
+            if("shown".equals(state))openedProcess=pending.process;
+            observer.accept(state);
+        };
         try{
             Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .setClassName(pkg,MAIN).putExtra(EXTRA,CarStage.endpoint(pending));
@@ -275,7 +296,7 @@ public final class CarSession {
         }
     }
     void home(){if(pending!=null)finishWindow(pending.shown?"returned":"failed");}
-    void dispose(){finishWindow(null);close();}
+    void dispose(){miniClose();finishWindow(null);close();}
     private void releaseStage(){
         if(stage!=null){stage.close();stage=null;}
     }

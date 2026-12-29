@@ -1940,3 +1940,49 @@ body:has(#carTogether:not([hidden],.car-detail)){--car-toast-bottom:calc(max(15p
 #musicView{position:fixed;inset:0;z-index:11;display:grid;place-items:center;pointer-events:none;overflow:hidden;background:#0d0e17}
 #musicView img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #musicView span:not(:empty){position:absolute;bottom:max(12%,36px);max-width:82%;padding:9px 15px;border-radius:18px;background:#15141de6;color:white;text-align:center;font-size:14px}
+
+/* Keep the car session in its original profile slot, including the tablet grid. */
+.my-profile .mini-music{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+ min-width:0;padding:12px 13px 4px;gap:2px 5px;
+ background:radial-gradient(ellipse at 92% 0%,#f2a07c77,transparent 55%),linear-gradient(116deg,#602331,#9e3b42 52%,#bc4f47);
+ font-variant-numeric:tabular-nums
+}
+.mini-music button{color:inherit}
+.mini-open{min-width:0;display:flex;align-items:center;gap:11px;text-align:left;overflow:hidden;border-radius:11px}
+.mini-open span{display:block;min-width:0}
+.mini-open b,.mini-open em,.mini-open small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mini-open b{font-size:16px;line-height:1.45}
+.mini-open em{font:inherit;font-size:12px;color:#ffeadf}
+.mini-open small{font-size:10px;font-weight:650;letter-spacing:.04em;line-height:1.45;color:#ffd4bc}
+.mini-open small svg{vertical-align:-2px}
+.mini-art{flex:none;display:grid;place-items:center;position:relative;isolation:isolate;width:54px;aspect-ratio:1;overflow:hidden;
+ border-radius:12px;background:linear-gradient(135deg,#ffb18c66,#73212f22);box-shadow:inset 0 0 0 1px #fff3}
+.mini-art img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}
+.cloud-pass .mini-art .cloud-disc{position:relative;right:auto;top:auto;width:83%;z-index:0}
+@media(prefers-reduced-motion:no-preference){
+ .mini-music.is-playing .mini-art .cloud-disc{animation:turnDisc 12s linear infinite}
+}
+.mini-keys{display:flex;align-items:center}
+.mini-keys button{display:grid;place-items:center;width:44px;height:46px;border-radius:50%}
+.mini-keys button:nth-child(2){width:44px;height:44px;color:#922f3d;background:#fff7ed;box-shadow:0 2px 10px #48101f33}
+.mini-keys button:disabled{opacity:.48}
+.mini-timeline{grid-column:1/-1;display:flex;align-items:center;gap:10px;min-width:0;padding:0 2px}
+.mini-timeline time{font-size:11px;color:#ffeade;font-weight:520;letter-spacing:.02em}
+.mini-timeline input{-webkit-appearance:none;appearance:none;flex:1;min-width:0;margin:0;height:31px;cursor:pointer;
+ touch-action:none;background:linear-gradient(90deg,#fff5de var(--progress),#fff4 var(--progress)) center/100% 3px no-repeat}
+.mini-timeline input::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;background:#fff5de;border-radius:50%;box-shadow:0 0 0 3px #ffead822}
+.mini-timeline input:active::-webkit-slider-thumb{transform:scale(1.3)}
+.mini-timeline input:disabled{cursor:default}
+.mini-timeline input:disabled::-webkit-slider-thumb{opacity:0}
+@media(max-width:365px){
+ .my-profile .mini-music{padding:11px 7px 2px 10px;column-gap:0}
+ .mini-art{width:38px;border-radius:9px}.mini-open{gap:7px}.mini-open b{font-size:14px}
+ .mini-keys button,.mini-keys button:nth-child(2){width:40px;height:40px}
+}
+@media(min-width:700px) and (min-height:700px){
+ .my-profile .mini-music{padding:14px 20px 5px}
+ .mini-art{width:60px}.mini-open{gap:15px}
+ .mini-open b{font-size:18px}.mini-open em{font-size:13px}.mini-open small{font-size:11px}
+ .mini-keys button{width:52px;height:52px}
+}
