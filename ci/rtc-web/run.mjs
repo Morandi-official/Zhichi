@@ -1,0 +1,49 @@
+// Actual production Phone, two isolated frame contexts, local signaling and synthetic A/V.
+// getStats counters and rVFC capture time estimates cover different pipeline stages.
+import {chromium} from 'playwright-core'
+import {readFile} from 'node:fs/promises'
+import {resolve} from 'node:path'
+import {availableParallelism} from 'node:os'
+const site='http://127.0.0.1:43129/',root=resolve(process.argv[2],'web')
+const b=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:[
+ '--use-fake-device-for-media-stream=fps=60','--use-fake-ui-for-media-stream',
+ '--mute-audio','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling']})
+try{
+ const p=await b.newPage({viewport:{width:1120,height:800}})
+ console.log('BENCH Chrome',b.version(),availableParallelism(),'vCPU')
+ p.on('pageerror',e=>console.error(e.name))
+ p.on('console',m=>{if(/^QA [\w .,:-]{1,140}$/.test(m.text())) console.log(m.text())})
+ await p.route('**/*',async route=>{
+  const url=route.request().url()
+  if(!url.startsWith(site))return route.abort()
+  const name=new URL(url).pathname.slice(1)
+  if(name==='')return route.fulfill({contentType:'text/html',body:'<style>iframe{width:46vw;height:90vh}</style><iframe src="/left"></iframe><iframe src="/right"></iframe>'})
+  if(name==='left'||name==='right')return route.fulfill({contentType:'text/html',body:'<link rel="stylesheet" href="calls/phone.css"><body>'})
+  if(name==='run.js')return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('./bench.js',import.meta.url))})
+  if(!/^[a-zA-Z0-9_/-]+\.(css|js)$/.test(name)||!resolve(root,name).startsWith(root+'/'))return route.abort()
+  return route.fulfill({path:resolve(root,name)}).catch(()=>route.abort())
+ })
+ await p.goto(site)
+ await p.evaluate(async()=>{await Promise.all(Array.from(frames,f=>f.eval("import('/run.js')")));frames[0].phone.open()})
+ await p.waitForFunction(()=>Array.from(frames).every(f=>f.phone?.s?.connected&&f.phone.view.remote.readyState>=2),null,{timeout:15000})
+ const warm=10,duration=30
+ for(let i=0;i<=warm+duration;i++){
+  if(i)await p.waitForTimeout(1000)
+  const d=await p.evaluate(()=>Promise.all(Array.from(frames,f=>f.report())))
+  if(d.some(x=>!x))throw Error('media interrupted')
+  if(i<6||i%5===0)console.log('BENCH',i,JSON.stringify(d))
+ }
+ const result=await p.evaluate(()=>Array.from(frames,f=>f.logs))
+ await p.evaluate(()=>frames[0].phone.action("end"))
+ for(const [i,{frames,stats}] of result.entries()){
+  const a=stats[warm],z=stats.at(-1),sec=(z.time-a.time)/1000
+  const set=frames.slice(a.n,z.n),hi=set.filter(x=>x[1]===1920&&x[2]===1080)
+  const delays=set.filter(x=>Number.isFinite(x[5])).map(x=>x[6]-x[5]).sort((a,b)=>a-b)
+  const gaps=set.slice(1).map((x,j)=>x[6]-set[j][6]).sort((a,b)=>a-b)
+  const pct=(vs,n)=>Math.round(vs[Math.ceil(vs.length*n/100)-1])
+  const rate=k=>+((z[k]-a[k])/sec).toFixed(2)
+  const valid=delays.length>=set.length*.95&&delays[0]>0&&delays.at(-1)<10000
+  console.log('RESULT',JSON.stringify({i,sec:+sec.toFixed(2),src:rate('src'),tx:rate('tx'),rx:rate('rx'),render:rate('rendered'),callbacks:set.length,fhdCallbacks:hi.length,callbackFps:+(set.length/sec).toFixed(2),estimates:delays.length,valid,p50:pct(delays,50),p95:pct(delays,95),p99:pct(delays,99),max:pct(delays,100),late:delays.filter(v=>v>=200).length,gap95:pct(gaps,95),gapMax:pct(gaps,100)}))
+  if(!set.length||rate('rx')<1)throw Error('no media')
+ }
+}finally{await b.close()}
