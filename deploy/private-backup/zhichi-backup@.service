@@ -1,0 +1,34 @@
+[Unit]
+Description=Private Zhichi drive backup (%i)
+Wants=openlist.service
+After=network-online.target openlist.service duo-arcade.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/zhichi-vault/zhichi_vault.py %i
+UMask=0077
+RuntimeDirectory=zhichi-backup-%i
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+InaccessiblePaths=-/etc/duo-arcade/server.key -/etc/duo-arcade/ca.key -/etc/duo-arcade/ice.json -/etc/duo-arcade/ice.conf -/var/backups -/opt/openlist -/opt/openlist-relay
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+CPUQuota=30%
+MemoryHigh=160M
+MemoryMax=230M
+MemorySwapMax=0
+LimitCORE=0
+Nice=12
+TimeoutStartSec=90min

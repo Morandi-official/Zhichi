@@ -1,0 +1,11 @@
+[Unit]
+Description=Mirror new Zhichi admin releases to the private cloud drive
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=1h
+AccuracySec=1min
+Unit=zhichi-backup@apk.service
+
+[Install]
+WantedBy=timers.target
