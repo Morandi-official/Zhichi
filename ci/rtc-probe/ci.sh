@@ -103,6 +103,9 @@ if [[ "${LATENCY_PROBE:-false}" == true ]]; then
         adb shell pm grant "$pkg" "android.permission.$perm"
     done
     exercise 'PASS native marker measurement' 115
+    if ! grep -Eq '^MEASURE markers .*allUnder200=true$' probe.log; then
+        echo '::warning::Synthetic Android callback to view target NOT MET. Measurement only.'
+    fi
     adb shell am force-stop "$pkg"
     exit 0
 fi

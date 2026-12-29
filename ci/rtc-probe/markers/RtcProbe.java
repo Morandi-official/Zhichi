@@ -447,13 +447,22 @@ public final class RtcProbe extends Activity {
         if(ending)return;
         ending=true;failure=reason;active=null;
         if(tap!=null){tap.close();tap=null;}
+        // Stop retaining the last synthetic picture even if factory
+        // disposal stalls. Every frame in WebRTC owns a separate retain.
+        source.close();
         for(RtcEngine p:peers)if(p!=null)p.close();
-        main.postDelayed(()->{if(!reported)Log.e(TAG,"FAIL native marker teardown");},12000);
+        main.postDelayed(()->{
+            if(!reported){
+                measure("teardown releasedMask="+unloaded);
+                summary();
+                Log.e(TAG,"FAIL native marker teardown");
+            }
+        },12000);
     }
     private void finishRun(){
         if(reported)return;
         reported=true;main.removeCallbacksAndMessages(null);
-        source.close();
+        measure("teardown releasedMask="+unloaded);
         if(window!=null){window.dispose();window=null;}
         if(egl!=null){egl.release();egl=null;}
         summary();
