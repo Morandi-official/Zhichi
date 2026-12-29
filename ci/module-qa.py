@@ -324,30 +324,62 @@ def live_module(reader,command,await_state,host,case,landing):
             def rotation(turn,label,panel):
                 car_panel(reader,rn,turn,host,music,await_state,command,panel)
                 frames(label)
-            # Keep the phone-size emulator for activation, gesture targets,
-            # and host profile checks. Exercise a tablet-sized virtual display
-            # in the same process during the call, then verify the return.
-            # The reported override and the guest JPEG both have to agree.
-            phone=(540,1200)
-            tablet=(1060,1500)
-            rotation(0,'on original RN portrait window with live sharing',phone)
-            try:
-                for dims in (phone,tablet):
-                    if dims==tablet:
-                        sh('wm','size','1060x1500')
-                        check('Override size: 1060x1500' in sh('wm','size'),'tablet-size-unavailable')
-                        rotation(0,'resized RN tablet portrait',dims)
+            viewport=os.getenv('CAR_VIEWPORT')
+            if viewport in ('car-phone','car-tablet'):
+                # The host setup uses fixed physical coordinates. Resize only
+                # the foreground RN window in the tablet case, then restore them.
+                # Check at least three *additional* frames after every orientation
+                # and once again after the 12 s launch watchdog has elapsed.
+                deadline=time.monotonic()+12
+                panel=(901,1275) if viewport=='car-tablet' else (540,1200)
+                tablet=panel[0]>=900
+                try:
+                    if tablet:
+                        requested='%dx%d'%panel
+                        sh('wm','size',requested)
+                        check('Override size: '+requested in sh('wm','size'),'tablet-size-unavailable')
+                        values=re.findall(r'(?:Physical|Override) density: (\d+)',sh('wm','density'))
+                        density=int(values[-1]) if values else 0
+                        check(0<density and panel[0]*160>=600*density,'tablet-density-mismatch')
+                        print('CHECK tablet viewport, logical width',requested,panel[0]*160//density,flush=True)
+                    rotation(0,'RN portrait '+str(panel[0]),panel)
                     sh('wm','user-rotation','lock','1')
-                    rotation(1,'RN landscape '+str(dims[1]),dims)
+                    rotation(1,'RN landscape '+str(panel[1]),panel)
                     sh('wm','user-rotation','lock','0')
-                    rotation(0,'restored RN portrait '+str(dims[0]),dims)
-            finally:
-                sh('wm','user-rotation','lock','0')
-                sh('wm','size','reset')
-            rotation(0,'restored live phone viewport',phone)
-            time.sleep(12)
-            check(probe['resumed'](rn),'car-exited')
-            frames('after launch watchdog')
+                    rotation(0,'restored RN portrait '+str(panel[0]),panel)
+                    time.sleep(max(0,deadline-time.monotonic()))
+                    check(probe['resumed'](rn),'car-exited')
+                    frames('after launch watchdog')
+                finally:
+                    sh('wm','user-rotation','lock','0')
+                    if tablet:
+                        sh('wm','size','reset')
+                        time.sleep(1.0)
+            else:
+                # Keep the phone-size emulator for activation, gesture targets,
+                # and host profile checks. Exercise a tablet-sized virtual display
+                # in the same process during the call, then verify the return.
+                # The reported override and the guest JPEG both have to agree.
+                phone=(540,1200)
+                tablet=(1060,1500)
+                rotation(0,'on original RN portrait window with live sharing',phone)
+                try:
+                    for dims in (phone,tablet):
+                        if dims==tablet:
+                            sh('wm','size','1060x1500')
+                            check('Override size: 1060x1500' in sh('wm','size'),'tablet-size-unavailable')
+                            rotation(0,'resized RN tablet portrait',dims)
+                        sh('wm','user-rotation','lock','1')
+                        rotation(1,'RN landscape '+str(dims[1]),dims)
+                        sh('wm','user-rotation','lock','0')
+                        rotation(0,'restored RN portrait '+str(dims[0]),dims)
+                finally:
+                    sh('wm','user-rotation','lock','0')
+                    sh('wm','size','reset')
+                rotation(0,'restored live phone viewport',phone)
+                time.sleep(12)
+                check(probe['resumed'](rn),'car-exited')
+                frames('after launch watchdog')
             print('PASS car shared JPEG count and heartbeat',shared['frames'],shared['music'],flush=True)
             car_back(reader,rn)
         else:
