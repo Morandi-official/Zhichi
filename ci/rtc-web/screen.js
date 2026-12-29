@@ -54,7 +54,7 @@ export function startScreen(){
  const c={active:true,host:false,detail:true,mode:'browse',phone:window.phone,
   canvas,bytes:new Uint8Array(16),hint:{hidden:true},call(){},clearJpeg(){},waitNote(){},
   data(op,msg){if(msg?.key){log.repairs++;worker.postMessage('refresh')}},
-  countScreen(w,h,_,n){
+  countScreen(w,h,_,local,n){
    const at=timing.get(n)
    if(w!==1920||h!==1080||!at){log.error='sizeOrTimestamp';return}
    log.paint.push([performance.now(),performance.timeOrigin+performance.now()-at])

@@ -36,5 +36,5 @@ window.report=async()=>{
    console.log('QA settings '+[d.width,d.height,d.frameRate,s.camera.getCapabilities().frameRate?.max,s.motion?.limit])
  }
  log.stats.push(data);
- return [data.impl,s.sendFps,data.why,data.sourceFPS,data.sh,data.tx,data.h,data.rx,s.asked,data.n,Math.round(log.frames.at(-1)?.[6]-log.frames.at(-1)?.[5])]
+ return [s.motion?.limit,Math.max(0,Math.round((s.motion?.hdUntil-performance.now())/1000)),s.sendFps,data.why,data.sourceFPS,data.sh,data.tx,data.h,data.rx,s.asked,data.n,Math.round(log.frames.at(-1)?.[6]-log.frames.at(-1)?.[5])]
 }

@@ -45,7 +45,7 @@ try{
   console.log('SCREEN',JSON.stringify({seen:m.seen,producerSkipped:m.skipped,repairs:m.repairs,error:m.error,
    painted:draw.length,fps:+(1000*draw.length/(z.time-a.time)).toFixed(2),
    p95:Math.ceil(delays[Math.ceil(draw.length*.95)-1]),max:Math.ceil(delays.at(-1)),late:delays.filter(t=>t>=200).length}))
-  if(m.error||!draw.length)throw Error('Sharing failed')
+  if(m.error||!draw.length)process.exitCode=1
  }
  const result=await p.evaluate(()=>Array.from(frames,f=>f.logs))
  await p.evaluate(()=>frames[0].phone.action("end"))
