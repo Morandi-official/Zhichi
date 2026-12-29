@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        share: [true]
+        share: ['replay','off']
         client: ['428c93fdd19583ca3548d535e7192ab924d6851d']
     runs-on: ubuntu-24.04
     timeout-minutes: 5

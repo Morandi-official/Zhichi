@@ -1,7 +1,7 @@
 // Synthetic screen producer only. No Android camera, MediaCodec or remote
 // network. Exercise actual WebCodecs, receiver parser, recovery and painting.
 import {BrowseVideo} from './browse-video.js'
-function source(){
+function source(replay){
  const width=1920,height=1080,size=width*height
  const config={codec:'avc1.42E02A',width,height,bitrate:8000000,framerate:60,
   latencyMode:'realtime',avc:{format:'annexb'}}
@@ -19,34 +19,49 @@ function source(){
  }
  let id=0,force=true,skip=0,seq=0
  onmessage=e=>{if(e.data==='refresh')force=true}
- const encoder=new VideoEncoder({error:e=>postMessage({error:e.name}),output:chunk=>{
+ const gop=[]
+ let next=0
+ function send(chunk,at){
   const payload=new Uint8Array(31+chunk.byteLength),v=new DataView(payload.buffer)
   payload[0]=86;v.setUint32(17,1);v.setUint32(21,++seq);payload[25]=+(chunk.type==='key')
   v.setUint16(26,width);v.setUint16(28,height);payload[30]=60
   chunk.copyTo(payload.subarray(31))
-  postMessage({payload:payload.buffer,seq,skip,at:chunk.timestamp/1000},[payload.buffer])
+  postMessage({payload:payload.buffer,seq,skip,at},[payload.buffer])
+ }
+ // Loop only the independent AVC fixture. Its packet-to-paint time
+ // intentionally excludes production of this prerecorded source.
+ const encoder=new VideoEncoder({error:e=>postMessage({error:e.name}),output:chunk=>{
+  if(replay){
+   gop.push(chunk)
+   if(gop.length===180){encoder.close();start=performance.now();frame()}
+  }else send(chunk,chunk.timestamp/1000)
  }})
  encoder.configure(config)
- const start=performance.now()
+ let start=performance.now()
  function frame(){
-  if(encoder.state!=='configured')return
+  if(!replay&&encoder.state!=='configured')return
   const now=performance.now()
   if(now<start+id*1000/60-.3)return setTimeout(frame,Math.max(1,start+id*1000/60-now))
   const current=Math.max(id,Math.floor((now-start)*.06))
   skip+=current-id;id=current+1
-  if(encoder.encodeQueueSize>1)skip++
+  if(replay&&gop.length===180){
+   if(force)next=0
+   send(gop[next],performance.timeOrigin+now)
+   next=(next+1)%180;force=false
+  }else if(encoder.encodeQueueSize>1)skip++
   else{
    const y=(id*6)%height
    buffer.set(texture.subarray(y*width,y*width+stride))
    const input=new VideoFrame(buffer,{timestamp:Math.round((performance.timeOrigin+now)*1000),format:'I420',codedWidth:width,codedHeight:height})
    encoder.encode(input,{keyFrame:force||id%120===0});force=false;input.close()
+   if(replay&&++next===180){id=skip=next=0;force=true;encoder.flush().catch(()=>{});return}
   }
   setTimeout(frame,Math.max(1,start+id*1000/60-performance.now()))
  }
  frame()
 }
-export function startScreen(){
- const url=URL.createObjectURL(new Blob(['('+source.toString()+')()'],{type:'text/javascript'}))
+export function startScreen(replay=false){
+ const url=URL.createObjectURL(new Blob(['('+source.toString()+')('+JSON.stringify(replay)+')'],{type:'text/javascript'}))
  const worker=new Worker(url),canvas=document.createElement('canvas')
  canvas.style='width:100%;position:absolute;top:0;left:0'
  document.body.prepend(canvas)

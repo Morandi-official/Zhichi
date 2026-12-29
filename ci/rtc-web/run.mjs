@@ -27,8 +27,8 @@ try{
  await p.goto(site)
  await p.evaluate(async()=>{await Promise.all(Array.from(frames,f=>f.eval("import('/run.js')")));frames[0].phone.open()})
  await p.waitForFunction(()=>Array.from(frames).every(f=>f.phone?.s?.connected&&f.phone.view.remote.readyState>=2),null,{timeout:15000})
- const share=process.env.SHARE==='true'
- if(share)await p.evaluate(()=>frames[1].eval("import('/screen.js').then(m=>{window.runShare=m.startScreen()})"))
+ const share=process.env.SHARE||'off'
+ if(share!=='off')await p.evaluate(replay=>frames[1].eval("import('/screen.js').then(m=>{window.runShare=m.startScreen("+replay+")})"),share==='replay')
  console.log('BENCH concurrent synthetic AVC screen',share)
  const warm=30,duration=60
  for(let i=0;i<=warm+duration;i++){
@@ -37,7 +37,7 @@ try{
   if(d.some(x=>!x))throw Error('media interrupted')
   if(i<6||i%5===0)console.log('BENCH',i,JSON.stringify(d))
  }
- if(share){
+ if(share!=='off'){
   const m=await p.evaluate(()=>{const s=frames[1].runShare;s.stop();return s.log})
   const [a,z]=await p.evaluate(i=>[frames[1].logs.stats[i],frames[1].logs.stats.at(-1)],warm)
   const draw=m.paint.filter(x=>x[0]>=a.time&&x[0]<z.time)
