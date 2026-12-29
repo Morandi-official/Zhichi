@@ -19,6 +19,7 @@ try{
   const name=new URL(url).pathname.slice(1)
   if(name==='')return route.fulfill({contentType:'text/html',body:'<style>iframe{width:46vw;height:90vh}</style><iframe src="/left"></iframe><iframe src="/right"></iframe>'})
   if(name==='left'||name==='right')return route.fulfill({contentType:'text/html',body:'<link rel="stylesheet" href="calls/phone.css"><body>'})
+  if(name==='screen.js')return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('./screen.js',import.meta.url))})
   if(name==='run.js')return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('./bench.js',import.meta.url))})
   if(!/^[a-zA-Z0-9_/-]+\.(css|js)$/.test(name)||!resolve(root,name).startsWith(root+'/'))return route.abort()
   return route.fulfill({path:resolve(root,name)}).catch(()=>route.abort())
@@ -26,12 +27,25 @@ try{
  await p.goto(site)
  await p.evaluate(async()=>{await Promise.all(Array.from(frames,f=>f.eval("import('/run.js')")));frames[0].phone.open()})
  await p.waitForFunction(()=>Array.from(frames).every(f=>f.phone?.s?.connected&&f.phone.view.remote.readyState>=2),null,{timeout:15000})
+ const share=process.env.SHARE==='true'
+ if(share)await p.evaluate(()=>frames[1].eval("import('/screen.js').then(m=>{window.runShare=m.startScreen()})"))
+ console.log('BENCH concurrent synthetic AVC screen',share)
  const warm=30,duration=60
  for(let i=0;i<=warm+duration;i++){
   if(i)await p.waitForTimeout(1000)
   const d=await p.evaluate(()=>Promise.all(Array.from(frames,f=>f.report())))
   if(d.some(x=>!x))throw Error('media interrupted')
   if(i<6||i%5===0)console.log('BENCH',i,JSON.stringify(d))
+ }
+ if(share){
+  const m=await p.evaluate(()=>{const s=frames[1].runShare;s.stop();return s.log})
+  const [a,z]=await p.evaluate(i=>[frames[1].logs.stats[i],frames[1].logs.stats.at(-1)],warm)
+  const draw=m.paint.filter(x=>x[0]>=a.time&&x[0]<z.time)
+  const delays=draw.map(x=>x[1]).sort((a,b)=>a-b)
+  console.log('SCREEN',JSON.stringify({seen:m.seen,producerSkipped:m.skipped,repairs:m.repairs,error:m.error,
+   painted:draw.length,fps:+(1000*draw.length/(z.time-a.time)).toFixed(2),
+   p95:Math.ceil(delays[Math.ceil(draw.length*.95)-1]),max:Math.ceil(delays.at(-1)),late:delays.filter(t=>t>=200).length}))
+  if(m.error||!draw.length)throw Error('Sharing failed')
  }
  const result=await p.evaluate(()=>Array.from(frames,f=>f.logs))
  await p.evaluate(()=>frames[0].phone.action("end"))
