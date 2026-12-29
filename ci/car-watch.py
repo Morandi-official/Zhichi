@@ -65,7 +65,7 @@ public final class ProbeLink extends android.app.Service{
                 if(bound!=null){bound.unbindService(conn);bound=null;}
 """)
 
-    if os.environ.get("CAR_VIEWPORT") in ("car-return","car-contact"):
+    if os.environ.get("MEDIA_CASE")=="car":
         hook(app,'musicInteraction(event,action,obscured);',"""
         if(action==0||action==1||action==3)android.util.Log.i("MotionQA","CS"+(30+action));""")
         hook(app,'@JavascriptInterface public boolean musicAction(String token,String op,String value){',log(35))

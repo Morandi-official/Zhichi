@@ -365,6 +365,7 @@ def live_module(reader,command,await_state,host,case,landing):
                     time.sleep(.3)
                 else:raise reader['ProbeError']('mini-reentry-unstable')
                 print('CHECK target centres title, tile',target,find(track_rows,'展开通话'),flush=True)
+                print('CHECK buttons (previous, next), tile matches',find(track_rows,'上一首'),find(track_rows,'下一首'),[(x,y) for k,x,y in track_rows if k=='展开通话'],flush=True)
                 if os.getenv('CAR_VIEWPORT')=='car-contact':
                     check(reader['foreground'](),'wrong-tap-target')
                     x,y=map(str,target)
