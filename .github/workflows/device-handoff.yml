@@ -7,6 +7,11 @@ on:
         type: boolean
         required: true
         default: false
+      baseline_166:
+        description: 'Replay the same offline player checks against the pinned pre-fix ci.166 source'
+        type: boolean
+        required: false
+        default: false
       focus_hongguo:
         description: 'Run recovery and the paired Hongguo player only (offline car opt-in also required for synthetic partner)'
         type: boolean
@@ -60,6 +65,10 @@ jobs:
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
           pinned='085fc33fd402b468783ed69d55e0266422042db6'
+          if [[ '${{ inputs.baseline_166 }}' == true ]];then
+            test "$FOCUS_HG" = true
+            pinned='47898b5466d89e7e22efaba46f05d8dc2d513771'
+          fi
           [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]
           git -C source fetch --quiet --no-tags --filter=blob:none origin "$pinned"
           git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 "$pinned"
