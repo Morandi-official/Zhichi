@@ -80,7 +80,7 @@ export function startScreen(replay=false){
   if(data.error){log.error=data.error;return}
   log.seen++;log.skipped=data.skip
   const now=performance.now()
-  log.delivery.push(performance.timeOrigin+now-data.at)
+  log.delivery.push([now,performance.timeOrigin+now-data.at])
   timing.set(data.seq,[data.at,now]);timing.delete(data.seq-64)
   decoder.decode(data.payload)
   if(decoder.failed)log.error='decoder'

@@ -68,10 +68,11 @@ try{
  if(share!=='off'){
   const m=await tabs[1].evaluate(()=>{const s=window.runShare;s.stop();return s.log})
   const [a,z]=await tabs[1].evaluate(i=>[window.logs.stats[i],window.logs.stats.at(-1)],warm)
+  const delivery=m.delivery.filter(x=>x[0]>=a.time&&x[0]<z.time).map(x=>x[1]).sort((a,b)=>a-b)
   const draw=m.paint.filter(x=>x[0]>=a.time&&x[0]<z.time)
   const delays=draw.map(x=>x[1]).sort((a,b)=>a-b)
   console.log('SCREEN',JSON.stringify({seen:m.seen,producerSkipped:m.skipped,repairs:m.repairs,error:m.error,
-   handoffP95:m.delivery.length?Math.round(m.delivery.sort((a,b)=>a-b)[Math.ceil(m.delivery.length*.95)-1]):null,
+   handoffP95:delivery.length?Math.round(delivery[Math.ceil(delivery.length*.95)-1]):null,
    receiveP95:Math.round(draw.map(x=>x[2]).sort((a,b)=>a-b)[Math.ceil(draw.length*.95)-1]),
    painted:draw.length,fps:+(1000*draw.length/(z.time-a.time)).toFixed(2),
    p95:Math.ceil(delays[Math.ceil(draw.length*.95)-1]),max:Math.ceil(delays.at(-1)),late:delays.filter(t=>t>=200).length}))
@@ -93,9 +94,18 @@ try{
   const elapsed=k=>z[k]-a[k]
   const avg=(k,n)=>+(1000*elapsed(k)/Math.max(1,elapsed(n))).toFixed(2)
   const codecs=[...new Set(stats.slice(warm).map(s=>s.codec))]
-  console.log('RESULT',JSON.stringify({i,codecs,impl:z.impl,encoderMs:avg('te','tx'),decoderMs:avg('td','rx'),sec:+sec.toFixed(2),src:rate('src'),tx:rate('tx'),rx:rate('rx'),presented:rate('presented'),played:rate('played'),dropped:rate('drop'),callbacks:set.length,fhdCallbacks:hi.length,callbackFps:+(set.length/sec).toFixed(2),estimates:delays.length,nonpositive:delays.filter(v=>v<=0).length,valid,min:pct(delays,0.01),p50:pct(delays,50),p95:pct(delays,95),p99:pct(delays,99),max:pct(delays,100),late:delays.filter(v=>v>=200).length,gap95:pct(gaps,95),gapMax:pct(gaps,100)}))
+  const rendered=Number.isFinite(a.rendered)&&Number.isFinite(z.rendered)?rate('rendered'):null
+  const periods=stats.slice(warm+1).map((s,j)=>{
+   const prev=stats[warm+j]
+   return 1000*(s.played-prev.played)/(s.time-prev.time)
+  }).sort((a,b)=>a-b)
+  const fhdSeconds=stats.slice(warm+1).filter(s=>s.h===1080&&s.w===1920).length
+  // Show whole-frame counts too. 60.00 rounded to two places may still
+  // fall short by one or more frames over a nonintegral interval.
+  const expected=Math.ceil(sec*60)
+  console.log('RESULT',JSON.stringify({i,codecs,rendered,fhdSeconds,expected,rxCount:elapsed('rx'),playCount:elapsed('played'),playP05:pct(periods,5),impl:z.impl,encoderMs:avg('te','tx'),decoderMs:avg('td','rx'),sec:+sec.toFixed(2),src:rate('src'),tx:rate('tx'),rx:rate('rx'),presented:rate('presented'),played:rate('played'),dropped:rate('drop'),callbacks:set.length,fhdCallbacks:hi.length,callbackFps:+(set.length/sec).toFixed(2),estimates:delays.length,nonpositive:delays.filter(v=>v<=0).length,valid,min:pct(delays,0.01),p50:pct(delays,50),p95:pct(delays,95),p99:pct(delays,99),max:pct(delays,100),late:delays.filter(v=>v>=200).length,gap95:pct(gaps,95),gapMax:pct(gaps,100)}))
   if(!set.length||rate('rx')<1)throw Error('no media')
-  check(set.length===hi.length,'resolution-'+i)
+  check(set.length===hi.length&&fhdSeconds===duration,'resolution-'+i)
   check(z.rx-a.rx>=60*sec,'decoded-rate-'+i)
   check(z.played-a.played>=60*sec,'playout-rate-'+i)
   check(valid&&delays.length===set.length&&delays.at(-1)<200,'sample-latency-'+i)
