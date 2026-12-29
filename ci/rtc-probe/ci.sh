@@ -62,10 +62,16 @@ apksigner verify fixture.apk
 adb install --no-streaming fixture.apk
 
 pkg=cn.twoplay.arcade
+stage_args=()
+if [[ "${LATENCY_PROBE:-false}" == true && "${MARKER_MODE:-original}" == stages ]]; then
+    height="${MARKER_HEIGHT:-1080}"
+    [[ "$height" =~ ^(1080|720|540|360)$ ]]
+    stage_args=(--ez staged true --ei markerHeight "$height")
+fi
 exercise() {
     local expected="$1" until=$((SECONDS + $2))
     adb logcat -c
-    adb shell am start -W -n "$pkg/.RtcProbe" --ez soak "${3:-false}" > launch.txt
+    adb shell am start -W -n "$pkg/.RtcProbe" --ez soak "${3:-false}" "${stage_args[@]}" > launch.txt
     grep -q 'Status: ok' launch.txt
     while (( SECONDS < until )); do
         adb logcat -d -v raw -s RtcProof:I '*:S' >probe.log

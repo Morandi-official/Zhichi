@@ -2,6 +2,16 @@ name: Android native WebRTC loopback
 on:
   workflow_dispatch:
     inputs:
+      marker_mode:
+        description: 'Only for latency_probe. Stages samples an existing I420 plane or falls back to display-only sampling.'
+        type: choice
+        options: [original, stages]
+        default: original
+      marker_height:
+        description: 'Only for the stages marker experiment'
+        type: choice
+        options: ['1080', '720', '540', '360']
+        default: '1080'
       decoder_comparison:
         description: 'Run a separate software-only decoder comparison for synthetic timing'
         type: boolean
@@ -25,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         decode: ${{ fromJSON(inputs.decoder_comparison && inputs.latency_probe && '["production","software"]' || '["production"]') }}
-        client: ['acdf598d99eca46541277d3b5b33c4dfb16da10a']
+        client: ['428c93fdd19583ca3548d535e7192ab924d6851d']
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -41,13 +51,15 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Check Android 15 permissions, camera, media loopback and restart
         env:
+          MARKER_MODE: ${{ inputs.marker_mode }}
+          MARKER_HEIGHT: ${{ inputs.marker_height }}
           TEST_DECODER: ${{ matrix.decode }}
           LATENCY_PROBE: ${{ inputs.latency_probe }}
           SHORT_PROBE: ${{ inputs.short_probe }}
           CLIENT_SHA: ${{ matrix.client }}
         run: |
           set -euo pipefail
-          env -i TEST_DECODER="$TEST_DECODER" LATENCY_PROBE="$LATENCY_PROBE" SHORT_PROBE="$SHORT_PROBE" GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+          env -i MARKER_MODE="$MARKER_MODE" MARKER_HEIGHT="$MARKER_HEIGHT" TEST_DECODER="$TEST_DECODER" LATENCY_PROBE="$LATENCY_PROBE" SHORT_PROBE="$SHORT_PROBE" GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
             RUNNER_TEMP="$RUNNER_TEMP" HOME="$HOME" LANG=C.UTF-8 ANDROID_HOME="$ANDROID_HOME" \
             PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" JAVA_HOME="$JAVA_HOME_21_X64" \
             bash ci/rtc-probe.sh "$CLIENT_SHA"

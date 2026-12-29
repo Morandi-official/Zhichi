@@ -82,7 +82,9 @@ public final class RtcProbe extends Activity {
             if(level>4*80&&level<4*175)weak++;
             if(level>=4*128)word|=1L<<(8*y+x);
         }
-        if(weak>6)return -1;
+        return weak>6?-1:match(word);
+    }
+    private static int match(long word){
         for(int id=0;id<ORIENTED.length;id++)
             for(long pattern:ORIENTED[id])if(Long.bitCount(pattern^word)<=5)return id;
         return -1;
@@ -108,6 +110,123 @@ public final class RtcProbe extends Activity {
         return b;
     }
 
+    // The stage experiment is optional. The original measurement retains
+    // the same camera and display-only sampling path by default.
+    private static final class Stages {
+        private long first,last;
+        private int inputs;
+        private final long[] decoded=new long[COUNT+1],yCost=new long[COUNT+1],viewCost=new long[COUNT+1];
+        private final int[] camSize=new int[COUNT+1],sinkSize=new int[COUNT+1],panelSize=new int[COUNT+1];
+        private int planar,texture,other,yReads,weakY,gated,decCount;
+        private volatile int newest=-1;
+        private volatile boolean direct;
+        // RtcMeter samples are interval statistics, not per-marker delays.
+        private final int[][] rx=new int[96][8];
+        private int reports;
+        void sample(JSONObject d){
+            if(reports>=rx.length||!d.has("cRxCodec"))return;
+            int[] a=rx[reports++];
+            a[0]=d.optInt("cRxCodec",-1);a[1]=d.optInt("cRxHw",-1);a[2]=d.optInt("cRxMs",-1);
+            a[3]=d.optInt("cJbuf",-1);a[4]=d.optInt("cJgoal",-1);a[5]=d.optInt("cRxW",-1);
+            a[6]=d.optInt("cRxH",-1);a[7]=d.optInt("cRxFps",-1);
+        }
+        void input(int id,int w,int h,long at){
+            // Callback count including both endpoints, from first marker
+            // through first emission of COUNT. No pre-roll or final wait.
+            if(id<=0||camSize[COUNT]!=0)return;
+            if(first==0)first=at;
+            inputs++;last=at;
+            if(camSize[id]==0)camSize[id]=(w<<16)|h;
+        }
+        private static int luminance(VideoFrame.I420Buffer p){
+            // Sample 64 points of an existing CPU Y plane. Never use toI420,
+            // force an OES readback, retain a frame, or touch either UV plane.
+            ByteBuffer y=p.getDataY();
+            int stride=p.getStrideY(),left=y.position(),w=p.getWidth(),h=p.getHeight();
+            if(w<16||h<16||stride<w||y.remaining()<(h-1L)*stride+w)return -1;
+            long word=0;
+            int weak=0;
+            for(int row=0;row<8;row++){
+                int base=left+((2*row+1)*h/16)*stride;
+                for(int col=0;col<8;col++){
+                    int level=y.get(base+(2*col+1)*w/16)&255;
+                    if(level>80&&level<175)weak++;
+                    if(level>=128)word|=1L<<(row*8+col);
+                }
+            }
+            return weak>6?-1:match(word);
+        }
+        void frame(VideoFrame.Buffer b,long at,Sender source){
+            int limit=source.sent;
+            if(b instanceof VideoFrame.TextureBuffer){texture++;direct=false;return;}
+            if(!(b instanceof VideoFrame.I420Buffer)){other++;direct=false;return;}
+            planar++;
+            if(direct&&newest==limit)return;
+            int found;
+            yReads++;
+            try{found=luminance((VideoFrame.I420Buffer)b);}
+            catch(RuntimeException unavailable){found=-1;}
+            if(found<0||found>limit||at<source.starts[found]){
+                weakY++;direct=false;return;
+            }
+            if(found>newest){
+                decoded[found]=at;
+                sinkSize[found]=(b.getWidth()<<16)|b.getHeight();
+                yCost[found]=now()-at;
+                newest=found;
+                if(found>0)decCount++;
+            }
+            direct=true;
+        }
+        boolean waitForDecode(int displayed){
+            if(!direct||newest>displayed)return false;
+            gated++;return true;
+        }
+        void shown(int id,int w,int h,long cost){
+            panelSize[id]=(w<<16)|h;viewCost[id]=cost;
+        }
+        private static String dims(int value){
+            return value==0?"none":(value>>>16)+"x"+(value&65535);
+        }
+        private static long us(long ns){return ns<0?-1:Math.round(ns/1e3);}
+        private static void dist(String stage,long[] times,int n){
+            Arrays.sort(times,0,n);
+            measure("stageUs name="+stage+" n="+n+" p50="+percentile(times,n,50)
+                    +" p95="+percentile(times,n,95)+" max="+percentile(times,n,100));
+        }
+        void report(Sender source,long[] displayed,int target){
+            long span=last-first;
+            measure("markerCamera requestedH="+target+" callbacks="+inputs+" spanUs="+us(span)
+                    +" milliFps="+(span>0?Math.round((inputs-1)*1e12/span):-1));
+            measure("markerBuffers texture="+texture+" i420="+planar+" other="+other
+                    +" yReads="+yReads+" unknown="+weakY+" skippedViews="+gated+" decoded="+decCount);
+            for(int i=0;i<reports;i++){
+                int[] a=rx[i];
+                measure("markerRx sample="+i+" cRxCodec="+a[0]+" cRxHw="+a[1]+" cRxMs="+a[2]
+                        +" cJbuf="+a[3]+" cJgoal="+a[4]+" w="+a[5]+" h="+a[6]+" fps="+a[7]);
+            }
+            int n=0,pairs=0,m=0;
+            long[] ingress=new long[COUNT],output=new long[COUNT],y=new long[COUNT],ui=new long[COUNT];
+            for(int i=1;i<=source.sent;i++){
+                long d=decoded[i]==0?-1:decoded[i]-source.starts[i];
+                long total=displayed[i]>0?displayed[i]:-1;
+                long after=d>=0&&total>=d?total-d:-1;
+                if(d>=0){y[n]=yCost[i];ingress[n++]=d;}
+                if(after>=0)output[pairs++]=after;
+                if(total>=0)ui[m++]=viewCost[i];
+                measure("markerUs id="+i+" toDecode="+us(d)+" decodeToView="+us(after)+" total="+us(total)
+                        +" make="+us(source.makeTimes[i])+" yRead="+us(d<0?-1:yCost[i])
+                        +" viewRead="+us(total<0?-1:viewCost[i]));
+                measure("markerSize id="+i+" camera="+dims(camSize[i])+" decoded="+dims(sinkSize[i])
+                        +" panel="+dims(panelSize[i])+" read="+SIDE+"x"+SIDE);
+            }
+            dist("inputToDecode",ingress,n);dist("decodeToView",output,pairs);
+            dist("lumaRead",y,n);dist("confirmedViewRead",ui,m);
+        }
+    }
+
+    private Stages stages;
+    private int targetHeight=1080;
     private static volatile Sender active;
     // This call replaces the single delivery line only in a scratch copy
     // of RtcCamera.java. A missing or closed test never forwards the input.
@@ -117,6 +236,7 @@ public final class RtcProbe extends Activity {
         if(s!=null)s.put(observer,input,at);
     }
     private static final class Sender {
+        Stages stages;
         volatile long arm;
         volatile int sent;
         final long[] starts=new long[COUNT+1],makeTimes=new long[COUNT+1];
@@ -128,6 +248,7 @@ public final class RtcProbe extends Activity {
             int id=sent;
             long armed=arm;
             if(armed>0&&at>=armed&&id<COUNT&&(id==0||at-starts[id]>=PERIOD))id++;
+            if(stages!=null)stages.input(id,w,h,at);
             if(picture==null||id!=sent||picture.getWidth()!=w||picture.getHeight()!=h){
                 if(picture!=null)picture.release();
                 picture=make(id,w,h);
@@ -177,9 +298,11 @@ public final class RtcProbe extends Activity {
             next.onSurfaceTextureUpdated(t);
             int id=source.sent;
             if(reading||ending||highest==id||!tv.isShown()||!hasWindowFocus()||!tv.isAvailable())return;
+            if(stages!=null&&stages.waitForDecode(highest))return;
             // Skip all later callbacks of an already-recognized marker.
             reading=true;
             int seen=-1;
+            long readCost;
             try{
                 if(tv.getBitmap(small)!=null){
                     small.getPixels(pixels,0,SIDE,0,0,SIDE,SIDE);
@@ -187,7 +310,8 @@ public final class RtcProbe extends Activity {
                 }
             }catch(RuntimeException ignored){}finally{
                 reading=false;
-                if(reads<readTimes.length)readTimes[reads]=now()-at;
+                readCost=now()-at;
+                if(reads<readTimes.length)readTimes[reads]=readCost;
                 reads++;
             }
             if(seen<0){unreadable++;return;}
@@ -196,6 +320,7 @@ public final class RtcProbe extends Activity {
             if(seen==highest)return;
             highest=seen;
             if(seen==0){ready=at;return;}
+            if(stages!=null)stages.shown(seen,tv.getWidth(),tv.getHeight(),readCost);
             delays[seen]=at-source.starts[seen];matched++;
         }
     }
@@ -233,12 +358,18 @@ public final class RtcProbe extends Activity {
         window=new RtcWindow(view,egl.getEglBaseContext());
         window.layout(args("x",0,"y",0,"w",1,"h",1,"left",0,"top",0,"right",1,
                 "bottom",1,"local",false,"remote",true,"mirror",false));
+        if(getIntent().getBooleanExtra("staged",false)){
+            stages=new Stages();source.stages=stages;
+            int h=getIntent().getIntExtra("markerHeight",1080);
+            if(h==720||h==540||h==360)targetHeight=h;
+        }
         active=source;
         final VideoSink remote=window.remote();
         for(int i=0;i<2;i++){
             final int index=i;
             peers[i]=new RtcEngine(this,egl.getEglBaseContext(),f->{},f->{
                 if(index!=1)return;
+                if(stages!=null)stages.frame(f.getBuffer(),now(),source);
                 sinkW=f.getBuffer().getWidth();sinkH=f.getBuffer().getHeight();
                 remote.onFrame(f);
             },new RtcEngine.Listener(){
@@ -250,6 +381,7 @@ public final class RtcProbe extends Activity {
                     case "connected":connected|=1<<index;break;
                     case "picture":if(index==1)picture=true;break;
                     case "stats":
+                        if(index==1&&stages!=null&&source.sent>0&&source.sent<COUNT)stages.sample(d);
                         if(index==0&&d.optInt("cTxCodec")>0){
                             codec=d.optInt("cTxCodec");hw=d.optInt("cTxHw");
                             camW=d.optInt("cCamW");camH=d.optInt("cCamH");
@@ -265,8 +397,8 @@ public final class RtcProbe extends Activity {
                 }
             });
         }
-        peers[1].start(false,new JSONArray(),args("video",false,"mute",true,"volume",0,"stats",true,"height",1080));
-        peers[0].start(true,new JSONArray(),args("video",true,"front",true,"mute",true,"volume",0,"height",1080,"stats",true));
+        peers[1].start(false,new JSONArray(),args("video",false,"mute",true,"volume",0,"stats",true,"height",targetHeight));
+        peers[0].start(true,new JSONArray(),args("video",true,"front",true,"mute",true,"volume",0,"height",targetHeight,"stats",true));
         main.postDelayed(this::check,150);
     }
     private void check(){
@@ -302,6 +434,10 @@ public final class RtcProbe extends Activity {
         measure("reads n="+reads+" sampled="+sampled+" readP95Us="+percentile(readTimes,sampled,95)
                 +" invalid="+unreadable+" early="+early+" reordered="+reordered);
         measure("markerMedia camW="+camW+" camH="+camH+" decodedW="+sinkW+" decodedH="+sinkH+" codec="+codec+" hw="+hw);
+        if(stages!=null){
+            measure("markerTx cTxCodec="+codec+" cTxHw="+hw);
+            stages.report(source,delays,targetHeight);
+        }
         if(failure==null&&(generated!=COUNT||n<22||n!=matched||reordered!=0))failure="insufficient-coverage";
     }
     private void stop(String reason){
