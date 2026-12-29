@@ -15,9 +15,27 @@ echo '07448a43dc6631a29698f26f8a337af94c4fe24edc5986465624daa42b048686  rtc.jar'
 echo "ef2dc44b37e826464022965daf9c8bf1c4d25efa7d9f0b8d692c6c90fc9ea80b  $native" | sha256sum -c -
 java_files=("$src"/Rtc{Camera,Engine,Meter,Pace,Window}.java "$src"/PlaybackLevel.java "$src"/Car{Stage,Window}.java)
 if [[ -f "$src/RoomLink.java" ]]; then java_files+=("$src/RoomLink.java"); fi
+probe="$fixture/RtcProbe.java"
+if [[ "${LATENCY_PROBE:-false}" == true ]]; then
+    # Instrument only a build-directory copy and only for this test APK.
+    probe="$fixture/markers/RtcProbe.java"
+    mkdir -p markers
+    python3 -IB - "$src/RtcCamera.java" <<'MARKER'
+from pathlib import Path
+import sys
+code=Path(sys.argv[1]).read_text()
+anchor='observer.onFrameCaptured(out);'
+if code.count(anchor)!=1 or code.count('.onFrameCaptured(')!=1:
+    raise SystemExit('Unexpected Camera2 handoff. Refusing to build the marker probe.')
+Path('markers/RtcCamera.java').write_text(code.replace(anchor,'RtcProbe.inject(observer,out);'))
+MARKER
+    [[ "${java_files[0]}" == "$src/RtcCamera.java" ]]
+    java_files[0]=markers/RtcCamera.java
+    echo 'Synthetic timing pattern only. No camera pixels enter WebRTC.'
+fi
 echo 'Building standalone WebRTC test on Android 15'
 javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$ANDROID_JAR:$(dirname "$(command -v d8)")/core-lambda-stubs.jar" \
-    -classpath rtc.jar -d classes "${java_files[@]}" "$fixture/RtcProbe.java" "$fixture/CarHome.java"
+    -classpath rtc.jar -d classes "${java_files[@]}" "$probe" "$fixture/CarHome.java"
 mapfile -t compiled < <(find classes -name '*.class' -type f)
 test "${#compiled[@]}" -gt 1
 d8 --lib "$ANDROID_JAR" --release --min-api 26 --output dex rtc.jar "${compiled[@]}"
@@ -60,6 +78,14 @@ exercise() {
     adb logcat -b crash -d | sed -nE 's/.*(Rtc[A-Za-z]+[.]java:[0-9]+).*/\1/p' | head -6
     return 1
 }
+if [[ "${LATENCY_PROBE:-false}" == true ]]; then
+    for perm in CAMERA RECORD_AUDIO; do
+        adb shell pm grant "$pkg" "android.permission.$perm"
+    done
+    exercise 'PASS native marker measurement' 115
+    adb shell am force-stop "$pkg"
+    exit 0
+fi
 exercise 'PASS denied permissions' 30
 adb shell am force-stop "$pkg"
 for perm in CAMERA RECORD_AUDIO; do
