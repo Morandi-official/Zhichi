@@ -898,6 +898,9 @@ def test_car(landing,reopen=False,warm=False,back_only=False):
                      os.getenv('RUNNER_ENVIRONMENT')=='github-hosted')
         short=0
         inspected=False
+        if inspect_car:
+            sh('wm','user-rotation','lock','1')
+            time.sleep(3)
         end=time.monotonic()+70
         while time.monotonic()<end:
             time.sleep(.8)
@@ -952,6 +955,12 @@ def test_car(landing,reopen=False,warm=False,back_only=False):
         check(opened,'native-car-unavailable')
         counts('during')
         measure_car(probe,car,phase,previous,cutoff)
+        if inspect_car:
+            sh('wm','user-rotation','lock','0')
+            time.sleep(4)
+            restored=[n for n in probe['ui']() if n.get('package')==APP]
+            car_window_snapshot('return-portrait',probe,car,loading,restored)
+            check(active(car),'lost-foreground-on-rotate')
         isolated()
         if not reopen or back_only:
             # First exercise Android back and an immediate second open in the
