@@ -14,7 +14,7 @@ on:
       media_windows:
         description: 'Active partner call while switching app windows (offline tests only)'
         type: choice
-        options: [none, all, bt, xt, car, car-sizes, car-clock, car-jpeg, car-motion, tree, reader]
+        options: [none, all, bt, xt, car, car-sizes, car-clock, car-jpeg, car-motion, car-state, tree, reader]
         default: none
         required: false
       baseline_166:
@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: ${{ fromJSON(inputs.media_windows == 'car-motion' && '["car-clock","car"]' || inputs.media_windows == 'car-sizes' && '["car-phone","car-tablet"]' || inputs.media_windows == 'all' && '["bt","xt","car","tree","reader"]' || format('["{0}"]', inputs.media_windows || 'none')) }}
+        scene: ${{ fromJSON(inputs.media_windows == 'car-state' && '["car-clock","car-bound","car"]' || inputs.media_windows == 'car-motion' && '["car-clock","car"]' || inputs.media_windows == 'car-sizes' && '["car-phone","car-tablet"]' || inputs.media_windows == 'all' && '["bt","xt","car","tree","reader"]' || format('["{0}"]', inputs.media_windows || 'none')) }}
     name: Android 15 handoff and call test (${{ matrix.scene }})
     runs-on: ubuntu-24.04
     timeout-minutes: 50

@@ -298,6 +298,7 @@ def live_module(reader,command,await_state,host,case,landing):
             if case=='car':
                 # Query only the disposable AVD and keep aggregate counters.
                 # Do not wake, rotate, or change foreground before collecting.
+                diag('camera stalled')
                 z=command('watch-state')
                 proc=sh('dumpsys','activity','processes',app,soft=True)
                 states=[v for v in proc.split('ProcessRecord{') if (host+':'+app+'/') in v[:112]]
@@ -356,7 +357,18 @@ def live_module(reader,command,await_state,host,case,landing):
             tap(track_rows,'打开网易云音乐车机版')
             print('CHECK single tap on stable miniature title',flush=True)
             rn=app+'/com.netease.cloudmusic.activity.CloudMusicRNActivity'
-            shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-car-sharing')
+            def diag(label):
+                raw=sh('logcat','-d','-v','raw','-s','MotionQA:I','*:S',soft=True)
+                alive=sh('pidof',app,soft=True)==host
+                print('CHECK qa',label,'host',alive,'rn focused',probe['resumed'](rn),'events',
+                      re.findall(r'^CS[0-9]{1,3}$',raw,re.M)[-34:],'web',re.findall(r'MQ[0-9,]{5,64}',raw)[-3:],
+                      'host heartbeat',re.findall(r'^HQ[0-9,]{1,60}$',raw,re.M)[-3:],flush=True)
+            try:
+                shared=await_state(lambda s:s['active'] and s['frames']>0 and s['music']>0,'no-car-sharing')
+            except reader['ProbeError']:
+                diag('no-car-sharing')
+                raise
+            diag('opened')
             check(probe['resumed'](rn),'car-not-foreground')
             music=sh('pidof',app+'.music')
             check(music.isdigit(),'car-not-running')
@@ -417,15 +429,18 @@ def live_module(reader,command,await_state,host,case,landing):
                     sh('wm','user-rotation','lock','0')
                     sh('wm','size','reset')
                 rotation(0,'restored live phone viewport',phone)
-                if viewport in ('car-jpeg','car-clock'):
+                if viewport in ('car-jpeg','car-clock','car-bound','car'):
                     # Keep a fast path under the foreground player beyond
                     # the earlier stall as well. Retain 25 s per moving check.
-                    while time.monotonic()-opened_at<155:
+                    while time.monotonic()-opened_at<170:
                         time.sleep(10)
                         frames('sustained foreground car')
+                        diag('rolling')
+                        print('CHECK shared',command('watch-state')['music'],command('watch-state')['frames'],flush=True)
                 time.sleep(12)
                 check(probe['resumed'](rn),'car-exited')
                 frames('after launch watchdog')
+            diag('tested')
             print('PASS car shared JPEG count and heartbeat',shared['frames'],shared['music'],flush=True)
             car_back(reader,rn)
         else:
