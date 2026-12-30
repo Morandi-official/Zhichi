@@ -1,0 +1,26 @@
+name: Verify public browser reader
+on:
+  push:
+    branches: [zhichi-admin-recovery]
+    paths:
+      - '.github/workflows/reader-web-health.yml'
+      - 'web-reader/public/**'
+      - 'web-reader/tests/public_endpoint.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public:
+    if: github.repository == 'Morandi-official/Zhichi' && github.actor == 'Morandi-official'
+    timeout-minutes: 4
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /server/main.mjs
+            /web-reader/tests/public_endpoint.py
+          sparse-checkout-cone-mode: false
+      - name: Verify system trust, PWA resources and anonymous access
+        run: python3 -IB web-reader/tests/public_endpoint.py
