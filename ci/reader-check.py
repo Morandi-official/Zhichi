@@ -71,7 +71,7 @@ def guard():
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
     package = sh('dumpsys', 'package', APP)
     version = os.environ.get('READER_VERSION', '166')
-    check(version in ('166', '180'), 'unreviewed-reader-version')
+    check(version in ('166', '181'), 'unreviewed-reader-version')
     check('versionCode='+version+' ' in package and
           'versionName=1.9.1-ci.'+version in package.split(), 'wrong-version')
     isolated()
@@ -211,12 +211,12 @@ def checked_sources(path, version):
         check(package.namelist().count(key) == 1, 'missing-single-catalogue')
         check(2 <= package.getinfo(key).file_size <= 1024*1024, 'catalogue-size')
         raw = package.read(key)
-    check(version in ('161', '166', '180'), 'unreviewed-catalogue')
+    check(version in ('161', '166', '181'), 'unreviewed-catalogue')
     rows = json.loads(raw)
     check(isinstance(rows, list) and len(rows) >= 48, 'no-sources')
     check(sha256(serialized(rows[:48])).hexdigest() == LEGACY_SHA256, 'legacy-rule-changed')
-    if version == '180':
-        check(raw == expected_sources(), 'candidate-rule-mismatch')
+    if version == '181':
+        check(len(rows)==73 and sha256(raw).hexdigest()=='88f35215ae850c575b7c5c5d282a109f097ae7dc9efcc8f6afc7bc2ba1485380' and raw == expected_sources(), 'candidate-rule-mismatch')
     else:
         check(len(rows) == 48 and sha256(raw).hexdigest() == LEGACY_SHA256, 'legacy-rule-mismatch')
     check(all(r.get('enabled') is True and r['customOrder'] == i for i,r in enumerate(rows)),
@@ -530,7 +530,7 @@ def shelf_fixture(phase):
     check(match[1] == 'ok', 'shelf-fixture-' + match[1][:48])
     check('INSTRUMENTATION_CODE: -1' in result, 'shelf-fixture-failed')
     if phase in ('seed', 'progress'):
-        print('PASS', count, 'enabled packaged sources in native reader database', phase, flush=True)
+        print('PASS', 63 if count==73 else count, 'enabled packaged sources in native reader database of', count, 'pinned IDs', phase, flush=True)
     sh('am', 'force-stop', APP)
     isolated()
 
@@ -684,7 +684,7 @@ def leave_paragraph():
 def search_fixture_books():
     step('two offline synthetic books on native shelf')
     rows = shelf_wait(at_fixture_shelf)
-    if os.environ.get('READER_VERSION') == '180':
+    if os.environ.get('READER_VERSION') == '181':
         step('explicit native reader sync entry without network or credentials')
         sync = shelf_wait(lambda rows, blob: shelf_find(rows, '同步') and at_fixture_shelf(rows,blob))
         shelf_tap(sync,'同步')

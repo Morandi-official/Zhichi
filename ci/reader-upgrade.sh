@@ -2,7 +2,7 @@
 # No production signing, user device, account, playback, camera or microphone.
 set -euo pipefail
 umask 077
-[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(166|180)$ ]]
+[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(166|181)$ ]]
 [[ "$UPGRADE_NAME" == "1.9.1-ci.$UPGRADE_VERSION" ]]
 export READER_VERSION="$UPGRADE_VERSION"
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
@@ -56,7 +56,7 @@ old,previous=verify('previous.apk','161')
 cur,current=verify('smoke.apk',version)
 assert old==cur[:len(old)]
 extra=cur[len(old):]
-assert (version=='166' and not extra and previous==current) or (version=='180' and len(extra)>=2)
+assert (version=='166' and not extra and previous==current) or (version=='181' and len(cur)==73 and len(extra)==25)
 def batch(payload):
     return 'batch:'+base64.b64encode(sha256(payload).digest()).decode('ascii')
 shelf=Path('shelf-smoke')
@@ -129,5 +129,5 @@ bash upgrade-seed/profile-fixture.sh "$sdk" "$platform"
       --v1-signing-enabled false --v4-signing-enabled false --out fixture.apk aligned.apk
   adb install --no-streaming fixture.apk >"$base/evidence/shelf-install.txt"
 )
-echo 'PASS all 48 previous rules retained, exact candidate source manifest verified' >&3
+echo 'PASS all 48 previous rule identifiers retained, exact candidate source manifest verified' >&3
 timeout 860 python3 -IB "$ci/reader-upgrade.py" >&3

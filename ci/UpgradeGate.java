@@ -84,6 +84,8 @@ final class UpgradeGate {
             if("enabled".equals(expected)){
                 need(c.getInt(0)==1 && !c.getString(1).isEmpty());
                 if(order>0)need(c.getInt(3)>order);
+            }else if("retired".equals(expected)){
+                need(c.getInt(0)==0 && !c.getString(1).isEmpty());
             }else{
                 need(c.getInt(0)==0 && expected.equals(c.getString(1)) && "OfflineQA".equals(c.getString(2)));
                 if(order>0)need(c.getInt(3)==order);
@@ -129,6 +131,8 @@ final class UpgradeGate {
             // Two user imports. For a seed migration the second can occupy a new preset URL.
             add(db,old.getString(2),MANUAL,"AddedLocal",ceiling+1);
             add(db,old.getString(2),(extra.length()>0?extra.getString(0):"https://extra-import.invalid"),"AlreadyMine",ceiling+2);
+            // Synthetic user import at #56, excluded from defaults but still the user's own row.
+            if(extra.length()>0)add(db,old.getString(2),extra.getString(7),"PrivateUserImport",ceiling+3);
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
@@ -142,17 +146,27 @@ final class UpgradeGate {
         stage="edited";
         row(db,old.getString(1),"EditedLocal",0);
         stage="unchanged";
-        for(int i=2;i<old.length();i++)row(db,old.getString(i),"enabled",0);
+        boolean policy=extra.length()>0;
+        for(int i=2;i<old.length();i++)row(db,old.getString(i),
+                policy&&migrated&&i==3?"retired":"enabled",0);
         stage="manual";
         row(db,MANUAL,"AddedLocal",ceiling+1);
         stage="collision";
         row(db,(extra.length()>0?extra.getString(0):"https://extra-import.invalid"),"AlreadyMine",ceiling+2);
         stage="appended";
-        for(int i=1;i<extra.length();i++)row(db,extra.getString(i),migrated?"enabled":null,ceiling+2);
-        // -1 deleted, +2 synthetic imports, plus any new non-overlapping presets.
-        need(scalar(db,"SELECT count(*) FROM book_sources")==initial+1+(migrated?Math.max(0,extra.length()-1):0));
+        int manual=policy?3:2,appended=0;
+        for(int i=1;i<extra.length();i++){
+            int id=old.length()+i+1;
+            if(id==56){row(db,extra.getString(i),"PrivateUserImport",ceiling+3);continue;}
+            boolean include=migrated&&!(id>=56&&id<=63||id==66);
+            row(db,extra.getString(i),include?"enabled":null,ceiling+manual);
+            if(include)appended++;
+        }
+        need(appended==(migrated&&policy?15:0));
+        // Keep the exact custom entries, the original disabled #4, and every unrelated old row.
+        need(scalar(db,"SELECT count(*) FROM book_sources")==initial-1+manual+appended);
         need(scalar(db,"SELECT count(DISTINCT customOrder) FROM book_sources WHERE customOrder>?",
-                Integer.toString(ceiling))==2+(migrated?Math.max(0,extra.length()-1):0));
+                Integer.toString(ceiling))==manual+appended);
         stage="batches";
         need(scalar(db,"SELECT count(*) FROM zhichi_reader_seeds WHERE id LIKE 'batch:%'")==
                 (migrated&&extra.length()>0?2:1));
@@ -167,7 +181,7 @@ final class UpgradeGate {
         need(seed||save||before||after||again);
         JSONObject expected=catalogue(test);
         int code=expected.getInt("code");
-        need((code==166 || code==180) && ctx.getPackageManager().getPackageInfo(HOST,0)
+        need((code==166 || code==181) && ctx.getPackageManager().getPackageInfo(HOST,0)
                 .getLongVersionCode()==(seed||save?161:code));
         stage="identity";
         SharedPreferences qa=ctx.getSharedPreferences("ephemeral_update_probe",0);
@@ -175,7 +189,7 @@ final class UpgradeGate {
         stage="manifest";
         JSONArray old=expected.getJSONArray("old"),extra=expected.getJSONArray("extra");
         need(old.length()==48 && old.length()+extra.length()==expected.getInt("count"));
-        need(code==166?extra.length()==0:extra.length()>=2);
+        need(code==166?extra.length()==0:extra.length()==25);
         String previous=expected.getString("previous"),current=expected.getString("current");
         need(previous.equals(current)==(extra.length()==0));
         stage="database";
