@@ -33,7 +33,7 @@ final class ReaderSeeds {
     private static final String SEEN="zhichi_reader_seeds";
     // Positions in the append-only ci.179 catalogue, one-based. Keep reader/sources.json
     // intact: old book/source links and earlier batch digests depend on these indices.
-    private static final int[] RETIRED={4,56,57,58,59,60,61,62,63,66};
+    private static final int[] RETIRED={4,56,57,58,59,60,61,62,63,64,66};
     private static final String RETIREMENT="policy:default-sources:"+java.util.Arrays.toString(RETIRED);
     private static boolean retired(int ordinal){
         for(int id:RETIRED)if(ordinal==id)return true;

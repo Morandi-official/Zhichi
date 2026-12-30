@@ -364,7 +364,12 @@ final class ReaderLibrary {
                 String where="bookUrl=? AND name=? AND author=? AND origin=? AND durChapterTime=? AND durChapterIndex=? AND durChapterPos=? AND"+PUBLIC;
                 String[] args={url,name,author,source[0],String.valueOf(old.getLong("updated")),String.valueOf(old.getInt("chapter")),String.valueOf(old.getInt("position"))};
                 if(!exists(db,"SELECT 1 FROM books WHERE "+where,args))continue;
-                if(when>old.getLong("updated")&&(!title.isEmpty()||index>0||pos>0)){
+                // An unread placeholder may have a fresh import timestamp and even
+                // a chapter title. Neither establishes real reading progress.
+                boolean localRead=old.getInt("chapter")>0||old.getInt("position")>0;
+                boolean remoteRead=index>0||pos>0;
+                if(remoteRead&&(!localRead||when>old.getLong("updated"))
+                        ||!remoteRead&&!localRead&&!title.isEmpty()&&when>old.getLong("updated")){
                     db.execSQL("UPDATE books SET durChapterIndex=?,durChapterPos=?,durChapterTitle=?,durChapterTime=? WHERE bookUrl=?",
                             new Object[]{index,pos,title,when,url});
                 }
