@@ -31,7 +31,17 @@ test ! -e "$base/android-user/avd/sand-avd.avd"
 source "$base/reader-boot.sh"
 test "$PWD" = "$RUNNER_TEMP"
 test "$ANDROID_SERIAL" = emulator-5554
-test "$version" = 166
+# Shared with the car and device-handoff harnesses. Their pinned build
+# remains 166. Only a reader job explicitly pinned to 176 may test 176.
+case "${READER_VERSION:-166}" in
+  166)
+    test "$version" = 166
+    ;;
+  176)
+    test "$version" = 176
+    ;;
+  *) exit 1 ;;
+esac
 test "$(adb emu avd name | head -1 | tr -d '\r')" = sand-avd
 platform="$ANDROID_HOME/platforms/android-35/android.jar"
 if [[ ! -f "$platform" ]];then sdkmanager 'platforms;android-35' >/dev/null;fi
@@ -100,10 +110,11 @@ public final class ShelfFixture extends Instrumentation {
         {"QuietPath", "CopperBay", "SilverPier"}
     };
     private static final String[] MARKERS = {"Sunwire", "Mooncord"};
-    private String phase;
+    private String phase, expectedCount;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         phase = args == null ? "" : args.getString("phase", "");
+        expectedCount = args == null ? "" : args.getString("expectedCount", "");
         start();
     }
     private static final class Mismatch extends Exception {
@@ -115,7 +126,7 @@ public final class ShelfFixture extends Instrumentation {
     private static String url(int n) {return ROOT + "/" + BOOKS[n];}
     // Compare the packaged source identifiers with the disposable reader's
     // own table. Never print the source list, book data or any account fields.
-    private static void verifySources(Context ctx,SQLiteDatabase db) throws Exception {
+    private void verifySources(Context ctx,SQLiteDatabase db) throws Exception {
         try(java.util.zip.ZipFile apk=new java.util.zip.ZipFile(ctx.getApplicationInfo().sourceDir)){
             java.util.zip.ZipEntry entry=apk.getEntry("reader/sources.json");
             require(entry!=null&&entry.getSize()>0&&entry.getSize()<=12L*1024*1024,"catalogue");
@@ -124,7 +135,14 @@ public final class ShelfFixture extends Instrumentation {
                 in.readFully(bytes);
             }
             org.json.JSONArray rows=new org.json.JSONArray(new String(bytes,StandardCharsets.UTF_8));
-            require(rows.length()==48,"catalogue-size");
+            // Count is supplied by the independent, pinned manifest check.
+            require(rows.length()>=48&&Integer.toString(rows.length()).equals(expectedCount),"catalogue-size");
+            String batch="batch:"+android.util.Base64.encodeToString(
+                MessageDigest.getInstance("SHA-256").digest(bytes),android.util.Base64.NO_WRAP);
+            require(DatabaseUtils.longForQuery(db,
+                    "SELECT count(*) FROM zhichi_reader_seeds WHERE id=?",new String[]{batch})==1,"native-batch");
+            require(DatabaseUtils.longForQuery(db,
+                    "SELECT count(*) FROM zhichi_reader_seeds WHERE id LIKE 'batch:%'",null)==1,"native-batch-count");
             for(int i=0;i<rows.length();i++){
                 String key=rows.getJSONObject(i).getString("bookSourceUrl");
                 require(DatabaseUtils.longForQuery(db,

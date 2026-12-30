@@ -81,7 +81,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='09df31e3889a040f662caacc64196eff20a42f9e'
+          pinned='83ec2265c780b6fdd338e91182452a25660b9e8e'
           # Fixed comparison with ci.172, only its diagnostic run replaces the encoder.
           if [[ "$CAR_VIEWPORT" == car-jpeg ]];then
             pinned='2516a8d12df45e6a08c4b485686864d98b5b16f5'

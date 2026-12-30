@@ -2,7 +2,9 @@
 # No production signing, user device, account, playback, camera or microphone.
 set -euo pipefail
 umask 077
-[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(160|166)$ ]]
+[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(166|176)$ ]]
+[[ "$UPGRADE_NAME" == "1.9.1-ci.$UPGRADE_VERSION" ]]
+export READER_VERSION="$UPGRADE_VERSION"
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
 [[ "$GITHUB_REPOSITORY" == Morandi-official/Zhichi && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$GITHUB_REPOSITORY_ID" == 1505056345 && "$GITHUB_ACTOR_ID" == 204281968 ]]
@@ -29,7 +31,7 @@ for item in ('PROFILE_UPGRADE_ONLY=1 AVD_SCREEN=normal', 'source "$base/reader-b
 assert '\nadb install' not in start
 # Require the reviewed runtime gate to match the pinned upgrade build.
 assert sys.argv[3].isdecimal()
-assert start.splitlines().count('test "$version" = '+sys.argv[3])==1
+assert [s.strip() for s in start.splitlines()].count('test "$version" = '+sys.argv[3])==1
 with Path(sys.argv[2]).open('x') as f:f.write(start)
 BOOT
 source "$base/upgrade-boot.sh"
@@ -43,31 +45,25 @@ echo 'CHECK compare packaged source identifiers and build two disposable probes'
 mkdir upgrade-seed shelf-smoke
 cp "$ci/profile-fixture.sh" upgrade-seed/
 python3 -IB - "$ci" <<'PREPARE'
-import json,sys,os
+import base64,json,sys,os,runpy
+from hashlib import sha256
 from pathlib import Path
-from zipfile import ZipFile
 
-def sources(name,n):
-    with ZipFile(name) as apk:
-        path='reader/sources.json'
-        assert apk.namelist().count(path)==1 and 2<=apk.getinfo(path).file_size<=1024*1024
-        data=json.loads(apk.read(path))
-    assert len(data)==n and all(row['enabled'] is True for row in data)
-    keys=[row['bookSourceUrl'] for row in data]
-    assert all(k.startswith('https://') and len(k)<512 for k in keys)
-    assert len({k.lower().rstrip('/') for k in keys})==n
-    return keys
-
-old=sources('previous.apk',48)
-cur=sources('smoke.apk',48)
-extra=[url for url in cur if url not in old]
-assert not extra and old==cur
-with ZipFile('previous.apk') as previous, ZipFile('smoke.apk') as current:
-    assert previous.read('reader/sources.json')==current.read('reader/sources.json')
+ci=Path(sys.argv[1])
+verify=runpy.run_path(str(ci/'reader-check.py'))['checked_sources']
+version=os.environ['UPGRADE_VERSION']
+old,previous=verify('previous.apk','161')
+cur,current=verify('smoke.apk',version)
+assert old==cur[:len(old)]
+extra=cur[len(old):]
+assert (version=='166' and not extra and previous==current) or (version=='176' and len(extra)>=2)
+def batch(payload):
+    return 'batch:'+base64.b64encode(sha256(payload).digest()).decode('ascii')
 shelf=Path('shelf-smoke')
 (shelf/'assets').mkdir()
-(shelf/'assets'/'expected.json').write_text(json.dumps({'old':old,'extra':extra,'code':int(os.environ['UPGRADE_VERSION'])}))
-ci=Path(sys.argv[1])
+expected={'old':old,'extra':extra,'code':int(version),'count':len(cur),
+          'previous':batch(previous),'current':batch(current)}
+(shelf/'assets'/'expected.json').write_text(json.dumps(expected))
 # Reuse the reviewed synthetic identity, local WebView and package guards.
 # Keep just the seed action. No game saves, other tests or media operations.
 profile=(ci/'ProfileFixture.java').read_text()
@@ -133,5 +129,5 @@ bash upgrade-seed/profile-fixture.sh "$sdk" "$platform"
       --v1-signing-enabled false --v4-signing-enabled false --out fixture.apk aligned.apk
   adb install --no-streaming fixture.apk >"$base/evidence/shelf-install.txt"
 )
-echo 'PASS same 48 source identifiers in previous and candidate' >&3
+echo 'PASS all 48 previous rules retained, exact candidate source manifest verified' >&3
 timeout 860 python3 -IB "$ci/reader-upgrade.py" >&3

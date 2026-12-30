@@ -167,14 +167,17 @@ final class UpgradeGate {
         need(seed||save||before||after||again);
         JSONObject expected=catalogue(test);
         int code=expected.getInt("code");
-        need((code==160 || code==166) && ctx.getPackageManager().getPackageInfo(HOST,0)
+        need((code==166 || code==176) && ctx.getPackageManager().getPackageInfo(HOST,0)
                 .getLongVersionCode()==(seed||save?161:code));
         stage="identity";
         SharedPreferences qa=ctx.getSharedPreferences("ephemeral_update_probe",0);
         identity(ctx,qa,seed);
         stage="manifest";
         JSONArray old=expected.getJSONArray("old"),extra=expected.getJSONArray("extra");
-        need(old.length()==48 && extra.length()==0);
+        need(old.length()==48 && old.length()+extra.length()==expected.getInt("count"));
+        need(code==166?extra.length()==0:extra.length()>=2);
+        String previous=expected.getString("previous"),current=expected.getString("current");
+        need(previous.equals(current)==(extra.length()==0));
         stage="database";
         File path=ctx.getDatabasePath("legado.db");
         need(path.isFile());
@@ -187,6 +190,10 @@ final class UpgradeGate {
                 ShelfFixture.seed(ctx,db);
             }
             checkRules(db,qa,old,extra,after||again);
+            // Counting batch markers alone would not catch a wrong digest.
+            String batch="SELECT count(*) FROM zhichi_reader_seeds WHERE id=?";
+            need(scalar(db,batch,previous)==1);
+            need(scalar(db,batch,current)==(after||again||extra.length()==0?1:0));
             stage="books";
             ShelfFixture.verify(db,!seed);
             if(!seed){

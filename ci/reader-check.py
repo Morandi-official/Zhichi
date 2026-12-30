@@ -70,8 +70,10 @@ def guard():
     check(sh('getprop', 'ro.build.version.sdk') == '35', 'wrong-api')
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
     package = sh('dumpsys', 'package', APP)
-    check('versionCode=166 ' in package and re.search(r'^\s*versionName=1\.9\.1-ci\.166\s*$', package, re.M),
-          'wrong-version')
+    version = os.environ.get('READER_VERSION', '166')
+    check(version in ('166', '176'), 'unreviewed-reader-version')
+    check('versionCode='+version+' ' in package and
+          'versionName=1.9.1-ci.'+version in package.split(), 'wrong-version')
     isolated()
 
 
@@ -172,6 +174,59 @@ def start():
     return hall()
 
 
+# Release 1.9.0 and the previous candidate use the same 48 exact rules.
+# Pin their complete serialized bytes, including order and enablement.
+LEGACY_SHA256 = '651be86f571a8d2407824df7b45af083d9f11c4ca5529f83296556c70990f0b2'
+
+
+def serialized(rows):
+    return json.dumps(rows, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+
+
+def expected_sources():
+    # Reconstruct from the workflow's pinned Git checkout. Do not execute
+    # application code, import the packager, or trust a count from the APK.
+    web = Path(os.environ['GITHUB_WORKSPACE'])/'source'/'web'
+
+    def declared(name):
+        text = (web/name).read_text('utf-8')
+        check(text.startswith('export default '), 'catalogue-declaration')
+        return json.loads(text[len('export default '):])
+
+    rules = declared('reader-catalog.js')
+    verified = declared('reader-verified.js')
+    check(sha256(serialized(rules)).hexdigest() == verified['catalogSha256'], 'catalogue-base')
+    extra = verified['supplement']
+    canonical = json.dumps(extra, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode('utf-8')
+    check(sha256(canonical).hexdigest() == verified['supplementSha256'], 'catalogue-supplement')
+    selected = [rules[i-1] for i in verified['passed']] + [e['source'] for e in extra]
+    # Need at least one URL collision and another non-colliding addition.
+    check(len(selected) >= 50, 'catalogue-not-expanded')
+    return serialized([dict(row, enabled=True, customOrder=i) for i,row in enumerate(selected)])
+
+
+def checked_sources(path, version):
+    key = 'reader/sources.json'
+    with ZipFile(path) as package:
+        check(package.namelist().count(key) == 1, 'missing-single-catalogue')
+        check(2 <= package.getinfo(key).file_size <= 1024*1024, 'catalogue-size')
+        raw = package.read(key)
+    check(version in ('161', '166', '176'), 'unreviewed-catalogue')
+    rows = json.loads(raw)
+    check(isinstance(rows, list) and len(rows) >= 48, 'no-sources')
+    check(sha256(serialized(rows[:48])).hexdigest() == LEGACY_SHA256, 'legacy-rule-changed')
+    if version == '176':
+        check(raw == expected_sources(), 'candidate-rule-mismatch')
+    else:
+        check(len(rows) == 48 and sha256(raw).hexdigest() == LEGACY_SHA256, 'legacy-rule-mismatch')
+    check(all(r.get('enabled') is True and r['customOrder'] == i for i,r in enumerate(rows)),
+          'default-source-flags')
+    urls = [r['bookSourceUrl'] for r in rows]
+    check(all(k.startswith('https://') and len(k) < 512 for k in urls), 'source-endpoint')
+    check(len({k.lower().rstrip('/') for k in urls}) == len(rows), 'duplicate-sources')
+    return urls, raw
+
+
 def catalogue():
     with ZipFile('smoke.apk') as package:
         path='reader/hongguo.apk'
@@ -179,13 +234,10 @@ def catalogue():
         check(0<package.getinfo(path).file_size<=16*1024*1024, 'hg-size')
         check(sha256(package.read(path)).hexdigest()==package.read(path+'.sha256').decode('ascii'),'hg-sha')
         check(not any(n.startswith('assets/') and n.endswith('.apk') for n in package.namelist()),'unexpected-asset-apk')
-        source = package.getinfo('reader/sources.json')
-        check(0 < source.file_size <= 12*1024*1024, 'catalogue-size')
-        rows = json.loads(package.read(source))
-    check(isinstance(rows, list) and rows, 'no-sources')
-    check(len({s['bookSourceUrl'] for s in rows}) == len(rows), 'duplicate-sources')
-    recommended = [s['bookSourceName'] for s in rows if s.get('enabled') is True]
-    check(len(recommended) == len(rows) == 48, 'default-source-count')
+    _, raw = checked_sources('smoke.apk', os.environ.get('READER_VERSION', '166'))
+    rows = json.loads(raw)
+    recommended = [r['bookSourceName'] for r in rows]
+    check(all(isinstance(name, str) and name.strip() for name in recommended), 'empty-source-name')
     return len(rows), recommended
 
 
@@ -470,14 +522,15 @@ def shelf_fixture(phase):
     guard()
     sh('am', 'force-stop', APP)
     check(not sh('pidof', APP + ':reader', soft=True), 'reader-busy')
+    count, _ = catalogue()
     result = sh('am', 'instrument', '-w', '-e', 'phase', phase,
-                'cn.twoplay.shelfprobe/.ShelfFixture', timeout=55)
+                '-e', 'expectedCount', str(count), 'cn.twoplay.shelfprobe/.ShelfFixture', timeout=55)
     match = re.search(r'\bshelfcheck=([a-zA-Z0-9-]+)', result)
     check(match is not None, 'shelf-fixture-unavailable')
     check(match[1] == 'ok', 'shelf-fixture-' + match[1][:48])
     check('INSTRUMENTATION_CODE: -1' in result, 'shelf-fixture-failed')
     if phase in ('seed', 'progress'):
-        print('PASS 48 enabled packaged sources in native reader database', phase, flush=True)
+        print('PASS', count, 'enabled packaged sources in native reader database', phase, flush=True)
     sh('am', 'force-stop', APP)
     isolated()
 
