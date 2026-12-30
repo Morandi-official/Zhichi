@@ -1,0 +1,8 @@
+[Unit]
+Description=Check private reader IP certificate twice daily
+[Timer]
+OnCalendar=*-*-* 02,14:25:00
+Persistent=true
+RandomizedDelaySec=360
+[Install]
+WantedBy=timers.target

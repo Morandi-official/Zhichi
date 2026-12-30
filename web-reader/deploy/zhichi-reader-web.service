@@ -1,0 +1,41 @@
+[Unit]
+Description=HTTPS endpoint for private browser reader
+Wants=zhichi-reader.service
+After=network.target zhichi-reader.service
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/zhichi-reader/current
+LoadCredential=web.key:/etc/letsencrypt/live/zhichi-reader/privkey.pem
+LoadCredential=web.pem:/etc/letsencrypt/live/zhichi-reader/fullchain.pem
+EnvironmentFile=/etc/zhichi-reader/origin.env
+Environment=GATEWAY_BIND=0.0.0.0
+ExecStart=/opt/zhichi-reader/node /opt/zhichi-reader/current/gateway.mjs
+Restart=on-failure
+RestartSec=4
+UMask=0077
+TimeoutStopSec=9
+TasksMax=32
+MemoryHigh=90M
+MemoryMax=128M
+CPUQuota=40%
+LimitNOFILE=384
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectClock=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+InaccessiblePaths=-/opt/openlist -/opt/openlist-relay -/var/lib/private -/etc/duo-arcade -/etc/zhichi-reader -/etc/letsencrypt -/var/backups
+[Install]
+WantedBy=multi-user.target

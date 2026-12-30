@@ -1,0 +1,36 @@
+[Unit]
+Description=Checkpoint private Web-reader state to quark2
+Wants=openlist.service
+After=openlist.service zhichi-reader.service
+ConditionPathIsDirectory=/var/lib/zhichi-reader
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/zhichi-vault/reader_backup.py sync
+UMask=0077
+RuntimeDirectory=zhichi-reader-backup
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/opt/openlist -/opt/openlist-relay -/var/lib/private/duo-arcade -/etc/duo-arcade/server.key -/etc/duo-arcade/ca.key -/etc/duo-arcade/ice.json -/etc/duo-arcade/ice.conf -/var/backups
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+CPUQuota=30%
+MemoryHigh=100M
+MemoryMax=180M
+MemorySwapMax=0
+LimitCORE=0
+Nice=12
+TimeoutStartSec=20min

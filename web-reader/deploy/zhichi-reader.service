@@ -1,0 +1,41 @@
+[Unit]
+Description=Private browser reading service
+After=network.target
+[Service]
+User=zhichi-reader
+Group=zhichi-reader
+WorkingDirectory=/opt/zhichi-reader/current
+LoadCredential=access.json:/etc/zhichi-reader/access.json
+EnvironmentFile=/etc/zhichi-reader/origin.env
+StateDirectory=zhichi-reader
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -IB /opt/zhichi-reader/current/serve.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+TimeoutStopSec=8
+TasksMax=100
+MemoryHigh=265M
+MemoryMax=350M
+CPUQuota=85%
+Nice=7
+LimitNOFILE=384
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+InaccessiblePaths=-/opt/openlist -/opt/openlist-relay -/var/lib/private -/etc/duo-arcade -/etc/zhichi-reader -/var/backups
+[Install]
+WantedBy=multi-user.target

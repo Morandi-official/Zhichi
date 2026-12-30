@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the short-lived IP certificate for private browser reader
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/opt/zhichi-reader/acme/bin/certbot renew --cert-name zhichi-reader --quiet --no-random-sleep-on-renew --deploy-hook "/usr/bin/systemctl try-restart zhichi-reader-web.service"
+TimeoutStartSec=8min
