@@ -316,6 +316,12 @@ def reviewed_supplement(listing):
         'standardebooks.org', 'etc.usf.edu', 'www.owleyes.org',
         'www.aishuw.com', 'www.biquge7.xyz', 'm.biquge.one', 'www.biquge555.net',
         'm.ttshuba.cc', 'www.gushiji.cc', 'www.poemhunter.com',
+        'm.jjwxc.net', 'book.qq.com', 'm.zhulang.com',
+        'wap.faloo.com', 'www.hongxiu.com', 'www.readnovel.com',
+        'www.xs8.cn', 'www.xxsy.net', 'wenxue.iqiyi.com',
+        'so.ihuaben.com', 'www.douhuawenxue.com', 'www.kanshuw.com',
+        'www.yunshuzhai.com', 'www.quanwenyuedu.io', 'www.shijiemingzhu.com',
+        'www.dushu.com', 'americanliterature.com', 'www.classicbookshelf.com',
     }
     fields = {'bookSourceName', 'bookSourceUrl', 'bookSourceType', 'enabledCookieJar',
               'enabledExplore', 'searchUrl', 'ruleSearch', 'ruleBookInfo', 'ruleToc', 'ruleContent'}

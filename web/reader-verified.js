@@ -820,7 +820,915 @@ export default {
         }
       },
       "sampleScope": "按诗人的英文全名检索。收录作者页列出的十首精选。"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "春风",
+          "results": 20,
+          "chapters": 5,
+          "characters": [
+            2480,
+            1390
+          ]
+        },
+        {
+          "query": "夏日",
+          "results": 20,
+          "chapters": 4,
+          "characters": [
+            619,
+            1253
+          ]
+        },
+        {
+          "query": "换嫁春风",
+          "results": 20,
+          "chapters": 23,
+          "characters": [
+            3839,
+            4297
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "晋江文学城·免费章节",
+        "bookSourceUrl": "https://m.jjwxc.net",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://m.jjwxc.net/search?kw={{key}}&t=1,{\"charset\":\"gbk\"}",
+        "ruleSearch": {
+          "bookList": "li:has(> a[href~=/book2/[0-9]+$]):has(> a[href^=/wapauthor/])",
+          "name": "a[href^=/book2/]@text",
+          "bookUrl": "a[href^=/book2/]@href",
+          "author": "a[href^=/wapauthor/]@text"
+        },
+        "ruleBookInfo": {
+          "name": "h2 span[data-novelname]@data-novelname",
+          "author": "h2 span[data-authorname]@data-authorname",
+          "tocUrl": "a[href*=whole=1]@href"
+        },
+        "ruleToc": {
+          "chapterList": "#chapter_list_box > a:not([class*=lock])[href~=^/book2/[0-9]+/[0-9]+$]",
+          "chapterName": "text##\\[[^\\]]*更新\\]\\s*",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "ul.content_ul > li@html"
+        }
+      },
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json",
+      "sampleScope": "晋江官方移动站，按书名检索。仅收录公开章节，跳过 VIP 和标记锁定的链接。"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "斗破苍穹",
+          "results": 10,
+          "chapters": 102,
+          "characters": [
+            2746,
+            3643
+          ]
+        },
+        {
+          "query": "诡秘之主",
+          "results": 10,
+          "chapters": 153,
+          "characters": [
+            2476,
+            3145
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "QQ 阅读（免费章节）",
+        "bookSourceUrl": "https://book.qq.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://book.qq.com/book-search/{{key}}",
+        "ruleSearch": {
+          "bookList": "#searchResult .result-item > a.wrap[href^=//book.qq.com/book-detail/]",
+          "name": "title",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": "h1.book-title@text",
+          "tocUrl": "a[href^=//book.qq.com/book-chapter/]@href",
+          "author": "meta[property=og:novel:author]@content"
+        },
+        "ruleToc": {
+          "chapterList": "ul.book-dir:not([style]) li.list:not(:has(i.lock)) > a.list-a[href^=//book.qq.com/book-read/]",
+          "chapterName": "span.name@text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "#article.isTxt p@html"
+        }
+      },
+      "candidateList": "https://github.com/aoaostar/legado/blob/5bf0b9d1a5c1b41d60c38f5d3f14f20f82149fed/sources/3bb7b751.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "三国之我是刘范",
+          "results": 1,
+          "chapters": 50,
+          "characters": [
+            2296,
+            2181
+          ]
+        },
+        {
+          "query": "三国之逆天风云",
+          "results": 1,
+          "chapters": 50,
+          "characters": [
+            2876,
+            3855
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "逐浪小说（免费章节）",
+        "bookSourceUrl": "https://m.zhulang.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://m.zhulang.com/search/index.html?k={{key}}",
+        "ruleSearch": {
+          "bookList": "#ret-list li > a",
+          "name": "h3@text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": ".bk-dtl .bk-info dd h3@text",
+          "tocUrl": "#bk-btn a.ui-btn-blue@href"
+        },
+        "ruleToc": {
+          "chapterList": "ol.idx-ol li a:has(i.icon-free)",
+          "chapterName": "span@text",
+          "chapterUrl": "href",
+          "nextTocUrl": "div.wrap:has(ol.idx-ol i.icon-free):not(:has(ol.idx-ol i.icon-chag)) .idx-pg a.pg-next@href"
+        },
+        "ruleContent": {
+          "content": "#rd-txt@html"
+        }
+      },
+      "candidateList": "https://github.com/aoaostar/legado/blob/5bf0b9d1a5c1b41d60c38f5d3f14f20f82149fed/sources/3bb7b751.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "三国：白粥榨菜，我竟黄袍加身了",
+          "results": 30,
+          "chapters": 51,
+          "characters": [
+            1607,
+            1856
+          ]
+        },
+        {
+          "query": "三国：谋圣从误认曹操为岳父开始",
+          "results": 30,
+          "chapters": 58,
+          "characters": [
+            1768,
+            2312
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "飞卢移动版（免费试读）",
+        "bookSourceUrl": "https://wap.faloo.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://wap.faloo.com/search_0_1.html?t=1&k={{key}},{\"charset\":\"gbk\"}",
+        "ruleSearch": {
+          "bookList": "ul.novelList li .bl_r1_tit a",
+          "name": "title||text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": "h1.name@text",
+          "tocUrl": "a[href^=//wap.faloo.com/booklist_]@href"
+        },
+        "ruleToc": {
+          "chapterList": ".nodeListLayout .volume:has(.volume_name:contains(正文)):not(:has(.icon_vip)) ul.v_nodeList li.display_flex_center3:not(:has(.icon_close)) div.tt > a[href^=//wap.faloo.com/]",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "div.nodeContent p@html"
+        }
+      },
+      "candidateList": "https://github.com/aoaostar/legado/blob/5bf0b9d1a5c1b41d60c38f5d3f14f20f82149fed/sources/3bb7b751.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "恰似寒光遇骄阳",
+          "results": 7,
+          "chapters": 69,
+          "characters": [
+            1056,
+            1301
+          ]
+        },
+        {
+          "query": "他来了，请闭眼",
+          "results": 9,
+          "chapters": 23,
+          "characters": [
+            3145,
+            2733
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "红袖添香（免费章节）",
+        "bookSourceUrl": "https://www.hongxiu.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.hongxiu.com/so/{{key}}_0_1",
+        "ruleSearch": {
+          "bookList": ".book-mid-info",
+          "name": "h4 a@text",
+          "bookUrl": "h4 a@href",
+          "author": ".author .name@text"
+        },
+        "ruleBookInfo": {
+          "name": "h1.book-title@text",
+          "tocUrl": "a[href^=/chapterlist/]@href",
+          "author": "meta[property=og:novel:author]@content"
+        },
+        "ruleToc": {
+          "chapterList": "#jsVolumeCont .volume:has(h3 .free) ul.cf li:not(:has(em)) > a[href^=/chapter/]",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": ".read-content p@html"
+        }
+      },
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "许你万丈光芒好",
+          "results": 10,
+          "chapters": 83,
+          "characters": [
+            1004,
+            1465
+          ]
+        },
+        {
+          "query": "林深时见鹿",
+          "results": 9,
+          "chapters": 88,
+          "characters": [
+            1345,
+            2258
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "小说阅读网（免费章节）",
+        "bookSourceUrl": "https://www.readnovel.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.readnovel.com/so/{{key}}_0_1",
+        "ruleSearch": {
+          "bookList": ".book-mid-info",
+          "name": "h4 a@text",
+          "bookUrl": "h4 a@href",
+          "author": ".author .name@text"
+        },
+        "ruleBookInfo": {
+          "name": "h1.book-title@text",
+          "tocUrl": "a[href^=/chapterlist/]@href",
+          "author": "meta[property=og:novel:author]@content"
+        },
+        "ruleToc": {
+          "chapterList": "#jsVolumeCont .volume:has(h3 .free) ul.cf li:not(:has(em)) > a[href^=/chapter/]",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": ".read-content p@html"
+        }
+      },
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "他来了，请闭眼",
+          "results": 9,
+          "chapters": 23,
+          "characters": [
+            3145,
+            2733
+          ]
+        },
+        {
+          "query": "恰似寒光遇骄阳",
+          "results": 7,
+          "chapters": 69,
+          "characters": [
+            1056,
+            1301
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "言情小说吧（免费章节）",
+        "bookSourceUrl": "https://www.xs8.cn",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.xs8.cn/so/{{key}}_0_1",
+        "ruleSearch": {
+          "bookList": ".book-mid-info",
+          "name": "h4 a@text",
+          "bookUrl": "h4 a@href",
+          "author": ".author .name@text"
+        },
+        "ruleBookInfo": {
+          "name": "h1.book-title@text",
+          "tocUrl": "a[href^=/chapterlist/]@href",
+          "author": "meta[property=og:novel:author]@content"
+        },
+        "ruleToc": {
+          "chapterList": "#jsVolumeCont .volume:has(h3 .free) ul.cf li:not(:has(em)) > a[href^=/chapter/]",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": ".read-content p@html"
+        }
+      },
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "他来了，请闭眼",
+          "results": 20,
+          "chapters": 23,
+          "characters": [
+            3143,
+            2733
+          ]
+        },
+        {
+          "query": "林深时见鹿",
+          "results": 20,
+          "chapters": 88,
+          "characters": [
+            1283,
+            2166
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "潇湘书院（免费章节）",
+        "bookSourceUrl": "https://www.xxsy.net",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.xxsy.net/search/{{key}}",
+        "ruleSearch": {
+          "bookList": "li > div.info h4 > a[href^=/book/]",
+          "name": "text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": ".bookprofile .title h1@text",
+          "tocUrl": "a[href^=/chapterlist/]@href"
+        },
+        "ruleToc": {
+          "chapterList": ".profile-main ul li > a[href^=/chapter/]:not(:has(i))",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "main#content p@html"
+        }
+      },
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "红楼梦",
+          "results": 10,
+          "chapters": 118,
+          "characters": [
+            7841,
+            6039
+          ]
+        },
+        {
+          "query": "三国演义",
+          "results": 10,
+          "chapters": 120,
+          "characters": [
+            4815,
+            5810
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "爱奇艺小说·免费章节",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "bookSourceUrl": "https://wenxue.iqiyi.com",
+        "searchUrl": "https://wenxue.iqiyi.com/book/search-{{key}}-1.html",
+        "ruleSearch": {
+          "bookList": "li.stacksBook",
+          "name": "h3.stacksBook-tit a@title",
+          "bookUrl": "h3.stacksBook-tit a@href"
+        },
+        "ruleBookInfo": {
+          "name": "h1@text",
+          "author": "p.book-details-about .writerName@text",
+          "tocUrl": "a[href*=/book/catalog-].0@href"
+        },
+        "ruleToc": {
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "chapterList": "dl.catalog-list .catalog-chapter:not(:has([class*=vip])):not(:has([class*=lock])) > a[href*=/book/reader-]",
+          "nextTocUrl": "a[href*=/book/catalog-]:contains(下一页)@href"
+        },
+        "ruleContent": {
+          "content": ".reader-article > p@textNodes"
+        }
+      },
+      "candidateList": "https://github.com/tickmao/Novel/blob/d5482b149a59e32c39fa911d4f6e64c25e658843/sources/legado/main/full-extended.json",
+      "sampleScope": "按书名检索，测试公开目录及每本前两章。"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "三国演义",
+          "results": 30,
+          "chapters": 120,
+          "characters": [
+            4861,
+            5810
+          ]
+        },
+        {
+          "query": "穿越之红楼梦",
+          "results": 30,
+          "chapters": 119,
+          "characters": [
+            2016,
+            775
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "话本小说·免费章节",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "bookSourceUrl": "https://so.ihuaben.com",
+        "searchUrl": "https://so.ihuaben.com/search?keyword={{key}}",
+        "ruleSearch": {
+          "bookList": ".searchresult",
+          "name": "h2 a@text",
+          "bookUrl": "h2 a@href",
+          "author": "a.text-muted@text"
+        },
+        "ruleBookInfo": {
+          "name": "meta[property=og:novel:book_name]@content",
+          "author": "meta[property=og:novel:author]@content",
+          "tocUrl": "a[href^=/list/].0@href"
+        },
+        "ruleToc": {
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "chapterList": ".hb-chapter-item:not([class*=vip]):not(:has([class*=vip])):not(:has([class*=lock])) .col-title a[href*=/book/]"
+        },
+        "ruleContent": {
+          "content": "#contentsource p.dp, #contentsource .talkcontent .name, #contentsource .talkcontent p span, #contentsource p.passage-cosplay-text@textNodes"
+        }
+      },
+      "candidateList": "https://github.com/tickmao/Novel/blob/d5482b149a59e32c39fa911d4f6e64c25e658843/sources/legado/main/full-extended.json",
+      "sampleScope": "按书名检索，测试公开目录及每本前两章。"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "西游记",
+          "results": 10,
+          "chapters": 97,
+          "characters": [
+            643,
+            633
+          ]
+        },
+        {
+          "query": "小楼昨夜又春风",
+          "results": 10,
+          "chapters": 24,
+          "characters": [
+            550,
+            594
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "豆花文学·免费章节",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "bookSourceUrl": "https://www.douhuawenxue.com",
+        "searchUrl": "https://www.douhuawenxue.com/search?kd={{key}}",
+        "ruleSearch": {
+          "bookList": ".book-base",
+          "name": "h3.book_tt a@text",
+          "bookUrl": "h3.book_tt a@href",
+          "author": ".book_author@text##\\s*著$"
+        },
+        "ruleBookInfo": {
+          "name": "meta[property=og:novel:book_name]@content",
+          "author": "meta[property=og:novel:author]@content"
+        },
+        "ruleToc": {
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "chapterList": ".list-inline-3 li.list_item:not(:has([class*=lock])):not(:has([class*=vip])) > a[href*=/chapter/]"
+        },
+        "ruleContent": {
+          "content": "#J_chapterContent > p@textNodes"
+        }
+      },
+      "candidateList": "https://github.com/liufuyou/read/blob/69a7c2300d5f8abbd47eaba21e8f80c36bd30279/sources/yiove-novel.json",
+      "sampleScope": "按书名检索，测试公开目录及每本前两章。"
+    },
+    {
+      "checked": "2026-12-30",
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json",
+      "samples": [
+        {
+          "query": "水浒传",
+          "results": 9,
+          "chapters": 121,
+          "characters": [
+            1607,
+            6219
+          ]
+        },
+        {
+          "query": "西游记",
+          "results": 14,
+          "chapters": 101,
+          "characters": [
+            7780,
+            7671
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "看书网",
+        "bookSourceUrl": "https://www.kanshuw.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.kanshuw.com/search.php?q={{key}}",
+        "ruleSearch": {
+          "bookList": "dl dd h3 a",
+          "name": "text##^\\[[^\\]]*\\]",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": "h1@text"
+        },
+        "ruleToc": {
+          "chapterList": ".book_list2 li a",
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "nextTocUrl": "ul.pagination li.active + li a@href"
+        },
+        "ruleContent": {
+          "content": "article@html",
+          "nextContentUrl": "a#next[href~=_\\d+[.]html$]@href"
+        }
+      }
+    },
+    {
+      "checked": "2026-12-30",
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json",
+      "samples": [
+        {
+          "query": "西游记",
+          "results": 4,
+          "chapters": 101,
+          "characters": [
+            7121,
+            7214
+          ]
+        },
+        {
+          "query": "红楼梦",
+          "results": 4,
+          "chapters": 241,
+          "characters": [
+            3622,
+            3886
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "云书斋",
+        "bookSourceUrl": "https://www.yunshuzhai.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.yunshuzhai.com/search/result.html?searchkey={{key}}&page=1",
+        "ruleSearch": {
+          "bookList": "table td a[href^=/book/][href$=/]",
+          "name": "text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": "h1@text",
+          "tocUrl": "#chapter-list a[href$=/list/]@href"
+        },
+        "ruleToc": {
+          "chapterList": "main .grid a.truncate",
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "nextTocUrl": "main a:matchesOwn(^下一页$)@href"
+        },
+        "ruleContent": {
+          "content": "#novel-content@html"
+        }
+      }
+    },
+    {
+      "checked": "2026-12-30",
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json",
+      "samples": [
+        {
+          "query": "水浒传",
+          "results": 20,
+          "chapters": 120,
+          "characters": [
+            5580,
+            14064
+          ]
+        },
+        {
+          "query": "西游记",
+          "results": 32,
+          "chapters": 101,
+          "characters": [
+            7033,
+            7134
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "全文阅读",
+        "bookSourceUrl": "https://www.quanwenyuedu.io",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.quanwenyuedu.io/index.php?c=xs&a=search&keywords={{key}}",
+        "ruleSearch": {
+          "bookList": ".top h3 a",
+          "name": "text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": "h1@text",
+          "tocUrl": "a[href$=xiaoshuo.html]@href"
+        },
+        "ruleToc": {
+          "chapterList": "ul.list li a",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "#content@html"
+        }
+      }
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "西游记",
+          "results": 39,
+          "chapters": 100,
+          "characters": [
+            8102,
+            7866
+          ]
+        },
+        {
+          "query": "三国演义",
+          "results": 13,
+          "chapters": 120,
+          "characters": [
+            4880,
+            5986
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "世界名著网",
+        "bookSourceUrl": "https://www.shijiemingzhu.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.shijiemingzhu.com/modules/article/search.php?searchkey={{key}}&searchtype=all,{\"charset\":\"gbk\"}",
+        "ruleSearch": {
+          "bookList": "-ul.row li.l-1 a[href*=book/]",
+          "name": "text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": ".booknav2 h1@text",
+          "tocUrl": "a.more-btn[href^=/mulu/]@href"
+        },
+        "ruleToc": {
+          "chapterList": "ul#chapterList li a:not(:contains(每回概括))",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": ".txtnav@html##(?is)^.*?<div class=\"txtinfo[^>]*>.*?</div>"
+        }
+      },
+      "candidateList": "https://github.com/tickmao/Novel/blob/d5482b149a59e32c39fa911d4f6e64c25e658843/sources/legado/main/full-extended.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "西游记",
+          "results": 3,
+          "chapters": 101,
+          "characters": [
+            7513,
+            7470
+          ]
+        },
+        {
+          "query": "三国演义",
+          "results": 1,
+          "chapters": 120,
+          "characters": [
+            4907,
+            5859
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "读书网（国学名著）",
+        "bookSourceUrl": "https://www.dushu.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.dushu.com/search.aspx?rd={{key}}&f=0&r=3&t=0&p=1",
+        "ruleSearch": {
+          "bookList": ".searchlist .book-info h3 a[href^=/showbook/]",
+          "name": "text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": ".book-title h1@text"
+        },
+        "ruleToc": {
+          "chapterList": "table.booklist-table td a[href$=.html]",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": ".content_txt@html"
+        }
+      },
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "Dracula",
+          "results": 1,
+          "chapters": 27,
+          "characters": [
+            31091,
+            28517
+          ]
+        },
+        {
+          "query": "Emma",
+          "results": 1,
+          "chapters": 55,
+          "characters": [
+            17813,
+            9884
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "American Literature（英文小说）",
+        "bookSourceUrl": "https://americanliterature.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://americanliterature.com/searchpage?thesearch={{key}}",
+        "ruleSearch": {
+          "bookList": "ul.work-list a.work-title-link[href*=/book/]:not([href$=/summary])",
+          "name": "text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": ".book-header h1@text"
+        },
+        "ruleToc": {
+          "chapterList": "#chapter-toc-list .toc-chapter-link a",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "article.chapter-content > p@html"
+        }
+      }
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "Dracula",
+          "results": 2,
+          "chapters": 27,
+          "characters": [
+            30983,
+            28844
+          ]
+        },
+        {
+          "query": "Pride and Prejudice",
+          "results": 1,
+          "chapters": 61,
+          "characters": [
+            4319,
+            4468
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "Classic Bookshelf（英文小说）",
+        "bookSourceUrl": "https://www.classicbookshelf.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.classicbookshelf.com/library/search/?skw={{key}}",
+        "ruleSearch": {
+          "bookList": "td a[href~=^https://www.classicbookshelf.com/library/[^/]+/[^/]+/$]",
+          "name": "text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": "body > h1@text",
+          "author": "body > h2@text"
+        },
+        "ruleToc": {
+          "chapterList": "body > p > a[href~=^https://www.classicbookshelf.com/library/[^/]+/[^/]+/[0-9]+/$]",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "body > p.1@html"
+        }
+      }
     }
   ],
-  "supplementSha256": "10546e837dcac023cd37fc8d3236c79dd11e117a39bbfbffc132b50e945ef6d3"
+  "supplementSha256": "a1fc8615a94b9699aadaa16b01dee113322021b48949393d8cef4e50927d7fdd"
 }

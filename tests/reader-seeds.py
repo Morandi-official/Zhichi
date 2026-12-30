@@ -20,7 +20,9 @@ assert 0 < len(verified) <= len(rules)
 assert len(set(verified)) == len(verified)
 expected = [rules[num-1] for num in verified] + extra
 assert json.loads(payload) == [dict(rule, enabled=True, customOrder=i) for i,rule in enumerate(expected)]
-keys = {r['bookSourceUrl'].lower().rstrip('/') for r in rules}
+# A failed legacy rule may get a new, tested native replacement. Only
+# the selected rows are installed in MD3. The original index stays pinned.
+keys = {rules[i-1]['bookSourceUrl'].lower().rstrip('/') for i in verified}
 for row in extra:
     key = row['bookSourceUrl'].lower().rstrip('/')
     assert key not in keys
@@ -32,7 +34,15 @@ assert len(payload) <= 1024*1024
 rows = json.loads(payload)
 prefix = json.dumps(rows[:48], ensure_ascii=False, separators=(',', ':')).encode()
 assert sha256(prefix).hexdigest() == '651be86f571a8d2407824df7b45af083d9f11c4ca5529f83296556c70990f0b2'
-assert len(rows) >= 55
+previous = json.dumps(rows[:55], ensure_ascii=False, separators=(',', ':')).encode()
+assert sha256(previous).hexdigest() == '45272adbff2451e72592a653aa33a9687af0e38ed3198fdaa11a496f395f612e'
+assert len(rows) >= 73
+novels = {row['bookSourceUrl']: row for row in rows[55:]}
+jj = novels['https://m.jjwxc.net']
+assert 'gbk' in jj['searchUrl'].lower() and 'whole=1' in jj['ruleBookInfo']['tocUrl']
+assert ':not([class*=lock])' in jj['ruleToc']['chapterList']
+assert 'https://book.qq.com' in novels and 'https://www.xxsy.net' in novels
+assert all(len(row['samples']) >= 2 for row in listing['supplement'][16:])
 assert all(row['enabled'] and row['customOrder'] == i for i, row in enumerate(rows))
 assert len({row['bookSourceName'] for row in rows[48:]}) == len(rows)-48
 
