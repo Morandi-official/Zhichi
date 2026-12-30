@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">红果短剧</string>
+    <style name="MobileTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0D1521</item>
+        <item name="android:colorAccent">#FFCF69</item>
+        <item name="android:statusBarColor">#0D1521</item>
+        <item name="android:navigationBarColor">#0D1521</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

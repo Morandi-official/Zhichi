@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hongguotv.mobileqa">
+  <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="36" />
+  <application android:label="红果手机端自动验收"/>
+  <instrumentation android:name=".MobileAcceptance" android:targetPackage="com.hongguotv.senior" />
+</manifest>

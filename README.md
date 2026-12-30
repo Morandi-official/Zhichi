@@ -372,3 +372,9 @@ node tests/browse-video.mjs
 [下载 Android 测试版 1.0.0-beta6](https://github.com/Morandi-official/Zhichi/releases/tag/toutiao-v1.0.0-beta6) · [源码与构建说明](SeniorNews/README.md)
 
 独立安装，支持 Android 8.0 及以上。可大字阅读、连续听新闻和全屏看视频，支持横竖屏切换、本机推荐与内容筛选。使用 Android Studio 打开 `SeniorNews/` 即可单独构建。
+
+## 红果短剧
+
+[下载 Android 测试版 1.0.0-beta2](https://github.com/Morandi-official/Zhichi/releases/tag/hongguo-v1.0.0-beta2) · [手机端说明与构建步骤](Hongguo/kotlin-tv/mobile/README.md)
+
+支持横竖屏播放、自动连播、选集、收藏与观看记录。用 Android Studio 打开 `Hongguo/kotlin-tv/`，选择 `mobile` 模块。该子项目基于 [jycao2/hongguoTV](https://github.com/jycao2/hongguoTV)，沿用 [GPL-3.0](Hongguo/LICENSE) 许可。

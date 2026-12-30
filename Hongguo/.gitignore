@@ -1,0 +1,71 @@
+# Local machine and IDE files
+.DS_Store
+.idea/
+*.iml
+local.properties
+
+# Build and dependency output
+.gradle/
+.kotlin/
+build/
+dist/
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+*.apk
+*.aab
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+keystore.properties
+
+# 协议档案签名私钥：只在本机保留，丢了就用下一版 APK 换新公钥（绝不入库）
+/kotlin-tv/tools/profile-key.pem
+
+# Local captures and downloaded media
+/captures/
+/downloads/
+/tmp/
+icon-preview.png
+
+# Delivery artifacts, native intermediates, local runtime
+/outputs/
+/server/.local/
+.cxx/
+.externalNativeBuild/
+/ios/Pods/
+/ios/build/
+
+# 手机版为本地实验模块，不入库
+/kotlin-tv/app-phone/
+
+# ByteVC2 解码器配套仓库：自己的独立 git，本地开发用，不入库。
+# 内含 librempeg 第三方源码（765MB）、真实加密样本与取流证据，不适合公开仓库。
+# 需要改解码器时在本目录内单独提交；App 侧只消费它产出的 jniLibs/*.so。
+# 注意：git clean -xdf 会连带删除它，需要清理时用 `git clean -xdfe bytevc2_decoder`
+/bytevc2_decoder/
+
+# TV 版本地实验模块：解码器接线文件与 so 产物，不入库（同 bytevc2_decoder 策略）。
+# 编译开关：仅 -Pvc2test 构建把 src/vc2 挂进 source set，CI/正式版没有此目录也能编译。
+/kotlin-tv/app/src/vc2/
+
+# 本地调试产物：真实媒体样本、抓包证据、构建日志，不入库
+/kotlin-tv/*.mdl
+/kotlin-tv/dump_*.json
+/kotlin-tv/dump_*.txt
+/kotlin-tv/dump_capture/
+/kotlin-tv/gradle_*.log
+
+# Trae 本地会话记忆、技能与临时文档，一律不入库
+.trae/
+
+# 助手本地工作记忆（每日日志），不入库
+.workbuddy/
+
+# 助手自动生成的交接包（临时产物，每次生成会变），不入库
+docs/handover/
