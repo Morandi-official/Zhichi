@@ -22,15 +22,19 @@ print('TLS verified, remaining hours', int(left/3600))
 def check(path, code, present=b''):
     c.request('GET', path)
     response = c.getresponse()
-    data = response.read(256*1024)
+    data = response.read(1024*1024)
     print(path, response.status, len(data))
     assert response.status == code and present in data
     if code == 401:
         assert 'no-store' in response.getheader('Cache-Control','')
     return data
-check('/read/', 200, '智齿阅读'.encode())
-check('/read/reader.js', 200, b'function home(')
-check('/read/reader.css', 200, b'#gate')
+html = check('/read/', 200, b'id="app"').decode()
+assert '<title>阅读</title>' in html and 'apple-mobile-web-app-capable' in html
+assets = set(re.findall(r'\./(assets/[a-zA-Z0-9_.-]+\.(?:js|css))"', html))
+assert any(a.endswith('.js') for a in assets) and any(a.endswith('.css') for a in assets)
+for asset in sorted(assets):
+    assert len(check('/read/'+asset, 200))>20
+check('/read/favicon.ico', 200)
 check('/read/icon-180.png', 200, b'PNG')
 manifest = json.loads(check('/read/manifest.webmanifest', 200))
 assert manifest['display']=='standalone'
