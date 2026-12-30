@@ -71,7 +71,7 @@ def guard():
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
     package = sh('dumpsys', 'package', APP)
     version = os.environ.get('READER_VERSION', '166')
-    check(version in ('166', '179'), 'unreviewed-reader-version')
+    check(version in ('166', '180'), 'unreviewed-reader-version')
     check('versionCode='+version+' ' in package and
           'versionName=1.9.1-ci.'+version in package.split(), 'wrong-version')
     isolated()
@@ -211,11 +211,11 @@ def checked_sources(path, version):
         check(package.namelist().count(key) == 1, 'missing-single-catalogue')
         check(2 <= package.getinfo(key).file_size <= 1024*1024, 'catalogue-size')
         raw = package.read(key)
-    check(version in ('161', '166', '179'), 'unreviewed-catalogue')
+    check(version in ('161', '166', '180'), 'unreviewed-catalogue')
     rows = json.loads(raw)
     check(isinstance(rows, list) and len(rows) >= 48, 'no-sources')
     check(sha256(serialized(rows[:48])).hexdigest() == LEGACY_SHA256, 'legacy-rule-changed')
-    if version == '179':
+    if version == '180':
         check(raw == expected_sources(), 'candidate-rule-mismatch')
     else:
         check(len(rows) == 48 and sha256(raw).hexdigest() == LEGACY_SHA256, 'legacy-rule-mismatch')
@@ -684,6 +684,14 @@ def leave_paragraph():
 def search_fixture_books():
     step('two offline synthetic books on native shelf')
     rows = shelf_wait(at_fixture_shelf)
+    if os.environ.get('READER_VERSION') == '180':
+        step('explicit native reader sync entry without network or credentials')
+        sync = shelf_wait(lambda rows, blob: shelf_find(rows, '同步') and at_fixture_shelf(rows,blob))
+        shelf_tap(sync,'同步')
+        shelf_wait(lambda rows, blob: '连接网页书架' in blob and '#input' in blob and '下一步' in blob)
+        sh('input','keyevent','4')
+        rows=shelf_wait(at_fixture_shelf)
+        print('PASS native reader pairing UI with no account or upload before explicit confirmation',flush=True)
     step('native search no matches and close')
     shelf_query(shelf_open(rows), 'mistysunrise')
     rows = shelf_wait(lambda r, b: '未找到' in b and '已搜2本·6章·0处' in b)

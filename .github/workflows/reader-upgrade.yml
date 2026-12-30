@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
-      UPGRADE_VERSION: '179'
-      UPGRADE_NAME: '1.9.1-ci.179'
+      UPGRADE_VERSION: '180'
+      UPGRADE_NAME: '1.9.1-ci.180'
       CONFIRM_OFFLINE_UPGRADE: ${{ inputs.confirm_offline_upgrade }}
     permissions:
       contents: read
@@ -49,7 +49,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='17463162bef6c04d312e0659b6d56b8b4f0f3d53'
+          pinned='1aa27ad919afe17dbd40173522448bab6b665ddd'
           [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]
           git -C source fetch --quiet --no-tags --filter=blob:none origin "$pinned"
           git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 "$pinned"
