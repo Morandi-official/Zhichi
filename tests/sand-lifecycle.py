@@ -16,6 +16,8 @@ class Base {
 }
 class MainActivity extends Base {
     MainActivity sand=this,calls=this,cinema=this,dayMedia=this;
+    static class DayGesture { int resets; void clear(){resets++;} }
+    final DayGesture dayGesture=new DayGesture();
     long musicTouch,readerTouch;
     boolean musicAway,inCall;
     MainActivity musicFrames=this;
@@ -83,6 +85,7 @@ checks="""
         prompt=false;onResume();watch=true;onPause();onStop();
         assert visible&&!foreground&&ended==2;
         assert readerVoice.stopped==pauses;
+        assert dayGesture.resets==pauses;
         assert pauses==4&&stops==3&&starts==3&&resumes==4;
         System.out.println("Window handoff, real background, visible return, permissions and TV lifecycle passed");
     }
