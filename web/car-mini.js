@@ -36,7 +36,7 @@ export function mountMusicCard(pages,notice,holdMenu,active){
  // The whole launcher becomes several different tap targets when native
  // metadata arrives. Keep the touched layout through the synthetic click.
  // State/track changes on a visible transport are still handled immediately.
- let held=null,releaseTimer=0,deferred=false
+ let held=null,releaseTimer=0,deferred=false,transportPress=false
  function release(){
   clearTimeout(releaseTimer)
   held=null
@@ -46,6 +46,7 @@ export function mountMusicCard(pages,notice,holdMenu,active){
   if(!e.isPrimary||e.button!==0)return
   clearTimeout(releaseTimer)
   held=e.pointerId
+  transportPress=!!e.target.closest('.mini-keys,input')
  }
  function lift(e){
   if(held!==e.pointerId)return
@@ -61,6 +62,14 @@ export function mountMusicCard(pages,notice,holdMenu,active){
  window.addEventListener('pointerup',lift,true)
  window.addEventListener('pointercancel',lift,true)
  window.addEventListener('blur',release)
+ // Padding and time labels are part of the launcher too. Forward through
+ // the same button so the local gesture, visibility and launch checks apply.
+ // A drag off a transport key or slider must not launch a second Activity.
+ card.addEventListener('click',e=>{
+  if(e.defaultPrevented||e.target.closest('button,input,.mini-keys')||
+     (e.detail&&transportPress)||!ready()||open.disabled)return
+  open.click()
+ })
  function position(pos,duration){
   elapsed.textContent=clock(pos)
   total.textContent=clock(duration)
@@ -70,14 +79,24 @@ export function mountMusicCard(pages,notice,holdMenu,active){
  function show(s){
   const changed=state?.track!==s.track
   if(changed){drag=pending=null}
-  if(pending&&(pending.until<=performance.now()||pending.op==='play'&&s.playing||
-    pending.op==='pause'&&!s.playing||pending.op==='seek'&&Math.abs(s.pos-pending.pos)<1500))pending=null
+  // A successful bridge return only acknowledges enqueueing. Wait for
+  // the private player's own state. Never replay an unconfirmed skip.
+  if(pending){
+   const {op,pos,start,until}=pending
+   if(op==='play'&&s.playing||op==='pause'&&!s.playing&&!s.buffering||
+      op==='seek'&&Math.abs(s.pos-pos)<1500||
+      (op==='prev'||op==='next')&&start>3000&&s.pos<2000)pending=null
+   else if(performance.now()>=until){
+    pending=null
+    notice('网易云尚未确认操作，轻点歌名可打开播放器')
+   }
+  }
   if(!pending&&s.playing&&!state?.playing)holdMenu()
   state=s
   if(!card.isConnected)idle.replaceWith(card)
   card.dataset.miniTrack=s.track
   card.classList.toggle('is-playing',s.playing)
-  const name=s.title||'网易云音乐',by=s.buffering?'缓冲中…':s.artist||(s.playing?'正在播放':'已暂停')
+  const name=s.title||'网易云音乐',by=pending?pending.label:s.buffering?'缓冲中…':s.artist||(s.playing?'正在播放':'已暂停')
   if(title.textContent!==name)title.textContent=name
   if(artist.textContent!==by)artist.textContent=by
   if(cover!==s.cover){
@@ -96,7 +115,7 @@ export function mountMusicCard(pages,notice,holdMenu,active){
   next.disabled=!s.canNext||!!pending
   play.disabled=!(s.playing?s.canPause:s.canPlay)||!!pending
   timeline.hidden=!(s.duration>0)
-  slider.disabled=!s.canSeek||!!pending&&pending.op!=='seek'
+  slider.disabled=!s.canSeek||!!pending
   if(!drag&&!timeline.hidden){
    slider.max=s.duration
    slider.value=pending?.op==='seek'?pending.pos:s.pos
@@ -116,7 +135,7 @@ export function mountMusicCard(pages,notice,holdMenu,active){
   clearTimeout(timer)
   if(disposed)return
   if(!ready()){
-   drag=null;stop()
+   pending=drag=null;stop()
    // Visibility and native handoff events wake this immediately. A passive
    // follow surface may also leave without changing the Android lifecycle.
    schedule(1400);return
@@ -133,14 +152,20 @@ export function mountMusicCard(pages,notice,holdMenu,active){
    // controls mid-gesture, but never retain stale transport indefinitely.
    if(++missing>=5){
     if(held!==null&&card.isConnected)deferred=true
-    else reset()
+    else{
+     if(pending)notice('网易云播放会话已断开，轻点卡片重新打开')
+     reset()
+    }
    }
    schedule(missing<=5?190:1800)
   }
  }
- function reject(){
-  if(disposed||!card.isConnected)return
+ function reject(event){
+  if(!ready()||!card.isConnected)return
+  if(event&&(!pending||event.detail&&
+     (event.detail.track!==state?.track||event.detail.op!==pending.op)))return
   pending=null
+  if(state)show(state)
   notice('暂时无法操作，请点歌名打开网易云')
   schedule(60)
  }
@@ -148,7 +173,8 @@ export function mountMusicCard(pages,notice,holdMenu,active){
   if(!ready()||!track||!state||track!==state.track||pending)return
   if(miniNative(op,track,pos)!==true){reject();return}
   if(op==='play'||op==='prev'||op==='next')holdMenu()
-  pending={op,pos,until:performance.now()+1100}
+  const label={play:'正在播放…',pause:'正在暂停…',prev:'正在切歌…',next:'正在切歌…',seek:'正在定位…'}[op]
+  pending={op,pos,label,start:state.pos,until:performance.now()+1600}
   show(state)
   schedule(100)
  }

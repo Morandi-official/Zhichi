@@ -432,7 +432,7 @@ export function mountDay(root,self,notice,buzz,reading=false){
    const id=key();
    const r=rec={id,op,resolve,chunks:[]};
    if(!dayNative('media',{op,id})){
-    cancelCapture();notice('请重新点按');return
+    cancelCapture();notice(op==='photo'?'相册暂不可用，请重新打开日常':'无法启动录音，请检查麦克风权限');return
    }
    if(op==='record'){
     // Fallback for a dropped WebView event. Android owns the hard 60s cap.

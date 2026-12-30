@@ -473,7 +473,354 @@ export default {
           "content": "#chapter-body section p@html"
         }
       }
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "西游记",
+          "results": 14,
+          "chapters": 101,
+          "characters": [
+            7782,
+            7673
+          ]
+        },
+        {
+          "query": "三国演义",
+          "results": 6,
+          "chapters": 120,
+          "characters": [
+            4970,
+            5895
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "爱书网",
+        "bookSourceUrl": "https://www.aishuw.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.aishuw.com/search.php?q={{key}}",
+        "ruleSearch": {
+          "bookList": ".box.hot dl",
+          "name": "dd h3 a@text##^\\[[^\\]]+\\]",
+          "bookUrl": "dd h3 a@href",
+          "author": "dd.book_other span.0@text"
+        },
+        "ruleBookInfo": {
+          "name": ".info h1@text"
+        },
+        "ruleToc": {
+          "chapterList": ".book_list2 li a",
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "nextTocUrl": ".pagination li.active + li a@href"
+        },
+        "ruleContent": {
+          "content": "article.font_max@html",
+          "nextContentUrl": "#next[href*=_]@href"
+        }
+      },
+      "candidateList": "https://github.com/tickmao/Novel/blob/d5482b149a59e32c39fa911d4f6e64c25e658843/sources/legado/main/working.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "西游记",
+          "results": 30,
+          "chapters": 100,
+          "characters": [
+            7066,
+            7138
+          ]
+        },
+        {
+          "query": "红楼梦",
+          "results": 7,
+          "chapters": 120,
+          "characters": [
+            6863,
+            5742
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "新笔趣阁 · biquge7.xyz",
+        "bookSourceUrl": "https://www.biquge7.xyz",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.biquge7.xyz/search?keyword={{key}}&page=1",
+        "ruleSearch": {
+          "bookList": ".tui_1_item",
+          "name": ".title a@text##（石头记）$",
+          "bookUrl": ".title a@href",
+          "author": ".author@text"
+        },
+        "ruleBookInfo": {
+          "name": ".tits h1@text"
+        },
+        "ruleToc": {
+          "chapterList": "div.list ul li a",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": ".list_text .text@html"
+        }
+      },
+      "candidateList": "https://github.com/tickmao/Novel/blob/d5482b149a59e32c39fa911d4f6e64c25e658843/sources/legado/main/working.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "西游记",
+          "results": 3,
+          "chapters": 41,
+          "characters": [
+            9091,
+            19777
+          ]
+        },
+        {
+          "query": "三国演义",
+          "results": 2,
+          "chapters": 26,
+          "characters": [
+            20682,
+            22462
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "笔趣阁 · biquge.one",
+        "bookSourceUrl": "https://m.biquge.one",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://m.biquge.one/s.php,{\"method\":\"POST\",\"body\":\"keyword={{key}}&submit=搜索\"}",
+        "ruleSearch": {
+          "bookList": "div.recommend.mybook .hot_sale a",
+          "name": "p.title@text",
+          "bookUrl": "href",
+          "author": "p.author@text##^.*作者："
+        },
+        "ruleBookInfo": {
+          "name": "span.title@text",
+          "tocUrl": "h2 a:contains(完整目录)@href"
+        },
+        "ruleToc": {
+          "chapterList": "#chapterlist p a[href$=.html]",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "#chaptercontent@html"
+        }
+      },
+      "candidateList": "https://github.com/luanmuc/legado-book-sources/blob/1775cbf99746eb271dda1670330c5e2c74c573b6/books.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "封神演义",
+          "results": 2,
+          "chapters": 100,
+          "characters": [
+            3671,
+            7928
+          ]
+        },
+        {
+          "query": "道德经",
+          "results": 2,
+          "chapters": 82,
+          "characters": [
+            2388,
+            602
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "笔趣阁 · biquge555.net",
+        "bookSourceUrl": "https://www.biquge555.net",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.biquge555.net/search/?searchkey={{key}}",
+        "ruleSearch": {
+          "bookList": "ul.txt-list li .s2 a",
+          "name": "text",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": ".info h1@text"
+        },
+        "ruleToc": {
+          "chapterList": "#list li a",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "#content@html"
+        }
+      },
+      "candidateList": "https://github.com/tickmao/Novel/blob/d5482b149a59e32c39fa911d4f6e64c25e658843/sources/legado/main/working.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "西游记",
+          "results": 20,
+          "chapters": 101,
+          "characters": [
+            6973,
+            7092
+          ]
+        },
+        {
+          "query": "红楼梦",
+          "results": 20,
+          "chapters": 120,
+          "characters": [
+            7810,
+            5954
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "天天书吧 · ttshuba.cc",
+        "bookSourceUrl": "https://m.ttshuba.cc",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://m.ttshuba.cc/search.html,{\"method\":\"POST\",\"body\":\"searchkey={{key}}\"}",
+        "ruleSearch": {
+          "bookList": "ul.list li",
+          "name": "p.bookname a@text",
+          "bookUrl": "p.bookname a@href",
+          "author": "p.data a.0@text"
+        },
+        "ruleBookInfo": {
+          "name": ".detail p.name@text",
+          "author": "p.author a@text"
+        },
+        "ruleToc": {
+          "chapterList": "ul.read li a",
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "nextTocUrl": ".caption a:contains(下一页)@href"
+        },
+        "ruleContent": {
+          "content": ".content > p@html"
+        }
+      },
+      "candidateList": "https://github.com/tickmao/Novel/blob/d5482b149a59e32c39fa911d4f6e64c25e658843/sources/legado/main/working.json"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "libai",
+          "results": 1,
+          "chapters": 200,
+          "characters": [
+            37,
+            146
+          ]
+        },
+        {
+          "query": "dufu",
+          "results": 1,
+          "chapters": 200,
+          "characters": [
+            81,
+            63
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "古诗集（搜诗人拼音）",
+        "bookSourceUrl": "https://www.gushiji.cc",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.gushiji.cc/shiren/{{key}}/",
+        "ruleSearch": {
+          "bookList": ".position a[href^=/shiren/]:contains(诗词全集)",
+          "name": "text##诗词全集.*",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": ".gushi-info h1@text##的诗词全集.*"
+        },
+        "ruleToc": {
+          "chapterList": "ul.simple-shiciqu.main-data li > a[href^=/gushi/]",
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "nextTocUrl": "#pagenum li.active + li a@href"
+        },
+        "ruleContent": {
+          "content": "div.shicicontent@html"
+        }
+      },
+      "sampleScope": "按诗人拼音检索。每位核对前四页目录和前两首正文。"
+    },
+    {
+      "checked": "2026-12-30",
+      "samples": [
+        {
+          "query": "William Shakespeare",
+          "results": 6,
+          "chapters": 10,
+          "characters": [
+            1322,
+            492
+          ]
+        },
+        {
+          "query": "Edgar Allan Poe",
+          "results": 2,
+          "chapters": 10,
+          "characters": [
+            1675,
+            766
+          ]
+        }
+      ],
+      "source": {
+        "bookSourceName": "Poem Hunter（搜诗人·精选）",
+        "bookSourceUrl": "https://www.poemhunter.com",
+        "bookSourceType": 0,
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "searchUrl": "https://www.poemhunter.com/search/?q={{key}}",
+        "ruleSearch": {
+          "bookList": "#searchPoet a",
+          "name": ".phHashText@ownText##,",
+          "bookUrl": "href"
+        },
+        "ruleBookInfo": {
+          "name": ".phGeneralTitleDesc h1@text",
+          "tocUrl": ".phpsPageLink a:contains(Poems)@href"
+        },
+        "ruleToc": {
+          "chapterList": "#profilePoems .phlText a[href^=/poem/]",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": ".page-details .phcText@html"
+        }
+      },
+      "sampleScope": "按诗人的英文全名检索。收录作者页列出的十首精选。"
     }
   ],
-  "supplementSha256": "76350d16005c9c9ac54db61a548319d1887af2fb339384f6b4754ffa96a4f9c8"
+  "supplementSha256": "10546e837dcac023cd37fc8d3236c79dd11e117a39bbfbffc132b50e945ef6d3"
 }

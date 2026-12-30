@@ -24,7 +24,7 @@ final class DayMedia {
     static class MainActivity {
         int grant=-1,requests;
         boolean available=true;
-        boolean dayMediaAvailable(){return available;}
+        boolean dayMediaAvailable(boolean photo){return photo||available;}
         int checkSelfPermission(String permission){return grant;}
         void requestPermissions(String[] permissions,int request){
             assert permissions.length==1 && permissions[0].equals(MIC) && request==MIC_REQUEST;
@@ -61,7 +61,7 @@ final class DayMedia {
         assert m.prompting() && host.requests==1;
         m.cancelHold();m.pause();
         m.permission(MIC_REQUEST,new int[]{0});
-        assert "first/cancel".equals(m.state) && !m.prompting() && m.recordings==0;
+        assert "first/error".equals(m.state) && !m.prompting() && m.recordings==0;
         m.press(touch);m.action("record","second");
         m.permission(MIC_REQUEST,new int[]{-1});
         assert "second/error".equals(m.state) && !m.prompting() && m.recordings==0;
@@ -88,7 +88,7 @@ final class DayMedia {
         m.press(touch);m.action("record","latePermission");
         m.permission(MIC_REQUEST,new int[]{-1});assert m.active.recording;
         m.cancelHold();assert "latePermission/cancel".equals(m.state);
-        m.action("photo","picker");m.cancelHold();m.pause();
+        host.available=false;m.action("photo","picker");m.cancelHold();m.pause();
         assert m.photos==1 && m.active.photo && m.prompting();
         System.out.println("DayMedia controls: permission, release, slide, interruption, stale and missing events, photo picker passed");
     }

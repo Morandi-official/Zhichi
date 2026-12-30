@@ -94,9 +94,9 @@ public final class CarSession {
         if(present||life==null||!life.isBinderAlive()){miniClose();return "null";}
         return mini.status(host,new ComponentName(pkg,BROWSER),life,this::allowed);
     }
-    boolean miniControl(String op,String track,long pos){
+    boolean miniControl(String op,String track,long pos,Runnable rejected){
         IBinder life=openedProcess;
-        return !present&&life!=null&&life.isBinderAlive()&&mini.control(op,track,pos);
+        return !present&&life!=null&&life.isBinderAlive()&&mini.control(op,track,pos,rejected);
     }
     void miniClose(){mini.close();}
 

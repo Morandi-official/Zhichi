@@ -1,5 +1,6 @@
 """Run two isolated Chromium contexts against a temporary authenticated pair.
 From the project root run python3 -IB tests/partner-call.py /path/to/signed.apk
+Append --journal to test mixed posts instead of calls. Requires ffmpeg.
 Synthetic profiles, camera and microphone. The APK supplies the original page,
 styles and bundled JS. Only the ephemeral loopback service handles traffic.
 """
@@ -14,6 +15,51 @@ SRC=D.parent
 APK=zipfile.ZipFile(sys.argv[1])
 ORIGIN='https://appassets.androidplatform.net/ui/'
 LOOP=None
+journal=sys.argv[2:]==['--journal']
+assert journal or not sys.argv[2:]
+def journal_source():
+ # Only the attachment bridge is simulated. Both pages use the signed
+ # application code and its real API with a disposable loopback database.
+ import base64
+ def generate(*args):
+  body=subprocess.check_output(['ffmpeg','-loglevel','error','-f','lavfi','-i',*args,'pipe:1'])
+  return base64.b64encode(body).decode()
+ image=generate('color=c=blue:s=32x32','-frames:v','1','-c:v','mjpeg','-threads','1','-f','image2pipe')
+ # A seekable file includes the same finalized duration that the
+ # Android recorder writes. Fragmented MP4 has no usable movie duration.
+ with tempfile.TemporaryDirectory() as temp:
+  f=Path(temp)/'silence.m4a'
+  subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','anullsrc=r=24000:cl=mono',
+                  '-t','4','-c:a','aac','-movflags','+faststart',f],check=True)
+  voice=base64.b64encode(f.read_bytes()).decode()
+ return """(()=>{
+  if(top!==self)return;
+  const media=MEDIA;
+  const original=HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play=function(){
+   if(this.tagName==='AUDIO')window.testAudio=this;
+   return original.apply(this,arguments);
+  };
+  const send=(id,state,extra={})=>dispatchEvent(new CustomEvent('duoDay',{detail:{id,state,type:'dayMedia',...extra}}));
+  window.Duo={landscape(){},appOrientation(){},dayAction(token,k,args){
+   if(k==='take')return 'null';
+   if(k==='pending')return '[]';
+   if(k==='media'){
+    const {id,op}=JSON.parse(args);
+    setTimeout(()=>{
+     if(op==='record')return send(id,'recording');
+     if(op==='cancel')return send(id,'cancel');
+     if(op!=='stop'&&op!=='photo')throw Error('unexpected attachment');
+     const audio=op==='stop';
+     send(id,'processing');
+     send(id,'chunk',{data:audio?media.audio:media.image});
+     send(id,'result',{mime:audio?'audio/mp4':'image/jpeg',duration:audio?4:0});
+    },25);
+   }
+   return 'true';
+  }};
+ })()""".replace('MEDIA',json.dumps(dict(image=image,audio=voice)))
+
 stage='boot'
 errors=[]
 tasks=set()
@@ -51,7 +97,7 @@ async def main():
   if url==feed and route.request.method=='POST':
    assert re.fullmatch(r'ws://127[.]0[.]0[.]1:[0-9]+',LOOP)
    op=json.loads(route.request.post_data)['op']
-   assert op in ('list','calendar')
+   assert op in ('list','calendar') or journal and op in ('upload','publish','media')
    reply=await route.fetch(url='http'+LOOP[2:]+'/v1/day/feed',max_redirects=0,headers={'Origin':ORIGIN.removesuffix('/ui/'),'Content-Type':'text/plain;charset=UTF-8'})
    if reply.status==200:seen.append((op,token))
    else:errors.append('synthetic feed error '+str(reply.status))
@@ -115,6 +161,7 @@ async def main():
    tasks.discard(task)
    if not task.cancelled() and task.exception() and not isinstance(task.exception(),websockets.ConnectionClosed):errors.append('socket '+type(task.exception()).__name__)
   t.add_done_callback(ended)
+ stub=journal_source() if journal else None
  async with async_playwright() as pw:
   capture=os.environ.get("TEST_CAMERA_Y4M")
   source=["--use-file-for-fake-video-capture="+str(Path(capture).resolve(strict=True))] if capture else []
@@ -158,6 +205,7 @@ async def main():
      }
     };
    })()""".replace('INDEX',str(i)).replace('TOKEN',token))
+   if journal:await p.add_init_script(stub)
    await p.route('**/*',lambda route:load(route,token))
    await p.route_web_socket('**/*',lambda route:wire(route,state))
    await p.goto(start,wait_until='domcontentloaded')
@@ -181,9 +229,50 @@ async def main():
    log(label,counts)
   async def click(p,key):
    await p.locator('[data-action="'+key+'"]:visible').first.click(timeout=19000)
+  async def exchange(a,g):
+   for p in [a,g]:
+    await click(p,"day")
+    await p.locator('[data-day="compose"]:visible').first.wait_for()
+   for x in range(80):
+    if len({token for op,token in seen if op=='list'})==2:break
+    await asyncio.sleep(.15)
+   assert len({token for op,token in seen if op=='list'})==2
+   step('pair journals connected to isolated server')
+   for i,(p,q) in enumerate([(a,g),(g,a)]):
+    def btn(key):return p.locator('[data-day="'+key+'"]:visible').first
+    await btn('compose').tap()
+    name="isolated message "+str(i)
+    await p.locator('#mo-write').fill(name)
+    await btn('photo').tap()
+    await p.locator('.mo-thumbs img').wait_for()
+    await btn('mood').first.tap()
+    hold=btn('record')
+    await hold.scroll_into_view_if_needed()
+    box=await hold.bounding_box()
+    cdp=await p.context.new_cdp_session(p)
+    await cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[dict(x=int(box['x']+box['width']/2),y=int(box['y']+box['height']/2),id=1)]})
+    await p.wait_for_function("document.querySelector('[data-day=record]')?.textContent.includes('松开结束')")
+    await asyncio.sleep(.92)
+    await cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
+    await btn('hear').wait_for()
+    step('synthetic image, audio and text ready in signed UI '+str(i))
+    await btn('publish').tap()
+    await p.locator('#mo-feed').get_by_text(name,exact=True).first.wait_for()
+    step('published, looking for peer update '+str(i))
+    post=q.locator('article[data-post]').filter(has_text=name)
+    await post.wait_for()
+    await q.wait_for_function("s=>Array.from(document.querySelectorAll('article[data-post]')).some(p=>p.textContent.includes(s)&&p.querySelector('img[data-asset]')?.naturalWidth>0)",arg=name)
+    await post.locator('[data-day=listen]').tap()
+    await post.locator('[data-day=listen][aria-label^=停止]').wait_for()
+    await q.wait_for_function("()=>window.testAudio && testAudio.currentTime > 0.1 && !testAudio.paused")
+    await post.locator('[data-day=listen]').tap()
+    step('peer decoded image and started playback '+str(i))
+   assert [k for k,t in seen].count('upload')==4 and [k for k,t in seen].count('publish')==2
+   if errors:raise AssertionError()
   async def pair():
    step('signed APK, two authorized synthetic members')
    a=await client(900,636);g=await client(375,812)
+   if journal:return await exchange(a,g)
    async def mirrored():
     await a.locator('#bondToggle[aria-label="正在共享"]:disabled').wait_for()
     await g.locator('#bondToggle[aria-label="跟随中 · 停止"]').wait_for()
@@ -268,7 +357,8 @@ if __name__=='__main__':
      LOOP=match[1]
      asyncio.run(main())
     finally:node.terminate()
-  log('PASS APK','bonded consent, reconnect, profile/studio/favorites, journal, shelf, storage and drive, two-way remote pictures and independent exits')
+  if journal:log('PASS APK two-way mixed posts with audio playback and image decode')
+  else:log('PASS APK','bonded consent, reconnect, profile/studio/favorites, journal, shelf, storage and drive, two-way remote pictures and independent exits')
  except Exception as e:
   import traceback
   log('FAIL',stage,'line',traceback.extract_tb(e.__traceback__)[-1].lineno,'script lines',[f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename==__file__],type(e).__name__,errors[:5]);sys.exit(1)

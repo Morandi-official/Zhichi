@@ -314,9 +314,18 @@ def reviewed_supplement(listing):
         'www.diancang.xyz', 'www.51shucheng.net', 'www.classicalchineseliterature.org',
         'www.mingzhuxiaoshuo.com', 'www.txtduo.com', 'www.xiaoshuotxt.com',
         'standardebooks.org', 'etc.usf.edu', 'www.owleyes.org',
+        'www.aishuw.com', 'www.biquge7.xyz', 'm.biquge.one', 'www.biquge555.net',
+        'm.ttshuba.cc', 'www.gushiji.cc', 'www.poemhunter.com',
     }
     fields = {'bookSourceName', 'bookSourceUrl', 'bookSourceType', 'enabledCookieJar',
               'enabledExplore', 'searchUrl', 'ruleSearch', 'ruleBookInfo', 'ruleToc', 'ruleContent'}
+    # Do not inherit optional executable rules or request metadata from a source list.
+    selectors = {
+        'ruleSearch': ({'bookList', 'name', 'bookUrl'}, {'author'}),
+        'ruleBookInfo': ({'name'}, {'author', 'tocUrl'}),
+        'ruleToc': ({'chapterList', 'chapterName', 'chapterUrl'}, {'nextTocUrl'}),
+        'ruleContent': ({'content'}, {'nextContentUrl'}),
+    }
     for entry in batch:
         row = entry['source']
         url = row['bookSourceUrl']
@@ -325,6 +334,21 @@ def reviewed_supplement(listing):
               'Only plain-text reading sources are supported')
         check(url.startswith('https://') and url[8:] in hosts and row['searchUrl'].startswith(url+'/'),
               'Unreviewed supplemental endpoint')
+        for group, (required, optional) in selectors.items():
+            block = row[group]
+            check(isinstance(block, dict) and required <= set(block) <= required | optional
+                  and all(isinstance(v, str) and v.strip() for v in block.values()),
+                  'Invalid supplemental rule')
+        _, options, raw = row['searchUrl'].partition(',{')
+        check(row['searchUrl'].count('{{key}}') == 1, 'Missing search term')
+        if options:
+            request = json.loads('{' + raw)
+            check(isinstance(request, dict) and set(request) <= {'method', 'body', 'charset'}
+                  and all(isinstance(v, str) for v in request.values())
+                  and request.get('charset', 'utf-8').lower() in ('gbk', 'utf-8')
+                  and (request.get('method', 'GET') == 'GET' and 'body' not in request
+                       or request.get('method') == 'POST' and '{{key}}' in request.get('body', '')),
+                  'Unreviewed request options')
         check(not re.search(r'(?i)@js:|<js|javascript:|webview|@put:|@get:|@set:|\{\{(?!key\}\})',
                             json.dumps(row)), 'Only declarative rules are supported')
         samples = entry['samples']

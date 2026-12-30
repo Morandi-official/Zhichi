@@ -41,11 +41,13 @@ final class CarMini {
         Frame frame=current.frame;
         return frame==null?"null":frame.json(now);
     }
-    synchronized boolean control(String op,String track,long pos){
+    synchronized boolean control(String op,String track,long pos,Runnable rejected){
         Watch w=current;
         Frame f=w==null?null:w.frame;
         if(f==null||!f.item.key.equals(track)||!f.accepts(op,pos))return false;
-        return w.io.post(()->w.send(f.item,op,pos));
+        return w.io.post(()->{
+            if(current==w&&!w.send(f.item,op,pos))rejected.run();
+        });
     }
     synchronized void close(){
         retryAt=0;
@@ -70,6 +72,7 @@ final class CarMini {
         MediaController player;
         Item item;
         PlaybackState state;
+        int request;
         final MediaController.Callback events=new MediaController.Callback(){
             @Override public void onSessionDestroyed(){drop(Watch.this,2500);}
             @Override public void onPlaybackStateChanged(PlaybackState value){
@@ -121,15 +124,26 @@ final class CarMini {
         void update(){
             frame=item!=null&&Frame.active(state)?new Frame(item,state):null;
         }
-        void send(Item expected,String op,long pos){
-            if(current!=this||player==null||item==null||!item.key.equals(expected.key))return;
+        void readSession(){
+            item=Item.read(player.getMetadata(),item);
+            state=player.getPlaybackState();
+            update();
+        }
+        void confirm(int id,String expected){
+            // A remote service can miss a state callback during an Activity
+            // handoff. Read its snapshot on this Binder worker only. Do not
+            // send a second command, especially next/prev, to repair the UI.
+            if(current!=this||player==null||request!=id||item==null||!item.key.equals(expected))return;
+            try{readSession();}
+            catch(RuntimeException unavailable){drop(this,2500);}
+        }
+        boolean send(Item expected,String op,long pos){
+            if(current!=this||player==null||item==null||!item.key.equals(expected.key))return false;
             try{
                 // Recheck before acting even if the UI has not seen the new
                 // song yet. Do not turn a delayed pause into a toggle.
-                item=Item.read(player.getMetadata(),item);
-                state=player.getPlaybackState();
-                update();
-                if(current!=this||frame==null||!item.key.equals(expected.key)||!frame.accepts(op,pos))return;
+                readSession();
+                if(current!=this||frame==null||!item.key.equals(expected.key)||!frame.accepts(op,pos))return false;
                 MediaController.TransportControls c=player.getTransportControls();
                 switch(op){
                     case "play":c.play();break;
@@ -137,8 +151,13 @@ final class CarMini {
                     case "prev":c.skipToPrevious();break;
                     case "next":c.skipToNext();break;
                     case "seek":c.seekTo(pos);break;
+                    default:return false;
                 }
-            }catch(RuntimeException unavailable){drop(this,2500);}
+                int id=++request;
+                String sent=item.key;
+                io.postDelayed(()->confirm(id,sent),420);
+                return true;
+            }catch(RuntimeException unavailable){drop(this,2500);return false;}
         }
         void release(){
             try{if(player!=null)player.unregisterCallback(events);}catch(RuntimeException ignored){}
@@ -158,8 +177,16 @@ final class CarMini {
             artist=label(m,MediaMetadata.METADATA_KEY_ARTIST,MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
             long length=m.getLong(MediaMetadata.METADATA_KEY_DURATION);
             duration=length>0&&length<=86400000?length:0;
-            boolean same=old!=null&&java.util.Objects.equals(id,old.id)&&title.equals(old.title)&&
-                    artist.equals(old.artist)&&duration==old.duration;
+            // The car player publishes a partial track, then fills in the
+            // artist, title or length. Keep a finger-down lease through that
+            // update only for the same positive catalogue ID. A contradictory
+            // value, URI or absent ID still requires a strict comparison.
+            boolean identified=id!=null&&id.matches("[1-9][0-9]{0,18}")&&
+                    (id.length()<19||id.compareTo("9223372036854775807")<=0);
+            boolean same=old!=null&&java.util.Objects.equals(id,old.id)&&
+                    (title.equals(old.title)||identified&&old.title.isEmpty())&&
+                    (artist.equals(old.artist)||identified&&old.artist.isEmpty())&&
+                    (duration==old.duration||identified&&old.duration==0);
             key=same?old.key:Long.toString(revision.incrementAndGet());
             cover=Cover.read(m,old==null?null:old.cover);
         }
@@ -222,14 +249,14 @@ final class CarMini {
         // 6.2.81 implements these five callbacks, but commonly leaves the
         // whole actions mask unset. Respect a non-empty mask when present.
         boolean accepts(String op,long pos){
-            if(!playing&&!paused||op==null||!"seek".equals(op)&&pos!=0)return false;
+            if(op==null||!"seek".equals(op)&&pos!=0)return false;
             long mask=state.getActions(),bit;
             switch(op){
-                case "play":if(!paused)return false;bit=PlaybackState.ACTION_PLAY;break;
-                case "pause":if(!playing)return false;bit=PlaybackState.ACTION_PAUSE;break;
+                case "play":if(!paused)return false;bit=PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PLAY_PAUSE;break;
+                case "pause":if(!playing)return false;bit=PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE;break;
                 case "prev":bit=PlaybackState.ACTION_SKIP_TO_PREVIOUS;break;
                 case "next":bit=PlaybackState.ACTION_SKIP_TO_NEXT;break;
-                case "seek":if(pos<0||pos>=item.duration||state.getPosition()<0)return false;bit=PlaybackState.ACTION_SEEK_TO;break;
+                case "seek":if(!playing&&!paused||pos<0||pos>=item.duration||state.getPosition()<0)return false;bit=PlaybackState.ACTION_SEEK_TO;break;
                 default:return false;
             }
             return mask==0||(mask&bit)!=0;

@@ -36,6 +36,9 @@ class MainActivity extends Base {
     static class Build {static class VERSION {static int SDK_INT=35;}}
     static class SystemClock {static long time=5000;static long uptimeMillis(){return time;}}
     static class DayVoice {static int TOUCH=1;}
+    static class DayGesture {boolean touch(MotionEvent e,int action,boolean valid){return valid;}}
+    DayGesture dayGesture=new DayGesture();
+    boolean mediaHost(){return true;}
     @interface JavascriptInterface {}
     Object stage=new Object(), storageOwner;
     MainActivity calls=this, photos=this, cinema=this, sand=this, dayMedia=this, readerVoice=this,
@@ -92,7 +95,7 @@ class MainActivity extends Base {
             return this;
         }
     }
-    static class JSONObject {JSONObject(String s){}}
+    static class JSONObject {JSONObject(String s){}static String quote(String s){return s;}}
     MainActivity readerFiles=this,readerFetch=this;
     int readerLaunches,picks;
     boolean allows(String t){return authorized && "local".equals(t);}
@@ -127,12 +130,14 @@ class MainActivity extends Base {
     void tap(int down,int move,int up){send(0,down);send(2,move);send(1,up);}
     boolean open(){return musicAction("local","open","");}
     boolean read(){return readerAction("local","native","");}
-    int localControls;
+    int localControls,rejections;
     boolean visible(){return false;}
     void miniClose(){}
     String miniStatus(){return "ok";}
-    boolean miniControl(String op,String track,int pos){localControls++;return true;}
-    void evaluateJavascript(String script,Object cb){throw new AssertionError();}
+    boolean miniControl(String op,String track,int pos,Runnable rejected){localControls++;return true;}
+    void evaluateJavascript(String script,Object cb){
+        assert script.contains("duoMusicMiniRejected")&&script.contains("track:4,op:");rejections++;
+    }
     String local(){return musicMini("local","pause","4",0);}
     void checkMini(){
         assert "ok".equals(musicMini("local","status","",0));
@@ -155,9 +160,9 @@ class MainActivity extends Base {
         assert !"true".equals(musicMini("local","seek","4",-1));
         assert !"true".equals(musicMini("local","next","4",42000));
         assert "true".equals(musicMini("local","seek","4",42000));
-        focused=false;ui.run();focused=true;
+        focused=false;ui.run();ui.run();focused=true;assert rejections==1;
         tap(0,0,0);assert "true".equals(local());authorized=false;ui.run();authorized=true;
-        tap(0,0,0);assert "true".equals(local());SystemClock.time+=2201;ui.run();
+        tap(0,0,0);assert "true".equals(local());SystemClock.time+=2201;ui.run();ui.run();assert rejections==2;
         tap(0,0,0);assert "true".equals(local());foreground=false;ui.run();
         assert localControls==8 && "null".equals(musicMini("local","status","",0));
         System.out.println("PASS local playback tap / overlay, stale, background and cross-role rejection");
