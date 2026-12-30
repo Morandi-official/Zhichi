@@ -167,7 +167,7 @@ final class UpgradeGate {
         need(seed||save||before||after||again);
         JSONObject expected=catalogue(test);
         int code=expected.getInt("code");
-        need((code==166 || code==176) && ctx.getPackageManager().getPackageInfo(HOST,0)
+        need((code==166 || code==177) && ctx.getPackageManager().getPackageInfo(HOST,0)
                 .getLongVersionCode()==(seed||save?161:code));
         stage="identity";
         SharedPreferences qa=ctx.getSharedPreferences("ephemeral_update_probe",0);

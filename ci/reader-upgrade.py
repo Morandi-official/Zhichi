@@ -37,7 +37,7 @@ def guard(code):
          'CONFIRM_OFFLINE_UPGRADE':'true'}
     check(all(os.getenv(k)==v for k,v in env.items()) and r['SERIAL']==env['ANDROID_SERIAL'],'hosted-only')
     check(Path.cwd()==Path(os.environ['RUNNER_TEMP']) and APP=='cn.twoplay.arcade.unity','scratch-only')
-    check(os.environ['UPGRADE_VERSION'] in ('166','176') and code in ('161',os.environ['UPGRADE_VERSION']),'pin')
+    check(os.environ['UPGRADE_VERSION'] in ('166','177') and code in ('161',os.environ['UPGRADE_VERSION']),'pin')
     check(sh('getprop','ro.kernel.qemu')=='1' or sh('getprop','ro.boot.qemu')=='1','emulator-only')
     check(sh('getprop','ro.build.version.sdk')=='35' and 'Physical size: 540x1200' in sh('wm','size'),'wrong-screen')
     name='1.9.0' if code=='161' else os.environ['UPGRADE_NAME']

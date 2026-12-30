@@ -71,7 +71,7 @@ def guard():
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
     package = sh('dumpsys', 'package', APP)
     version = os.environ.get('READER_VERSION', '166')
-    check(version in ('166', '176'), 'unreviewed-reader-version')
+    check(version in ('166', '177'), 'unreviewed-reader-version')
     check('versionCode='+version+' ' in package and
           'versionName=1.9.1-ci.'+version in package.split(), 'wrong-version')
     isolated()
@@ -211,11 +211,11 @@ def checked_sources(path, version):
         check(package.namelist().count(key) == 1, 'missing-single-catalogue')
         check(2 <= package.getinfo(key).file_size <= 1024*1024, 'catalogue-size')
         raw = package.read(key)
-    check(version in ('161', '166', '176'), 'unreviewed-catalogue')
+    check(version in ('161', '166', '177'), 'unreviewed-catalogue')
     rows = json.loads(raw)
     check(isinstance(rows, list) and len(rows) >= 48, 'no-sources')
     check(sha256(serialized(rows[:48])).hexdigest() == LEGACY_SHA256, 'legacy-rule-changed')
-    if version == '176':
+    if version == '177':
         check(raw == expected_sources(), 'candidate-rule-mismatch')
     else:
         check(len(rows) == 48 and sha256(raw).hexdigest() == LEGACY_SHA256, 'legacy-rule-mismatch')

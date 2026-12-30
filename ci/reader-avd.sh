@@ -32,13 +32,13 @@ source "$base/reader-boot.sh"
 test "$PWD" = "$RUNNER_TEMP"
 test "$ANDROID_SERIAL" = emulator-5554
 # Shared with the car and device-handoff harnesses. Their pinned build
-# remains 166. Only a reader job explicitly pinned to 176 may test 176.
+# remains 166. Only a reader job explicitly pinned to 177 may test 177.
 case "${READER_VERSION:-166}" in
   166)
     test "$version" = 166
     ;;
-  176)
-    test "$version" = 176
+  177)
+    test "$version" = 177
     ;;
   *) exit 1 ;;
 esac
