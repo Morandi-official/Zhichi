@@ -1,8 +1,12 @@
 """Two private bookshelves. Only the server may convert a source result to a link."""
 import base64, collections, hashlib, hmac, json, os, re, secrets, tempfile, threading, time
 from pathlib import Path
+from copy import deepcopy
+import cross
+from cross import LABELS, catalogue
+import engine as rules
 
-MAX = 2 * 1024 * 1024
+MAX = 6 * 1024 * 1024
 LIFE = 90 * 24 * 3600
 COOKIE = '__Secure-zhichi-books'
 def pack(data):
@@ -128,7 +132,7 @@ class Library:
         for uid in (1, 2):
             self.load(uid)
 
-    def open_session(self, code, ip):
+    def open_session(self, code, ip, native=False):
         self.rates.allow(('code',ip), 12, 4)
         self.rates.allow(('code','*'), 80, 30)
         require(isinstance(code,str) and len(code)<80)
@@ -144,18 +148,20 @@ class Library:
         with self.lock:
             now = int(time.time())
             tokens = {k:v for k,v in self.tokens.items() if v[1] > now}
-            prior = sorted((v[1],k) for k,v in tokens.items() if v[0]==account)
+            prior = sorted((v[1],k) for k,v in tokens.items() if v[0]==account and (len(v)>3 and v[3])==native)
             for _,key in prior[:-9]:
                 tokens.pop(key)
-            tokens[sid] = [account,now+LIFE,self.codes[account-1].hex()]
+            tokens[sid] = [account,now+LIFE,self.codes[account-1].hex(),native]
             atomic(self.sessions, pack(tokens))
             self.tokens = tokens
         return account, raw
 
-    def auth(self, cookie, close=False):
+    def auth(self, cookie, close=False, native=False):
         sid = hashlib.sha256(cookie.encode()).hexdigest()
         with self.lock:
             v = self.tokens.get(sid)
+            if v and bool(len(v)>3 and v[3])!=native:
+                v=None
             if close:
                 if v:
                     tokens = self.tokens.copy()
@@ -166,23 +172,26 @@ class Library:
         require(v and v[1]>time.time() and v[2]==self.codes[v[0]-1].hex(),401,'请使用专属阅读码登录')
         return v[0]
 
-    def stamp(self, uid, source, purpose, url):
+    def stamp(self, uid, source, purpose, url, custom=None):
+        if source>73:
+            require(custom and source in custom,403)
+            purpose += ":"+custom[source]["digest"]
         raw = url.encode()
         tag = mac(self.key, f'{uid}:{source}:{purpose}:'.encode()+raw)
         token = b64(raw)+'.'+b64(tag)
         require(len(token)<=4096, 422, '书源返回的链接过长')
         return token
 
-    def unpack(self, uid, source, purpose, token):
+    def unpack(self, uid, source, purpose, token, custom=None):
         require(isinstance(token,str) and len(token)<=4096 and re.fullmatch(r'[\w-]+\.[\w-]{43}', token, re.ASCII))
         try:
             url = base64.urlsafe_b64decode(token.split('.')[0]+'===').decode()
         except (UnicodeError, ValueError):
             raise Error(400, '链接无效') from None
-        require(hmac.compare_digest(self.stamp(uid,source,purpose,url), token),403,'请从自己的书架重新打开')
+        require(hmac.compare_digest(self.stamp(uid,source,purpose,url,custom), token),403,'请从自己的书架重新打开')
         return url
 
-    def validate(self, uid, state):
+    def validate(self, uid, state, custom=None):
         require(isinstance(state,dict) and set(state)=={'shelf','settings'})
         items = state['shelf']
         require(isinstance(items,list) and len(items)<=1500 and isinstance(state['settings'],dict))
@@ -192,63 +201,124 @@ class Library:
             require(book['id'] not in seen and isinstance(book.get('name'),str) and book['name'].strip())
             require(book['id'] not in ('__proto__','constructor','prototype'))
             seen.add(book['id'])
-            require(type(book.get('source')) is int and book['source'] in self.ids)
-            self.unpack(uid,book['source'],'book',book.get('url'))
+            sid=book.get('source')
+            require(type(sid) is int and (sid in self.ids or (custom and sid in custom)))
+            self.unpack(uid,sid,'book',book.get('url'),custom)
+            require(isinstance(book.get('bookmarks',[]),list))
+            for m in book.get('bookmarks',[]):
+                require(isinstance(m,dict) and type(m.get('chapter')) is int)
+                require(all(type(m.get(k,0)) is int for k in ('position','updated')))
+                require(all(type(m.get(k,'')) is str for k in ('note','excerpt','title')))
 
     def load(self, uid):
         file = self.root/(str(uid)+'.json')
         try:
             data = json.loads(file.read_bytes())
         except FileNotFoundError:
-            return dict(revision=0, state=dict(shelf=[],settings={}))
+            return dict(revision=0,state=dict(shelf=[],settings={}))
         require(type(data.get('revision')) is int and data['revision']>0, 503, '书架数据待恢复')
-        self.validate(uid,data['state'])
-        return dict(revision=data['revision'],state=data['state'])
+        self.validate(uid,data['state'],catalogue(data))
+        return data
+
+    def commit(self,uid,slot):
+        self.validate(uid,slot['state'],catalogue(slot))
+        slot.update(revision=slot['revision']+1,updated=int(time.time()))
+        require(len(pack(slot['state']))<=2*1024*1024,413,'书架数据太大，请减少书签或藏书数量')
+        obj=pack(slot)
+        require(len(obj)<=MAX,413,'同步内容过大，原数据已保留')
+        atomic(self.root/(str(uid)+'.json'),obj)
+
+    def present(self,uid,data):
+        return dict(user=LABELS[uid-1], sources=cross.summary(self.sources,catalogue(data)),
+                    nativeSkipped=data.get('nativeSkipped',0),revision=data['revision'],state=data['state'])
 
     def session(self, uid):
-        return dict(user=('读者一','读者二')[uid-1], sources=self.sources, **self.load(uid))
+        return self.present(uid,self.load(uid))
 
     def save(self, uid, body):
         self.rates.allow(('save',uid),80,100)
         new = body.get('state')
-        self.validate(uid,new)
         with self.lock:
             cur = self.load(uid)
+            self.validate(uid,new,catalogue(cur))
             version = body.get('revision')
             require(type(version) is int)
             if cur['state']==new:
                 return dict(revision=cur['revision'])
             if version!=cur['revision']:
-                raise Error(409,'另一台设备已更新书架',**cur)
+                raise Error(409,'另一台设备已更新书架',**self.present(uid,cur))
             require(not cur['state']['shelf'] or new['shelf'] or body.get('confirmEmpty') is True,409,
                     '请先同步书架再删除最后一本书')
-            obj = pack(dict(state=new,revision=version+1,updated=int(time.time())))
-            require(len(obj)<=MAX,413,'书架太大了，请减少书签或藏书数量')
-            atomic(self.root/(str(uid)+'.json'),obj)
-            return dict(revision=version+1)
+            cur['state']=new
+            self.commit(uid,cur)
+            return dict(revision=cur['revision'])
+
+    def add_rules(self,uid,body):
+        self.rates.allow(('import',uid),10,10)
+        new=body.get('rules')
+        require(type(new) is list and 0<len(new)<=100,400,'一次可导入 1 至 100 条书源')
+        with self.lock:
+            data=self.load(uid)
+            custom=catalogue(data)
+            added,skipped=cross.append_sources(data,custom,new)
+            if added:
+                self.commit(uid,data)
+            return dict(sources=cross.summary(self.sources,custom),added=added,skipped=skipped,
+                        revision=data['revision'])
+
+    def mobile(self,uid,body):
+        self.rates.allow(('native',uid),40,50)
+        version=body.get('revision')
+        require(type(version) is int)
+        with self.lock:
+            data=self.load(uid)
+            if body.get('probe') is True:
+                return dict(unchanged=data['revision']==version)
+            state=body.get('state')
+            require(type(state) is dict and type(state.get('books')) is list and
+                    type(state.get('sources',[])) is list)
+            require(len(state['books'])<=1500 and len(state.get('sources',[]))<=1500,413,'同步条目过多')
+            updated=deepcopy(data)
+            result=cross.native_merge(self,uid,updated,catalogue(updated),state,version)
+            require(len(pack(result))<8*1024*1024-256,413,'同步内容太大')
+            if updated!=data:
+                self.commit(uid,updated)
+            return dict(revision=updated['revision'],**result)
 
     def request(self, uid, op, body):
         if op=='session':
             return self.session(uid)
         if op=='save':
             return self.save(uid,body)
+        if op=='import':
+            return self.add_rules(uid,body)
         require(op in ('search','toc','chapter'),404)
         self.rates.allow((op,uid),80 if op=='search' else 42,100 if op=='search' else 60)
         source = body.get('source')
-        require(type(source) is int and source in self.ids)
+        require(type(source) is int and source>0)
+        custom=catalogue(self.load(uid)) if source>73 else {}
+        require(source in self.ids or source in custom)
         if op=='search':
+            require(source not in cross.RETIRED,410,'该书源含付费章节，已从搜索移除')
             key = body.get('key')
             require(isinstance(key,str))
             arg = ' '.join(key.split())
             require(0<len(arg)<=80 and not re.search(r'[\x00-\x1f\x7f]',arg))
         else:
-            arg = self.unpack(uid, source, 'book' if op=='toc' else 'chapter',body.get('url'))
+            arg = self.unpack(uid, source, 'book' if op=='toc' else 'chapter',body.get('url'),custom)
+        options={}
+        cache_id=(op,source,arg)
+        if source in custom:
+            spec=custom[source]
+            require(spec['web'],422,spec['reason'])
+            options=dict(custom=spec['rule'])
+            cache_id+=(uid,spec['digest'])
         try:
-            raw = self.cache.get((op,source,arg),lambda:getattr(self.engine,op)(source,arg))
+            raw = self.cache.get(cache_id,lambda:getattr(self.engine,op)(source,arg,**options))
         except self.engine.SourceError as exc:
             raise Error(502,str(exc)) from None
         def record(row, kind):
-            value = dict(name=row['name'][:260],url=self.stamp(uid,source,kind,row['url']))
+            value = dict(name=row['name'][:260],url=self.stamp(uid,source,kind,row['url'],custom))
             if kind=='book':
                 value['author']=(row.get('author') or '')[:160]
             return value

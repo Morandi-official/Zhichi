@@ -31,6 +31,15 @@ import java.util.zip.ZipFile;
 final class ReaderSeeds {
     private static final String TAG="ReaderSeeds";
     private static final String SEEN="zhichi_reader_seeds";
+    // Positions in the append-only ci.179 catalogue, one-based. Keep reader/sources.json
+    // intact: old book/source links and earlier batch digests depend on these indices.
+    private static final int[] RETIRED={4,56,57,58,59,60,61,62,63,64,66};
+    private static final String RETIREMENT="policy:default-sources:"+java.util.Arrays.toString(RETIRED);
+    private static boolean retired(int ordinal){
+        for(int id:RETIRED)if(ordinal==id)return true;
+        return false;
+    }
+
     private static final int LIMIT=1024*1024;
     private static final AtomicBoolean started=new AtomicBoolean();
 
@@ -56,7 +65,7 @@ final class ReaderSeeds {
             stage=1;
             ClassLoader loader=app.getClass().getClassLoader();
             Store store=new Store(loader);
-            if(!store.applied(batch)){
+            if(!store.applied(batch)||!store.applied(RETIREMENT)){
                 stage=2;
                 List<?> rules=parse(loader,json);
                 stage=3;
@@ -71,7 +80,7 @@ final class ReaderSeeds {
         }
     }
 
-    private static byte[] read(String sourceDir) throws Exception {
+    static byte[] read(String sourceDir) throws Exception {
         try(ZipFile apk=new ZipFile(sourceDir)) {
             ZipEntry part=apk.getEntry("reader/sources.json");
             if(part==null||part.getSize()<2||part.getSize()>LIMIT)throw new IllegalArgumentException();
@@ -164,10 +173,34 @@ final class ReaderSeeds {
             });
         }
 
+        // Earlier releases recorded a URL claim even when it already belonged to
+        // the user. It cannot prove ownership. Never delete a row. The BookSource
+        // equals() override compares URLs only. Compare the 33 actual constructor
+        // fields (including all nested rules) through this release's typed Room DAO.
+        private void disableOriginal(Object expected,String url){
+            try{
+                Object row=dao.getClass().getMethod("d",String.class).invoke(dao,url);
+                if(row==null)return;
+                for(int i=1;i<=33;i++){
+                    Method field=entity.getMethod("component"+i);
+                    if(!java.util.Objects.equals(field.invoke(expected),field.invoke(row)))return;
+                }
+            }catch(ReflectiveOperationException | LinkageError unsupported){
+                // No reliable match means no permission to modify an old source.
+                return;
+            }
+            try(SQLiteStatement stop=db.compileStatement("UPDATE book_sources SET enabled=0 WHERE bookSourceUrl=? AND enabled=1")){
+                stop.bindString(1,url);
+                stop.executeUpdateDelete();
+            }
+        }
+
         private void write(String batch,List<?> rules,List<String> ids,Set<String> distinct){
             if(!db.inTransaction())throw new IllegalStateException();
             db.execSQL("CREATE TABLE IF NOT EXISTS "+SEEN+"(id TEXT NOT NULL PRIMARY KEY) WITHOUT ROWID");
-            if(applied(batch))return;
+            boolean installed=applied(batch);
+            boolean migrate=!applied(RETIREMENT);
+            if(installed&&!migrate)return;
             Set<String> existing=new HashSet<>();
             // The upstream manager can normalize duplicate customOrder values.
             // Append new sources after user rows, never reorder the user's list.
@@ -189,7 +222,12 @@ final class ReaderSeeds {
                 for(int i=0;i<ids.size();i++){
                     String id=ids.get(i);
                     claim.bindString(1,id);
-                    if(claim.executeUpdateDelete()!=1||existing.contains(id))continue;
+                    boolean fresh=claim.executeUpdateDelete()==1;
+                    if(retired(i+1)){
+                        if(migrate&&!fresh&&existing.contains(id))disableOriginal(rules.get(i),id);
+                        continue;
+                    }
+                    if(installed||!fresh||existing.contains(id))continue;
                     // SourceHelp.adjustSortNumber() renumbers every source
                     // outside +/-99999 or on duplicate positions. Use an empty
                     // slot if the user already occupies the upper boundary.
@@ -212,8 +250,14 @@ final class ReaderSeeds {
                     try{insert.invoke(dao,rows);}
                     catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
                 }
-                claim.bindString(1,batch);
-                if(claim.executeUpdateDelete()!=1)throw new IllegalStateException();
+                if(!installed){
+                    claim.bindString(1,batch);
+                    if(claim.executeUpdateDelete()!=1)throw new IllegalStateException();
+                }
+                if(migrate){
+                    claim.bindString(1,RETIREMENT);
+                    if(claim.executeUpdateDelete()!=1)throw new IllegalStateException();
+                }
             }
         }
     }

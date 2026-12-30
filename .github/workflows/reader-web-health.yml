@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/reader-web-health.yml'
       - 'web-reader/public/**'
+      - 'legado-web/**'
+      - 'web-reader/serve.py'
+      - 'web-reader/reader-proxy.mjs'
       - 'web-reader/tests/public_endpoint.py'
   workflow_dispatch:
 permissions:

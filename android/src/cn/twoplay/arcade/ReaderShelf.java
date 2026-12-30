@@ -123,23 +123,31 @@ final class ReaderShelf implements Runnable {
         root.postDelayed(this, 240);
     }
 
-    private final class Chip extends TextView {
+    private final class Chip extends LinearLayout {
         private float x, y, tx, ty;
         private boolean moving;
         Chip() {
             super(a);
             setTag(TAG);
-            setText("搜正文");
-            setTextSize(14);
-            setTypeface(Typeface.DEFAULT_BOLD);
-            setTextColor(accent);
+            setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER);
-            setMinHeight(dp(48));
-            setPadding(dp(16),0,dp(16),0);
             setBackground(fill(tint,24));
             setElevation(dp(4));
             setVisibility(INVISIBLE);
-            setOnClickListener(new OnClickListener(){public void onClick(View v){if(home()&&dialog==null) open();}});
+            TextView find=action("搜正文"), link=action("同步");
+            find.setOnClickListener(v->{if(home()&&dialog==null)open();});
+            link.setOnClickListener(v->{if(home()&&dialog==null)ReaderCloud.settings(a);});
+            View rule=new View(a);rule.setBackgroundColor(muted);rule.setAlpha(.35f);
+            addView(find);addView(rule,dp(1),dp(18));addView(link);
+        }
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                x=e.getRawX();y=e.getRawY();tx=getTranslationX();ty=getTranslationY();moving=false;
+            }
+            if(e.getActionMasked()==MotionEvent.ACTION_MOVE &&
+                 Math.hypot(e.getRawX()-x,e.getRawY()-y)>ViewConfiguration.get(a).getScaledTouchSlop())
+                moving=true;
+            return moving;
         }
         void detach() {
             root.removeCallbacks(ReaderShelf.this);

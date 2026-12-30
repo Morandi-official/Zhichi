@@ -1,6 +1,6 @@
 # 网页阅读引擎
 
-`sources.json` 取自智齿组合 ci.179 签名包的 `reader/sources.json`，包含 73 条原生预装书源。该文件的 SHA-256 在 `__init__.py` 中固定。书源编号为数组下标加 1。书架中的原有书籍依赖编号稳定性。
+`sources.json` 取自智齿组合 ci.179 签名包的 `reader/sources.json`，保留 73 个稳定编号。ci.182 默认启用其中 62 个，付费试读过滤见上级目录 cross.py。该文件的 SHA-256 在 `__init__.py` 中固定。书源编号为数组下标加 1。书架中的原有书籍依赖编号稳定性。
 
 ## 环境与构建
 
@@ -12,11 +12,14 @@
 
 ```sh
 sh engine/build/compile.sh
-python3 -B -m unittest -v engine.tests.test_engine
-python3 -B -m engine.tests.live 56 57 60 63 70
+python3 -B -m unittest -v engine.tests.test_engine engine.tests.test_custom
+# 可选。ANDROID_JAR 指向 Android 平台 android.jar，ANDROID_JSON_JAR 指向可运行的 Android org.json 库。
+python3 -B -m unittest -v engine.tests.test_native
+python3 -B -m engine.tests.modern 1 7 8 15 44 50
+python3 -B -m engine.tests.live 1 7 44 50
 ```
 
-部署只需要 `engine/{__init__.py,parser.py,transport.py,sources.json,lib/}`。不要在服务运行时变更规则、添加第三方 JAR 或访问任意 URL。JVM 按需启动、限堆 72 MiB，规则和待解析的网页经标准输入传递。进程不接收凭据，取页只在 Python 服务内进行。每次切换服务版本后重启进程。
+部署只需要 `engine/{__init__.py,custom.py,parser.py,transport.py,sources.json,lib/}`。不要在服务运行时更换内置规则、添加第三方 JAR 或访问任意 URL。JVM 按需启动、限堆 72 MiB，规则和待解析的网页经标准输入传递。进程不接收凭据，取页只在 Python 服务内进行。每次切换服务版本后重启进程。
 
 ## 调用约束
 
@@ -26,8 +29,18 @@ python3 -B -m engine.tests.live 56 57 60 63 70
 
 `search`、`toc`、`chapter` 支持关键字参数 `timeout`，默认分别为 8、22、18 秒。失败时抛出 `SourceError`。单个请求最多 4 次 HTTP 跳转内的请求，单页上限 2.6 MB。单次返回最多 80 项书名，目录最多 18 页、10000 章。翻页失败会保留已有目录。正文为单章，最多 16 页、350000 字符。部分站点受访问地区、网站改版和自身内容限制影响，不能保证每本书与所有章节均可用。
 
-CI 使用 `tests/live.py` 测试公开检索与最前两篇正文。云沙箱若只允许托管代理出口，测试可选加 `--cloud`，只在该测试进程中依赖 httpx，正式运行保持直连。默认测试不联网，不存储外站正文。
+可使用 `tests/live.py` 测试近年网文的检索、首篇、约三分之二处与目录末篇正文。云沙箱若只允许托管代理出口，测试可选加 `--cloud`，只在该测试进程中依赖 httpx，正式运行保持直连。默认测试不联网，不存储外站正文。
+
+## 每个用户的自定义书源
+
+`import_rule(raw)` 逐条接受 Legado 小说书源对象并返回 `{name,host,url,digest,rule,web,android,reason}`。仅保存返回的 `rule`，不要保存原始上传内容。摘要由净化后规则的规范 JSON 计算。导入阶段不访问外站，也不验证域名当前是否在线。检测到脚本、登录配置、请求头、受限地址或超限字段时抛出 `SourceError`。未知元数据会被移除。
+
+- `web` 为真表示可在网页引擎使用，要求 HTTPS 同主机、受限的书名查询和简单的 Jsoup / Legado 声明式选择器。允许有限的普通表单搜索。用户指定的脚本、正则、XPath 和 JSONPath 一律不执行。
+- `android` 为真才可下发原生端。仅下发更严格的 HTTPS GET 子集，所有链接字段只能读取 href。发出之前须从已存的 `rule` 再运行 `import_rule`，检查当前的 `android` 值。Android 本地仍需独立检查实际连接地址、跳转和网页返回的链接。
+- 两者为假时仅保留不可执行的规则信息和提示。不能将其交给解析器，也不能下发至原生端。以上两个标记都不代表实测站点可用。
+
+服务器分配大于 73 的整数编号，在当前用户的规则库中查找。自定义书源调用 `search`、`toc`、`chapter` 时传入关键字参数 `custom=rule`。每次调用重新执行同一套校验，目录和章节分别至多读取 6 页。缓存和链接签名都应绑定用户、书源编号、规则摘要及用途。导入原生书架前，用 `validate_link(sid,url,custom=None)` 对公开书籍 URL 做静态检查和规范化。真正请求时，每次连接前都会重新解析和验证公网 IP 并固定目标地址。
 
 ## 后续升级
 
-先在 Android 端逐条验证新增规则，通过签名与资源审查后运行 `python3 engine/build/refresh.py 文件.apk --digest 已校验的书源摘要`。先复核新增域名和子域、同源跳转、页面规则、分页与公开范围，再同步更新固定摘要及测试数据。旧条目排序变化需要独立迁移书架。网页端和 Android 书架的存储相互独立。
+先在 Android 端逐条验证新增规则，通过签名与资源审查后运行 `python3 engine/build/refresh.py 文件.apk --digest 已校验的书源摘要`。先复核新增域名和子域、同源跳转、页面规则、分页与公开范围，再同步更新固定摘要及测试数据。旧条目排序变化需要独立迁移书架。同步用户书架时应保留书源编号和来源地址之间的映射。

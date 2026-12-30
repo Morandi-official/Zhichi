@@ -1,7 +1,8 @@
 """Pinned MD3 ci.179 search, book catalogue and chapter extraction.
 
 The HTTP tier must sign and bind returned links to their source ID and purpose.
-Only a title search may accept free-form user text. No user-provided rules.
+User rules are untrusted and revalidated on every lookup. Include the user
+and the rule digest in cache keys and URL signatures for imported sources.
 """
 from collections import deque
 from hashlib import sha256
@@ -12,10 +13,11 @@ import re
 import time
 from urllib.parse import urlsplit
 
+from .custom import import_rule, public_link, ScopedHosts
 from .parser import evaluate
 from .transport import SourceError, checked, fetch, remaining, search_request
 
-__all__ = ['sources','search','toc','chapter','SourceError']
+__all__ = ['sources','search','toc','chapter','SourceError','import_rule','validate_link']
 DIGEST = '88f35215ae850c575b7c5c5d282a109f097ae7dc9efcc8f6afc7bc2ba1485380'
 
 
@@ -37,11 +39,24 @@ def sources():
             for i,r in enumerate(_RULES,1)]
 
 
-def _rule(sid):
+def _rule(sid,custom=None):
+    if custom is not None:
+        if type(sid)!=int or sid<=len(_RULES):
+            raise SourceError('bad_source','请选择一个可用书源')
+        item=import_rule(custom)
+        if not item['web']:
+            raise SourceError('unsupported',item['reason'])
+        return item['rule'],ScopedHosts([item['host']])
     if type(sid)!=int or not 1<=sid<=len(_RULES):
         raise SourceError('bad_source','请选择一个可用书源')
     rule = _RULES[sid-1]
     return rule, {urlsplit(rule['bookSourceUrl']).hostname}.union(_PEERS.get(sid,()))
+
+
+def validate_link(sid,url,custom=None):
+    """Check a book URL imported from a native shelf. No network or DNS lookup."""
+    _,hosts=_rule(sid,custom)
+    return public_link(hosts,url)
 
 
 def _link(hosts, base, ref):
@@ -80,18 +95,18 @@ def _rows(hosts,base,items,seen,books=False):
         yield result
 
 
-def search(source_id, key, *, timeout=8):
+def search(source_id, key, *, timeout=8, custom=None):
     deadline = time.monotonic()+min(20,timeout)
-    rule,hosts = _rule(source_id)
+    rule,hosts = _rule(source_id,custom)
     url,body,charset = search_request(rule,key)
     markup,base = fetch(hosts,url,deadline,body,charset)
     result = evaluate(rule,markup,'search',deadline)
     return list(_rows(hosts,base,result['rows'],set(),True))[:80]
 
 
-def toc(source_id, url, *, timeout=22):
+def toc(source_id, url, *, timeout=22, custom=None):
     deadline = time.monotonic()+min(40,timeout)
-    rule, hosts = _rule(source_id)
+    rule, hosts = _rule(source_id,custom)
     page,base = fetch(hosts,checked(hosts,url),deadline)
     if rule['ruleBookInfo'].get('tocUrl') not in (None,'','@self'):
         link = evaluate(rule,page,'toc_url',deadline)
@@ -105,7 +120,7 @@ def toc(source_id, url, *, timeout=22):
         result=evaluate(rule,page,'toc',deadline)
         before=len(items)
         items.extend(_rows(hosts,base,result['rows'],seen))
-        if len(items)>=10000 or len(pages)>=18 or before==len(items):
+        if len(items)>=10000 or len(pages)>=(6 if custom is not None else 18) or before==len(items):
             break
         for ref in result['next']:
             target = _link(hosts,base,ref)
@@ -137,9 +152,9 @@ def _continuation(first, url):
     return bool(re.fullmatch(re.escape(prefix.rstrip('/'))+r'[_/-](?:p(?:age)?)?\d{1,3}/?',suffix))
 
 
-def chapter(source_id, url, *, timeout=18):
+def chapter(source_id, url, *, timeout=18, custom=None):
     deadline = time.monotonic()+min(40,timeout)
-    rule,hosts = _rule(source_id)
+    rule,hosts = _rule(source_id,custom)
     target = checked(hosts,url)
     pages,parts=set(),[]
     first=None
@@ -165,6 +180,6 @@ def chapter(source_id, url, *, timeout=18):
         target=_link(hosts,base,result['next'][0])
         if not target or not _continuation(first,target):
             break
-        if target in pages or len(pages)>=16:
+        if target in pages or len(pages)>=(6 if custom is not None else 16):
             raise SourceError('incomplete','章节分页异常，请更换书源')
     return '\n'.join(parts)

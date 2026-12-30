@@ -3,10 +3,10 @@
 import {request as httpRequest} from 'node:http';
 
 const base = '/read/';
-const files = new Set(['','index.html','icon.svg','icon-180.png','icon-192.png','icon-512.png',
-  'reader.css','reader.js','river.svg','manifest.webmanifest','sw.js','api/session']);
-const actions = new Set(['api/login','api/logout','api/save','api/search','api/toc','api/chapter']);
-const fields = ['cache-control','content-type','content-length','location','set-cookie',
+const files = new Set(['','index.html','icon-180.png','icon-192.png','icon-512.png',
+  'manifest.webmanifest','sw.js','favicon.ico','api/session']);
+const actions = new Set(['api/link','api/unlink','api/import','api/sync','api/login','api/logout','api/save','api/search','api/toc','api/chapter']);
+const fields = ['cache-control','content-type','content-length','content-encoding','vary','location','set-cookie',
   'content-security-policy','x-frame-options','referrer-policy','permissions-policy',
   'cross-origin-resource-policy','x-content-type-options'];
 
@@ -25,14 +25,19 @@ export function readerProxy(origin,port=9318) {
     if(req.url==='/read' && req.method==='GET'){res.writeHead(308,{Location:base});res.end();return}
     const path=req.url.slice(base.length), post=req.method==='POST';
     if(!req.url.startsWith(base) || !(post?actions.has(path):
-        (req.method==='GET'||req.method==='HEAD') && files.has(path)))return refuse(404);
+        (req.method==='GET'||req.method==='HEAD') && (files.has(path) || /^assets\/[A-Za-z0-9_.-]+\.(?:css|js|ico|svg|jpg|jpeg|png|webp|woff2?|ttf)$/.test(path))))return refuse(404);
     if(h['transfer-encoding'] || !/^\d{1,8}$/.test(h['content-length']??'0'))return refuse(400);
     const len=Number(h['content-length']??0);
     if(post && (h.origin!==origin || h['x-reader']!=='1' || !/^application\/json(?:;|$)/i.test(h['content-type']||'')))return refuse(403);
-    if(len>(post?(path==='api/save'?2097408:16384):0))return refuse(413);
+    if(len>(post?(path==='api/sync'?8388608:path==='api/import'?1572864:path==='api/save'?2097408:16384):0))return refuse(413);
     if(active>=19)return refuse(503);
     const headers={Host:host,'X-Reader-Addr':req.socket.remoteAddress};
     if(post)Object.assign(headers,{'Content-Length':String(len),'Content-Type':'application/json','X-Reader':'1',Origin:h.origin});
+    if(/^(?:api\/sync|api\/unlink)$/.test(path)){
+      if(!/^[a-zA-Z0-9_-]{43}$/.test(h['x-reader-native']||''))return refuse(401);
+      headers['X-Reader-Native']=h['x-reader-native'];
+    }
+    if(/(?:^|,\s*)gzip(?:,|$)/.test(h['accept-encoding']||''))headers['Accept-Encoding']='gzip';
     if(h['sec-fetch-site']) headers['Sec-Fetch-Site']=h['sec-fetch-site'];
     const cookie=/(?:^|;\s*)(__Secure-zhichi-books=[\w-]{43})(?=;|$)/.exec(h.cookie||'');
     if(cookie && path.startsWith('api/'))headers.Cookie=cookie[1];

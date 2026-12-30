@@ -17,7 +17,14 @@ class Case(unittest.TestCase):
         cls.keys=[secrets.token_hex(8).upper() for _ in range(2)]
         cls.config=dict(users=[hashlib.sha256(k.encode()).hexdigest()for k in cls.keys],links=secrets.token_hex(32))
         cls.lib=reader.Library(cls.root.name,cls.config,Stub())
-        cls.s=serve.Service(0,'https://localhost',cls.lib)
+        # These API-only fixtures also run before the Vue bundle is built.
+        cls.original=serve.PUBLIC
+        serve.PUBLIC=Path(cls.root.name)
+        (serve.PUBLIC/'index.html').write_bytes(b'<title>test</title>')
+        try:
+            cls.s=serve.Service(0,'https://localhost',cls.lib)
+        finally:
+            serve.PUBLIC=cls.original
         cls.th=threading.Thread(target=cls.s.serve_forever,daemon=True)
         cls.th.start()
     @classmethod
@@ -45,7 +52,7 @@ class Case(unittest.TestCase):
         self.api('login',dict(code='bad'),status=401)
         self.api('login',dict(code=self.keys[0]),status=403,h={'Origin':'https://unrelated.invalid'})
         self.api('login',dict(code=self.keys[0]),status=403,h={'X-Reader':'0'})
-        self.api('search',dict(key='a',source=56),status=401)
+        self.api('search',dict(key='a',source=70),status=401)
         self.api('session',status=401)
         self.api('session',status=403,h={'Host':'untrusted.example'})
     def test_loop(self):
@@ -54,15 +61,15 @@ class Case(unittest.TestCase):
         c=u['cookie'];self.assertEqual(len(u['sources']),73)
         c2=self.api('login',dict(code=self.keys[1]))['cookie']
         self.assertNotEqual(u['user'],self.api('session',cookie=c2)['user'])
-        self.api('toc',dict(source=56,url='https://bad.invalid'),c,400)
+        self.api('toc',dict(source=70,url='https://bad.invalid'),c,400)
         self.api('search',dict(source=True,key='A'),c,400)
-        r=self.api('search',dict(key='a',source=56),c)['results'][0]
-        b=dict(source=56,url=r['url'])
+        r=self.api('search',dict(key='a',source=70),c)['results'][0]
+        b=dict(source=70,url=r['url'])
         self.api('toc',b,c2,403)
-        self.api('toc',dict(b,source=57),c,403)
+        self.api('toc',dict(b,source=71),c,403)
         self.api('chapter',b,c,403)
         i=self.api('toc',b,c)['chapters'][0]
-        self.assertEqual(self.api('chapter',dict(source=56,url=i['url']),c)['text'],'合成正文')
+        self.assertEqual(self.api('chapter',dict(source=70,url=i['url']),c)['text'],'合成正文')
         a=dict(revision=0,state=dict(shelf=[dict(b,id='b',name='书',progress=.52)],settings={'size':22}))
         self.assertEqual(self.api('save',a,c)['revision'],1)
         self.assertEqual(self.api('save',a,c)['revision'],1)

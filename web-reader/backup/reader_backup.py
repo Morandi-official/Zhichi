@@ -24,7 +24,7 @@ CONFIG = Path('/etc/duo-arcade')
 VAULT = Path('/opt/zhichi-vault')
 USER = 'zhichi-reader'
 NAMES = ('1.json', '2.json')
-LIMIT = 2 * 1024 * 1024
+LIMIT = 6 * 1024 * 1024
 CAP = 2 * LIMIT + 512
 MAGIC = b'zhichi/reader-backup/v1:'
 PATTERN = re.compile(r'reader-v1-([0-9]{16})-([a-f0-9]{64})\.bin')
@@ -59,9 +59,16 @@ def validate(data):
     require(isinstance(data, dict) and 0 < len(data) <= 2, 'empty or invalid record')
     for name, item in data.items():
         require(name in NAMES and isinstance(item, dict)
-                and set(item) == {'state', 'revision', 'updated'}, 'unknown record format')
+                and {'state','revision','updated'} <= item.keys()
+                and item.keys() <= {'state','revision','updated','rules','notes','nativeSkipped'}, 'unknown record format')
         for field in ('revision', 'updated'):
             require(type(item[field]) is int and 0 < item[field] < 2**63, 'invalid metadata')
+        imports=item.get('rules',[])
+        require(type(imports) is list and len(imports)<=500 and
+                all(type(x) is dict and type(x.get('rule')) is dict and
+                    type(x['rule'].get('bookSourceUrl')) is str and x['rule']['bookSourceUrl'].startswith('https://')
+                    for x in imports),'invalid sources')
+        require(type(item.get('notes',{})) is dict and type(item.get('nativeSkipped',0)) is int,'invalid bridge')
         state = item['state']
         require(isinstance(state, dict) and set(state) == {'shelf', 'settings'}
                 and isinstance(state['settings'], dict) and isinstance(state['shelf'], list),
@@ -72,7 +79,7 @@ def validate(data):
                     and isinstance(book.get('id'), str) and 0 < len(book['id']) <= 128
                     and book['id'] not in seen and isinstance(book.get('name'), str)
                     and book['name'].strip() and type(book.get('source')) is int
-                    and 1 <= book['source'] <= 73 and isinstance(book.get('url'), str)
+                    and 1 <= book['source'] <= 73+len(imports) and isinstance(book.get('url'), str)
                     and re.fullmatch('[a-zA-Z0-9._~-]{1,4096}', book['url']), 'invalid book')
             seen.add(book['id'])
         require(0 < len(encode(item)) <= LIMIT, 'shelf too large')

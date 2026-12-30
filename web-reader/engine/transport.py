@@ -1,4 +1,4 @@
-"""Bounded HTTPS transport for the app's immutable public catalogue only."""
+"""Bounded HTTPS transport for the pinned app catalogue and validated per-user domains."""
 import codecs
 import http.client
 import ipaddress
@@ -90,6 +90,8 @@ def checked(hosts, url, base=None):
                            quote(u.query,safe="/?:@!$&'()*+,;=-._~%"),''))
         if len(normalized)>3000:
             _blocked()
+        if hasattr(hosts, "validate"):
+            hosts.validate(normalized)
         return normalized
     except (UnicodeError,ValueError):
         _blocked()
