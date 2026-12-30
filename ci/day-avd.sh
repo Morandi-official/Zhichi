@@ -26,8 +26,13 @@ PY
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.twoplay.dayprobe">
  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+ <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+ <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
  <application android:allowBackup="false" android:label="Day Probe">
-  <activity android:name=".DayBubble" android:exported="true"/>
+  <service android:name=".DayBubble$Call" android:exported="false" android:foregroundServiceType="microphone"/>
+  <activity android:name=".DayBubble" android:launchMode="singleTask" android:exported="true"/>
  </application>
 </manifest>
 XML

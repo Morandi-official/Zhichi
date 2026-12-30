@@ -1,9 +1,9 @@
-name: Day media on an isolated API 35 AVD
+name: Day media and concurrent mic on an isolated API 35 AVD
 on:
   workflow_dispatch:
     inputs:
       confirm_offline_handoff:
-        description: "Exercise photo and voice on a disposable offline emulator with a synthetic identity"
+        description: "Exercise a synthetic communication microphone, photo and voice on a disposable offline emulator with a synthetic identity"
         type: boolean
         required: true
         default: false
@@ -83,5 +83,5 @@ jobs:
           echo '7427eb824179747d44e42e96741a787b098a4f4d2a21ca8b6e3e6d534d066ac5  inputs.tar.gz' | sha256sum --check
       - name: Compile with a one-run loopback TLS certificate
         run: bash ci/handoff-avd.sh build
-      - name: Test draft photo and voice under a separate overlay
+      - name: Test draft under overlay first, then under concurrent voice input
         run: bash ci/day-avd.sh

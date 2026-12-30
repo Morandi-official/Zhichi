@@ -11,6 +11,7 @@ pickers={'com.android.providers.media.module','com.google.android.providers.medi
          'com.android.providers.media','com.android.providers.media.photopicker',
          'com.android.documentsui','com.google.android.documentsui'}
 def setup():
+    sh('pm','grant',bubble,'android.permission.RECORD_AUDIO')
     sh('cmd','appops','set',bubble,'SYSTEM_ALERT_WINDOW','allow')
     sh('am','start','-W','-n',bubble+'/.DayBubble')
     for _ in range(18):
@@ -104,6 +105,100 @@ def test():
     r['isolated']()
     print('PASS both attachments removed independently, draft never submitted',flush=True)
 
+    exercise_call(voice,photo)
+
+def marks():
+    return sh('logcat','-d','-v','raw','-s','DayProbe:I','*:S').splitlines()
+
+def live():
+    sample=marks()
+    time.sleep(.64)
+    delta=marks()[len(sample):]
+    check(any(s.startswith('MIC_LIVE_') for s in delta),'probe-input-not-live')
+    return len(sample)
+
+def monitor(until):
+    # Android's optional counters, only for the tested package, never logs
+    # any service output, session, client ID, text, UID, data or full trace.
+    n=[0,0]
+    while time.monotonic()<until:
+        raw=sh('dumpsys','audio',soft=True,timeout=12)
+        for row in raw.splitlines():
+            if r['APP'] not in row or 'session:' not in row:continue
+            m=re.search(r'\bsilenced\s*[:=]\s*(true|false)\b',row,re.I)
+            if m:n[int(m[1].lower()=='true')]+=1
+        del raw
+        time.sleep(.15)
+    return n
+
+def exercise_call(voice,photo):
+    from concurrent.futures import ThreadPoolExecutor
+    r['guard']()
+    print('CHECK start separate voice communication client after ordinary draft',flush=True)
+    sh('am','start','-W','-n',bubble+'/.DayBubble','--ez','hold','true')
+    for _ in range(25):
+        if 'CALL_BACKGROUND' in marks() and r['foreground']():break
+        time.sleep(.5)
+    else:raise r['ProbeError']('probe-call-or-return')
+    overlay()
+    live()
+    print('PASS probe voice source active, simulated communication mode',
+          'MIC_LIVE_COMM' in marks(),flush=True)
+    rows=wait(lambda rows:locate(rows,'按住说话') and locate(rows,'照片') and not photo(rows) and not voice(rows),seconds=26)
+    check(locate(rows,'照片')[1]>160,'picture-button-under-overlay')
+    start=live()
+    r['tap'](rows,'照片')
+    pick_image()
+    rows=wait(lambda rows:photo(rows) and locate(rows,'按住说话') and not voice(rows),seconds=40)
+    during=marks()[start:]
+    live()
+    check(sum(s.startswith('MIC_LIVE_') for s in during)>=5,'photo-without-live-input')
+    print('PASS real system image picker under a separate active microphone, live observations',
+          sum(s.startswith('MIC_LIVE_') for s in during),flush=True)
+    overlay()
+    x,y=locate(rows,'按住说话')
+    check(r['foreground']() and y>160,'record-button-under-overlay')
+    start=live()
+    print('CHECK press Day recorder while communication owns mic',flush=True)
+    muted=blocked=recording=False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        hold=pool.submit(sh,'input','swipe',str(x),str(y),str(x),str(y),'5200')
+        states=pool.submit(monitor,time.monotonic()+5)
+        time.sleep(.28)
+        for _ in range(3):
+            # Observe the actual WebView notice before it fades. Only fixed
+            # boolean categories leave this process.
+            txt=''.join(name for name,_,_ in r['screen']())
+            muted|='系统已将本次录音静音' in txt
+            blocked|=any(t in txt for t in ('麦克风暂不可用','请先结束通话','未获麦克风权限','录音被中断','麦克风启动超时'))
+            recording|='松开结束' in txt
+            if hold.done():break
+        hold.result()
+        samples=states.result()
+    delta=marks()[start:]
+    counts=[sum(s.startswith('MIC_'+flag+'_') for s in delta) for flag in ('LIVE','SILENCED','INACTIVE')]
+    print('CHECK probe active, silenced, inactive observations',*counts,flush=True)
+    print('CHECK optional client sound-enabled/silenced samples',*samples,flush=True)
+    print('CHECK WebView recording, Android mute notice, busy notice',recording,muted,blocked,flush=True)
+    check(sum(counts[:2])>=6,'probe-lost-on-voice')
+    time.sleep(1)
+    def settled(q):return photo(q) and (voice(q) or locate(q,'按住说话'))
+    rows=wait(settled,seconds=24)
+    overlay()
+    if voice(rows):
+        check(not (muted or blocked or samples[1]),'clip-despite-policy-block')
+        print('PASS Android allowed local recording while another client was open; audio content untested',flush=True)
+        r['tap'](rows,'删除录音')
+        rows=wait(lambda q:photo(q) and not voice(q) and locate(q,'按住说话'))
+    else:
+        check(muted or blocked or samples[1],'no-policy-evidence')
+        check(not any('删除录音' in name or '秒语音' in name for name,_,_ in rows),'residual-voice')
+        print('PASS policy block left no pending clip and image stayed in draft',flush=True)
+    r['tap'](rows,'移除照片')
+    wait(lambda q:locate(q,'照片') and locate(q,'按住说话') and not photo(q) and not voice(q))
+    r['isolated']()
+    print('PASS draft cleared, no post or media uploaded',flush=True)
+
 def run():
     r['guard']()
     sh('pm','grant',r['APP'],'android.permission.RECORD_AUDIO')
@@ -121,6 +216,7 @@ def run():
             setup()
             test()
         finally:
+            sh('am','force-stop',bubble,soft=True)
             if routed:adb('reverse','--remove','tcp:29443',soft=True)
             if server.poll() is None:
                 server.stdin.write('stop\n');server.stdin.close()
