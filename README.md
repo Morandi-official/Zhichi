@@ -366,3 +366,9 @@ node tests/browse-video.mjs
 只排查双人街机时可用 `APK=release/DuoPlay.apk python3 tests/apk-flow.py blade ice`。
 
 观影浏览器回归通过模拟原生接口提供图像和播放采样，使用真实双客户端和测试房间服务。同步算法测试使用模拟网络和播放器，数值不代表实机延迟。浏览器回归无法验证 Android 系统授权弹窗、真实音频路由、异形屏手势避让或跨网时延。这些项目需用两台实际设备检查。
+
+## 今日头条 · 大字新闻阅读器
+
+[下载 Android 测试版 1.0.0-beta6](https://github.com/Morandi-official/Zhichi/releases/tag/toutiao-v1.0.0-beta6) · [源码与构建说明](SeniorNews/README.md)
+
+独立安装，支持 Android 8.0 及以上。可大字阅读、连续听新闻和全屏看视频，支持横竖屏切换、本机推荐与内容筛选。使用 Android Studio 打开 `SeniorNews/` 即可单独构建。

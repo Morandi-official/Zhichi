@@ -1,0 +1,11 @@
+<resources>
+    <color name="jade">#115447</color>
+    <style name="Paper" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/jade</item>
+        <item name="android:windowBackground">#FFFCF5</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#FFFCF5</item>
+        <item name="android:navigationBarColor">#133D34</item>
+    </style>
+</resources>
