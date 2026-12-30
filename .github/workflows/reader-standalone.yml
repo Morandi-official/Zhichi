@@ -65,7 +65,7 @@ jobs:
           umask 077
           cd source
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out182" 182 \
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out183" 183 \
             >"$RUNNER_TEMP/build161.log" 2>&1 || {
               python3 -IB - "$RUNNER_TEMP/build161.log" <<'PYBUILD'
           import sys,re
@@ -81,9 +81,9 @@ jobs:
           PYBUILD
               exit 1
             }
-          mv "$RUNNER_TEMP/out182/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+          mv "$RUNNER_TEMP/out183/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Verify embedded modules on the offline AVD
         env:
-          READER_VERSION: '182'
+          READER_VERSION: '183'
           CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
         run: bash ci/reader-avd.sh

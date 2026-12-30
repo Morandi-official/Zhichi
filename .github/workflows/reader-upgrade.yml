@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
-      UPGRADE_VERSION: '182'
-      UPGRADE_NAME: '1.9.1-ci.182'
+      UPGRADE_VERSION: '183'
+      UPGRADE_NAME: '1.9.1-ci.183'
       CONFIRM_OFFLINE_UPGRADE: ${{ inputs.confirm_offline_upgrade }}
     permissions:
       contents: read
