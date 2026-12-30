@@ -32,13 +32,13 @@ source "$base/reader-boot.sh"
 test "$PWD" = "$RUNNER_TEMP"
 test "$ANDROID_SERIAL" = emulator-5554
 # Shared with the car and device-handoff harnesses. Their pinned build
-# remains 166. Only a reader job explicitly pinned to 181 may test 181.
+# remains 166. Only a reader job explicitly pinned to 182 may test 182.
 case "${READER_VERSION:-166}" in
   166)
     test "$version" = 166
     ;;
-  181)
-    test "$version" = 181
+  182)
+    test "$version" = 182
     ;;
   *) exit 1 ;;
 esac
@@ -147,13 +147,13 @@ public final class ShelfFixture extends Instrumentation {
             for(int i=0;i<rows.length();i++){
                 String key=rows.getJSONObject(i).getString("bookSourceUrl");
                 int id=i+1;
-                boolean skip=rows.length()==73&&(id==4||(id>=56&&id<=63)||id==66);
+                boolean skip=rows.length()==73&&(id==4||(id>=56&&id<=64)||id==66);
                 String sql="SELECT count(*) FROM book_sources WHERE bookSourceUrl=?";
                 require(DatabaseUtils.longForQuery(db,skip?sql:sql+" AND enabled=1",
                     new String[]{key})==(skip?0:1),"native-source");
                 if(!skip)live++;
             }
-            require(live==(rows.length()==73?63:48),"native-default-count");
+            require(live==(rows.length()==73?62:48),"native-default-count");
         }
     }
     private static String content(int book, int chapter) {

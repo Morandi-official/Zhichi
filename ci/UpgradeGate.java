@@ -158,11 +158,11 @@ final class UpgradeGate {
         for(int i=1;i<extra.length();i++){
             int id=old.length()+i+1;
             if(id==56){row(db,extra.getString(i),"PrivateUserImport",ceiling+3);continue;}
-            boolean include=migrated&&!(id>=56&&id<=63||id==66);
+            boolean include=migrated&&!(id>=56&&id<=64||id==66);
             row(db,extra.getString(i),include?"enabled":null,ceiling+manual);
             if(include)appended++;
         }
-        need(appended==(migrated&&policy?15:0));
+        need(appended==(migrated&&policy?14:0));
         // Keep the exact custom entries, the original disabled #4, and every unrelated old row.
         need(scalar(db,"SELECT count(*) FROM book_sources")==initial-1+manual+appended);
         need(scalar(db,"SELECT count(DISTINCT customOrder) FROM book_sources WHERE customOrder>?",
@@ -181,7 +181,7 @@ final class UpgradeGate {
         need(seed||save||before||after||again);
         JSONObject expected=catalogue(test);
         int code=expected.getInt("code");
-        need((code==166 || code==181) && ctx.getPackageManager().getPackageInfo(HOST,0)
+        need((code==166 || code==182) && ctx.getPackageManager().getPackageInfo(HOST,0)
                 .getLongVersionCode()==(seed||save?161:code));
         stage="identity";
         SharedPreferences qa=ctx.getSharedPreferences("ephemeral_update_probe",0);
