@@ -71,7 +71,7 @@ final class ReaderSeeds {
         }
     }
 
-    private static byte[] read(String sourceDir) throws Exception {
+    static byte[] read(String sourceDir) throws Exception {
         try(ZipFile apk=new ZipFile(sourceDir)) {
             ZipEntry part=apk.getEntry("reader/sources.json");
             if(part==null||part.getSize()<2||part.getSize()>LIMIT)throw new IllegalArgumentException();
