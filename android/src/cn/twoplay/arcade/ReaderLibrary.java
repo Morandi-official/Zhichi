@@ -32,7 +32,7 @@ final class ReaderLibrary {
         {"bookList","name","bookUrl","author"},{"name","author","tocUrl","init"},
         {"chapterList","chapterName","chapterUrl","nextTocUrl"},{"content","nextContentUrl"}};
     private static final Pattern ACTIVE=Pattern.compile("(?i)@(?:js|set|put|get|result|encode|decode)\\b|<[/]?(?:js|script)|javascript:|data:|file:|blob:|intent:|webview|java\\.|packages\\.|\\{\\{|\\}\\}|(?:bearer|authorization|cookie)[:=]|\\\\(?:u[0-9a-f]{4}|x[0-9a-f]{2})");
-    private static final Pattern PRIVATE=Pattern.compile("(?i)(?:^|[/?&;=:_-])(?:login|signout|logout|auth|admin|private|account|password|secret|session|cookie|token|api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|signature|sign|sig|ticket|pwd|sid|sessionid|phpsessid|redirect|callback|proxy|url)(?=[./?&;=:_-]|$)");
+    private static final Pattern PRIVATE=Pattern.compile("(?i)(?:^|[/?&;=:_-])(?:login|signin|signout|signup|register|registration|logout|auth|oauth|admin|private|user|user[_-]?id|uid|account|password|passwd|secret|session|cookie|token|keytoken|api[_-]?(?:key|token)|access[_-]?key|auth[_-]?key|access[_-]?token|refresh[_-]?token|signature|sign|sig|ticket|pwd|sid|sessionid|jsessionid|phpsessid|target|redirect|redirect_uri|return|redir|callback|proxy|url|captcha|vip|pay|buy|payment|subscribe|subscription|paywall|checkout|recharge|cart|upload|delete|remove|update)(?=[./?&;=:_-]|$)");
     private static String key(String u){
         while(u.endsWith("/"))u=u.substring(0,u.length()-1);
         int n=u.indexOf('/',8);
@@ -60,6 +60,10 @@ final class ReaderLibrary {
             if(s.length()>3072 || !s.startsWith("https://") || !clean(s,false) || s.contains(",{"))return "";
             URI u=new URI(s);
             String h=u.getHost().toLowerCase(Locale.ROOT);
+            String tail=decoded(s.substring(8));
+            if(tail.contains("//")||tail.contains("/..")||tail.contains("/./")||tail.contains(",{")
+               ||tail.matches(".*(?:[%][a-fA-F0-9]{2}|[\\x00-\\x1f\\x7f{}<>@#\\\\]).*")
+               ||h.matches("^(?:localhost|metadata|local|intranet|internal)\\..*"))return "";
             if(!h.matches("[a-z0-9.-]+\\.[a-z]{2,63}") || h.matches(".*\\.(?:local|home|lan|localhost|internal|arpa|onion|invalid|corp|nip\\.io|sslip\\.io)")
                || u.getUserInfo()!=null || (u.getPort()!=-1&&u.getPort()!=443) || u.getFragment()!=null)return "";
             return h;
@@ -78,19 +82,32 @@ final class ReaderLibrary {
             default:return false;
         }
     }
+    private static boolean params(String query){
+        if(query==null||query.isEmpty())return true;
+        for(String pair:query.split("&")){
+            int eq=pair.indexOf('=');
+            if(eq<=0||!pair.substring(0,eq).toLowerCase(Locale.ROOT).matches(
+                "q|query|key|keyword|keywords|kw|k|name|title|bookname|author|word|s|wd|w|text|search|searchkey|searchword|search_key|keyboard|content"
+               +"|type|searchtype|search_type|field|classid|tbname|show|tempid|action|order|submit|page|p|pg|pn|pageno|pageindex|size|pagesize|limit|offset|mode|t|f|a|c|r|m|rd|entry|scope|from|by|sort|sorttype|channel"))return false;
+            if(!pair.substring(eq+1).replace("{{key}}","search").replace("{{page}}","1").matches("[\\p{L}0-9_,.-]{0,32}"))return false;
+        }
+        return true;
+    }
     private static boolean safeSearch(String origin,String query){
         try{
-            if(!query.contains("{{key}}")||!clean(query,true))return false;
+            if(!query.contains("{{key}}")||!clean(query,true)||query.contains("..")||query.startsWith("//")
+                ||query.contains("%")||query.contains("@")||host(origin).isEmpty())return false;
             int split=query.indexOf(",{");
             String base=(split<0?query:query.substring(0,split)).replace("{{key}}","search").replace("{{page}}","1");
-            if(!host(origin).equals(host(new URI(origin+"/").resolve(base).toString())))return false;
+            URI target=new URI(origin+"/").resolve(base);
+            if(!host(origin).equals(host(target.toString()))||!params(target.getRawQuery()))return false;
             if(split<0)return true;
             JSONObject opts=new JSONObject(query.substring(split+1));
             for(java.util.Iterator<?> it=opts.keys();it.hasNext();){
                 String k=(String)it.next();
                 if(!k.matches("method|charset|body")||!(opts.opt(k) instanceof String))return false;
             }
-            return opts.optString("method","GET").matches("(?i)GET|POST")&&opts.optString("charset","utf-8").matches("(?i)utf-8|gbk|gb2312|gb18030|big5");
+            return params(opts.optString("body",""))&&opts.optString("method","GET").matches("(?i)GET|POST")&&opts.optString("charset","utf-8").matches("(?i)utf-8|gbk|gb2312|gb18030|big5");
         }catch(Exception e){return false;}
     }
     // Project only plain text rules. Never export comments, headers, login state or executable options.
