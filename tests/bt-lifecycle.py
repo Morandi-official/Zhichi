@@ -132,6 +132,8 @@ class LifecycleCheck {
         final Calls calls=new Calls();
         static class Calls {boolean prompting(){return false;}void pause(){}}
         final Calls dayMedia=new Calls();
+        static class DayGesture { int resets; void clear(){resets++;} }
+        final DayGesture dayGesture=new DayGesture();
         final Voice readerVoice=new Voice();
         static class Voice {int stopped;void stop(){stopped++;}}
         final Sand sand=new Sand();
