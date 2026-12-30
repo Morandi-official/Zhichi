@@ -27,6 +27,15 @@ for row in extra:
     keys.add(key)
 assert len(payload) <= 1024*1024
 
+# Upgrades append to the shipping catalogue. The native reader tracks claimed
+# URLs forever, including sources users edited, disabled or removed.
+rows = json.loads(payload)
+prefix = json.dumps(rows[:48], ensure_ascii=False, separators=(',', ':')).encode()
+assert sha256(prefix).hexdigest() == '651be86f571a8d2407824df7b45af083d9f11c4ca5529f83296556c70990f0b2'
+assert len(rows) >= 55
+assert all(row['enabled'] and row['customOrder'] == i for i, row in enumerate(rows))
+assert len({row['bookSourceName'] for row in rows[48:]}) == len(rows)-48
+
 
 def rejected(field, change, repin=True):
     copy = deepcopy(listing)
@@ -49,6 +58,10 @@ rejected('source', dict(ruleContent={'content': '@js:untrusted'}))
 rejected('source', dict(enabledCookieJar=True))
 rejected('source', dict(loginUrl='https://example.org/login'))
 rejected('source', dict(searchUrl=extra[0]['bookSourceUrl']+'/search?q={{untrusted()}}'))
+rejected('source', dict(ruleContent={'content': 'p@text', 'webJs': 'untrusted()'}))
+rejected('source', dict(ruleSearch={'name': 'a@text', 'bookUrl': 'a@href'}))
+rejected('source', dict(searchUrl=extra[0]['bookSourceUrl']+'/search?q={{key}},{"headers":{"A":"B"}}'))
+rejected('source', dict(searchUrl=extra[0]['bookSourceUrl']+'/search?q=static'))
 try:
     compile_seeds(catalog + b' ')
 except (ValueError, AssertionError, SystemExit, RuntimeError):

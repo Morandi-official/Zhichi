@@ -159,6 +159,43 @@ with sync_playwright() as pw:
     root.wait_for()
     assert p.evaluate('calls.slice(7)')==['open']
     print('PASS launcher touch survives late service attach, detach and cancel')
+    # The time labels and the card's padding used to be dead tap targets.
+    # They open the local player, while the range input stays independent.
+    for w,h in [(393,852),(852,393),(800,1132)]:
+        p.set_viewport_size({'width':w,'height':h})
+        root.scroll_into_view_if_needed()
+        p.wait_for_timeout(170)
+        before=p.evaluate('calls.length')
+        box=root.bounding_box()
+        p.touchscreen.tap(box['x']+20,box['y']+box['height']-16)
+        p.wait_for_function('n=>calls.length>n',arg=before)
+        assert p.evaluate('n=>calls.slice(n)',before)==['open']
+        p.wait_for_timeout(40)
+        p.evaluate("motion('returned')")
+    # A service may accept a request but never change state. The user must
+    # receive feedback, and the client must not repeat it or show fake success.
+    p.evaluate("""()=>{
+      const old=Duo.musicMini
+      Duo.musicMini=(t,op,track,pos)=>{
+        if(op!=='next')return old(t,op,track,pos)
+        calls.push(op)
+        return 'true'
+      }
+      window.rejected=(track)=>dispatchEvent(new CustomEvent('duoMusicMiniRejected',{detail:{op:'next',track}}))
+    }""")
+    before=p.evaluate('calls.length')
+    tap('[data-mini=next]')
+    p.evaluate("rejected('obsolete')")
+    assert root.locator('[data-mini=next]').is_disabled()
+    p.wait_for_function("document.getElementById('toast').textContent.includes('尚未确认')")
+    assert not root.locator('[data-mini=next]').is_disabled()
+    assert p.evaluate('n=>calls.slice(n)',before)==['next']
+    assert root.locator('b').inner_text()=='夜航星河'
+    tap('[data-mini=next]')
+    p.evaluate('rejected(trackInfo.track)')
+    assert not root.locator('[data-mini=next]').is_disabled()
+    assert '暂时无法操作' in p.locator('#toast').inner_text()
+    print('PASS card tap phone/tablet, service timeout, delayed rejection, no accidental double skip')
     assert not errors,errors
     print('PASS profile mini launch, return, progress, local transport, seek, reentry, 5 sizes, stop observing, end')
     b.close()

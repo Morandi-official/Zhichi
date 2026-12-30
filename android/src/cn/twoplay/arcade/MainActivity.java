@@ -115,6 +115,7 @@ public final class MainActivity extends Activity {
     private final DayMedia dayMedia=new DayMedia(this);
     private final java.util.concurrent.atomic.AtomicReference<String> dayTarget=new java.util.concurrent.atomic.AtomicReference<>("");
     private volatile long dayTouch=-5000;
+    private final DayGesture dayGesture=new DayGesture();
     private static final int DAY_NOTIFY=2903;
     private final TreePhotos photos = new TreePhotos(this);
     private Runnable removeBackHandler;
@@ -265,7 +266,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);sand.focus(focused);
-        if (!focused) {readerTouch=musicTouch=-5000;musicDown=-1;storageOwner=null;dayMedia.cancelHold();}
+        if (!focused) {readerTouch=musicTouch=-5000;musicDown=-1;storageOwner=null;dayGesture.clear();dayMedia.cancelHold();}
         if (focused) { immersive(); calls.resume(); resumeCallAudio(); }
     }
 
@@ -409,7 +410,8 @@ public final class MainActivity extends Activity {
         return foreground && hasWindowFocus() && trusted(owner) && owner.getParent()==stage
                 && !cinema.active() && !sand.active() && !calls.prompting();
     }
-    boolean dayMediaAvailable(){return !inCall&&!calls.prompting()&&mayPickPhotos(game);}
+    private boolean mediaHost(){return foreground&&hasWindowFocus()&&game!=null&&game.getParent()==stage;}
+    boolean dayMediaAvailable(boolean photo){return (photo||!inCall)&&mayPickPhotos(game);}
     void dayEvent(String json){
         if(trusted(game))game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoDay',{detail:JSON.parse("+
             JSONObject.quote(json)+")}))",null);
@@ -524,9 +526,9 @@ public final class MainActivity extends Activity {
         boolean userTap=action==MotionEvent.ACTION_UP && (event.getFlags()&obscured)==0;
         musicInteraction(event,action,obscured);
         if(action==MotionEvent.ACTION_DOWN||userTap)dayTouch=(event.getFlags()&obscured)==0?SystemClock.uptimeMillis():-5000;
-        if(action==MotionEvent.ACTION_CANCEL||(event.getFlags()&obscured)!=0)dayMedia.cancelHold();
+        if(!dayGesture.touch(event,action,mediaHost()))dayMedia.cancelHold();
         else if(action==MotionEvent.ACTION_DOWN)dayMedia.press(DayVoice.TOUCH);
-        else if(userTap)dayMedia.releasePress(DayVoice.TOUCH);
+        else if(action==MotionEvent.ACTION_UP)dayMedia.releasePress(DayVoice.TOUCH);
         photos.interaction(userTap);
         calls.entryTap(userTap);
         if ((action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP)
@@ -567,8 +569,9 @@ public final class MainActivity extends Activity {
         int code=event.getKeyCode();
         if(code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_SPACE){
             if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
-                readerTouch=dayTouch=SystemClock.uptimeMillis();dayMedia.press(DayVoice.KEY);
-            }else if(event.getAction()==KeyEvent.ACTION_UP)dayMedia.releasePress(DayVoice.KEY);
+                readerTouch=dayTouch=SystemClock.uptimeMillis();
+                if(mediaHost()){dayGesture.keyDown();dayMedia.press(DayVoice.KEY);}
+            }else if(event.getAction()==KeyEvent.ACTION_UP){dayGesture.keyUp();dayMedia.releasePress(DayVoice.KEY);}
         }
         if (event.getAction()==KeyEvent.ACTION_UP &&
                 (code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_DPAD_CENTER
@@ -666,7 +669,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         readerVoice.stop();
-        dayMedia.pause();
+        dayGesture.clear();dayMedia.pause();
         storageOwner=null;
         // The non-interactive :sand window does not cover this view. Keep
         // the surface, touch bridge and live call until actual backgrounding.
@@ -860,14 +863,21 @@ public final class MainActivity extends Activity {
             if(!musicLaunchGesture(tap)||track.isEmpty()||track.length()>64||!track.matches("[a-zA-Z0-9_-]+")||
                     !("seek".equals(op)?pos>=0&&pos<86400000:pos==0&&
                         ("play".equals(op)||"pause".equals(op)||"prev".equals(op)||"next".equals(op))))return "false";
+            Runnable rejected=()->runOnUiThread(()->{
+                if(owner!=musicPage||owner!=game||!trusted(owner)||!profile.memberAllows(token)||!foreground)return;
+                // Only the request's local revision and a fixed verb. A late
+                // response must not invalidate the next song's controls.
+                owner.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoMusicMiniRejected',{detail:{track:"+
+                        JSONObject.quote(track)+",op:"+JSONObject.quote(op)+"}}))",null);
+            });
             runOnUiThread(()->{
-                if(owner!=musicPage||!trusted(owner)||!profile.memberAllows(token)||!foreground||
-                        !hasWindowFocus()||game.getParent()!=stage||music.switching()||sand.active()||
-                        cinema.active()||calls.prompting())return;
-                if(!musicLaunchGesture(tap))return;
+                if(owner!=musicPage||!trusted(owner)||!profile.memberAllows(token)||!foreground)return;
+                if(!hasWindowFocus()||game.getParent()!=stage||music.switching()||sand.active()||
+                        cinema.active()||calls.prompting()||!musicLaunchGesture(tap)){
+                    rejected.run();return;
+                }
                 readerTouch=musicTouch=-5000;
-                if(!music.miniControl(op,track,pos))
-                    owner.evaluateJavascript("window.dispatchEvent(new Event('duoMusicMiniRejected'))",null);
+                if(!music.miniControl(op,track,pos,rejected))rejected.run();
             });
             return "true";
         }
@@ -930,10 +940,15 @@ public final class MainActivity extends Activity {
                     case "posts":return Boolean.toString(DayData.posts(a,args));
                     case "media":
                         String input=args.optString("op");
-                        if(("record".equals(input)||"photo".equals(input))&&SystemClock.uptimeMillis()-dayTouch>2000)return "false";
+                        String mediaId=args.optString("id");
+                        if(!mediaId.matches("[a-zA-Z0-9_-]{1,64}"))return "false";
                         runOnUiThread(()->{
-                            if(!trusted(owner))return;
-                            dayMedia.action(input,args.optString("id"));
+                            if(!trusted(owner)||!profile.allows(token))return;
+                            boolean photo="photo".equals(input);
+                            if((photo||"record".equals(input))&&!dayGesture.take(photo)){
+                                dayMedia.touchRejected(mediaId,photo);return;
+                            }
+                            dayMedia.action(input,mediaId);
                         });
                         return "true";
                     case "pin":case "configure":case "notifications":case "exact":

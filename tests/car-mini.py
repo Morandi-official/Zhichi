@@ -38,9 +38,9 @@ class HandlerThread {
 class Handler {
     static boolean working;
     static final ArrayDeque<Runnable> queue=new ArrayDeque<>();
-    static Runnable delayed;
+    static Runnable delayed,readBack;
     Handler(HandlerThread thread){}
-    void postDelayed(Runnable r,long delay){assert delay>0;delayed=r;}
+    void postDelayed(Runnable r,long delay){assert delay>0;if(delay==420)readBack=r;else delayed=r;}
     boolean post(Runnable r){queue.addLast(r);return true;}
     void postAtFrontOfQueue(Runnable r){queue.addFirst(r);}
     static void flush(){
@@ -48,6 +48,7 @@ class Handler {
         try{while(!queue.isEmpty())queue.removeFirst().run();}finally{working=false;}
     }
     static void fire(){queue.addLast(delayed);flush();}
+    static void confirm(){queue.addLast(readBack);readBack=null;flush();}
 }
 class MediaBrowser {
     static MediaBrowser last;
@@ -125,6 +126,7 @@ class MediaMetadata {
 class PlaybackState {
     static final int STATE_PLAYING=3,STATE_PAUSED=2,STATE_BUFFERING=6,STATE_CONNECTING=8;
     static final long ACTION_PLAY=4,ACTION_PAUSE=2,ACTION_SKIP_TO_PREVIOUS=16,ACTION_SKIP_TO_NEXT=32,ACTION_SEEK_TO=256;
+    static final long ACTION_PLAY_PAUSE=512;
     final int state;
     long actions,updated=SystemClock.now;
     PlaybackState(int state){this.state=state;}
@@ -171,6 +173,10 @@ class Test {
     boolean present,permission;
     boolean allowed(){assert Handler.working;return permission;}
 ''' + methods + r'''
+    int failures;
+    boolean miniControl(String op,String track,long pos){
+        return miniControl(op,track,pos,()->failures++);
+    }
     MediaBrowser open(){
         miniClose();Handler.flush();
         assert miniStatus().equals("null");Handler.flush();
@@ -215,10 +221,11 @@ class Test {
         // A track change already reached the service but its callback is still queued.
         assert miniControl("pause","1",0);
         p.m=new MediaMetadata("海");Handler.flush();
-        assert p.controls.requests.size()==5&&!miniControl("pause","1",0);
+        assert failures==1&&p.controls.requests.size()==5&&!miniControl("pause","1",0);
         assert miniStatus().contains("\"track\":\"2\"")&&!miniStatus().contains("data:image");
         p.m.length=0;p.publish(p.m,new PlaybackState(6));
         assert miniStatus().contains("\"buffering\":true")&&miniStatus().contains("\"canSeek\":false");
+        assert miniStatus().contains("\"canNext\":true")&&miniStatus().contains("\"canPlay\":false");
         p.publish(p.m,new PlaybackState(1));assert miniStatus().equals("null");
         p.publish(a,new PlaybackState(3));
         assert miniControl("next","4",0);
@@ -231,6 +238,31 @@ class Test {
         b=open();b.connected();b.player.publish(a,playing);
         openedProcess.live=false;
         assert miniStatus().equals("null");Handler.flush();assert b.closed&&b.player.controls.requests.isEmpty();
+        openedProcess=new IBinder();
+        b=open();b.connected();p=b.player;
+        // A title/artist may only become available between DOWN and UP.
+        MediaMetadata partial=new MediaMetadata("");
+        partial.text.put("id","100101");partial.text.remove("subtitle");partial.length=0;
+        playing.actions=0;p.publish(partial,playing);
+        String initial=miniStatus().split("\"track\":\"")[1].split("\"")[0];
+        MediaMetadata complete=new MediaMetadata("新歌");complete.text.put("id","100101");
+        p.publish(complete,playing);
+        assert miniControl("pause",initial,0);Handler.flush();
+        // No callback from the service. The delayed read recovers the real
+        // state and must not send a second command. An unrelated artwork
+        // update should not cancel a read of the same track.
+        complete.art=new Bitmap(480,240);
+        Handler.queue.addLast(()->MediaBrowser.last.player.listener.onMetadataChanged(complete));Handler.flush();
+        p.s=new PlaybackState(2);p.s.actions=PlaybackState.ACTION_PLAY_PAUSE;
+        Handler.confirm();
+        assert miniStatus().contains("\"canPlay\":true")&&miniStatus().contains("\"playing\":false");
+        assert !miniControl("next",initial,0)&&miniControl("play",initial,0);
+        Handler.flush();
+        assert p.controls.requests.equals(Arrays.asList("pause","play"));
+        complete.text.put("id","100102");p.publish(complete,playing);
+        assert !miniControl("pause",initial,0);
+        miniClose();Handler.flush();Handler.confirm();
+        assert failures==1&&b.closed&&p.controls.requests.size()==2;
     }
     public static void main(String[] args){
         new Test().check();

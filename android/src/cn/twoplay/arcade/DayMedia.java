@@ -83,6 +83,9 @@ final class DayMedia {
         if(j!=null&&!j.photo&&!j.stopping&&!asking)finish(j,"cancel","");
     }
 
+    void touchRejected(String id,boolean photo){
+        send(id,"error",photo?"请移开遮住照片按钮的悬浮窗，再点击照片":"请移开遮挡，按住说话至录音开始",null,0,null);
+    }
     void action(String op,String id){
         if(destroyed)return;
         Job j=active;
@@ -99,8 +102,8 @@ final class DayMedia {
         }
         if(!"record".equals(op)&&!"photo".equals(op))return;
         if(id==null||!id.matches("[a-zA-Z0-9_-]{1,64}"))return;
-        if(j!=null||prompting()||!activity.dayMediaAvailable()){
-            send(id,"error","请在当前操作或通话结束后重试",null,0,null);
+        if(j!=null||prompting()||!activity.dayMediaAvailable("photo".equals(op))){
+            send(id,"error","photo".equals(op)?"请回到日常编辑页再选择照片":"请先结束通话或当前操作，再按住说话",null,0,null);
             return;
         }
         if("record".equals(op)&&!hold.held()){
@@ -128,14 +131,14 @@ final class DayMedia {
             finish(j,"error","未获麦克风权限，可在系统设置中开启");
         }else{
             // The first press ended at the system permission sheet.
-            hold.clear();finish(j,"cancel","");
+            hold.clear();finish(j,"error","已允许麦克风，请再次按住说话");
         }
     }
 
     // Android may deliver either callback before onResume and window focus.
     private void whenVisible(Job j,Runnable work,int retries){
         if(active!=j)return;
-        if(activity.dayMediaAvailable())work.run();
+        if(activity.dayMediaAvailable(j.photo))work.run();
         else if(retries>0)main.postDelayed(()->whenVisible(j,work,retries-1),80);
         else finish(j,"cancel","");
     }
@@ -319,14 +322,37 @@ final class DayMedia {
                     // Finalize before Android's hard ceiling, keeping time for the AAC tail.
                     main.postDelayed(()->stop(j),DayVoice.LIMIT_MS-400);
                     send(j.id,"recording",null,null,0,null);
+                    if(Build.VERSION.SDK_INT>=29)main.postDelayed(()->checkInput(j),500);
                 });
             }catch(IOException|RuntimeException unavailable){
                 release(j);
-                main.post(()->finish(j,"error","麦克风暂不可用，请稍后重试"));
+                main.post(()->finish(j,"error","麦克风暂不可用。如有其他通话，请结束后再录音"));
             }
         });
     }
 
+    // Android 10+ may start a recorder but silence *this* recording while
+    // a call has priority. Check our recorder only, never inspect other apps.
+    private static boolean silenced(Job j){
+        if(Build.VERSION.SDK_INT<29||j.recorder==null)return false;
+        try{
+            android.media.AudioRecordingConfiguration own=j.recorder.getActiveRecordingConfiguration();
+            return own!=null&&own.isClientSilenced();
+        }catch(RuntimeException notReady){return false;}
+    }
+    private static final String MIC_BUSY="系统已将本次录音静音，请结束其他通话或检查麦克风权限";
+    private void checkInput(Job j){
+        if(active!=j||j.stopping||!j.recording)return;
+        audio.execute(()->{
+            if(active!=j)return;
+            boolean muted=silenced(j);
+            main.post(()->{
+                if(active!=j||j.stopping)return;
+                if(muted)finish(j,"error",MIC_BUSY);
+                else main.postDelayed(()->checkInput(j),1000);
+            });
+        });
+    }
     private void stop(Job j){
         if(active!=j||j.stopping||!j.recording)return;
         j.stopping=true;
@@ -336,6 +362,11 @@ final class DayMedia {
         audio.execute(()->{
             try{
                 if(active!=j)return;
+                if(silenced(j)){
+                    release(j);
+                    main.post(()->finish(j,"error",MIC_BUSY));
+                    return;
+                }
                 try{j.recorder.stop();}
                 catch(RuntimeException ignored){/* The system may already have stopped at the cap. */}
                 releaseMic(j);
