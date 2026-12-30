@@ -45,7 +45,11 @@ class PipelineTests(unittest.TestCase):
             with patch.object(ship,'git',side_effect=git):
                 return ship.preflight(self.root)
         self.assertEqual(build(),tip)
-        for bad in [dict(final=retired),dict(sha=older),dict(oldpath='web/other.webp'),
+        later='414284bc6b867a10f4e0e8d260cb2a173b96fd3a'
+        second='7d4c5366f2400c6cc63d504bc9f98a2317e12a02'
+        self.assertEqual(build(intermediate=later, historical=second),tip)
+        for bad in [dict(final=second),dict(intermediate=later),dict(historical=second),
+                    dict(sha=later,intermediate=later,historical=second),dict(final=retired),dict(sha=older),dict(oldpath='web/other.webp'),
                     dict(intermediate='9'*40),dict(historical='1'*40)]:
             with self.subTest(bad=bad),self.assertRaises(SystemExit):
                 build(**bad)

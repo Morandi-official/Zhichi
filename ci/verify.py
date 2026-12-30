@@ -8,8 +8,8 @@ ALLOWED = re.compile(r'(android/src/.+\.java|android/res/.+\.xml|android/Android
 TV_PINS = {'tools/bt/CinemaApplication.java': '53fd2c5aefbbac5c875d38522515fa4b9a5703a5', 'tools/xt/XtRuntime.java': '79ed28d543c148b0312825b94453c35fbd446f61'}
 # Reviewed Christmas sky, landscape and cover media plus the package manifest.
 TREE_PINS = {
-    # Reviewed portrait atlas, 19 new portraits and the original owl.
-    "web/portraits/friends.webp": "7d4c5366f2400c6cc63d504bc9f98a2317e12a02",
+    # Original portrait atlas, identical to the signed ci.175 package.
+    "web/portraits/friends.webp": "cc51aa8da47fd2156e4ec6b95caa01aa12ba98d5",
     # Reviewed recovery-only staging tools. Pin each file individually.
     "tools/sand.py": "5e5e1308c0ebc5a8a69c4e29b6f50f1decbd0606",
     "tools/app-build.mjs": "759222c58206deaecb80c97e72868afd6fb35e5a",

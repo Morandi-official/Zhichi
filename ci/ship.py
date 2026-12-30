@@ -84,11 +84,11 @@ def preflight(src):
             m = re.fullmatch(r':[0-7]{6} 100(?:644|755) [0-9a-f]{40} ([0-9a-f]{40}) [AM]\t([a-zA-Z0-9_./-]+)',line)
             need(m, 'Unsupported source change')
             path = m[2]
-            # The first reviewed sheet was superseded before shipment. Pin
-            # the historical path, object and commit together, never the tip.
-            retired_art = (b != ref and b == '83ec2265c780b6fdd338e91182452a25660b9e8e'
-                           and path == 'web/portraits/friends.webp'
-                           and m[1] == '52530418d09962ad502a7171f70488baaea0df4e')
+            # Superseded sheets are valid only at their reviewed historical commits.
+            retired_art = (b != ref and path == 'web/portraits/friends.webp' and (b, m[1]) in {
+                ('83ec2265c780b6fdd338e91182452a25660b9e8e', '52530418d09962ad502a7171f70488baaea0df4e'),
+                ('414284bc6b867a10f4e0e8d260cb2a173b96fd3a', '7d4c5366f2400c6cc63d504bc9f98a2317e12a02'),
+            })
             need((verify.ALLOWED.fullmatch(path) or verify.TV_PINS.get(path)==m[1]
                   or verify.TREE_PINS.get(path)==m[1] or retired_art) and not re.search(
                       r'(^|/)\.|(^|/)(private|secrets|credentials|keystore)(/|\.)',path,re.I),
