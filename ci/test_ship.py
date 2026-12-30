@@ -27,6 +27,29 @@ class PipelineTests(unittest.TestCase):
         self.jobs = [dict(name=x,conclusion='success') for x in (
             'compile','sign','probe (normal)','probe (compact)')]
 
+    def test_old_sheet_only_at_reviewed_intermediate_commit(self):
+        older='83ec2265c780b6fdd338e91182452a25660b9e8e'
+        retired='52530418d09962ad502a7171f70488baaea0df4e'
+        path='web/portraits/friends.webp'
+        current=ship.verify.TREE_PINS[path]
+        tip='2'*40
+        def build(intermediate=older, historical=retired, final=current, oldpath=path, sha=tip):
+            def git(src,op,*args):
+                if op=='remote':return ship.BASE_URL
+                if op=='rev-parse':return sha
+                if op=='rev-list' and '--merges' not in args:return sha+'\n'+intermediate
+                if op=='diff':
+                    old=args[-1]==intermediate
+                    return ':100644 100644 '+('0'*40)+' '+(historical if old else final)+' M\t'+(oldpath if old else path)
+                return ''
+            with patch.object(ship,'git',side_effect=git):
+                return ship.preflight(self.root)
+        self.assertEqual(build(),tip)
+        for bad in [dict(final=retired),dict(sha=older),dict(oldpath='web/other.webp'),
+                    dict(intermediate='9'*40),dict(historical='1'*40)]:
+            with self.subTest(bad=bad),self.assertRaises(SystemExit):
+                build(**bad)
+
     def test_run_binding(self):
         ship.validate_run(self.runinfo,self.rec)
         for key,other in [('event','pull_request'),('head_branch','other'),('head_sha','1'*40),
