@@ -282,6 +282,8 @@ def package(rec, archive, root, sdk):
                       'publicationjpg1920.jpg w0.webp w1.webp w2.webp p0.webp p1.webp p2.webp').split()
             new_year = 'assets/christmas/festival.js' in z.namelist()
             if new_year:
+                if b'paint-hd.js' in z.read('assets/christmas/index.html'):
+                    assets += 'paint-hd.js visitors.js visitors.webp'.split()
                 assets += 'festival.js fireworks.js newyear.js newyear-style.js river.webp moon.webp dawn.webp post.js stationery.js sleigh.js'.split()
                 need(all(x in js for x in (b'bondToggle',b'starShell',b'viewing-festival')), 'Incomplete paired festival controls')
             else:

@@ -12,6 +12,7 @@ TREE_PINS = {
     "web/christmas/dawn.webp": "3c11a983ecb072faa33590421e10981b8451ab1e",
     "web/christmas/moon.webp": "a4f44821cc0aca81171c7de5100ed0a676ff83c0",
     "web/christmas/river.webp": "ecbfc4be5739aa54c499577f6beeb4f16666bfd9",
+    "web/christmas/visitors.webp": "c41436c94cad63e23e0265f767e233ec46b0668a",
     # Original portrait atlas, identical to the signed ci.175 package.
     "web/portraits/friends.webp": "cc51aa8da47fd2156e4ec6b95caa01aa12ba98d5",
     # Reviewed recovery-only staging tools. Pin each file individually.
