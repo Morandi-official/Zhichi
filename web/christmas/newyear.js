@@ -185,13 +185,20 @@
   const [a,b=a]=touches.values();
   return {x:(a.x+b.x)*.5,y:(a.y+b.y)*.5,d:Math.max(2,Math.hypot(a.x-b.x,a.y-b.y))}
  }
- function begin(tap=false){
-  gesture=touches.size?{...pivot(),z:zoom,dx,dy,tap,when:performance.now()}:null
+ // Compare input samples, not handler arrival times. A delayed GPU frame
+ // can stretch a real double tap or deliver two independent taps together.
+ function inputTime(e){
+  return Number.isFinite(e.timeStamp)&&e.timeStamp>=0?e.timeStamp:performance.now()
+ }
+ function begin(tap=false,when=0){
+  gesture=touches.size?{...pivot(),z:zoom,dx,dy,tap,when}:null
  }
  const world=$('world');
  world.onpointerdown=e=>{
   if(guest||!active||card!==-1||touches.size>=2||e.button>0)return;
-  world.setPointerCapture(e.pointerId);touches.set(e.pointerId,point(e));begin(touches.size===1)
+  world.setPointerCapture(e.pointerId);touches.set(e.pointerId,point(e));
+  if(touches.size>1)lastTap=null;
+  begin(touches.size===1,inputTime(e))
  };
  world.onpointermove=e=>{
   if(!gesture||!touches.has(e.pointerId))return;
@@ -205,9 +212,9 @@
  };
  world.onpointerup=e=>{
   if(!gesture||!touches.delete(e.pointerId))return;
-  const now=performance.now(),g=gesture;
-  if(g.tap&&now-g.when<600){
-   if(lastTap&&now-lastTap.t<300&&Math.hypot(lastTap.x-e.clientX,lastTap.y-e.clientY)<22){
+  const now=inputTime(e),g=gesture;
+  if(g.tap&&now>=g.when&&now-g.when<600){
+   if(lastTap&&now>=lastTap.t&&now-lastTap.t<300&&Math.hypot(lastTap.x-e.clientX,lastTap.y-e.clientY)<22){
     if(zoom>1)view(1,0,0);else view(2.1,(.5-e.clientX/w)*1.1,(.5-e.clientY/h)*1.1);
     lastTap=null
    }else{
@@ -222,7 +229,7 @@
   }
   begin()
  };
- world.onlostpointercapture=world.onpointercancel=e=>{if(touches.delete(e.pointerId))begin()};
+ world.onlostpointercapture=world.onpointercancel=e=>{if(touches.delete(e.pointerId)){lastTap=null;begin()}};
  world.onwheel=e=>{
   if(guest||!active||card!==-1)return;
   e.preventDefault();
