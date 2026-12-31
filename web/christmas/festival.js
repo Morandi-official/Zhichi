@@ -71,6 +71,7 @@ let winterActive=false;
  ny.role('solo');ny.active(true);
  window.starScene={
   bind(fn){send=fn},
+  setClock:ny.setClock,
   role(value){
    if(closed||value===role)return;
    if(waiting&&role==='guest')leave();
