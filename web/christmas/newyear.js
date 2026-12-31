@@ -236,7 +236,7 @@
   },
   role(role){
    guest=role==='guest';remote=false;bias=0;touches.clear();gesture=null;
-   ny.classList.toggle('ny-guest',guest);
+   ny.classList.toggle('ny-guest',guest);ny.classList.toggle('ny-paired',role!=='solo');
    ny.querySelectorAll('button').forEach(b=>b.disabled=guest&&b.id!=='ny-exit');
    view(zoom,dx,dy)
   },

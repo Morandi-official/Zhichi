@@ -942,6 +942,21 @@ html:not(.sand-unity) #stage.sand-stage .playhead{
 #sharedShield{position:fixed;inset:0;z-index:12;touch-action:none}
 #starShell,#christmas-scene{position:fixed;inset:0;width:100%;height:100%;border:0;background:#061127}
 #starShell{z-index:14}
+/* Keep both festival navigation bars clear of the floating call. Inline
+   positions from a manual drag still win. The native inset uses this box. */
+body.viewing-festival #duocall.cw-mini .cw-shell{
+ top:calc(max(0px,env(safe-area-inset-top),var(--duo-safe-top,0px)) + clamp(74px,10vmin,86px));
+ right:max(10px,env(safe-area-inset-right),var(--duo-safe-right,0px))
+}
+body.viewing-festival #bondBar.bf-float{
+ left:50%;right:auto;transform:translateX(-50%);top:max(10px,var(--cutout-top,0px))
+}
+@media(max-width:720px){
+ body.viewing-festival #bondBar.bf-float{
+  left:max(8px,var(--cutout-left,0px));transform:none;
+  top:calc(max(0px,var(--cutout-top,0px)) + 72px)
+ }
+}
 #starShell>button{position:absolute;left:16px;top:10%;color:white;min-height:42px}
 #starPair{position:absolute;inset:0;display:grid;place-items:center;background:#0507199c;z-index:1;padding:12px}
 #starPair>div{width:min(350px,96%);text-align:center;padding:22px 20px;border:1px solid #fff2;background:linear-gradient(155deg,#262a4b,#14142f);border-radius:26px}

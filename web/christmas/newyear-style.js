@@ -226,6 +226,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 @media(prefers-reduced-motion:reduce){
  #ny *,#ny{animation:none!important;transition:none!important}
 }
+@media(orientation:portrait){
+ #ny #ny-note-close{left:12px;right:auto}
+}
+@media(orientation:portrait) and (max-height:740px){
+ #ny #ny-history-close{left:12px;right:auto}
+ #ny-memory h2{justify-content:center}
+}
+@media(max-width:720px){
+ #ny.ny-paired #ny-tip{visibility:hidden}
+}
+@media(max-width:720px) and (max-height:740px){
+ #ny.ny-paired #ny-note-close{top:auto;bottom:11px}
+}
 `;
  document.head.append(css)
 })();

@@ -212,7 +212,10 @@ export class Together{
   if(this.tree||this.busy||this.session())return;
   const r=this.room();
   if(r?.players[r.seat]?.ready)this.link.send('ready',{on:false});
-  this.shell.hidden=false;this.refreshScene(true);
+  this.shell.hidden=false;
+  document.body.classList.add('viewing-festival');
+  this.phone?.s?.android?.place();
+  this.refreshScene(true);
   const frame=this.frame=document.createElement('iframe');
   frame.id='christmas-scene';frame.title='星愿新年';frame.src='christmas/index.html';
   frame.allow="camera 'none'; microphone 'none'; geolocation 'none'";
@@ -291,7 +294,10 @@ export class Together{
   if(!this.tree)return;
   if(send&&this.following)this.stop(true);
   if(!this.tree)return;
-  this.shell.hidden=true;this.endStream(send);
+  this.shell.hidden=true;
+  document.body.classList.remove('viewing-festival');
+  this.phone?.s?.android?.place();
+  this.endStream(send);
   this.scene?.close();this.frame=this.scene=this.panel=null;this.shell.replaceChildren();
   this.refreshScene(false)
  }
