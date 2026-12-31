@@ -621,7 +621,36 @@ def holiday_check():
             time.sleep(.6)
         raise RuntimeError('holiday control unavailable')
     stage('winter-home')
-    tap(target('打开星愿圣诞'))
+    # CI.186 and later use the new year page. Keep pre-archive tags testable.
+    deadline=time.monotonic()+48
+    entry=None
+    while time.monotonic()<deadline and not entry:
+        nodes=ui('catalog')
+        for label in ('打开星愿新年','打开星愿圣诞'):
+            if any(active and label in text for text,active,*_ in nodes):
+                entry=label
+                break
+        if not entry:
+            time.sleep(.6)
+    if not entry:
+        raise RuntimeError('festival entry unavailable')
+    tap(target(entry))
+    modern=entry=='打开星愿新年'
+    if modern:
+        for i,title in enumerate(('雪桥烟火','月照梅庭','江上初阳'),1):
+            tap(target(title))
+            time.sleep(1)
+            tap((WIDTH//2,HEIGHT//3))
+            time.sleep(.45)
+            screenshot('newyear-scene-'+str(i))
+            tap(target('拆开新年笺'))
+            close=target('收起新年笺')
+            screenshot('newyear-letter-'+str(i))
+            tap(close)
+            target('拆开新年笺')
+            stage('newyear-scene-'+str(i))
+        tap(target('时光漫步'))
+        tap(target('26年圣诞节'))
     target('装点照片')
     time.sleep(4)
     screenshot('winter-snow')
@@ -639,9 +668,15 @@ def holiday_check():
         target(new)
         screenshot('winter-scene-'+str(i+2))
         stage('winter-scene-'+str(i+2))
-    tap(target('返回智齿'))
+    if modern:
+        tap(target('返回星愿新年'))
+        target('拆开新年笺')
+        stage('newyear-return')
+        adb('shell','input','keyevent','KEYCODE_BACK')
+    else:
+        tap(target('返回智齿'))
     time.sleep(1.4)
-    target('打开星愿圣诞')
+    target(entry)
     if any(text=='返回智齿' for text, *_ in ui('catalog')):raise RuntimeError('still in scene')
     issue = lobby_tile_error(screenshot('winter-return'))
     if issue:

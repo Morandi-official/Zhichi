@@ -42,7 +42,7 @@ def layout(nodes,app,module,turn,panel=(540,1200)):
         if title or item.get('scrollable')=='true' or item.get('clickable')=='true':
             usable+=1
         if module=='tree' and any(tag in title for tag in (
-            '返回智齿','圣诞来信','装点照片','点亮圣诞树','MerryChristmas','轻触绽放','隐藏界面')):
+            '时光漫步','拆开新年笺','返回智齿','圣诞来信','装点照片','点亮圣诞树','MerryChristmas','轻触绽放','隐藏界面')):
             marked=True
         if title:labels.append(title)
     disclosure=any(any(tag in x for tag in ('隐私','用户协议','使用须知','免责声明','同意','仅供','学习研究','我已阅读')) for x in labels)
@@ -485,7 +485,7 @@ def live_module(reader,command,await_state,host,case,landing):
                     car_back(reader,rn)
                 print('PASS four player launches during one call',flush=True)
         else:
-            entry={'bt':('BT','B站'),'xt':('XT','小红书'),'tree':('星愿圣诞',)}[case]
+            entry={'bt':('BT','B站'),'xt':('XT','小红书'),'tree':('星愿新年','星愿圣诞')}[case]
             label=next((k for k,x,y in rows if any(tag in compact(k) for tag in entry) and 45<y<1050),None)
             check(label,'no-app-entry')
             tap(rows,label)
@@ -684,7 +684,7 @@ def main(reader,counters,command):
         crash_counts('before-hg')
         reader['hongguo'](reader['start'](),False)
     cases=[('car switch and timing',lambda:music(reader,counters,command)),
-           ('tree',lambda:orientation(reader,'tree',('星愿圣诞',))),
+           ('tree',lambda:orientation(reader,'tree',('星愿新年','星愿圣诞'))),
            ('bt',lambda:orientation(reader,'bt',('BT','B站'))),
            ('xt',lambda:orientation(reader,'xt',('XT','小红书'))),
            ('hg',hg)]

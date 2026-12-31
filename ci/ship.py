@@ -280,11 +280,24 @@ def package(rec, archive, root, sdk):
             assets = ('cover.jpg duet.js volume.js index.html main.js view.js plate.js effects.js photos.js '
                       'gpu.js scene.js sky.js flight.js publicationjpg0907.jpg publicationjpg1031.jpg '
                       'publicationjpg1920.jpg w0.webp w1.webp w2.webp p0.webp p1.webp p2.webp').split()
+            new_year = 'assets/christmas/festival.js' in z.namelist()
+            if new_year:
+                assets += 'festival.js fireworks.js newyear.js newyear-style.js river.webp moon.webp dawn.webp post.js stationery.js sleigh.js'.split()
+                need(all(x in js for x in (b'bondToggle',b'starShell',b'viewing-festival')), 'Incomplete paired festival controls')
+            else:
+                need(b'autoVideo' in js, 'Incomplete legacy pairing')
             need(all(z.getinfo('assets/christmas/'+a).file_size>100 for a in assets)
-                 and b'christmas/index.html' in js and b'autoVideo' in js,'Incomplete winter build')
+                 and b'christmas/index.html' in js,'Incomplete festival build')
     write(root,m,'meta.json')
     label = f'{version}-{code}' if publish.approved(rec['sha']) else 'Test-'+version
     return apk, f'ZhiChi-{label}-{checksum[:8]}.apk'
+
+
+def scene_names(root):
+    apks=list(root.glob('*.apk'))
+    need(len(apks)==1 and not apks[0].is_symlink(),'Test the one verified package')
+    with ZipFile(apks[0]) as app:
+        return set(app.namelist())
 
 
 def evidence(rec, archive, root, part):
@@ -309,6 +322,10 @@ def evidence(rec, archive, root, part):
             need([s for s in seen if s.startswith('winter-')]==[
                  'winter-home','winter-tree','winter-scene-2','winter-scene-3','winter-roundtrip-ok'],
                  'Incomplete Christmas test')
+            if 'assets/christmas/festival.js' in scene_names(root):
+                need([s for s in seen if s.startswith('newyear-')]==[
+                    'newyear-scene-1','newyear-scene-2','newyear-scene-3','newyear-return'],
+                    'Incomplete New Year test')
         if rec['probe']=='save':
             need('full-round-passed' in seen, 'Save test not confirmed')
         if not directory.exists():
