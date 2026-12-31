@@ -77,7 +77,7 @@ class Check {
  CameraDevice camera;CameraCaptureSession session;
  int generation=10,starts,retries;
  void begin(Mode mode,int token){assert generation==token&&selected==mode;starts++;}
- void retry(int token){assert generation==token;retries++;}
+ void retry(int token,boolean format){assert generation==token&&format;retries++;}
  void go(){configure(device,generation,selected);}
 """ + chunk + r"""
  public static void main(String[] args){

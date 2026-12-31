@@ -1,0 +1,344 @@
+package cn.twoplay.arcade;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.SurfaceTexture;
+import android.os.BatteryManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import org.json.JSONObject;
+import org.webrtc.CapturerObserver;
+import org.webrtc.EglBase;
+import org.webrtc.VideoFrame;
+
+/** Shell instrumentation only. Camera samples are never rendered or encoded.
+ * The video experiment has no access to the camera or microphone. */
+public final class MediaLabActivity extends Activity {
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final LabStats stats=new LabStats();
+    private int seconds,height,rate,browseRate,refresh;
+    private int measureHz(){
+        return Math.round(getWindowManager().getDefaultDisplay().getRefreshRate());
+    }
+    // A preference on this private test window only. The OS may decline.
+    private void requestRate(){
+        android.view.Display display=getWindowManager().getDefaultDisplay();
+        android.view.Display.Mode current=display.getMode();
+        int requested=opt("refresh").matches("60|90|120|144")?Integer.parseInt(opt("refresh")):0;
+        for(android.view.Display.Mode option:display.getSupportedModes()){
+            if(requested!=Math.round(option.getRefreshRate())||
+                    current.getPhysicalHeight()!=option.getPhysicalHeight()||
+                    current.getPhysicalWidth()!=option.getPhysicalWidth())continue;
+            WindowManager.LayoutParams params=getWindow().getAttributes();
+            params.preferredRefreshRate=option.getRefreshRate();
+            getWindow().setAttributes(params);
+            refresh=requested;
+            break;
+        }
+        LabStats.line("PANEL requested="+requested+" matched="+refresh+" hz="+measureHz());
+    }
+    private String scenario;
+    private boolean armed,stopped,done,paused,hasFocus;
+    private BatteryManager battery;
+    private EglBase egl;
+    private RtcCamera camera;
+    private LabHighSpeed high;
+    private LabCall call;
+    private LabBrowse browse;
+    private WebView web;
+    private RtcWindow window;
+    private FrameLayout root;
+    private TextView title;
+    private TextureView player;
+    private View workload;
+    private long origin;
+    private final Runnable guard=()->fail("start");
+    private String opt(String key){
+        String s=getIntent().getStringExtra(key);
+        return s==null?"":s;
+    }
+    @Override protected void onCreate(Bundle saved){
+        super.onCreate(saved);
+        if(MediaLabDriver.active==null){finish();return;}
+        try{
+            scenario=opt("mode");
+            if(!scenario.matches("camera|high|pure|mini|share|music|flash|rotate|resume|soak|browse|sender")){
+                fail("mode");return;
+            }
+            seconds=Math.max(5,Math.min(1260,Integer.parseInt(opt("seconds"))));
+            if(scenario.matches("camera|high"))seconds=Math.min(seconds,90);
+            height=opt("size").equals("720")?720:1080;
+            rate=opt("rate").matches("30|60|90|120|144")?Integer.parseInt(opt("rate")):30;
+            if("camera".equals(scenario))rate=Math.min(rate,60);
+            if(rate>60)seconds=Math.min(seconds,300);
+            browseRate=opt("load").matches("30|60|90|120")?Integer.parseInt(opt("load")):60;
+            if("high".equals(scenario))rate=120;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            root=new FrameLayout(this);
+            root.setBackgroundColor(0xff182536);
+            setContentView(root);
+            title=new TextView(this);
+            title.setTextColor(Color.WHITE);
+            title.setGravity(Gravity.CENTER);
+            title.setText("Local video timing");
+            root.addView(title,new FrameLayout.LayoutParams(-1,-1));
+            battery=getSystemService(BatteryManager.class);
+            LabStats.line("TEST mode="+scenario+" height="+height+" rate="+rate+" seconds="+seconds+
+                " host="+(opt("host").equals("1")?1:0)+" hz="+Math.round(getWindowManager().getDefaultDisplay().getRefreshRate()));
+            requestRate();
+            RtcEngine.initialize(this);
+            egl=EglBase.create();
+            if(scenario.matches("camera|high")){
+                title.setText("Front camera timing only\nNo preview, recording or transmission");
+                if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+                    LabStats.line("PERMISSION camera=0");
+                    requestPermissions(new String[]{Manifest.permission.CAMERA},71);
+                }else main.post(this::openCamera);
+            }else main.post(this::synthetic);
+        }catch(RuntimeException|LinkageError e){fail("setup");}
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] names,int[] results){
+        super.onRequestPermissionsResult(request,names,results);
+        if(request!=71||stopped)return;
+        if(results.length==1&&results[0]==PackageManager.PERMISSION_GRANTED)main.post(this::openCamera);
+        else fail("permission");
+    }
+    private final class Signal implements RtcCamera.Events,RtcCamera.FrameTimes {
+        @Override public void started(boolean front,int h,int fps,int fast){
+            if(stopped)return;
+            LabStats.line("CAM w="+camera.width()+" h="+h+" fps="+fps+" fast="+fast+
+                " front="+(front?1:0)+" primary="+(camera.onPrimaryRequest()?1:0));
+            ready();
+        }
+        @Override public void failed(){fail("camera");}
+        @Override public void completed(long sensorNs,long duration){
+            stats.sensor.tick(sensorNs);
+            stats.frameNs=duration;
+        }
+    }
+    private void openCamera(){
+        if(stopped||camera!=null||high!=null)return;
+        if(paused||!hasFocus){main.postDelayed(this::openCamera,150);return;}
+        try{
+            main.postDelayed(guard,15000);
+            if("high".equals(scenario)){
+                high=new LabHighSpeed(stats,main,egl.getEglBaseContext(),this::ready,()->fail("high"));
+                high.open(this,height);
+                return;
+            }
+            camera=new RtcCamera(this,main,egl.getEglBaseContext(),new CapturerObserver(){
+                @Override public void onCapturerStarted(boolean ok){}
+                @Override public void onCapturerStopped(){}
+                @Override public void onFrameCaptured(VideoFrame f){stats.texture.tick();stats.textureClock.tick(f.getTimestampNs());}
+            },new Signal());
+            camera.start(true,height,rate);
+        }catch(RuntimeException|LinkageError e){fail("capture");}
+    }
+    private void synthetic(){
+        if(stopped)return;
+        try{
+            main.postDelayed(guard,18000);
+            web=new WebView(this);
+            web.getSettings().setBlockNetworkLoads(true);
+            web.setBackgroundColor(0xff142330);
+            root.addView(web,new FrameLayout.LayoutParams(-1,-1));
+            window=new RtcWindow(web,egl.getEglBaseContext());
+            window.remoteUpdate=stats.display::tick;
+            window.previewUpdate=stats.preview::tick;
+            window.meter(true);
+            boolean small=scenario.matches("mini|share|music|flash|rotate|browse|sender");
+            if(scenario.matches("share|flash|music|rotate|browse|sender")){
+                workload=new Motion(this);
+                root.addView(workload,new FrameLayout.LayoutParams(-1,-1));
+            }
+            layoutCall(small);
+            if("music".equals(scenario))playerSurface();
+            call=new LabCall(stats,egl.getEglBaseContext(),window,height*16/9,height,rate,
+                this::ready,()->fail("rtc"));
+            if(opt("seed").matches("450|650|900|1200|1500|1800|2400|3000"))
+                call.seedKbps=Integer.parseInt(opt("seed"));
+            call.preview=!"0".equals(opt("preview"));
+            call.stamp="1".equals(opt("stamp"))&&"pure".equals(scenario);
+            call.observe=!"plain".equals(opt("profile"));
+            call.start("1".equals(opt("host")));
+        }catch(RuntimeException|LinkageError e){fail("synthetic");}
+    }
+    private void layoutCall(boolean small){
+        try{
+            JSONObject data=new JSONObject();
+            data.put("remote",true).put("local",!small).put("mirror",true).put("mini",small);
+            data.put("x",small?.63:0).put("y",small?.03:0).put("w",small?.34:1).put("h",small?.25:1);
+            data.put("right",1).put("bottom",1).put("mx",.69).put("my",.025).put("mw",.28).put("mh",.22);
+            window.layout(data);
+        }catch(Exception e){fail("layout");}
+    }
+    private final class Motion extends View {
+        final Paint paint=new Paint();
+        int prior=-1;
+        Motion(Context context){super(context);}
+        @Override protected void onDraw(Canvas c){
+            if(stopped)return;
+            int hz="flash".equals(scenario)?30:browseRate;
+            int n=(int)(SystemClock.uptimeMillis()*hz/1000L%1000000);
+            if(n!=prior){stats.aux.tick();prior=n;}
+            c.drawColor(0xff173348);
+            for(int j=0;j<64;j++){
+                int y=(j*105+n*7)%(getHeight()+150)-150;
+                paint.setColor((j%2==0)?0xff489783:0xffe8b978);
+                c.drawRoundRect(28,y,getWidth()-30-j%5*55,y+70,12,12,paint);
+            }
+            postInvalidateOnAnimation();
+        }
+    }
+    private void playerSurface(){
+        player=new TextureView(this);
+        player.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+            Surface target;
+            @Override public void onSurfaceTextureAvailable(SurfaceTexture s,int w,int h){
+                if(stopped||player==null)return;
+                target=new Surface(s);
+                window.musicSurface(target,w,h);
+            }
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){
+                if(!stopped&&target!=null)window.musicSurface(target,w,h);
+            }
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){
+                if(!stopped)window.musicSurface(null,0,0);
+                target=null;
+                return true;
+            }
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture s){
+                if(!stopped&&player!=null)stats.spare.tick();
+            }
+        });
+        root.addView(player,new FrameLayout.LayoutParams(480,270,Gravity.TOP|Gravity.END));
+    }
+    private void ready(){
+        if(armed||stopped)return;
+        armed=true;
+        main.removeCallbacks(guard);
+        LabStats.line("READY ok=1 age="+stats.age());
+        if(call!=null&&workload!=null)call.configure(true);
+        if(scenario.matches("browse|sender")){
+            browse=new LabBrowse(root,stats,rate,browseRate,"browse".equals(scenario),()->fail("browse"));
+        }
+        main.postDelayed(()->{
+            if(stopped)return;
+            origin=SystemClock.uptimeMillis();
+            stats.begin();
+            if(call!=null)call.sample(0);
+            main.postAtTime(this::sample,origin+1000);
+            if("rotate".equals(scenario)){
+                int[] seq={0,8,1,0,8,1};
+                for(int k=0;k<seq.length;k++){
+                    final int orientation=seq[k];
+                    main.postAtTime(()->{
+                        if(!stopped)setRequestedOrientation(orientation);
+                    },origin+(k+1)*seconds*1000L/7);
+                }
+            }
+            if("resume".equals(scenario)){
+                main.postAtTime(()->{
+                    if(stopped)return;
+                    moveTaskToBack(true);
+                    main.postDelayed(()->{
+                        if(!stopped)startActivity(new Intent(this,MediaLabActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+                    },2200);
+                },origin+seconds*1000L/3);
+            }
+            if(scenario.matches("share|music|flash")){
+                main.postAtTime(this::leaveShare,origin+seconds*700L);
+            }
+        },3000);
+    }
+    private void leaveShare(){
+        if(stopped||call==null)return;
+        LabStats.line("EVENT t="+stats.time()+" kind=leave");
+        if(player!=null){
+            window.musicSurface(null,0,0);
+            root.removeView(player);
+            player=null;
+        }
+        if(workload!=null){root.removeView(workload);workload=null;}
+        layoutCall(false);
+        call.configure(false);
+    }
+    private void sample(){
+        if(stopped)return;
+        stats.sample(battery);
+        LabStats.line("PANEL t="+stats.time()+" requested="+refresh+" hz="+measureHz());
+        if(call!=null)call.sample(stats.second);
+        if(stats.time()+15<seconds*1000L){
+            main.postAtTime(this::sample,origin+(stats.second+1)*1000L);
+            return;
+        }
+        stats.finish();
+        main.postDelayed(()->close(true),350);
+    }
+    private void fail(String why){
+        if(stopped)return;
+        LabStats.line("FAIL code="+why);
+        close(false);
+    }
+    private void close(boolean success){
+        if(stopped)return;
+        stopped=true;
+        main.removeCallbacksAndMessages(null);
+        stats.timed=false;
+        try{
+            if(camera!=null)camera.stop();
+            if(high!=null)high.stop();
+            if(browse!=null)browse.stop();
+            if(call!=null)call.stop();
+            if(window!=null)window.dispose();
+            if(web!=null){root.removeView(web);web.destroy();}
+            if(egl!=null)egl.release();
+            done=success;
+        }catch(RuntimeException|LinkageError e){LabStats.line("FAIL code=close");}
+        LabStats.line("CLOSED ok="+(done?1:0));
+        finish();
+    }
+    @Override public void onConfigurationChanged(Configuration c){
+        super.onConfigurationChanged(c);
+        if(stats.timed)LabStats.line("EVENT t="+stats.time()+" kind=rotate orientation="+
+            getWindowManager().getDefaultDisplay().getRotation());
+    }
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);hasFocus=focus;
+    }
+    @Override protected void onResume(){
+        super.onResume();paused=false;
+        if(stats.timed)LabStats.line("EVENT t="+stats.time()+" kind=resume");
+    }
+    @Override protected void onPause(){
+        paused=true;
+        if(stats.timed)LabStats.line("EVENT t="+stats.time()+" kind=pause");
+        if((camera!=null||high!=null)&&!stopped)fail("background");
+        super.onPause();
+    }
+    @Override protected void onDestroy(){
+        if(!stopped)close(false);
+        super.onDestroy();
+        MediaLabDriver driver=MediaLabDriver.active;
+        if(driver!=null)driver.done(done);
+    }
+}

@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private FrameLayout stage;
     private volatile WebView game;
-    private final MediaFrames browseFrames=new MediaFrames(),sandFrames=new MediaFrames(),musicFrames=new MediaFrames();
+    private final MediaFrames browseFrames=new MediaFrames(),sandFrames=new MediaFrames(),musicFrames=new MediaFrames(6);
     String offerBrowse(WebView owner,String sid,byte[] frame){
         return owner!=null&&owner==game?browseFrames.offer(sid,frame,SystemClock.elapsedRealtime()):null;
     }
@@ -148,6 +148,17 @@ public final class MainActivity extends Activity {
             public boolean talking(){return inCall;}
             public boolean measuring(){return rtcRoom.musicMeasuring();}
             public void timing(android.view.Surface s,int fps,int p95,int max){rtcRoom.musicSample(s,fps,p95,max);}
+            public int speed(){MusicLane l=rtcRoom.musicLane();return l==null?0:l.rate();}
+            public int repair(){MusicLane l=rtcRoom.musicLane();return l==null?0:l.key();}
+            public boolean playing(){MusicLane l=rtcRoom.musicLane();return l!=null&&l.live();}
+            public void motion(String sid,Bundle b){
+                MusicLane lane=rtcRoom.musicLane();
+                if(lane==null||!trusted(game)||!music.visible()||game!=musicPage)return;
+                long age=SystemClock.elapsedRealtime()-b.getLong("at");
+                if(age<0)return;
+                lane.publish(sid,b.getByteArray("avc"),b.getInt("w"),b.getInt("h"),
+                        b.getInt("hz"),b.getBoolean("idr"),(int)Math.min(age,5000));
+            }
             @Override public void picture(String sid,byte[] jpeg){
                 if(!trusted(game)||!music.visible()||game!=musicPage)return;
                 String key=musicFrames.offer(sid,jpeg,SystemClock.elapsedRealtime());
@@ -647,9 +658,25 @@ public final class MainActivity extends Activity {
         if(music!=null)music.video(inCall&&rtcRoom.musicVideo());
         if(readerCall.switching())readerCall.video(inCall&&rtcRoom.musicVideo());
     }
+    private void clearMotion(){
+        MusicLane lane=rtcRoom.musicLane();
+        if(lane!=null){lane.changed(null);lane.scope("",null,0,false);}
+        musicFrames.clear();
+    }
+    // Short-lived frame handles use the same origin, lifecycle and one-use
+    // rules as the browser. The decoder sees only this active follow id.
+    private void motionGuest(MusicLane lane,String sid,byte[] bytes){
+        long now=SystemClock.elapsedRealtime();
+        String key=musicFrames.offer(sid,bytes,now);
+        if(key!=null)runOnUiThread(()->{
+            if(lane!=rtcRoom.musicLane()||SystemClock.elapsedRealtime()-now>110||
+                    !foreground||!trusted(game)||musicPage!=game||music.visible())return;
+            game.evaluateJavascript("window.dispatchEvent(new CustomEvent('duoMusicMotion',{detail:{sid:'"+sid+"',key:'"+key+"'}}))",null);
+        });
+    }
     private void musicEvent(String state){
         if("shown".equals(state)){musicVideo();resumeCallAudio();}
-        else musicFrames.clear();
+        else clearMotion();
         musicAway="background".equals(state);
         if(trusted(game))game.evaluateJavascript(
                 "window.dispatchEvent(new CustomEvent('duoMusic',{detail:{state:"+JSONObject.quote(state)+"}}))",null);
@@ -803,7 +830,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String musicSession(String token,String op,String json){
             if(owner!=game||owner!=musicPage||op==null||op.length()>8||json==null||json.length()>160||
                     !profile.allows(token))return "false";
-            if("close".equals(op)){music.close();runOnUiThread(()->{music.scope("");musicFrames.clear();});return "true";}
+            if("close".equals(op)){music.close();runOnUiThread(()->{music.scope("");clearMotion();});return "true";}
             if(!profile.memberAllows(token)){
                 music.close();return "status".equals(op)?"null":"false";
             }
@@ -812,13 +839,36 @@ public final class MainActivity extends Activity {
                 JSONObject args=new JSONObject(json);
                 if("host".equals(op)||"listen".equals(op))
                     return Boolean.toString(args.length()==0&&musicGesture()&&music.connect("listen".equals(op)));
+                if("motion".equals(op)){
+                    String sid=args.optString("sid","");
+                    int ack=args.optInt("n",-2);
+                    boolean slow=args.optBoolean("slow");
+                    if(!foreground||!sid.matches("[a-f0-9]{32}")||ack< -1)return "false";
+                    runOnUiThread(()->{
+                        MusicLane lane=rtcRoom.musicLane();
+                        if(lane!=null&&foreground&&!music.visible()&&owner==musicPage&&
+                                trusted(owner)&&profile.memberAllows(token)){
+                            lane.scope(sid,(id,packet)->motionGuest(lane,id,packet),ack,slow);
+                        }
+                    });
+                    return "true";
+                }
                 if("project".equals(op)||"receive".equals(op)){
                     final boolean viewer="receive".equals(op);
                     final String sid=args.optString("sid","");
                     if(args.length()!=1||!sid.matches("[a-f0-9]{32}")||
                             (viewer?!foreground:!music.visible()))return "false";
                     if(!viewer)runOnUiThread(()->{
-                        if(owner==musicPage&&music.visible()&&trusted(owner)&&profile.memberAllows(token))music.scope(sid);
+                        if(owner==musicPage&&music.visible()&&trusted(owner)&&profile.memberAllows(token)){
+                            MusicLane lane=rtcRoom.musicLane();
+                            if(lane!=null){
+                                lane.changed(()->runOnUiThread(()->{
+                                    if(lane==rtcRoom.musicLane()&&music.visible())music.refreshMotion();
+                                }));
+                                lane.scope(sid,null,0,false);
+                            }
+                            music.scope(sid);
+                        }
                     });
                     return Boolean.toString(music.renew(sid,viewer));
                 }

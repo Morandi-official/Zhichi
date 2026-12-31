@@ -28,7 +28,12 @@ final class RtcMeter {
     private int elevated,calm;
     private long holdUntil,expire;
     boolean easing(long now){return now<expire;}
-    private void observeQueue(long now,double delay){
+    private int queueBudget;
+    int budget(long now,int normal,boolean busy){
+        if(!easing(now))return busy?normal*4/5:normal;
+        return Math.min(normal*4/5,queueBudget);
+    }
+    private void observeQueue(long now,double delay,double kbps){
         if(!(delay>=0)){
             elevated=calm=0;
             holdUntil=expire=0;
@@ -36,6 +41,15 @@ final class RtcMeter {
         }
         elevated=delay>=80?Math.min(2,elevated+1):0;
         if(delay>=250||elevated>=2){
+            // A 20% cut relative to the 1080p maximum is ineffective
+            // when the path only carries e.g. 2 Mb/s. Leave room for
+            // speech relative to actually transmitted bytes. Latch once
+            // per congestion event, never ratchet down every second.
+            if(!easing(now)){
+                queueBudget=kbps>=200 && kbps<=20000?
+                        Math.max(400000,(int)(kbps*.85/50)*50000):Integer.MAX_VALUE;
+            }
+            voicePressure=true;
             holdUntil=now+4500;
             expire=now+8500;
             calm=0;
@@ -135,7 +149,8 @@ final class RtcMeter {
         put(out,prefix+"Hw",hw);put(out,prefix+"Codec",codec(mime(all,current)));
         if (fps<=120) put(out,prefix+"Fps",fps);
         if (frames>0) put(out,prefix+"Ms",1000*delta(valid,cost,prev.cost)/frames);
-        put(out,prefix+"Kbps",8*delta(valid,bytes,prev.bytes)/dt);
+        double kbps=8*delta(valid,bytes,prev.bytes)/dt;
+        put(out,prefix+"Kbps",kbps);
         prev.frames=total;prev.bytes=bytes;prev.cost=cost;
         double nack=number(m,"nackCount"),pli=number(m,"pliCount");
         if (tx) {
@@ -147,7 +162,7 @@ final class RtcMeter {
             double count=delta(valid,packets,prev.packets);
             double queue=count>0?1000*delta(valid,delay,prev.sendDelay)/count:Double.NaN;
             put(out,"cQMs",queue);
-            observeQueue(now,count>=12&&dt<=2500?queue:Double.NaN);
+            observeQueue(now,count>=12&&dt<=2500?queue:Double.NaN,kbps);
             prev.packets=packets;prev.sendDelay=delay;
         } else {
             jitter(out,prev,m,valid,"cJbuf");
@@ -210,7 +225,7 @@ final class RtcMeter {
                 if (!outbound && better(s,rx,false)) rx=s;
             }
         }
-        if(tx==null)observeQueue(now,Double.NaN);
+        if(tx==null)observeQueue(now,Double.NaN,Double.NaN);
         video(out,tx,all,true,now);video(out,rx,all,false,now);
         return out;
     }

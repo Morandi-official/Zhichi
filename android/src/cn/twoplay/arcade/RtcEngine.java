@@ -48,6 +48,7 @@ final class RtcEngine {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final HandlerThread thread=new HandlerThread("ZhichiRtc",Process.THREAD_PRIORITY_DISPLAY);
     private final Handler owner;
+    final MusicLane music;
     private final AtomicBoolean closing=new AtomicBoolean();
     private final AtomicLong received=new AtomicLong();
     private final List<IceCandidate> waiting=new ArrayList<>();
@@ -79,6 +80,7 @@ final class RtcEngine {
         this.listener=listener;
         thread.start();
         owner=new Handler(thread.getLooper());
+        music=new MusicLane(owner);
     }
 
     private interface Task {void run() throws Exception;}
@@ -119,6 +121,7 @@ final class RtcEngine {
         if (outgoing!=null) safely(()->outgoing.removeSink(local));
         if (incoming!=null) safely(()->incoming.removeSink(render));
         if (peer!=null) {
+            safely(music::close);
             safely(peer::close);
             safely(peer::dispose);
         }
@@ -201,6 +204,7 @@ final class RtcEngine {
             config.audioJitterBufferFastAccelerate=true;
             peer=factory.createPeerConnection(config,new Events());
             if (peer==null){fail("connection");return;}
+            music.open(peer);
             input=factory.createAudioSource(new MediaConstraints());
             mic=factory.createAudioTrack("zhichi-mic",input);
             source=factory.createVideoSource(false);
@@ -222,7 +226,8 @@ final class RtcEngine {
                         // reset the new sender's control window.
                         if (!video || camera.height()!=height || camera.fps()!=fps || front!=facing) return;
                         pace.reset(SystemClock.elapsedRealtime());
-                        lastPlan="";
+                        // During startup SDP can finish before the first frame.
+                        // Do not issue the same encoder configuration twice.
                         applyRate();
                         emit("camera",object("video",true,"front",facing,"height",height,"fps",fps));
                         appliedFps=fps;
@@ -231,6 +236,7 @@ final class RtcEngine {
             });
             capture();
             if (closing.get()) return;
+            seedEstimate();
             emit("ready",object());
             if (caller) peer.createOffer(new Description(true),new MediaConstraints());
             owner.postDelayed(()->{if (!connected) fail("timeout");},17000);
@@ -354,6 +360,28 @@ final class RtcEngine {
         if (received.incrementAndGet()==1) emit("picture",object());
     }
 
+    // Same one-shot starting estimate as the synthetic lab. Link speed is
+    // only an upper bound. Never force a minimum, bypass GCC or reseed on
+    // reconnect, camera change, rotation or when a second encoder starts.
+    private void seedEstimate(){
+        if (!video || busy || hot || camera.height()<720 || camera.fps()<58) return;
+        try {
+            android.net.ConnectivityManager manager=activity.getSystemService(android.net.ConnectivityManager.class);
+            if (manager==null) return;
+            android.net.Network active=manager.getActiveNetwork();
+            if (active==null) return;
+            android.net.NetworkCapabilities link=manager.getNetworkCapabilities(active);
+            if (link==null || !link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return;
+            boolean fixed=link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                    (link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                     link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
+            int seed=RtcPace.startBps(camera.height(),link.getLinkUpstreamBandwidthKbps(),fixed);
+            if (seed>0) peer.setBitrate(null,seed,null);
+        } catch (RuntimeException | LinkageError unavailable) {
+            // Missing capabilities and optional native APIs keep WebRTC defaults.
+        }
+    }
+
     private void read(JSONObject o) {
         if (o==null) return;
         video=o.optBoolean("video",video);
@@ -420,11 +448,10 @@ final class RtcEngine {
         int fps=pace.fps(camera.fps());
         int budget=height>=1080?(fps>30?6200000:3600000):
                 height>=720?(fps>30?3200000:1900000):height>=540?1150000:580000;
-        // Let the WebRTC controller keep its own lower estimate. On a
-        // verified send backlog reserve some headroom once, even at 30 Hz.
-        // Don't compound with the sharing limit or change capture format.
-        if (busy||meter.easing(SystemClock.elapsedRealtime())) budget=budget*4/5;
-        String plan=height+"/"+fps+"/"+budget;
+        // One ceiling for simultaneous upload and queue pressure. The
+        // transport controller remains free to use a lower estimate.
+        budget=meter.budget(SystemClock.elapsedRealtime(),budget,busy);
+        String plan=camera.height()+"/"+height+"/"+fps+"/"+budget;
         if (plan.equals(lastPlan)) return;
         RtpParameters parameters=sender.getParameters();
         if (parameters==null || parameters.encodings.isEmpty()) return;
@@ -469,6 +496,7 @@ final class RtcEngine {
                     }
                     emit("stats",m);
                 }
+                music.pressure(hot||meter.voicePressure||meter.easing(now));
                 adapt(now);
             }));
         } catch(RuntimeException e) { probing=false; }
@@ -479,7 +507,7 @@ final class RtcEngine {
         // Keep the camera and its first-frame watchdog intact. Core WebRTC
         // still handles bandwidth adaptation and frame pacing.
         pace.sample(now,camera.height(),camera.fps(),meter.sourceFps,meter.txFps,
-                meter.reason,meter.implementation==RtcMeter.SOFTWARE,busy||meter.voicePressure);
+                meter.reason,meter.implementation==RtcMeter.SOFTWARE,busy||meter.voicePressure||meter.easing(now));
         // No binder work for an unchanged plan. Retry a rejected parameter
         // update at the next measurement rather than leaving a stale ceiling.
         applyRate();

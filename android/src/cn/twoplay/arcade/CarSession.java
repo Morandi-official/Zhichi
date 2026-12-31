@@ -83,6 +83,7 @@ public final class CarSession {
     private CarStage stage;
     void display(CarStage.Output output){display=output;}
     void video(boolean enabled){if(stage!=null)stage.call(enabled);}
+    void refreshMotion(){if(stage!=null)stage.sendConfig();}
     void scope(String session){if(stage!=null)stage.follow(session);}
 
     // Acknowledged by our private music process. Keep only its liveness

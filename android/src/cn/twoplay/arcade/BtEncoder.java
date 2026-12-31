@@ -172,6 +172,9 @@ final class BtEncoder {
         Timing(long t, int f) { started = t; fps = f; }
     }
 
+    // A local Binder consumer can accept raw bytes of every size.
+    private volatile boolean rawOnly;
+    void direct(){rawOnly=true;}
     private volatile int cut;
     void bandwidth(int value) {
         if (value >= 0 && value <= 3) cut = value;
@@ -521,7 +524,7 @@ final class BtEncoder {
                     oversize = 0;
                 }
                 // The callback owns this byte array, not a MediaCodec buffer.
-                byte[] raw = !waitKey && useBinary(binary, frame.length) ? frame : null;
+                byte[] raw = !waitKey && (rawOnly || useBinary(binary, frame.length)) ? frame : null;
                 String text = waitKey || raw != null ? null : Base64.encodeToString(frame, Base64.NO_WRAP);
                 main.post(() -> complete(stamp, text, raw, key));
             } catch (RuntimeException | OutOfMemoryError invalid) {

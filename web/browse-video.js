@@ -49,7 +49,7 @@ export class BrowsePace{
   this.cut=0;this.cutAt=-Infinity;this.cool=this.variable=0;
   this.excess=0;this.lastUp=this.hold=-Infinity;
   this.receipt=this.promoted=this.squeeze=this.warm=this.retryFPS=-Infinity;
-  this.recover=time+1400;this.downAt=this.repairAt=-Infinity;this.good=this.over=0
+  this.reserve=false;this.recover=time+1400;this.downAt=this.repairAt=-Infinity;this.good=this.over=0
  }
  pressure(t,call=false){
   this.good=this.over=this.cool=this.variable=0;
@@ -100,6 +100,11 @@ export class BrowsePace{
    this.cutAt=t;this.hold=t+(repeat?6900:3550);
    this.warm=this.lastUp=-Infinity;this.cool=0
   }
+  // Native RTC keeps this signal set for its own recovery window. At
+  // a healthy 60 Hz an encoder-limited call still needs bandwidth, even
+  // when the dedicated picture socket shows no queue. Do not bake this
+  // temporary reservation into the picture path's congestion history.
+  this.reserve=camera;
   if(call||excess>235)return this.pressure(t,call);
   // Mild WebRTC adaptation is common with a live camera. Give it
   // bitrate headroom, but let sustained scrolling recover towards 60.
@@ -177,7 +182,7 @@ export class BrowseVideo {
   }
   if(this.busy())this.pace.pressure(t,true);
   this.start=this.lastAck=t;this.lastSent=this.timeoutAt=this.receipts=0;
-  this.acknowledged=false;this.probeAt=0;this.ackSeq=this.lastIdr=this.lossSeq=0;
+  this.acknowledged=false;this.wakeUntil=this.probeAt=0;this.ackSeq=this.lastIdr=this.lossSeq=0;
   this.waitKey=true;this.actualCut=0;this.actual=0;this.seq=0;this.keyAt=-Infinity;
   this.c.ack=this.c.uploaded='';
   this.c.refreshHost();this.setRate();
@@ -188,8 +193,10 @@ export class BrowseVideo {
    this.actual=this.pace.fps;
    this.c.call('stream',String(this.actual))
   }
-  if(this.epoch&&this.actualCut!==this.pace.cut){
-   this.actualCut=this.pace.cut;
+  if(!this.epoch)return;
+  const cut=this.pace.cut||(this.pace.reserve?1:0);
+  if(this.actualCut!==cut){
+   this.actualCut=cut;
    this.c.call('bandwidth',String(this.actualCut))
   }
  }
@@ -262,7 +269,15 @@ export class BrowseVideo {
   }
   if(!this.epoch||d.v!==this.epoch)return;
   if(d.key===1){
-   this.requestKey();this.pace.repair(clock(),this.busy());this.setRate();return
+   // The relay's loss hint can overtake the guest's report for the
+   // very same gap. A newer key already sent is itself the repair.
+   // Don't fence its deltas for another 240ms or count a second loss.
+   // Local decoder failures and timed retries have no gap sequence.
+   const t=clock();
+   if(Number.isSafeInteger(d.n)&&d.n>0&&d.n<=this.seq&&(
+      d.n<=this.ackSeq||this.waitKey&&t-this.keyAt<240||
+      d.n<this.lastIdr&&t-this.sent.get(this.lastIdr)<240))return;
+   this.requestKey();this.pace.repair(t,this.busy());this.setRate();return
   }
   const sent=this.sent.get(d.n);
   if(sent==null||d.n<=this.ackSeq)return;
@@ -270,7 +285,7 @@ export class BrowseVideo {
   const t=clock();
   // Late receipts from before a blackout must not re-open the floodgate.
   if(t-sent<=Math.max(700,Math.min(1350,this.pace.floor+470))||!this.acknowledged){
-   this.lastAck=t;this.proven=this.acknowledged=true;this.probeAt=0;
+   this.lastAck=t;this.proven=this.acknowledged=true;this.wakeUntil=this.probeAt=0;
    if(++this.receipts>=8&&t-this.start>=30000)this.retries=0
   }
   this.sent.delete(d.n);
@@ -291,7 +306,7 @@ export class BrowseVideo {
  cancelRepair(){
   if(this.repairTimer!=null){clearTimeout(this.repairTimer);this.repairTimer=null}
  }
- requestKey(){
+ requestKey(gap){
   if(!this.c.host){this.outAt=null;if(this.pending)this.discardPending()}
   this.waitKey=true;
   const t=clock(),delay=240-(t-this.keyAt);
@@ -310,7 +325,7 @@ export class BrowseVideo {
   }
   this.cancelRepair();this.keyAt=t;
   if(this.c.host)this.c.call('keyFrame');
-  else this.c.data('report',{v:this.epoch,key:1})
+  else this.c.data('report',{v:this.epoch,key:1,...(gap?{n:gap}:{})})
  }
  lag(){
   if(!this.epoch)return;
@@ -333,7 +348,7 @@ export class BrowseVideo {
   if(!this.binaryBlocked||!this.binaryRetryAt||this.binaryRetried||!this.epoch||
      !this.enabled||!this.c.host||this.c.stalled||this.busy()||this.c.phone?.congested||
      this.c.pipe?.readyState!==1||this.c.pipe.bufferedAmount>16384||this.waitKey||
-     this.actual<60||this.pace.cut||!this.acknowledged||this.receipts<8||
+     this.actual<60||this.actualCut||!this.acknowledged||this.receipts<8||
      t-this.lastAck>550||t-this.lastSent>550||!bridgeAllowed()){
    this.binaryHealthy=0;return
   }
@@ -393,7 +408,13 @@ export class BrowseVideo {
   // missing delta for replay. Silence on a static page is harmless.
   const at=clock();
   const budget=Math.min(1000,Math.max(540,this.pace.floor+360));
-  if(this.acknowledged&&at-this.lastAck>budget&&this.seq-this.ackSeq>3){
+  // A still page refreshes at 1.1s intervals. Once its last frame was
+  // presented there is nothing left to acknowledge. Give the first new
+  // receipt a short round trip after a swipe, rather than cutting the
+  // reference chain on frame five. Never extend a pending or failed probe.
+  if(this.acknowledged&&!this.waitKey&&!this.probeAt&&this.seq===this.ackSeq&&at-this.lastSent>180)
+   this.wakeUntil=at+Math.min(budget,this.pace.floor+210);
+  if(this.acknowledged&&at>=this.wakeUntil&&at-this.lastAck>budget&&this.seq-this.ackSeq>3){
    if(at<this.probeAt){this.waitKey=true;return}
    if(!key){this.requestKey();return}
    this.probeAt=at+750
@@ -522,7 +543,7 @@ export class BrowseVideo {
   const n=v.getUint32(21),key=b[25]===1,w=v.getUint16(26),h=v.getUint16(28);
   if(n<=this.seq||w<64||h<64||Math.max(w,h)>1920||Math.min(w,h)>1280||b[30]>120)return;
   this.c.perfArrival?.(n,buf.byteLength-HEADER);
-  if(!key&&(n!==this.seq+1||this.waitKey||!this.decoder))return this.requestKey();
+  if(!key&&(n!==this.seq+1||this.waitKey||!this.decoder))return this.requestKey(n);
   // At 120 Hz the usual three-frame queue covers just 25 ms. Give
   // MediaCodec time to start without repeatedly tearing it down. Keep
   // a short contiguous IDR chain for one asynchronous configure retry.

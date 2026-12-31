@@ -33,6 +33,9 @@ import org.webrtc.VideoFrame;
  * callback runs on the texture thread, fenced by stopListening on release.
  */
 final class RtcCamera {
+    interface FrameTimes {
+        void completed(long timestamp,long duration);
+    }
     interface Events {
         void started(boolean front,int height,int fps,int fastHeight);
         void failed();
@@ -58,6 +61,7 @@ final class RtcCamera {
     private long opening;
     private int ceiling;
     private int errors;
+    private boolean fast720;
 
     RtcCamera(Activity activity, Handler owner, EglBase.Context egl,
               CapturerObserver observer, Events events) {
@@ -105,6 +109,7 @@ final class RtcCamera {
     private Mode choose(boolean front,int height,int target) throws Exception {
         Mode best=null;
         ceiling=0;
+        fast720=false;
         for (String id:service.getCameraIdList()) {
             CameraCharacteristics c;
             try { c=service.getCameraCharacteristics(id); }
@@ -125,11 +130,18 @@ final class RtcCamera {
             for (Size size:sizes) {
                 int h=size.getHeight(),w=size.getWidth();
                 if (w<h || h>1080 || w>1920 || h<144 || (w&1)!=0 || (h&1)!=0) continue;
+                // A rejected 1080p60 request must not select the same
+                // oversize stream on a lower-resolution retry.
+                if (errors==1 && (w>1280 || h>720)) continue;
                 long ns;
                 try { ns=map.getOutputMinFrameDuration(SurfaceTexture.class,size); }
                 catch (RuntimeException ignored) { ns=0; }
                 boolean fast=h>=720 && high!=null && high.getUpper()==60 && ns<=17000000L;
-                if (fast) ceiling=Math.max(ceiling,h>=1080?1080:720);
+                if (fast && w<=1280 && h==720) fast720=true;
+                // A zero duration means the HAL did not disclose timing.
+                // We can still try the requested AE range, but must not
+                // report unverified formats as known fast sensor outputs.
+                if (fast && ns>0) ceiling=Math.max(ceiling,h>=1080?1080:720);
                 Range<Integer> ae=fast && target==60?high:normal;
                 if (ae==null) continue;
                 int fps=ae.getUpper();
@@ -138,6 +150,9 @@ final class RtcCamera {
                 double achievable=ns>0?Math.min(fps,1e9/ns):fps;
                 long cost=30L*Math.abs(h-height)+6L*Math.abs(w-(height*16/9))
                         +Math.abs(9L*w-16L*h)+Math.round(Math.max(0,target-achievable-1)*1100);
+                // Prefer an equally sized, timed stream with a fixed
+                // 60/60 interval over a first-listed 15/60 selfie lens.
+                if (fps==60) cost+=(ns>0?0:300)+4L*(60-ae.getLower());
                 if (best==null || cost<best.cost) best=new Mode(id,size,angle,front,focus,ae,fps,cost);
             }
         }
@@ -149,7 +164,7 @@ final class RtcCamera {
     int height(){return mode==null?0:mode.size.getHeight();}
     int width(){return mode==null?0:mode.size.getWidth();}
     int fastHeight(){return ceiling;}
-    // This stays false during the watchdog delay and its 720p30 retry.
+    // This stays false during the watchdog delay and its recovery retries.
     boolean onPrimaryRequest(){return mode!=null && errors==0;}
 
     @SuppressLint("MissingPermission")
@@ -217,13 +232,13 @@ final class RtcCamera {
                 if(token!=generation || ticket!=attempt){current.close();return;}
                 session=current;
                 try {begin(selected,token);}
-                catch(Exception e) {retry(token);}
+                catch(Exception e) {retry(token,true);}
             }
             @Override public void onConfigureFailed(CameraCaptureSession current){
                 if(token!=generation || ticket!=attempt)return;
                 // Retry the original 60 fps path before any 720p30 fallback.
                 if(hint)configure(device,token,selected,false);
-                else retry(token);
+                else retry(token,true);
             }
         };
         if(hint){
@@ -233,7 +248,7 @@ final class RtcCamera {
             return;
         }
         try {device.createCaptureSession(Collections.singletonList(surface),callback,owner);}
-        catch(Exception e) {retry(token);}
+        catch(Exception e) {retry(token,true);}
     }
 
     private void begin(final Mode selected, int token) throws Exception {
@@ -250,7 +265,17 @@ final class RtcCamera {
         if (selected.front) transform.preScale(-1,1);
         transform.preRotate(-selected.sensor);
         transform.preTranslate(-.5f,-.5f);
-        session.setRepeatingRequest(request.build(),null,owner);
+        CameraCaptureSession.CaptureCallback clock=null;
+        if(events instanceof FrameTimes)clock=new CameraCaptureSession.CaptureCallback(){
+            @Override public void onCaptureCompleted(CameraCaptureSession s,CaptureRequest request,
+                    android.hardware.camera2.TotalCaptureResult result){
+                if(token!=generation || s!=session)return;
+                Long at=result.get(android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP);
+                Long duration=result.get(android.hardware.camera2.CaptureResult.SENSOR_FRAME_DURATION);
+                if(at!=null)((FrameTimes)events).completed(at,duration==null?0L:duration);
+            }
+        };
+        session.setRepeatingRequest(request.build(),clock,owner);
         observer.onCapturerStarted(true);
         announced=true;
         final android.view.Display display=activity.getWindowManager().getDefaultDisplay();
@@ -279,14 +304,20 @@ final class RtcCamera {
         else owner.postDelayed(()->watch(token),1800);
     }
 
-    private void retry(int token) {
+    private void retry(int token){retry(token,false);}
+    private void retry(int token,boolean formatRejected) {
         if (generation!=token) return;
         boolean front=mode!=null && mode.front;
         boolean known=mode!=null;
+        // Only add the intermediate step on a prompt format refusal.
+        // A watchdog timeout or a busy camera keeps the short recovery.
+        boolean motion=formatRejected && errors==0 && fast720 && fps()==60 && height()>720 &&
+                latestFrame==0 && android.os.SystemClock.elapsedRealtime()-opening<1000;
         stop();
-        if (known && errors++==0) {
+        if (known && errors<2) {
+            errors=motion?1:2;
             int expected=generation;
-            owner.postDelayed(()->{if (generation==expected) open(front,720,30);},350);
+            owner.postDelayed(()->{if (generation==expected) open(front,720,motion?60:30);},350);
         } else events.failed();
     }
 

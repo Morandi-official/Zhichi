@@ -11,6 +11,12 @@ final class MediaFrames {
     private static final char[] HEX="0123456789abcdef".toCharArray();
     private final SecureRandom random=new SecureRandom();
     private final ArrayDeque<Entry> pending=new ArrayDeque<>();
+    private final int slots;
+    MediaFrames(){this(3);}
+    MediaFrames(int slots){
+        if(slots<1||slots>6)throw new IllegalArgumentException("Invalid frame capacity");
+        this.slots=slots;
+    }
     private String active;
     private static final class Entry {
         final String token;
@@ -27,7 +33,7 @@ final class MediaFrames {
         if(sid==null||sid.isEmpty()||data==null||data.length==0||data.length>MAX_BYTES)return null;
         if(!sid.equals(active)){clear();active=sid;}
         expire(now);
-        while(pending.size()>=3)pending.removeFirst();
+        while(pending.size()>=slots)pending.removeFirst();
         byte[] nonce=new byte[16];
         random.nextBytes(nonce);
         char[] chars=new char[32];

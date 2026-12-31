@@ -1951,7 +1951,8 @@ body:has(#carTogether:not([hidden],.car-detail)){--car-toast-bottom:calc(max(15p
 @keyframes zh-connect{to{transform:rotate(360deg)}}
 
 #musicView{position:fixed;inset:0;z-index:11;display:grid;place-items:center;pointer-events:none;overflow:hidden;background:#0d0e17}
-#musicView img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#musicView canvas[hidden],#musicView img[hidden]{display:none}
+#musicView canvas,#musicView img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #musicView span:not(:empty){position:absolute;bottom:max(12%,36px);max-width:82%;padding:9px 15px;border-radius:18px;background:#15141de6;color:white;text-align:center;font-size:14px}
 
 /* Keep the car session in its original profile slot, including the tablet grid. */

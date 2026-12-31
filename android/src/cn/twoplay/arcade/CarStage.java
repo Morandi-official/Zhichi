@@ -13,6 +13,10 @@ final class CarStage extends ResultReceiver {
     interface Output {
         void panel(Surface surface,int width,int height);
         void picture(String sid,byte[] jpeg);
+        default int speed(){return 0;}
+        default int repair(){return 0;}
+        default boolean playing(){return false;}
+        default void motion(String sid,Bundle b){}
         default boolean talking(){return false;}
         default boolean measuring(){return false;}
         default void timing(Surface s,int fps,int p95,int max){}
@@ -55,7 +59,9 @@ final class CarStage extends ResultReceiver {
         published=null;
         if(output!=null)output.panel(null,0,0);
     }
-    private void sendConfig(){
+    private int lastRate,lastRepair;
+    private boolean lastPlaying;
+    void sendConfig(){
         if(control==null)return;
         Bundle b=new Bundle();
         b.putBoolean("call",call);
@@ -65,6 +71,11 @@ final class CarStage extends ResultReceiver {
         else if(epoch==0)epoch=++sequence;
         b.putInt("epoch",epoch);
         b.putString("sid",SystemClock.elapsedRealtime()<until?sid:"");
+        lastRate=output!=null&&call&&SystemClock.elapsedRealtime()<until?output.speed():0;
+        lastRepair=lastRate>0?output.repair():0;
+        lastPlaying=lastRate>0&&output.playing();
+        b.putInt("hz",lastRate);b.putInt("repair",lastRepair);
+        b.putBoolean("playing",lastPlaying);
         control.send(CarWindow.CONFIG,b);
     }
     @SuppressWarnings("deprecation")
@@ -92,6 +103,10 @@ final class CarStage extends ResultReceiver {
         }else if(output!=null&&code==CarWindow.READY&&b!=null){
             control=b.getParcelable("control");
             sendConfig();
+        }else if(output!=null&&code==CarWindow.MOTION&&call&&b!=null&&
+                SystemClock.elapsedRealtime()<until&&!sid.isEmpty()&&sid.equals(b.getString("sid"))){
+            output.motion(sid,b);
+            if(lastRate!=output.speed()||lastRepair!=output.repair()||lastPlaying!=output.playing())sendConfig();
         }else if(output!=null&&code==CarWindow.PICTURE&&b!=null&&
                 SystemClock.elapsedRealtime()<until&&!sid.isEmpty()&&sid.equals(b.getString("sid"))){
             byte[] jpeg=b.getByteArray("jpeg");

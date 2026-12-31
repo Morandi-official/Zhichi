@@ -93,7 +93,9 @@ class RtcWindow{
  Object local(){return null;}
  Object remote(){return null;}
 }
+class MusicLane{}
 class RtcEngine{
+ final MusicLane music=new MusicLane();
  static RtcEngine latest;
  List<String> signals=new ArrayList<>();
  boolean closed;
@@ -117,7 +119,11 @@ class Check {
  final RtcRoom room=new RtcRoom(a,calls);
  String sid="0011223344556677";
  void send(String op){room.command(web,sid,op,"");}
- void begin(){send("permit");send("start");assert room.musicVideo();}
+ void begin(){
+   assert room.musicLane()==null;
+   send("permit");assert room.musicLane()==null;
+   send("start");assert room.musicVideo()&&room.musicLane()==RtcEngine.latest.music;
+ }
  void signals(){
    a.focused=false;send("permit");assert calls.grants==0;
    a.focused=true;send("permit");a.focused=false;
@@ -134,13 +140,14 @@ class Check {
    a.focused=false;send("offer");send("end");assert Handler.jobs.isEmpty();
    RtcEngine old=RtcEngine.latest;a.focused=true;begin();old.release();Handler.step(1500);
    assert RtcEngine.latest.signals.isEmpty()&&room.musicVideo()&&calls.transfers==0;
+   assert room.musicLane()==RtcEngine.latest.music&&room.musicLane()!=old.music;
  }
  void asynchronous(boolean startHidden){
    begin();RtcEngine old=RtcEngine.latest;
    a.focused=!startHidden;
    if(startHidden)room.command(web,sid,"configure","off");
    send("transfer");send("transfer");
-   assert old.closed&&calls.transfers==0;
+   assert old.closed&&calls.transfers==0&&room.musicLane()==null;
    a.focused=false;old.release();Handler.step(360);
    assert calls.transfers==0&&web.count("transferred")==0;
    a.focused=true;Handler.step(1500);send("transfer");
@@ -175,7 +182,7 @@ class Check {
      room.musicSample(target,30,34,50);
      assert RtcWindow.panels==before+(mode.equals("stats-remote")?1:0);
    }
-   room.end();assert !room.musicMeasuring();
+   room.end();assert !room.musicMeasuring()&&room.musicLane()==null;
  }
  public static void main(String[] args){
    new Check().panel();new Check().signals();
