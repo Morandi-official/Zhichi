@@ -78,32 +78,56 @@ def test(driver, url):
     if not expanded():
         print('Immersive selected',driver.execute_script('return document.querySelector(".fullscreen-toggle").getAttribute("aria-pressed")'), flush=True)
         # Isolate a browser or driver rejection from the production handler.
-        for method in ['requestFullscreen','webkitRequestFullscreen']:
+        success=None
+        for method,target in [('webkitRequestFullscreen','html'), ('requestFullscreen','html'),('requestFullscreen','body'),('requestFullscreen','#app')]:
+            driver.get(url+'?try='+method+target.replace('#',''))
+            wait.until(expect.element_to_be_clickable((By.CSS_SELECTOR,'.fullscreen-toggle')))
             available=driver.execute_script('''
-                const method=arguments[0]
-                if (!document.documentElement[method]) return false
-                document.querySelector('#fixture')?.remove()
+                const [method,target] = arguments
+                const element = document.querySelector(target)
+                if (!element[method]) return false
+                window.events=[]
+                for (const key of ['fullscreenchange','webkitfullscreenchange','fullscreenerror','webkitfullscreenerror']) {
+                    document.addEventListener(key, e=>events.push([key, !!(document.fullscreenElement||document.webkitFullscreenElement)]))
+                }
                 const control=document.createElement('button')
                 control.id='fixture'
                 control.style='position:fixed;left:10px;top:5px;z-index:50000'
                 control.innerText='Test'
                 document.body.append(control)
                 control.onclick=async()=>{
-                    try { await document.documentElement[method](); probe.push([method,'resolved']) }
-                    catch(e) { probe.push([method,e.name,e.message]) }
+                    try {
+                        const result=element[method]()
+                        events.push([method,target,typeof result])
+                        await result
+                        events.push(['complete',navigator.userActivation?.isActive])
+                    } catch(e) { events.push([method,e.name,e.message,navigator.userActivation?.isActive]) }
                 }
                 return true
-            ''',method)
+            ''',method,target)
             if available:
+                time.sleep(.9)
                 click('#fixture')
-                time.sleep(1)
-                print('Direct browser API',driver.execute_script('return probe.slice(-4)'),flush=True)
-                if expanded(): break
-        raise AssertionError('shelf did not enter native fullscreen')
+                time.sleep(1.6)
+                print('Direct browser API',method,target,expanded(),driver.execute_script('return events'),flush=True)
+                if expanded():
+                    success=method
+                    break
+        if success:
+            raise AssertionError('Use working native method '+success)
+        # Without system fullscreen, the app must still let the user read,
+        # navigate and exit the focused layout in the automated window.
+        driver.get(url+'?fallback=1')
+        click('.fullscreen-toggle')
+        wait.until(lambda _: driver.find_element(By.CSS_SELECTOR,'.fullscreen-toggle').get_attribute('aria-pressed')=='true')
+    native=expanded()
+    def is_full():
+        return expanded() if native else driver.find_element(By.CSS_SELECTOR,'.fullscreen-toggle').get_attribute('aria-pressed')=='true'
+    label='native' if native else 'immersive fallback'
     click('.book')
     wait.until(expect.visibility_of_element_located((By.CSS_SELECTOR,'.paragraph-text')))
-    assert expanded()
-    print('PASS native fullscreen on shelf and route to chapter',flush=True)
+    assert is_full()
+    print('PASS',label,'fullscreen on shelf and route to chapter',flush=True)
 
     def toolbar():
         if not any(b.is_displayed() for b in driver.find_elements(By.CSS_SELECTOR,'.fullscreen-toggle')):
@@ -117,12 +141,12 @@ def test(driver, url):
 
     toolbar()
     click('.fullscreen-toggle')
-    wait.until(lambda _: not expanded(), 'failed to exit fullscreen')
+    wait.until(lambda _: not is_full(), 'failed to exit fullscreen')
     time.sleep(.5)
     toolbar()
     click('.fullscreen-toggle')
-    wait.until(lambda _: expanded(), 'chapter did not enter native fullscreen')
-    print('PASS native fullscreen exit and reentry in reader',flush=True)
+    wait.until(lambda _: is_full(), 'chapter did not enter native fullscreen')
+    print('PASS',label,'fullscreen exit and reentry in reader',flush=True)
 
 
 if __name__ == '__main__':
