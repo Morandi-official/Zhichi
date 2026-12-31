@@ -45,7 +45,7 @@ jobs:
           git init -q source
           git -C source remote add origin https://github.com/Morandi-official/Zhichi.git
           git -C source sparse-checkout set --no-cone '/android/' '/web/' '/tools/' '/tests/' '/server/' '/package.json'
-          pinned='a017956521978a8379c997a4d3a2b297b4730702'
+          pinned='b6b423fdd31efa9aa26361bc8dc033e45b1822dc'
           [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]
           git -C source fetch --quiet --no-tags --filter=blob:none origin "$pinned"
           git -C source merge-base --is-ancestor ba75e24df1532190db5eff51085450b77f396cd3 "$pinned"
@@ -65,7 +65,7 @@ jobs:
           umask 077
           cd source
           env -i PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" LANG=C.UTF-8 HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out184" 184 \
+            JAVA_HOME="$JAVA_HOME_21_X64" bash "$GITHUB_WORKSPACE/ci/build.sh" "$RUNNER_TEMP/inputs.tar.gz" "$RUNNER_TEMP/out185" 185 \
             >"$RUNNER_TEMP/build161.log" 2>&1 || {
               python3 -IB - "$RUNNER_TEMP/build161.log" <<'PYBUILD'
           import sys,re
@@ -81,9 +81,9 @@ jobs:
           PYBUILD
               exit 1
             }
-          mv "$RUNNER_TEMP/out184/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
+          mv "$RUNNER_TEMP/out185/unsigned.apk" "$RUNNER_TEMP/unsigned.apk"
       - name: Verify embedded modules on the offline AVD
         env:
-          READER_VERSION: '184'
+          READER_VERSION: '185'
           CONFIRM_OFFLINE_CAR: ${{ inputs.confirm_offline_car }}
         run: bash ci/reader-avd.sh
