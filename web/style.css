@@ -2024,3 +2024,29 @@ body:has(#carTogether:not([hidden],.car-detail)){--car-toast-bottom:calc(max(15p
  #ny-update p{font-size:14px}
  #ny-update .ny-ann-note{margin:9px 0 14px}
 }
+
+.sheet.result .score.race-places{grid-template-columns:1fr;gap:0;padding:3px 12px;font-variant-numeric:tabular-nums}
+.sheet.result .race-places .race-place{min-width:0;gap:7px;padding:5px 0;font-size:14px}
+.race-place i{display:grid;place-items:center;width:21px;height:21px;border-radius:7px;font-weight:bold;color:#11132a}
+.race-place span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.race-place small{white-space:nowrap}
+.race-place strong{min-width:66px;text-align:right}
+@media (max-height:450px) and (orientation:landscape){
+ .sheet.result .score.race-places{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:15px}
+ .sheet.result .race-places .race-place{gap:4px;font-size:13px}
+}
+@media (max-width:620px) and (orientation:landscape){
+ .sheet.result .score.race-places{grid-template-columns:1fr}
+}
+
+/* Four-car standings occupy the full width of the top of the road. */
+@media (orientation:landscape){
+ body:has(#board.drift-field):not(:has(#scrim)) #bondBar.bf-float{
+   top:max(calc(50vh - min(36vh,20.25vw)),var(--cutout-top,0px));
+   left:max(1.8vmin,var(--cutout-left,0px));transform:none
+ }
+ body:has(#board.drift-field):not(:has(#scrim)) #duocall.cw-play.cw-mini .cw-shell{
+   top:max(calc(50vh - min(31vh,17.44vw)),var(--duo-safe-top,0px));
+   right:max(1.8vmin,var(--duo-safe-right,0px),env(safe-area-inset-right))
+ }
+}

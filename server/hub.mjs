@@ -700,7 +700,9 @@ export class Hub {
    if(r.restore&&(!s||s.result)){
      this.reset(r);this.prepareSave(r);this.info(r);this.tell(r,{t:'err',code:'save',text:'这份进度暂时无法继续，请重新选择'});return
    }
-   if(!s||s.result)s=mod.create(randomInt(0x100000000),flash.has(r.game)?r.host:undefined);
+   // Room slots are always the two people. CPU cars live only in the race.
+   const fourCars=r.game==='drift'&&r.p.every(p=>p?.drift4);
+   if(!s||s.result)s=mod.create(randomInt(0x100000000),flash.has(r.game)?r.host:fourCars?4:undefined);
    if(r.game==='blade')r.fixedHost=r.host;
    r.owner=owner;r.data=s;r.tick=0;r.round++;r.phase='count';r.paused=false;r.begin=now+this.countdown;
    r.created=now;r.emote=0;
@@ -786,6 +788,7 @@ export class Hub {
      p.key=m.key;p.name=validName(m.name)||'旅行者';p.avatar=num(m.avatar,19)?m.avatar:0;
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.xt=p.cinema&&m.xt===1;p.hg=p.cinema&&m.hg===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
      p.tree=p.cinema&&m.tree===1;p.follow=m.follow===1;
+     p.drift4=m.drift4===1;
      p.musicView=p.follow&&Number.isSafeInteger(m.build)&&m.build>=165;
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;p.fastVideo=m.fastVideo===1;p.rtc60=p.call&&m.rtc60===1;
      p.stream=m.delta===1?new SnapWriter():null;
@@ -880,6 +883,10 @@ export class Hub {
          error(p,'missing','房间不存在或已结束');return
        }
        if(slot>=0){
+         // Don't replace a compatible player or interrupt their call on an old-client retry.
+         if(room.game==='drift'&&room.data?.p?.length===4&&!p.drift4){
+           error(p,'game','请更新智齿组合后再重连四车赛');return
+         }
          closeFollow(room);clearArrival(room);
          closeCinema(room);
          closeSpectate(room);

@@ -1,8 +1,14 @@
-import {tracks,clamp,route,conditions,LIMIT,TAU,READY,duration,level,credits,parts,has} from './race.js'
+import {tracks,clamp,route,conditions,LIMIT,TAU,READY,duration,level,credits,parts,has,raceLength,raceOrder} from './race.js'
 import {paint,rect,text,grad,poly,line,arrow,chip,bolt,dot,light,flags,coupe,partIcon,surface} from './paint.js'
 import {scene} from './world.js'
 const {abs,sin,max,floor,ceil,round,hypot,PI}=Math
 const white='#fffdf4',mint='#71ffea',amber='#ffd277'
+const racerName=(j,me)=>j===me?'我':j<2?'对手':j===2?'追风':'星芒'
+const clockText=t=>floor(t/60)+':'+String(t%60).padStart(2,'0')
+function finishText(t){
+ const ms=round(t*1000)
+ return clockText(floor(ms/1000))+'.'+String(ms%1000).padStart(3,'0')
+}
 const center=(x,y,w,h)=>({x,y,w,h})
 const cards=n=>center(91+372*(n%3),102+234*floor(n/3),354,216)
 const within=(e,b)=>e.x>=b.x&&e.x<=b.x+b.w&&e.y>=b.y&&e.y<=b.y+b.h
@@ -17,7 +23,7 @@ function control(fx,s,repeat=false){
  return {k:'turn',v:m.turn||0,slide:m.slideId!=null,stage:s.stage}
 }
 export function touch(s,e,fx){
- if(s.result)return
+ if(s.result||fx.seat>1)return
  const m=fx.mem,me=fx.seat
  // The room clears the held controls when either seat goes offline.
  // Discard the corresponding local prediction before the first resumed frame.
@@ -47,6 +53,7 @@ export function touch(s,e,fx){
    return
  }
  if(s.phase!=='race'&&s.phase!=='grid')return
+ if(s.finish?.[me])return
  const held=m.steering||(m.steering=[])
  if(e.type==='up'||e.type==='cancel'){
    if(m.slideId===e.id)m.slideId=null
@@ -92,7 +99,7 @@ export function touch(s,e,fx){
 }
 export function pulse(s,fx){
  const m=fx.mem
- if(s.result||m.stage!==s.stage||s.phase!=='race'&&s.phase!=='grid')return
+ if(s.result||fx.seat>1||s.finish?.[fx.seat]||m.stage!==s.stage||s.phase!=='race'&&s.phase!=='grid')return
  if((m.finger!=null||m.slideId!=null)&&fx.now-m.pressed>.115)return control(fx,s,true)
 }
 function thumbnail(g,fx,id){
@@ -125,7 +132,7 @@ function racerBadge(g,x,y,i,me){
  text(g,i===me?'我':'对手',x+54,y+21,22,white)
 }
 function courseCard(g,s,id,fx,b,on,other){
- const tr=tracks[id],{x,y,w,h}=b
+ const tr=tracks[id],{x,y,w,h}=b,length=raceLength(id,s.p.length)
  const pic=thumbnail(g,fx,id),themed=on?paint[fx.seat]:other?paint[1-fx.seat]:'#475778'
  rect(g,x,y+6,w,h,'#070e1f',18)
  g.save()
@@ -136,7 +143,7 @@ function courseCard(g,s,id,fx,b,on,other){
  rect(g,x,y,71,40,'#10192cda',7)
  text(g,'0'+(id+1),x+34,y+22,26,white,'center','italic 900')
  text(g,tr.name,x+18,y+148,31,white,'left','900')
- text(g,(tr.length/1000).toFixed(2)+' km',x+w-18,y+148,21,'#f0f6ff','right','italic 700')
+ text(g,(length/1000).toFixed(2)+' km',x+w-18,y+148,21,'#f0f6ff','right','italic 700')
  text(g,tr.tag,x+18,y+188,22,tr.color,'left')
  for(let j=0;j<3;j++){
    const u=x+w-105+j*27
@@ -148,13 +155,21 @@ function courseCard(g,s,id,fx,b,on,other){
  if(on)racerBadge(g,x+w-102,y+9,fx.seat,fx.seat)
  if(other)racerBadge(g,x+w-(on?200:102),y+9,1-fx.seat,fx.seat)
 }
+// Keep the default call windows clear of the four progress lanes while
+// driving. User-dragged windows retain their own inline coordinates.
+function driving(g,fx,on){
+ if(fx.mem.fieldLayout===on)return
+ fx.mem.fieldLayout=on
+ g.canvas?.classList?.toggle('drift-field',on)
+}
 export function selection(g,s,fx){
+ driving(g,fx,false)
  const m=fx.mem,i=fx.seat,vote=fx.now-m.vote?.at<.37?m.vote.v:s.vote[i]
  const cup=fx.now-m.mode?.at<.37?m.mode.v:s.cup[i],other=s.vote[1-i]
  backdrop(g,fx.now)
  g.save();g.translate(116,34);g.transform(1,0,-.27,1,0,0);flags(g,0,0,10);g.restore()
  text(g,'双人选道',170,53,39,white,'left','italic 900')
- text(g,'点击赛道投票，两人选不同赛道时随机抽取',382,55,23,'#cbd5f2','left')
+ text(g,s.p.length===4?'2 位玩家 + 2 位 AI  ·  选择不同时随机抽取':'点击赛道投票，两人选不同赛道时随机抽取',382,55,23,'#cbd5f2','left')
  chip(g,1010,23,161,57,'#253553','#516789',17)
  text(g,s.grace>0?'还剩 '+ceil(Math.min(s.grace,s.wait))+' 秒':ceil(s.wait)+' 秒',1090,53,28,s.grace?mint:amber)
  for(let n=0;n<tracks.length;n++)courseCard(g,s,n,fx,cards(n),vote===n,other===n)
@@ -164,7 +179,8 @@ export function selection(g,s,fx){
    text(g,enabled?'三站杯赛':'单场对决',x+w/2,y+43,30,active?'#10233b':white,'center','900')
  }
  const agreed=cup&&s.cup[1-i]
- text(g,agreed?'杯赛已配对，累计行驶更远获胜':cup?'等对手选择杯赛，未配对则进行单场':s.cup[1-i]?'对手想跑杯赛，点「三站杯赛」同意':'双方都选杯赛时，连续挑战三条赛道',625,613,23,agreed?mint:white,'left')
+ const rule=s.p.length===4?'杯赛已配对，里程相同则用时短者胜':'杯赛已配对，累计行驶更远获胜'
+ text(g,agreed?rule:cup?'等对手选择杯赛，未配对则进行单场':s.cup[1-i]?'对手想跑杯赛，点「三站杯赛」同意':'双方都选杯赛时，连续挑战三条赛道',625,613,23,agreed?mint:white,'left')
  text(g,vote<0?'选择上面的赛道开始比赛':other<0?'你已选择「'+tracks[vote].name+'」，等待对手':vote===other?'双方都选了「'+tracks[vote].name+'」':'抽取票选赛道中…',625,655,23,'#aebdda','left')
 }
 function direction(g,s,p,i,fx){
@@ -235,29 +251,77 @@ function meter(g,p,me,s,fx){
    text(g,'引擎升级   极速 +3 km/h',640,y+4,24,amber,'center','italic bold')
  }
 }
-export function hud(g,s,i,fx,p,o){
- const tr=tracks[s.id],m=fx.mem,left=ceil(max(0,LIMIT-s.clock)),cup=s.series.length>1
+function fieldProgress(g,s,i,length){
+ const order=raceOrder(s),gap=s.p[1-i].d-s.p[i].d
+ // Separate lanes keep all four markers visible even at a standing start.
+ // Read both place and distance from the same snapshot on either client.
+ rect(g,358,54,560,45,'#091528b8',8)
+ for(let k=0;k<4;k++){
+   const j=order[k],color=paint[j],y=60+k*11
+   const x=367+540*clamp(s.p[j].d/length,0,1)
+   const lx=550+68*k
+   dot(g,lx,36,5.5,color)
+   text(g,racerName(j,i),lx+29,36,20,j===i?white:color)
+   rect(g,367,y-1,540,2,'#a9d7ff30')
+   rect(g,367,y-2,x-367,4,j===i?color:color+'88')
+   dot(g,x,y,5,color)
+   if(i===j)dot(g,x,y,2.5,white)
+ }
+ flags(g,916,63,6)
+ chip(g,964,18,216,70,'#0d1734dd','#b5cefb59',18)
+ const grid=s.phase==='grid'
+ text(g,grid?'–':String(order.indexOf(i)+1),1000,51,42,paint[i],'center','italic 900')
+ text(g,'/4',1032,58,23,white,'center','italic 800')
+ text(g,'对手差距',1104,38,18,'#b9cff2')
+ text(g,gapText(gap),1104,64,20,gap>1?'#ffb8aa':gap< -1?mint:white)
+ if(s.left!=null&&!s.finish?.[i]){
+   chip(g,958,94,226,39,'#121b35ed',amber,9)
+   text(g,'对手已冲线 · 剩 '+ceil(max(0,s.left))+' 秒',1071,114,20,amber)
+ }else if(s.stage>0&&!s.result){
+   chip(g,966,94,205,37,'#121b35cc',null,8)
+   text(g,'赛前总排名 第 '+(raceOrder(s,true).indexOf(i)+1)+' 名',1069,113,20,white)
+ }
+}
+function duelProgress(g,s,i,p,o,length){
  const gap=o.d-p.d,me=paint[i]
- rect(g,0,0,1280,161,grad(g,0,161,'#071325ed','#0a102b8c','#16193200'))
- chip(g,98,18,231,64,'#0d1734b0','#c9d8f942',17)
- text(g,cup?'第'+(s.stage+1)+'站':'我',126,51,cup?22:24,me,'left')
- text(g,tr.name,cup?191:169,51,cup?25:28,white,'left','italic 900')
- text(g,(p.d/1000).toFixed(2)+' / '+(tr.length/1000).toFixed(2)+' km',366,37,23,'#e8f5fc','left','italic 700')
- text(g,floor(left/60)+':'+String(left%60).padStart(2,'0'),907,36,29,left<15?amber:white,'right','italic 900')
- rect(g,367,63,543,9,'#11192d',4);rect(g,367,64,543*clamp(p.d/tr.length,0,1),6,me,4)
+ rect(g,367,63,543,9,'#11192d',4);rect(g,367,64,543*clamp(p.d/length,0,1),6,me,4)
  for(const j of [1-i,i]){
-   const x=367+543*clamp((j===i?p:o).d/tr.length,0,1),y=j===i?73:61
+   const x=367+543*clamp((j===i?p:o).d/length,0,1),y=j===i?73:61
    dot(g,x,y,12,'#15182b');dot(g,x,y,8.46,paint[j]);if(j===i)dot(g,x,y,3,white)
  }
  flags(g,908,54,6.5)
  chip(g,964,18,216,64,'#0d1734c2','#b5cefb59',18)
  text(g,gapText(gap),1072,51,27,gap>1?'#ffb8aa':gap< -1?mint:white)
- if(cup){
+ if(s.series.length>1){
    chip(g,966,88,205,37,'#121b35cc',null,8)
    text(g,'总计 '+gapText(gap+s.total[1-i]-s.total[i]),1069,107,20,white)
  }
+}
+export function hud(g,s,i,fx,p,o){
+ driving(g,fx,s.p.length===4&&!s.result)
+ const tr=tracks[s.id],m=fx.mem,cup=s.series.length>1,length=s.length??tr.length
+ const left=ceil(max(0,s.left??((s.limit??LIMIT)-s.clock))),me=paint[i]
+ const done=s.finish?.[i]
+ rect(g,0,0,1280,161,grad(g,0,161,'#071325ed','#0a102b8c','#16193200'))
+ chip(g,98,18,231,64,'#0d1734b0','#c9d8f942',17)
+ text(g,cup?'第'+(s.stage+1)+'站':'我',126,51,cup?22:24,me,'left')
+ text(g,tr.name,cup?191:169,51,cup?25:28,white,'left','italic 900')
+ text(g,((done?length:p.d)/1000).toFixed(2)+' / '+(length/1000).toFixed(2)+' km',366,37,23,'#e8f5fc','left','italic 700')
+ text(g,clockText(left),907,36,29,left<15||s.left!=null?amber:white,'right','italic 900')
+ if(s.p.length===4)fieldProgress(g,s,i,length)
+ else duelProgress(g,s,i,p,o,length)
  rect(g,0,527,1280,193,grad(g,527,193,'#03092800','#06101c95'))
+ if(done){
+   chip(g,378,577,524,111,'#091329e8',me,26)
+   text(g,'已冲线  ·  '+finishText(done),640,613,34,me,'center','italic 900')
+   text(g,s.result?'本站完赛':'等待对手冲线  ·  还剩 '+left+' 秒',640,657,24,white)
+   return
+ }
+ // Reveal the outer cars before launch without moving any touch targets.
+ const reveal=s.p.length===4&&s.phase==='grid'&&!fx.reduceMotion&&m.finger==null&&m.slideId==null
+ if(reveal){g.save();g.globalAlpha*=.16+.84*clamp((1.35-s.wait)/1.05,0,1)}
  direction(g,s,p,i,fx);buttons(g,p,i,fx)
+ if(reveal)g.restore()
  meter(g,p,me,s,fx)
  if(s.phase==='grid'){
    const n=ceil(s.wait-.05)
@@ -299,19 +363,27 @@ function pitCard(g,b,part,own,rival,fx){
  if(own)racerBadge(g,x+w-105,y-17,fx.seat,fx.seat)
  if(rival)racerBadge(g,x+w-(own?205:105),y-17,1-fx.seat,fx.seat)
 }
-export function intermission(g,s,fx){
- const i=fx.seat,n=s.stage,m=fx.mem
- const picked=m.repair?.stage===n&&fx.now-m.repair.at<.35?m.repair.v:s.pit[i]
- const tr=tracks[s.series[n+1]]
- backdrop(g,fx.now)
- flags(g,118,31,10)
- text(g,'第 '+(n+1)+' 站完赛',181,54,36,white,'left','italic 900')
+function fieldStandings(g,s,i,x,y){
+ const order=raceOrder(s,true)
+ text(g,'我的总排名   '+(order.indexOf(i)+1)+' / 4',473,54,28,mint,'left','italic 900')
+ const cols=[95,241,381,517,624]
+ ;['总排名','本站用时','累计里程','累计用时','引擎'].forEach((label,k)=>text(g,label,x+cols[k],y+27,21,'#abc5e0'))
+ for(const [k,j] of order.entries()){
+   const b=y+67+k*40,c=paint[j],t=s.finish?.[j]
+   if(j===i)chip(g,x+17,b-18,652,36,c+'23',null,9)
+   text(g,String(k+1),x+43,b,24,k===0?amber:white,'center','italic 900')
+   dot(g,x+68,b,5,c)
+   text(g,racerName(j,i),x+102,b,22,c)
+   if(j>=2)text(g,'AI',x+147,b,17,c,'center','italic 900')
+   text(g,t?finishText(t):'未冲线',x+cols[1],b,22,t?white:'#b4c3de')
+   text(g,round(s.total[j])+' m',x+cols[2],b,22,c)
+   text(g,finishText(s.times[j]),x+cols[3],b,22,white)
+   text(g,'Lv.'+level(s.p[j]),x+cols[4],b,21,amber,'center','italic 900')
+ }
+}
+function duelStandings(g,s,i,x,y){
  const gap=s.total[1-i]-s.total[i]
  text(g,'累计 '+gapText(gap),473,54,28,gap>0?'#ffbeb5':mint,'left')
- text(g,'下一站',824,53,25,white,'left')
- text(g,tr.note,1174,53,24,tr.color,'right')
- const x=92,y=93
- chip(g,x,y,688,216,'#192940','#526888',37)
  text(g,'本场里程',x+277,y+39,23,'#abc5e0');text(g,'累计里程',x+454,y+39,23,'#abc5e0')
  text(g,'引擎',x+590,y+39,23,'#abc5e0')
  for(const j of [i,1-i]){
@@ -322,11 +394,26 @@ export function intermission(g,s,fx){
    text(g,'Lv.'+level(s.p[j]),x+590,b,25,amber,'center','italic 900')
  }
  line(g,'#a5baff32',2,x+47,y+130,x+619,y+130)
+}
+export function intermission(g,s,fx){
+ driving(g,fx,false)
+ const i=fx.seat,n=s.stage,m=fx.mem
+ const picked=m.repair?.stage===n&&fx.now-m.repair.at<.35?m.repair.v:s.pit[i]
+ const tr=tracks[s.series[n+1]]
+ backdrop(g,fx.now)
+ flags(g,118,31,10)
+ text(g,'第 '+(n+1)+' 站完赛',181,54,36,white,'left','italic 900')
+ text(g,'下一站',824,53,25,white,'left')
+ text(g,tr.note,1174,53,24,tr.color,'right')
+ const x=92,y=93
+ chip(g,x,y,688,216,'#192940','#526888',37)
+ if(s.p.length===4)fieldStandings(g,s,i,x,y)
+ else duelStandings(g,s,i,x,y)
  courseCard(g,s,s.series[n+1],fx,center(822,y,354,216),false,false)
  text(g,'进站改装',93,359,32,white,'left','italic 900')
  text(g,'任选一件，效果持续到杯赛结束',277,361,24,'#baceec','left')
- chip(g,1012,328,161,58,'#283854','#50658b',13)
- text(g,ceil(s.wait)+' 秒',1093,358,29,s.wait<3?mint:amber)
+ chip(g,1012,321,161,55,'#283854','#50658b',13)
+ text(g,ceil(s.wait)+' 秒',1093,349,29,s.wait<3?mint:amber)
  for(let j=0;j<3;j++){
    const part=3*n+j
    pitCard(g,pitBox(j),part,picked===part,s.pit[1-i]===part,fx)

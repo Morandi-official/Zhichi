@@ -307,6 +307,16 @@ function prizeText(p){
  (badge?'<div class="earned">解锁徽章 · '+badge+'</div>':'')+
  (ids.length?'<div class="earned buddies">'+ids.map(j=>portrait(j,31)).join('')+'<span>新伙伴 · '+ids.map(j=>masks[j-8].name).join('、')+'</span></div>':'')
 }
+function racingScores(room,outcome){
+ const colours=['#13adc8','#fa6966','#f0a229','#a878e6'];
+ const rows=outcome.order.map((j,k)=>{
+   const label=j===room.seat?'我':j<2?room.players[j]?.name||'搭档':j===2?'追风 · AI':'星芒 · AI';
+   const ms=outcome.times[j],time=Math.floor(ms/60000)+':'+(ms%60000/1000).toFixed(3).padStart(6,'0');
+   const place=k===1&&outcome.winner==='draw'?1:k+1;
+   return '<div class="race-place"><i style="background:'+colours[j]+'">'+place+'</i><span>'+E(label)+'</span><small>'+E(outcome.score[j])+' 米</small><strong>'+time+'</strong></div>';
+ });
+ return '<div class="score race-places">'+rows.join('')+'</div>';
+}
 export function dialog(s,kind,arg,calling=false){
  const r=s.room,g=games[r?.game||s.detail||s.focus]||games.air;
  let body='',title='',cls='',wide=s.page==='play'&&g?.landscape;
@@ -395,7 +405,10 @@ export function dialog(s,kind,arg,calling=false){
    const resume=r.solo?practiceSlot(g):r.restore;
    const replay=resume?(won?'继续旅程':'重试本关'):'再来一局';
    const wait=r.solo?'':ready?'正在等伙伴确认':peer?'伙伴想再玩一局':'';
-   body='<div class="resultmark victory">'+I(r.solo?'star':'heart',38)+'</div><p class="verdict">'+E(outcome.text)+'</p><div class="score">'+r.players.map((p,j)=>'<div>'+portrait(p?.avatar||0,39)+'<span>'+E(j===own?'我':p?.name||'搭档')+'</span><b>'+E(score[j]??'')+'</b></div>').join('')+'</div>'+
+   const grid=g.id==='drift'&&outcome.order?.length===4&&outcome.times?.length===4;
+   if(grid)title='四车竞速 · 第 '+(outcome.winner==='draw'&&outcome.order[1]===own?1:outcome.order.indexOf(own)+1)+' 名';
+   body='<div class="resultmark victory">'+I(r.solo?'star':'heart',38)+'</div><p class="verdict">'+E(outcome.text)+'</p>'+
+    (grid?racingScores(r,outcome):'<div class="score">'+r.players.map((p,j)=>'<div>'+portrait(p?.avatar||0,39)+'<span>'+E(j===own?'我':p?.name||'搭档')+'</span><b>'+E(score[j]??'')+'</b></div>').join('')+'</div>')+
     (prize?prizeText(prize):'')+
     (s.nextRoom?submit('table',s.nextRoom.players.every(Boolean)?'回到房间':'伙伴已离开 · 回到房间'):
     (wait?'<div class="center muted">'+wait+'</div>':'')+'<div class="rowacts">'+button(r.solo?'leave':'chooseNew',r.solo?'回到大厅':'换款游戏','button')+button('again',ready&&!r.solo?'取消准备':replay,'button primary')+'</div>')+

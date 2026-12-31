@@ -32,21 +32,21 @@ export function route(seed,id){
 }
 const spans=(d,l,r,e=18)=>clamp(min(d-l,r-d)/e,0,1)
 export function bridge(id,d){
- if(id===0)return spans(d,370,1260)+spans(d,2080,3020)
- if(id===3)return spans(d,607,995)+spans(d,1990,2600)+spans(d,3180,3490)
- if(id===1)return spans(d,1720,2270)
+ if(id===0)return spans(d,370,1260)+spans(d,2080,3020)+spans(d,3850,4600)
+ if(id===3)return spans(d,607,995)+spans(d,1990,2600)+spans(d,3180,3490)+spans(d,4220,4910)
+ if(id===1)return spans(d,1720,2270)+spans(d,4080,4720)
  return 0
 }
 export function tunnel(id,d){
- if(id===2)return spans(d,696,1218)+spans(d,2520,3210)
- if(id===4)return spans(d,1220,1720)+spans(d,2670,3060)
- if(id===5)return spans(d,436,1630)+spans(d,2102,3490)
+ if(id===2)return spans(d,696,1218)+spans(d,2520,3210)+spans(d,4700,5520)
+ if(id===4)return spans(d,1220,1720)+spans(d,2670,3060)+spans(d,4450,4880)
+ if(id===5)return spans(d,436,1630)+spans(d,2102,3490)+spans(d,4280,5480)
  return 0
 }
 export function conditions(id,d){
  const cover=tunnel(id,d),cross=bridge(id,d)
  const rain=id===2?(1-cover)*(.63+.34*sin(d*.007)):0
- const ice=id===4?spans(d,323,1070,115)+spans(d,1790,2540,110)+spans(d,3110,3620,125):0
+ const ice=id===4?spans(d,323,1070,115)+spans(d,1790,2540,110)+spans(d,3110,3620,125)+spans(d,4920,5440,110):0
  const wind=id===3?cross*.59*cos(d*.014):0
  return {rain,ice,wind,cover,cross}
 }
@@ -71,13 +71,35 @@ export const has=(p,part)=>!!(p.kit&(1<<part))
 export const duration=p=>BOOST+(has(p,0)?.45:0)
 export const credits=p=>floor(p.d/600)+p.items+p.pads+p.perfect*2
 export const level=p=>1+min(3,floor(credits(p)/6))
-function car(i,kit=0){
- return {kit,d:0,v:0,x:i? .39:-.39,dx:0,energy:kit&8?100:46,turn:0,hold:0,tap:0,slide:false,bank:0,
+const grid=[-.28,.28,-.86,.86],FINISH_WINDOW=15
+export const raceLength=(id,count=2)=>count===4?round(tracks[id].length*1.45/10)*10:tracks[id].length
+// A time is recorded only on crossing. Equal distances at the flag are
+// ordered by the interpolated time, not by car index or packet arrival.
+export function raceOrder(s,overall=false){
+ const dist=i=>overall?s.total[i]:s.p[i].d
+ const time=i=>overall?s.times?.[i]:s.finish?.[i]||Infinity
+ return s.p.map((_,i)=>i).sort((a,b)=>dist(b)-dist(a)||time(a)-time(b)||a-b)
+}
+function car(i,kit=0,count=2){
+ return {kit,d:0,v:0,x:count===4?grid[i]:i?.39:-.39,dx:0,energy:kit&8?100:46,turn:0,hold:0,tap:0,slide:false,bank:0,
    boost:0,dash:0,air:0,impact:0,rough:0,slip:false,next:1,items:0,hits:0,bursts:0,perfect:0,pads:0,last:''}
 }
-export function create(seed){
- return {seed:seed>>>0,t:0,phase:'pick',wait:20,vote:[-1,-1],cup:[false,false],pit:[-1,-1],series:[],
+export function create(seed,count=2){
+ const s={seed:seed>>>0,t:0,phase:'pick',wait:20,vote:[-1,-1],cup:[false,false],pit:[-1,-1],series:[],
    stage:0,id:-1,clock:0,grace:0,p:[car(0),car(1)],total:[0,0],result:null}
+ if(count===4){
+   s.p=grid.map((_,i)=>car(i,0,4))
+   s.total=[0,0,0,0];s.times=[0,0,0,0]
+   s.finish=[0,0,0,0];s.left=null
+   s.limit=Math.ceil(LIMIT*1.45)
+ }
+ return s
+}
+function gridStart(s){
+ if(s.p.length===4){
+   s.length=raceLength(s.id,4)
+   s.finish.fill(0);s.left=null
+ }
 }
 function begin(s){
  const [x,y]=s.vote
@@ -88,7 +110,7 @@ function begin(s){
    const spare=tracks.map((t,i)=>i).filter(i=>!s.series.includes(i))
    while(s.series.length<3)s.series.push(spare.splice(floor(rand(s.seed,155+s.series.length)*spare.length),1)[0])
  }
- s.id=first;s.phase='grid';s.wait=3.05
+ s.id=first;s.phase='grid';s.wait=3.05;gridStart(s)
 }
 export function input(s,i,a){
  if(s.result||(i!==0&&i!==1)||!a||typeof a!=='object'||Array.isArray(a))return
@@ -112,6 +134,9 @@ export function input(s,i,a){
    return
  }
  if(s.phase!=='race'&&s.phase!=='grid'||a.stage!=null&&a.stage!==s.stage)return
+ if(!s.finish?.[i])control(s,i,a)
+}
+function control(s,i,a){
  const p=s.p[i]
  if(a.k==='turn'&&Number.isFinite(a.v)&&abs(a.v)<=1&&(a.slide===undefined||typeof a.slide==='boolean')){
    const v=round(a.v*20)/20
@@ -171,7 +196,7 @@ function drive(p,other,road,s,dt){
  if(INTERVAL*p.next+24<=p.d){
    const m=marker(s.seed,s.id,p.next)
    if(m.d<=p.d){
-     if(m.d<tr.length-34&&abs(p.x-m.x)<(m.kind==='cone'?.226:.33)){
+     if(m.d<(s.length??tr.length)-34&&abs(p.x-m.x)<(m.kind==='cone'?.226:.33)){
        if(m.kind==='cone'){
          if(!p.air){
            p.v*=has(p,2)?.82:.64;p.impact=has(p,2)?.32:.57;p.hits++
@@ -205,6 +230,51 @@ function finish(s){
  s.result={winner:draw?'draw':s.total[0]>s.total[1]?0:1,score:s.total.map(round),
    text:draw?'并驾齐驱，平分秋色':(s.series.length>1?'三站累计':s.clock>=LIMIT?'时间到，':'冲线')+(gap<1?'领先不到 1 米':'领先 '+round(gap)+' 米')}
 }
+function finishGrid(s){
+ for(const [i,p] of s.p.entries()){
+   s.total[i]+=p.d;s.times[i]+=s.finish[i]||s.clock
+ }
+ if(s.stage+1<s.series.length){
+   s.phase='break';s.wait=12;s.pit=[-1,-1]
+   return
+ }
+ const order=raceOrder(s,true),[a,b]=order
+ const gap=s.total[a]-s.total[b],lead=s.times[b]-s.times[a]
+ const draw=gap<.001&&Math.abs(lead)<.001
+ const text=draw?'并列第一':gap>=.001?'冠军领先 '+(gap<1?'不到 1':round(gap))+' 米':'冠军领先 '+max(.001,lead).toFixed(3)+' 秒'
+ s.result={winner:draw?'draw':a,score:s.total.map(round),order,times:s.times.map(v=>round(v*1000)),
+   text:(s.series.length>1?'三站总成绩':'四车竞速')+' · '+text}
+}
+function gridStep(s,dt){
+ const road=route(s.seed,s.id)
+ // All four cars draft against the same pre-tick positions. No player
+ // can steer an AI, and neither AI can trigger the human finish window.
+ const before=s.p.map((p,i)=>({x:p.x,d:p.d,done:s.finish[i]>0}))
+ for(let i=2;i<4;i++){
+   if(s.finish[i])continue
+   const a=bot(s,i,dt,road)
+   if(a)control(s,i,a)
+ }
+ for(const [i,p] of s.p.entries()){
+   if(s.finish[i])continue
+   let front=null
+   for(const q of before)if(!q.done&&q.d>p.d+3&&abs(q.x-p.x)<.39&&(!front||q.d<front.d))front=q
+   drive(p,front||before[i],road,s,dt)
+   if(p.d<s.length)continue
+   s.finish[i]=s.clock-clamp((p.d-s.length)/max(.01,p.v),0,dt)
+   p.d=s.length;p.v=p.dx=p.turn=p.boost=p.dash=p.air=p.impact=0
+   p.slip=p.slide=false
+ }
+ const first=min(s.finish[0]||Infinity,s.finish[1]||Infinity)
+ if(Number.isFinite(first))s.left=max(0,min(s.limit,first+FINISH_WINDOW)-s.clock)
+ if(s.finish[0]&&s.finish[1]||s.left===0||s.clock>=s.limit)finishGrid(s)
+}
+function pitChoice(s,i){
+ if(i<2)return s.pit[i]<0?s.stage*3:s.pit[i]
+ const p=s.p[i]
+ if(!s.stage)return p.hits>=4?2:p.perfect>=4?1:0
+ return i===2?3:5
+}
 export function step(s,dt){
  if(s.result)return
  s.t+=dt
@@ -215,10 +285,16 @@ export function step(s,dt){
      if(!s.wait||s.vote.every(v=>v>=0)&&!s.grace)begin(s)
    }else if(!s.wait){
      if(s.phase==='break'){
-       s.p=s.p.map((v,i)=>car(i,v.kit|1<<(s.pit[i]<0?s.stage*3:s.pit[i])))
-       s.id=s.series[++s.stage];s.clock=0;s.wait=2.96;s.phase='grid'
+       s.p=s.p.map((v,i)=>car(i,v.kit|1<<pitChoice(s,i),s.p.length))
+       s.id=s.series[++s.stage];s.clock=0;s.wait=2.96;s.phase='grid';gridStart(s)
      }else s.phase='race'
    }
+   return
+ }
+ if(s.p.length===4){
+   dt=min(dt,s.limit-s.clock,s.left??Infinity)
+   s.clock+=dt
+   gridStep(s,dt)
    return
  }
  s.clock+=dt
@@ -226,8 +302,8 @@ export function step(s,dt){
  drive(a,b,road,s,dt);drive(b,old,road,s,dt)
  if(s.clock>=LIMIT||max(a.d,b.d)>=tracks[s.id].length)finish(s)
 }
-export function bot(s,i,dt=1/30){
- if(s.result)return
+export function bot(s,i,dt=1/30,course){
+ if(s.result||!s.p[i]||s.finish?.[i]||i>=2&&s.phase!=='race')return
  if(s.phase==='pick'){
    if(s.cup[i]!==s.cup[1-i])return {k:'cup',v:s.cup[1-i]}
    if(s.vote[1-i]>=0&&s.vote[i]!==s.vote[1-i]&&s.t>.63)return {k:'vote',v:s.vote[1-i]}
@@ -240,15 +316,24 @@ export function bot(s,i,dt=1/30){
    return {k:'pit',v,stage:s.stage}
  }
  if(s.phase!=='race')return
- const p=s.p[i],road=route(s.seed,s.id)
+ const p=s.p[i],road=course||route(s.seed,s.id)
  // The practice rival reacts at human intervals, and takes fewer risks
  // with a clear lead. Rewards and steering limits are the same for both cars.
- const safety=clamp((p.d-s.p[1-i].d-17)/80,0,1),cadence=4.36
+ const target=i>=2?max(s.p[0].d,s.p[1].d):s.p[1-i].d
+ const safety=clamp((p.d-target-17)/80,0,1),cadence=i===2?4.62:i===3?4.08:4.36
  const lag=floor(s.clock*cadence)
  if(lag===floor((s.clock-dt)*cadence))return
  if(p.energy>=100&&!p.boost&&abs(road.bend(p.d+41))<.53-.42*safety&&abs(p.x)<.53-.33*safety)return {k:'boost'}
  const m=marker(s.seed,s.id,p.next)
  let aim=(rand(s.seed,lag+1000+i*1500)-.5)*.61
+ if(i>=2){
+   const side=i===2?-1:1
+   aim+=side*(i===2?.12:.20)
+   for(const q of s.p)if(q!==p&&abs(q.d-p.d)<7&&abs(q.x-p.x)<.45){
+     aim=clamp(q.x+(p.x===q.x?side:p.x<q.x?-1:1)*.55,-.72,.72)
+     break
+   }
+ }
  if(m.d-p.d<42&&rand(s.seed,p.next+203+i*100)>.57+.32*safety){
    if(m.kind!=='cone')aim+=m.x*.87
    else if(abs(m.x)<.35)aim+=p.x<0?-.52:.52
