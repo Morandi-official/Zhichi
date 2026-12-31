@@ -29,10 +29,10 @@ function draw(g,s,fx){
  }
  m.phase=s.phase
  function lerp(j){
-   const p=s.p[j],old=fx.prev?.stage===s.stage?fx.prev.p[j]:p,a=fx.alpha??1
+   const p=s.p[j],old=fx.prev?.stage===s.stage?fx.prev.p[j]??p:p,a=fx.alpha??1
    return {...p,x:mix(old.x,p.x,a),d:mix(old.d,p.d,a),dx:mix(old.dx,p.dx,a),v:mix(old.v,p.v,a)}
  }
- const p=lerp(i),o=lerp(1-i)
+ const p=lerp(i),o=lerp(1-i),rivals=s.p.length===4?[lerp(2),lerp(3)]:[]
  // Predict only the local axle. The opponent, pickups and race outcome remain
  // server-authoritative. Ease towards fresh snapshots without snapping back.
  const lead=clamp((fx.rtt||0)+.028+(fx.age||0),.032,.19)
@@ -47,10 +47,10 @@ function draw(g,s,fx){
    const target=clamp(p.x+p.dx*lead+(v-p.dx)*(lead-(1-Math.exp(-rate*lead))/rate),-1.18,1.18)
    axle.v=mix(axle.v,v,1-Math.exp(-dt*rate))
    axle.x=clamp(mix(axle.x+axle.v*dt,target,1-Math.exp(-dt*12)),-1.18,1.18)
-   if(s.phase==='race'){p.x=axle.x;p.dx=axle.v;m.axle=axle}
+   if(s.phase==='race'&&!s.finish?.[i]){p.x=axle.x;p.dx=axle.v;m.axle=axle}
  }
  if(m.boostAt&&fx.now-m.boostAt<lead&&!p.boost)p.boost=duration(p)
- if(s.phase==='race'&&!s.result){
+ if(s.phase==='race'&&!s.result&&!s.finish?.[i]){
    m.environment='drift:'+Math.round(p.v*3.6)+':'+(p.rough?'rough':p.slide?'slide':p.boost||p.dash?'boost':'run')
  }
  const tier=level(p)
@@ -72,18 +72,18 @@ function draw(g,s,fx){
    const roll=clamp(p.dx)*(.005+(p.slide?.007:0))*phase,hit=p.impact*5
    g.save();g.translate(640+hit*Math.sin(fx.now*74),360+hit*Math.cos(fx.now*81))
    g.rotate(roll);g.scale(1+.033*phase,1+.033*phase);g.translate(-640,-360)
-   scene(g,s,i,fx,p,o)
+   scene(g,s,i,fx,p,o,rivals)
    g.restore()
- }else scene(g,s,i,fx,p,o)
+ }else scene(g,s,i,fx,p,o,rivals)
  hud(g,s,i,fx,p,o)
 }
 export default {
- id:'drift',name:'漂移竞速',tagline:'六条赛道，双人飞驰争冠',genre:'竞速',coop:false,landscape:true,
+ id:'drift',name:'漂移竞速',tagline:'六条赛道，双人四车竞速',genre:'竞速',coop:false,landscape:true,
  duration:'1–6 分钟',accent:'#ff785d',
- rules:['点选赛道，单场率先冲线获胜。投票不同时从两人的选择中抽取。',
+ rules:['双人联机加入追风、星芒两辆电脑车。双方各选一条赛道，意见不同时抽取一条。单场率先冲线获胜。',
  '赛车自动加速。点按左右箭头换道，横滑可微调。入弯按住漂移，亮起后松手加速。',
  '吃闪电充能，满格点氮气。漂移成功、拾取和里程都会升级引擎，撞锥或出界会减速。',
- '双方同选杯赛可连跑三站，站间进站改装。每站首车冲线或超时结算里程，累计更远获胜。'],
+ '双方同选杯赛连跑三站，站间可改装。首位玩家冲线后另一位最多还有 15 秒。累计里程更远者胜，同里程用时少者胜。'],
  hint:'入弯按漂移，蓄满松手提速，氮气就绪点喷射',
  create,input,step,bot,view,touch,pulse,draw
 }

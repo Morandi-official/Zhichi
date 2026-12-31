@@ -135,14 +135,15 @@ function strip(g,m,point,d,ramp){
      ...at(a+1.11,.21),...at(a+2.73,0),...at(a+1.11,-.21))
  }
 }
-function vehicle(g,x,y,k,p,seat,t,id,quiet){
- const airborne=sin(PI*clamp(p.air/1.45,0,1))
+const lift=p=>sin(PI*clamp(p.air/1.45,0,1))
+function vehicle(g,x,y,k,p,seat,t,id,quiet,far=false){
+ const airborne=lift(p)
  const yaw=clamp(p.dx*.39+p.turn*(p.slide?.42:.17))
  const boost=p.dash||p.boost
  g.save();g.translate(x,y);g.scale(k,k)
  ellipse(g,0,0,131,24,'#070b208a')
  ellipse(g,0,-4,112,16,'#07091cb8')
- if(!quiet){
+ if(!quiet&&!far){
    const smoke=p.slide||p.rough||abs(p.dx)>.7
    if(airborne<.14&&smoke)for(const s of [-1,1]){
      const u=p.dx*104
@@ -161,28 +162,49 @@ function vehicle(g,x,y,k,p,seat,t,id,quiet){
        cos(a)*(128+299*b),-53+sin(a)*(93+264*b))
    }
  }
- if(id===2)for(const s of [-1,1]){
+ if(id===2&&!far)for(const s of [-1,1]){
    g.save();g.translate(78*s,13);g.scale(.65,1.83);light(g,0,12,67,'#ff2b777e');g.restore()
  }
  const bump=quiet?0:(p.rough?sin(t*85)*4:cos(t*33)*min(1,p.v/40))
- coupe(g,0,-airborne*97+bump,1+airborne*.037,seat,yaw,boost,p.slide,p.impact,t,id,level(p),p.kit)
+ coupe(g,0,-airborne*97+bump,1+airborne*.037,seat,yaw,boost,p.slide,p.impact,t,id,level(p),p.kit,far)
  g.restore()
 }
 // Sample the gap rather than absolute mileage: the camera is attached to
 // our own car, which still responds immediately to steering and boost.
-export function rivalPose(s,seat,fx,p,other){
+function blend(s,fx){
  const old=fx.prev
- if(fx.solo||s.result||s.phase!=='race'||old?.phase!=='race'||old.stage!==s.stage)return other
- const f=remoteBlend(fx,s.clock,old.clock)
- if(f===fx.alpha)return other
- const a=old.p[1-seat],b=s.p[1-seat]
+ if(fx.solo||s.result||s.phase!=='race'||old?.phase!=='race'||old.stage!==s.stage)return fx.alpha
+ return remoteBlend(fx,s.clock,old.clock)
+}
+export function rivalPose(s,seat,fx,p,other,slot=1-seat,f=blend(s,fx)){
+ const old=fx.prev
+ if(f===fx.alpha||!old?.p[slot]||!s.p[slot])return other
+ const a=old.p[slot],b=s.p[slot]
  const gap=a.d-old.p[seat].d,end=b.d-s.p[seat].d
  return {...other,x:a.x+(b.x-a.x)*f,dx:a.dx+(b.dx-a.dx)*f,
   v:a.v+(b.v-a.v)*f,d:p.d+gap+(end-gap)*f}
 }
-export function scene(g,s,seat,fx,p,other,preview=false){
- if(!preview)other=rivalPose(s,seat,fx,p,other)
- const id=s.id,rd=route(s.seed,id),tr=tracks[id],d=p.d,env=conditions(id,d)
+// Keep the human marker legible first. At long range AI tags become small
+// number plates. If cars line up, suppress the more distant AI tag.
+function badges(g,markers){
+ const used=[]
+ markers.sort((a,b)=>(a.slot>1)-(b.slot>1)||a.z-b.z)
+ for(const m of markers){
+   const {slot,y}=m,human=slot<2,far=!human&&m.z>46,c=paint[slot]
+   const w=human?102:far?38:112,h=far?24:34,x=clamp(m.x,w/2+24,1256-w/2)
+   if(used.some(n=>abs(n.x-x)<(n.w+w)/2+6&&abs(n.y-y)<n.h+12))continue
+   used.push({x,y,w,h})
+   chip(g,x-w/2,y,w,h,'#0d162edf',c,far?6:9)
+   if(!human&&!far){
+     text(g,'AI',x-29,y+17,18,c,'center','italic 900')
+     text(g,slot===2?'追风':'星芒',x+12,y+17,20,'#fcfeff')
+   }else text(g,human?'对手':String(slot+1),x,y+h/2,far?17:21,far?c:'#fcfeff')
+   poly(g,c,x-8,y+h+2,x+8,y+h+2,x,y+h+10)
+ }
+}
+export function scene(g,s,seat,fx,p,other,rivals=[]){
+ const preview=rivals===true // existing course thumbnails
+ const id=s.id,rd=route(s.seed,id),length=s.length??tracks[id].length,d=p.d,env=conditions(id,d)
  const low=fx.quality==='low'||preview,quiet=fx.reduceMotion||preview
  const t=quiet?0:fx.now,origin=rd.x(d),dx=rd.dx(d+4)
  const lens=quiet?18:18-min(1,(p.boost+p.dash)*2)*1.43
@@ -201,7 +223,7 @@ export function scene(g,s,seat,fx,p,other,preview=false){
  }
  backdrop(g,id,s.seed,dx,t,d,cache)
  road(g,id,p,s.seed,point,low)
- const draw=[]
+ const draw=[],markers=[]
  for(let n=floor(d/16);n<=(d+280)/16;n++){
    const z=n*16-d
    if(z<-6)continue
@@ -211,29 +233,45 @@ export function scene(g,s,seat,fx,p,other,preview=false){
  if(!preview){
    for(let n=p.next;n<p.next+4;n++){
      const m=marker(s.seed,id,n),z=m.d-d
-     if(z<0||z>231||m.d>=tr.length-34)continue
+     if(z<0||z>231||m.d>=length-34)continue
      const b=point(z)
      if(m.kind==='pad'||m.kind==='ramp')draw.push([z,()=>strip(g,m,point,d,m.kind==='ramp')])
      else draw.push([z,()=>item(g,m.kind,b.x+b.w*m.x,b.y,b.k,t)])
    }
-   if(tr.length-d<262){
-     const z=max(-2,tr.length-d),b=point(z)
+   if(length-d<262){
+     const z=max(-2,length-d),b=point(z)
      draw.push([z,()=>gate(g,b.x,b.y,b.k)])
    }
-   const gap=other.d-d
-   if(gap>=-4.5&&gap<226){
-     const b=point(gap),x=b.x+b.w*other.x
-     draw.push([gap,()=>{
-       g.save()
-       if(gap<2.25&&abs(p.x-other.x)<.53)g.globalAlpha=.42
-       vehicle(g,x,b.y,b.k,other,1-seat,t,id,quiet)
-       g.restore()
-       const pos=clamp(x,67,1213),y=s.phase==='grid'?319:max(160,b.y-146*b.k-46-(other.air?77*b.k:0))
-       chip(g,pos-51,y,102,34,'#0d162ecf',paint[1-seat],9)
-       text(g,'对手',pos,y+17,21,'#fcfeff')
-       poly(g,paint[1-seat],pos-9,y+37,pos+9,y+37,pos,y+46)
+   // Read the delivery clock only once. All three remote cars then move
+   // on the same timeline even on the first packet after jitter or resume.
+   const f=blend(s,fx)
+   function queueCar(car,slot){
+     // Results freeze at the line. Let the rendered car coast into the
+     // run-off instead of parking several overlapping bodies at the gate.
+     const since=s.finish?.[slot]?max(0,s.clock-s.finish[slot]):0
+     if(since>=1.6)return
+     const q=rivalPose(s,seat,fx,p,car,slot,f),gap=q.d-d+since*(48-7*since)
+     if(gap< -4.5||gap>=226)return
+     const b=point(gap),x=b.x+b.w*q.x,far=b.k<(low?.42:.235)
+     if(x+167*b.k<0||x-167*b.k>1280)return
+     draw.push([gap,(l=0,r=1280)=>{
+       if(x+167*b.k<l||x-167*b.k>r)return
+       // The car being passed leaves through the bottom of the camera.
+       // Fade a close overlap instead of covering the player's controls.
+       const separation=max((gap-1.6)/1.1,(abs(p.x-q.x)-.32)/.21)
+       const opacity=min((gap+4.5)/2,(1.6-since)*2,.42+.58*clamp(separation,0,1))
+       if(opacity<1){g.save();g.globalAlpha*=opacity}
+       vehicle(g,x,b.y,b.k,q,slot,t,id,quiet,far)
+       if(opacity<1)g.restore()
+       if(gap< -2.5||since>1.1||x<l||x>r)return
+       const offset=slot>1&&gap>46?36:46
+       const y=s.phase==='grid'?319:max(160,b.y-(146+97*lift(q))*b.k-offset)
+       markers.push({slot,x,y,z:gap})
      }])
    }
+   // Stable depth ties on the starting line favour the two human cars.
+   for(let i=0;i<rivals.length;i++)queueCar(rivals[i],i+2)
+   queueCar(other,1-seat)
  }
  draw.sort((a,b)=>b[0]-a[0])
  // At a tunnel hairpin the road may be visible farther ahead in screen
@@ -256,10 +294,13 @@ export function scene(g,s,seat,fx,p,other,preview=false){
  for(const [,render,l,r] of draw){
    if(l>0||r<1280){
      if(r<=l)continue
-     g.save();g.beginPath();g.rect(l,0,r-l,720);g.clip();render();g.restore()
+     g.save();g.beginPath();g.rect(l,0,r-l,720);g.clip();render(l,r);g.restore()
    }else render()
  }
- if(!preview)vehicle(g,640+p.x*(R-258),Y,1.07,p,seat,t,id,quiet)
+ if(!preview){
+   vehicle(g,640+p.x*(R-258),Y,1.07,p,seat,t,id,quiet)
+   badges(g,markers)
+ }
  if(!quiet)weather(g,id,env,t,p.boost||p.dash,low)
  if(p.impact>.26&&!preview)rect(g,0,0,1280,720,'#ff303029')
 }
