@@ -122,9 +122,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 #ny button:disabled{cursor:default}
 #ny button[hidden]{display:none}
 #ny svg{width:21px;height:21px}
-#ny-world,.ny-paint,#ny-sky,.ny-veil{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#ny-world{transform-origin:center;touch-action:none;cursor:crosshair;pointer-events:auto}
-.ny-paint{opacity:0;transition:opacity .84s cubic-bezier(.17,.53,.54,1);object-fit:cover}
+#ny-world,.ny-paint,#ny-hd,#ny-sky,.ny-veil{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#ny-hd{opacity:0}
+#ny-hd.ny-ready{opacity:1;transition:opacity .32s ease-out}
+#ny-world{overflow:hidden;touch-action:none;cursor:crosshair;pointer-events:auto}
+.ny-paint{opacity:0;transition:opacity .84s cubic-bezier(.17,.53,.54,1);object-fit:fill}
 .ny-current{opacity:1}
 .ny-veil{background:linear-gradient(#070c2240,transparent 17%,transparent 50%,#07132c22 57%,#060e21ae 70%,#060d23b8 87%,#040d23cf),radial-gradient(ellipse 62% 30% at 50% 79%,#05102488,transparent);transition:opacity .4s}
 #ny[data-sky="2"] .ny-veil{background:linear-gradient(#69312132,transparent 22%,transparent 52%,#41223766 62%,#351d30b8 77%,#1c182ad4),radial-gradient(ellipse 66% 30% at 50% 80%,#3815239c,transparent)}
