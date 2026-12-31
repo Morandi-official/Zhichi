@@ -8,6 +8,10 @@ ALLOWED = re.compile(r'(android/src/.+\.java|android/res/.+\.xml|android/Android
 TV_PINS = {'tools/bt/CinemaApplication.java': '53fd2c5aefbbac5c875d38522515fa4b9a5703a5', 'tools/xt/XtRuntime.java': '79ed28d543c148b0312825b94453c35fbd446f61'}
 # Reviewed Christmas sky, landscape and cover media plus the package manifest.
 TREE_PINS = {
+    # Reviewed New Year scene plates. Keep all original Christmas media pinned.
+    "web/christmas/dawn.webp": "3c11a983ecb072faa33590421e10981b8451ab1e",
+    "web/christmas/moon.webp": "a4f44821cc0aca81171c7de5100ed0a676ff83c0",
+    "web/christmas/river.webp": "ecbfc4be5739aa54c499577f6beeb4f16666bfd9",
     # Original portrait atlas, identical to the signed ci.175 package.
     "web/portraits/friends.webp": "cc51aa8da47fd2156e4ec6b95caa01aa12ba98d5",
     # Reviewed recovery-only staging tools. Pin each file individually.
