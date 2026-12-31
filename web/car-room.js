@@ -1,5 +1,6 @@
 // One bonded, foreground follow session. Catalogue IDs and timing guide each
 // local player. Never put song bytes, player tokens or media URLs on the wire.
+import {CarVideo} from './car-video.js';
 import {packet,parse,CarFollower} from './car-time.js';
 
 // The native frame handle is single use and expires after 150 ms. These
@@ -31,6 +32,7 @@ export class MusicRoom {
   this.requested='';this.reset()
  }
  reset(){
+  this.motion?.stop();this.motion=null;
   if(this.live){
    // Only stop playback which this session actually started and which
    // is still on the same public catalogue item.
@@ -65,12 +67,12 @@ export class MusicRoom {
  }
  pulse(t,host){
   if(t<this.renew)return;
-  this.renew=t+1000;
+  this.renew=t+(host&&t<this.warming?180:1000);
   this.api(host?'project':'receive',{sid:this.sid})
  }
  host(t){
   if(!this.valid(true)){if(this.live)this.reset();return}
-  if(!this.live){this.live=true;this.mode='host'}
+  if(!this.live){this.live=true;this.mode='host';this.warming=t+1400}
   this.party.link.serviceControl?.(t);
   this.pulse(t,true);
   if(t<this.due||this.party.link.ws?.bufferedAmount>14000)return;
@@ -116,7 +118,9 @@ export class MusicRoom {
    this.view=document.createElement('div');this.view.id='musicView';
    this.image=document.createElement('img');this.image.alt='';this.image.decoding='async';
    this.tip=document.createElement('span');this.tip.setAttribute('role','status');
-   this.view.append(this.image,this.tip);document.body.append(this.view)
+   this.view.append(this.image,this.tip);document.body.append(this.view);
+   if(globalThis.VideoDecoder&&globalThis.EncodedVideoChunk&&globalThis.AbortController)
+    this.motion=new CarVideo(this)
   }
   this.last=t;
   const stamp=this.party.cinema.clock.at(t);
@@ -150,7 +154,7 @@ export class MusicRoom {
    if(!this.valid(false)){this.reset();return}
    const t=performance.now(),next=this.nextFrame;
    this.nextFrame=null;
-   if(ok&&t-work.started<decodeMs)this.lastFrame=t;
+   if(ok&&t-work.started<decodeMs){if(!this.motion||this.motion.jpeg())this.lastFrame=t}
    else{
     image.removeAttribute?.('src');URL.revokeObjectURL(url);this.url=''
    }
@@ -163,6 +167,7 @@ export class MusicRoom {
  receive(t){
   if(this.mode!=='guest')return;
   if(!this.valid(false)||t-this.last>5100){this.reset();return}
+  this.motion?.tick();
   const msg=!this.lastFrame?'正在连接网易云画面…':t-this.lastFrame>3500?'正在等待搭档画面…':
    this.waiting&&t-this.started>7000?'曲目尚未就绪，请确认本机已打开过网易云且可播放该曲目':'';
   if(this.tip.textContent!==msg)this.tip.textContent=msg;

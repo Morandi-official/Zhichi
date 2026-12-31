@@ -31,6 +31,9 @@ final class RtcRoom {
         return Build.SUPPORTED_ABIS.length>0&&"arm64-v8a".equals(Build.SUPPORTED_ABIS[0]);
     }
     RtcRoom(MainActivity activity,CallMedia calls){this.activity=activity;this.calls=calls;}
+    MusicLane musicLane(){
+        return current!=null&&!current.closing&&current.engine!=null?current.engine.music:null;
+    }
     boolean musicVideo(){return current!=null&&!current.closing&&current.window!=null;}
     boolean musicMeasuring(){return musicVideo()&&current.collect&&current.remoteVideo;}
     void musicSample(android.view.Surface s,int fps,int p95,int max){

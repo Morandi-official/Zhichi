@@ -117,3 +117,74 @@ console.log('Browse outage, IDR retry, bounded speculative traffic, resumed delt
  assert.equal(still.fps,60);
 }
 console.log('BT/XT shared-call warmup, queue feedback, idle and detail recovery passed');
+
+// On Android the host sends an idle refresh every 1.1s. A swipe can
+// start between idle refreshes. A fully acknowledged still always has
+// an old receipt, even on a perfectly healthy connection. The first new
+// receipt must have time to return without spawning an IDR storm.
+function afterReading(hz,route,blackout=false){
+ const requests=[],writes=[],acks=[];
+ let idr=false;
+ const stream=new BrowseVideo({...context,host:true,phone:{ready:true},bytes:new Uint8Array(16),
+  pipe:{readyState:1,bufferedAmount:0,send:buf=>{
+   writes.push(time);
+   if(!acks.length||time-acks.at(-1).sentAt>=95)acks.push({sentAt:time,n:new DataView(buf.buffer).getUint32(21)})
+  }},
+  call(op){if(op==='keyFrame'){requests.push(time);idr=true}}
+ },hz);
+ const send=key=>stream.send(['AAAAAWdCwDIAAAABZQA=',key,1280,800,hz,5,Date.now()]);
+ stream.accept({kind:'ready',avc:1,hz});
+ const receipt=()=>stream.accept({v:stream.epoch,n:acks.shift().n,fps:hz});
+ send(true);time+=route;receipt();
+ time+=800;
+ const start=time;
+ for(let frame=0;frame<hz*2;frame++){
+  time=start+frame*1000/hz;
+  if(!blackout)while(acks.length&&time-acks[0].sentAt>=route)receipt();
+  const key=idr;idr=false;send(key)
+ }
+ const count=writes.length-1;
+ const gap=Math.max(...writes.slice(2).map((t,i)=>t-writes[i+1]));
+ stream.close();
+ console.log('first swipe after idle',{hz,route,blackout,count,repairs:requests.length,maxGap:Math.round(gap)});
+ if(blackout)assert(count<hz,'missing feedback still bounds speculative traffic');
+ else {
+  assert.equal(requests.length,0,'no repair on a fully acknowledged display');
+  assert.equal(count,2*hz);
+  assert(gap<=1000/hz+1)
+ }
+}
+for(const hz of [60,90,120]){
+ for(const route of [85,140,190])afterReading(hz,route);
+ afterReading(hz,120,true)
+}
+
+// Concurrent 1080p60 can become encoder or network-limited even with a
+// healthy screen path. Either endpoint must be able to reserve camera
+// bandwidth before it needs an emergency drop in picture rate.
+for(const remote of [false,true]){
+ const changes=[];
+ const c=new BrowseVideo({...context,phone:{ready:true,urgent:false},host:true,
+  pipe:{readyState:1,bufferedAmount:0,send(){}},bytes:new Uint8Array(16),
+  call(k,v){if(k==='bandwidth')changes.push(+v)}
+ },60);
+ c.accept({kind:'ready',avc:1,hz:60});
+ function drive(camera,call=0){
+  c.c.phone.congested=!remote&&camera;
+  for(let i=0;i<32;i++){
+   time+=100;
+   c.send(['AAAAAWdCwDIAAAABZQA=',i===0,1280,800,60,5,Date.now()]);
+   c.accept({v:c.epoch,n:c.seq,call,camera:+(remote&&camera),fps:60})
+  }
+ }
+ drive(false);
+ assert.equal(c.actualCut,0);
+ changes.length=0;
+ drive(true);
+ assert.equal(c.actual,60);
+ assert.deepEqual(changes,[1],'reserve 22% of screen bytes during steady camera pressure');
+ drive(false);
+ assert.deepEqual(changes,[1,0],'restore detail when the camera clears');
+ drive(true,1);assert(c.actual<=30&&c.actualCut>=2,'speech and heat still take priority');
+ c.close()
+}

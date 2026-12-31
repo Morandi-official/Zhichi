@@ -21,7 +21,20 @@ class MainActivity extends Base {
     long musicTouch,readerTouch;
     boolean musicAway,inCall;
     MainActivity musicFrames=this;
-    static class Room { boolean musicVideo(){return true;} }
+    static class MusicLane {
+        int revoked;
+        void changed(Runnable change){}
+        void scope(String sid,Object view,int n,boolean slow){assert sid.isEmpty();revoked++;}
+    }
+    static class Room {
+        MusicLane lane=new MusicLane();
+        MusicLane musicLane(){return lane;}
+        boolean musicVideo(){return true;}
+    }
+    static class SystemClock {static long elapsedRealtime(){return 100;}}
+    String offer(String sid,byte[] bytes,long now){return "handle";}
+    Runnable pendingFrame;
+    void runOnUiThread(Runnable task){pendingFrame=task;}
     final Room rtcRoom=new Room();
     int clears;
     void clear(){clears++;}
@@ -30,6 +43,7 @@ class MainActivity extends Base {
         boolean open,preview;
         void video(boolean enable){preview=enable;}
         boolean switching(){return open;}
+        boolean visible(){return open;}
         void home(){open=false;}
         void miniClose(){}
         void close(){open=false;}
@@ -57,12 +71,13 @@ class MainActivity extends Base {
     void pausePanel(){}
     void endCall(){ended++;}
     static class Game {
-        void evaluateJavascript(String code, Object cb){}
+        int frames;
+        void evaluateJavascript(String code, Object cb){if(code.contains("duoMusicMotion"))frames++;}
         int pauses,resumes;
         void onResume(){resumes++;}
         void onPause(){pauses++;}
     }
-    Game game=new Game();
+    Game game=new Game(),musicPage=game;
 """
 checks="""
     void check(){
@@ -99,6 +114,15 @@ checks="""
         assert !visible && ended==1 && paused;
         onStart();onResume();
         assert !musicAway && visible && !paused && ended==1;
+        assert rtcRoom.lane.revoked>0;
+        motionGuest(rtcRoom.lane,"test",new byte[5]);pendingFrame.run();
+        assert game.frames==1;
+        motionGuest(rtcRoom.lane,"test",new byte[5]);
+        rtcRoom.lane=new MusicLane();pendingFrame.run();
+        assert game.frames==1;
+        motionGuest(rtcRoom.lane,"test",new byte[5]);foreground=false;pendingFrame.run();
+        assert game.frames==1;
+        System.out.println("Music share revoked, old call and background frames discarded");
     }
     void checkReader(){
         onStart();onResume();inCall=true;readerCall.open=true;musicVideo();

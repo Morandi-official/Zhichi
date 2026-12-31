@@ -18,7 +18,7 @@ import java.util.zip.CRC32;
  * One in-flight read. A stopped activity and an expired lease cannot publish.
  */
 final class CarWindow {
-    static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, HIDE=705, PANEL_SIZE=706, PANEL_SAMPLE=707;
+    static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, HIDE=705, PANEL_SIZE=706, PANEL_SAMPLE=707, MOTION=708;
     static final String KEY="cn.twoplay.arcade.MUSIC_PREVIEW";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ResultReceiver owner;
@@ -40,6 +40,9 @@ final class CarWindow {
     private volatile long lastHash=-1;
     private Bitmap bitmap;
     private boolean reading,scheduled;
+    private CarMotion motion;
+    private int hz,repair;
+    private boolean playing;
     private final Runnable next=()->{scheduled=false;capture();};
     // All scheduling is owned by the UI thread, including API 26-28.
     private void schedule(long delay){
@@ -59,6 +62,9 @@ final class CarWindow {
             if(!room.isEmpty()&&!room.matches("[0-9a-f]{32}"))return;
             leaseEnd=room.isEmpty()?0:SystemClock.elapsedRealtime()+5000;
             if(!room.equals(sid)){revoke();sid=room;}
+            hz=wantCall?b.getInt("hz"):0;
+            repair=b.getInt("repair");playing=b.getBoolean("playing");
+            if(hz==0)endMotion();
             update();
         }
     };
@@ -150,7 +156,11 @@ final class CarWindow {
         if(thread!=null)thread.quitSafely();
         thread=null;worker=null;
     }
+    private void endMotion(){
+        if(motion!=null){motion.close();motion=null;}
+    }
     private void revoke(){
+        endMotion();hz=0;playing=false;
         waitingFocus=false;surfaceMisses=0;
         generation++;lastHash=-1;main.removeCallbacks(next);scheduled=false;
         if(!sid.isEmpty())owner.send(HIDE,null);
@@ -169,6 +179,10 @@ final class CarWindow {
             // scheduling group that can starve a pending resize on a busy call.
             thread=new HandlerThread("MusicPreview",android.os.Process.THREAD_PRIORITY_LESS_FAVORABLE);
             thread.start();worker=new Handler(thread.getLooper());
+        }
+        if(hz>0&&wantCall&&watched!=null){
+            if(motion==null)motion=new CarMotion(current,worker,owner,sid,()->active()&&safe(current));
+            motion.configure(hz,repair);
         }
         // Refreshing the grant must not advance a pending capture.
         if(!reading)schedule(0);
@@ -202,7 +216,8 @@ final class CarWindow {
         return g==generation&&SystemClock.elapsedRealtime()<Math.min(deadline,leaseEnd);
     }
     private void capture(){
-        if(!active()||reading)return;
+        if(!active()){endMotion();return;}
+        if(reading)return;
         Activity a=current;
         View decor=a.getWindow().getDecorView();
         int w=decor.getWidth(),h=decor.getHeight();
@@ -210,6 +225,9 @@ final class CarWindow {
         if(w<96||h<96||!safe(a)||!decor.isShown()){
             if(lastHash!=-1){lastHash=-1;owner.send(HIDE,null);}
             schedule(240);return;
+        }
+        if(motion!=null&&playing&&motion.sending()){
+            schedule(180);return;
         }
         int max=Math.max(w,h);
         float scale=Math.min(1f,1152f/max);

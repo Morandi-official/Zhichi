@@ -12,6 +12,15 @@ final class RtcPace {
     private long previous, changed, retry;
     private final int[] misses=new int[3];
 
+    // Use a fraction of Android's nominal upstream link only at call
+    // creation. This is not a speed test; cellular and metered paths use
+    // a lower ceiling. An unknown or slow uplink retains WebRTC's default.
+    static int startBps(int height,int upstreamKbps,boolean fixed){
+        if(height<720 || upstreamKbps<3000)return 0;
+        int cap=fixed?(height>=1080?2400:1500):850;
+        return 1000*Math.min(cap,upstreamKbps/(fixed?4:6));
+    }
+
     void reset(long now) {
         level=FULL;
         slow=good=0;
@@ -37,7 +46,11 @@ final class RtcPace {
         // When the HAL supplies 30 despite advertising 60, retain every
         // available pixel if WebRTC is already delivering those frames.
         boolean tracked=sent>0 && sent>=source-Math.max(2.0,source*.08);
-        boolean shortfall=sent<41 && !tracked;
+        // A sustained encoder bottleneck around 45 fps at 1080p is
+        // recoverable at 720p60. Never demote 45 to 30 on that evidence.
+        boolean cpuBound=level==FULL && height>720 && source>=55 && sent<49 &&
+                (software || reason==1);
+        boolean shortfall=(sent<41 || cpuBound) && !tracked;
         // Give bandwidth adaptation first refusal. A mild bandwidth dip
         // must not preempt a healthy 60 fps source with a fixed 30 fps cap.
         boolean constrained=reason!=2 || software || sent<25;

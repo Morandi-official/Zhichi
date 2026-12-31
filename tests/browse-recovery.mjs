@@ -268,3 +268,37 @@ console.log('BT and XT Cinema signaling after sender and receiver failures passe
  globalThis.fetch=fetch;globalThis.location=location;
  console.log('Binary bridge one-shot recovery, sustained inline fallback and camera priority OK')
 }
+
+// The dedicated socket can signal a dropped frame before a guest sees
+// its successor. This is one loss with two witnesses, not two losses.
+// Neither report should break a replacement IDR already in flight.
+for(const beforeIDR of [true,false]){
+ const {host,guest,feed,close,reports,commands}=pair();
+ feed();
+ const packets=[];
+ host.c.pipe.send=b=>packets.push(b.buffer);
+ const packet=key=>host.send(['AAAAAWdCwDIAAAABZQA=',key,1280,800,60,2,Date.now()]);
+ t+=17;packet(false);t+=17;packet(false);
+ t+=11;host.lost('lost/'+host.epoch+'/2');
+ assert(host.waitKey);
+ t+=18;guest.decode(packets[1]);
+ assert.equal(reports.length,1);
+ const correction=reports.shift();
+ if(beforeIDR)host.accept(correction);
+ t+=15;packet(true);
+ if(!beforeIDR)host.accept(correction);
+ assert(!host.waitKey,'do not block the delta after an in-flight IDR');
+ assert.equal(host.actual,60,'a single dropped reference does not depress the rate');
+ t+=17;packet(false);
+ assert.equal(packets.length,4);
+ assert.equal(commands.filter(([k])=>k==='keyFrame').length,1);
+ guest.decode(packets[2]);guest.decode(packets[3]);
+ assert.equal(guest.seq,5);
+ // A new break beyond the repair point still needs a real repair.
+ t+=300;packet(false);packet(false);guest.decode(packets[5]);
+ host.accept(reports.find(m=>m.key));
+ assert(host.waitKey);
+ assert.equal(commands.filter(([k])=>k==='keyFrame').length,2);
+ close()
+}
+console.log('Relay loss and delayed guest requests share one warm AVC repair');

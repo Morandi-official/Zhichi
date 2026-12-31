@@ -30,6 +30,9 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     private final EglBase.Context context;
     // Video callbacks are on the decoder thread. View changes are main-thread only.
     private volatile EglRenderer music;
+    // Only the UI thread computes visibility. The camera thread must not
+    // touch Views or retain a texture for a hidden/clipped preview pass.
+    private volatile boolean previewVisible;
     private android.view.Surface musicOutput;
     private volatile int aspect;
     private boolean compact;
@@ -64,6 +67,9 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         viewMax=viewP95=-1;
         if(from!=0)from=SystemClock.elapsedRealtime();
     }
+    // Enabled only for the temporary synthetic measurement activity.
+    Runnable remoteUpdate,previewUpdate;
+    TextureView syntheticOutput(){return far;}
     private void presented(){
         if(from==0||music!=null||box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
                 far.getVisibility()!=View.VISIBLE)return;
@@ -101,6 +107,9 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         }
         @Override public void onSurfaceTextureUpdated(SurfaceTexture s) {
             if(this==far)presented();
+            Runnable update=this==far?remoteUpdate:previewUpdate;
+            if(update!=null&&music==null&&box.getVisibility()==View.VISIBLE&&box.getAlpha()>0
+                    &&getVisibility()==View.VISIBLE)update.run();
         }
         @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s) {
             if(closed)return true;
@@ -145,7 +154,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     // A player/reader popup replaces the covered call window and contains
     // only the remote video. Don't retain the camera texture for another
     // EGL pass under that activity. The WebRTC sender keeps its own sink.
-    VideoSink local(){return frame->{if(music==null)near.onFrame(frame);};}
+    VideoSink local(){return frame->{if(previewVisible&&music==null)near.onFrame(frame);};}
     VideoSink remote(){return this::display;}
     private void display(VideoFrame f){
         int ratio=Math.round(10000f*f.getRotatedWidth()/Math.max(1,f.getRotatedHeight()));
@@ -242,12 +251,14 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         return fps;
     }
     private void detach(){
+        previewVisible=false;
         if(box.getParent() instanceof ViewGroup)((ViewGroup)box.getParent()).removeView(box);
         restartMeter();
     }
     @Override public void onViewDetachedFromWindow(View v){
         // A ViewGroup may still be iterating its children. Never remove
         // the sibling in the middle of that traversal.
+        previewVisible=false;
         box.setVisibility(View.GONE);restartMeter();
         main.post(()->{
             if(disposed)return;
@@ -257,7 +268,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     @Override public void onViewAttachedToWindow(View v){owner.post(this::relayout);}
     @Override public void onLayoutChange(View v,int l,int t,int r,int b,int a,int c,int d,int e){
         if(l!=a||t!=c||r!=d||b!=e){
-            if(last!=null&&!matchesViewport(last,r-l,b-t))box.setAlpha(0f);
+            if(last!=null&&!matchesViewport(last,r-l,b-t)){previewVisible=false;box.setAlpha(0f);}
             owner.post(this::relayout);
         }
     }
@@ -280,9 +291,9 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         if(!owner.isAttachedToWindow()||!(owner.getParent() instanceof FrameLayout)){detach();return;}
         FrameLayout host=(FrameLayout)owner.getParent();
         int w=owner.getWidth(),h=owner.getHeight();
-        if(!matchesViewport(data,w,h)){box.setAlpha(0f);return;}
+        if(!matchesViewport(data,w,h)){previewVisible=false;box.setAlpha(0f);return;}
         int width=pixel(data,"w",w),height=pixel(data,"h",h);
-        if(width<=1||height<=1){box.setVisibility(View.GONE);return;}
+        if(width<=1||height<=1){previewVisible=false;box.setVisibility(View.GONE);return;}
         int x=pixel(data,"x",w),y=pixel(data,"y",h);
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
         // getX/getY already include the host padding. FrameLayout adds it
@@ -300,7 +311,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         int top=Math.max(0,Math.max(-y,pixel(data,"top",h)-y));
         int right=Math.min(width,Math.min(w-x,pixel(data,"right",w)-x));
         int bottom=Math.min(height,Math.min(h-y,pixel(data,"bottom",h)-y));
-        if(right<=left||bottom<=top){box.setAlpha(0f);return;}
+        if(right<=left||bottom<=top){previewVisible=false;box.setAlpha(0f);return;}
         if(box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
                 data.optBoolean("remote")!=(far.getVisibility()==View.VISIBLE))restartMeter();
         box.setClipBounds(new android.graphics.Rect(left,top,right,bottom));
@@ -315,6 +326,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         int mx=Math.max(0,pixel(data,"mx",w)),my=Math.max(0,pixel(data,"my",h));
         int mw=Math.min(width-mx,pixel(data,"mw",w)),mh=Math.min(height-my,pixel(data,"mh",h));
         boolean preview=data.optBoolean("local")&&mw>0&&mh>0;
+        previewVisible=preview && mx<right && my<bottom && mx+mw>left && my+mh>top;
         near.setVisibility(preview?View.VISIBLE:View.GONE);
         if(preview){
             FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)near.getLayoutParams();

@@ -32,14 +32,18 @@ const wait=async(check,note,timeout=4500)=>{
 globalThis.window={addEventListener(){}};
 // Optional congestion cycle. Keep the two cameras at their full byte
 // budget to expose adaptation cost on browsing, the publisher's third flow.
-const radio=process.env.BROWSE_RADIO==='1';
+// A second profile models two independent, well-provisioned devices.
+// Keep per-device contention and jitter, omit deliberate 205ms outages.
+const mobile=process.env.BROWSE_MOBILE==='1';
+const radio=mobile||process.env.BROWSE_RADIO==='1';
 const steady=!radio&&process.env.BROWSE_STEADY==='1';
-const cameraHz=process.env.BROWSE_CAMERA==='60'?60:30;
+const cameraHz=mobile||process.env.BROWSE_CAMERA==='60'?60:30;
 const gateways=[];
 let path;
 if(radio){
  const {radioPath}=await import('./radio-path.mjs');path=radioPath(main);
- gateways.push(await path.proxy(12,t=>[16,8,7,14][Math.floor(Math.max(0,t)/15000)%4],18),
+ if(mobile)gateways.push(await path.proxy(12,24,32),await path.proxy(25,20,24));
+ else gateways.push(await path.proxy(12,t=>[16,8,7,14][Math.floor(Math.max(0,t)/15000)%4],18),
   await path.proxy(25,7,13))
 }
 const id=randomBytes(8).toString('hex'),peers=[];
@@ -165,7 +169,7 @@ async function load(a,b){
  let retune=now()+1000;
  let hz=60,scale=0,trigger=true,voice=0,cam=0,frames=0,forced=0;
  const c=a.controller=new BrowseVideo({host:true,active:true,detail:true,mode:'browse',link:a.link,
-  bytes:Buffer.from(a.sid,'hex'),pipe:a.pipe,refreshHost(){},phone:a.phone??{},
+  bytes:Buffer.from(a.sid,'hex'),pipe:a.pipe,refreshHost(){},phone:a.phone??{ready:mobile},
   perfReceipt:ms=>a.rtt.push(ms),call(k,val){
    if(k==='stream')hz=+val;
    if(k==='bandwidth')scale=+val;
@@ -180,11 +184,12 @@ async function load(a,b){
   const data=payload(Math.round(bytes*(key?5:.95)));
   rawCache.set(hash,data);return data
  }
- path?.begin();
+ if(!mobile)path?.begin();
  const start=now(),end=start+seconds*1000;
  let nf=start,nv=start,nc=start,pulse=start+500,pauseAt=0,restored=0;
  let prev=start,last=[0,0,0],samples=0,wall=0,sent=0,maxRss=0;
  let freeze=false,mark=0,voiceBase=0,held=0;
+ let worstWire=0,worstReceipt=0;
  while(now()<end){
   const t=now();
   if(!radio&&!steady&&!pauseAt&&t-start>5200){
@@ -222,6 +227,10 @@ async function load(a,b){
     cameraWire:q(a.cameraDelay.splice(0).concat(b.cameraDelay.splice(0))),
     rss:Math.round(process.memoryUsage().rss/1048576)};
    if(!(samples++%(radio?1:10)))console.log('window',JSON.stringify(stats));
+   if(mobile){
+    worstWire=Math.max(worstWire,stats.cameraWire,stats.picture);
+    worstReceipt=Math.max(worstReceipt,stats.receipt)
+   }
    maxRss=Math.max(maxRss,stats.rss);wall=Math.max(wall,stats.voiceWire);
    last=[b.seen,b.camera,b.voice];prev=t
   }
@@ -235,6 +244,14 @@ async function load(a,b){
  console.log('endurance',JSON.stringify({seconds,cameraHz,steady,tls:!!tls,sent,received:b.seen,forced,cam,voice,
   both:peers.map(p=>[p.camera,p.voice]),worstIntervalVoiceP95:wall,maxRss,errors:main.hub.stats.errors,reconnects:main.hub.stats.reconnects}));
  assert.equal(main.hub.stats.errors,0);assert.equal(main.hub.stats.reconnects,0);
+ if(mobile){
+  assert(b.reports>=seconds*4&&c.acknowledged&&worstWire>0&&worstReceipt>0,'measure real receipts throughout');
+  const delivered=[a.camera,b.camera,b.seen].map(n=>+(n/seconds).toFixed(2));
+  console.log('Synthetic 1080p60 duplex + browsing, packets/s and worst 5s-window P95 ms',
+   JSON.stringify({delivered,worstWire,worstReceipt}));
+  assert(delivered.every(fps=>fps>=58.5),'maintain real-time packet cadence on both lanes');
+  assert(worstWire<200&&worstReceipt<200,'required network headroom for concurrent 60 Hz')
+ }
  assert(b.seen>=sent*.97);
  for(const p of peers){assert(p.voice>=voice*.99);assert(p.camera>=cam*.95);assert(p.link.lanes.C.live)}
  c.close()

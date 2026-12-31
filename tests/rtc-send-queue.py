@@ -19,12 +19,12 @@ class RTCStatsReport extends HashMap<String,RTCStats>{
 }
 class Check {
  RtcMeter m=new RtcMeter();long t;double wait;
- int packets,n;String stream="primary";
+ int packets,n;long bytes;int kbps=2000;String stream="primary";
  JSONObject step(int delay,int count,boolean logging) throws Exception {
-  t+=1000;n++;packets+=count;wait+=delay*count/1000.;
+  t+=1000;n++;packets+=count;bytes+=125L*kbps;wait+=delay*count/1000.;
   RTCStatsReport s=new RTCStatsReport();
   s.put(stream,new RTCStats(t,stream,"outbound-rtp",Map.of("kind","video","framesSent",30*n,
-   "packetsSent",packets,"totalPacketSendDelay",wait,"nackCount",0)));
+   "packetsSent",packets,"bytesSent",bytes,"totalPacketSendDelay",wait,"nackCount",0)));
   s.put("rx",new RTCStats(t,"rx","inbound-rtp",Map.of("kind","video","framesDecoded",30*n,"nackCount",39*n,
     "jitterBufferEmittedCount",30*n,"jitterBufferDelay",6*n,
     "jitterBufferTargetDelay",4.5*n,"jitterBufferMinimumDelay",3*n)));
@@ -51,6 +51,23 @@ class Check {
   for(int i=0;i<8;i++)c.expect(45,true);
   c.expect(45,false);
   c.wait=0;c.packets=0;c.expect(311,false);
+  c=new Check();c.expect(0,false);
+  c.expect(98,false);assert c.m.budget(c.t,6200000,false)==6200000;
+  assert c.m.budget(c.t,6200000,true)==4960000;
+  c.expect(98,true);
+  assert c.m.budget(c.t,6200000,false)==1700000;
+  assert c.m.budget(c.t,6200000,true)==1700000&&c.m.voicePressure;
+  assert c.m.budget(c.t,580000,true)==464000;
+  // A queue episode cannot ratchet the cap down with each sample.
+  for(int i=0;i<8;i++){
+   c.kbps-=100;c.expect(120,true);
+   assert c.m.budget(c.t,6200000,false)==1700000;
+  }
+  for(int i=0;i<4;i++)c.expect(3,true);
+  c.expect(3,false);assert c.m.budget(c.t,6200000,false)==6200000;
+  c.expect(280,true);assert c.m.budget(c.t,6200000,false)==1000000;
+  c.stream="reset";c.expect(280,false);assert c.m.budget(c.t,6200000,false)==6200000;
+  System.out.println("PASS actual uplink cap, no compounded cuts, opt-out, release and relapse");
   System.out.println("PASS outbound video queue: pressure, opt-out, recovery, stale, restart, NACK direction and playout deltas");
  }
 }

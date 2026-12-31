@@ -123,7 +123,7 @@ class Bundle extends HashMap<String,Integer> {
     byte[] getByteArray(String key){return new byte[8];}
 }
 class Surface {int releases;boolean isValid(){return releases==0;}void release(){releases++;}}
-class CarWindow {static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, PANEL_SIZE=706, PANEL_SAMPLE=707;}
+class CarWindow {static final int READY=701, PICTURE=702, PANEL=703, CONFIG=704, PANEL_SIZE=706, PANEL_SAMPLE=707,MOTION=708;}
 class ResultReceiver {
     final List<Bundle> sent=new ArrayList<>();
     ResultReceiver(){}

@@ -1,0 +1,192 @@
+package cn.twoplay.arcade;
+
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Picture;
+import android.graphics.SurfaceTexture;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Base64;
+import android.view.Choreographer;
+import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
+import android.widget.FrameLayout;
+import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
+
+/** Production BtEncoder with a deterministic synthetic Picture, followed by
+ * an isolated local decoder. Never accepts a View, captured pixels or files
+ * as its source. This only measures the codec path, not a service session. */
+final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,TextureView.SurfaceTextureListener {
+    private final LabStats stats;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final HandlerThread thread=new HandlerThread("LabBrowseDecode");
+    private final Handler worker;
+    private final TextureView view;
+    private final FrameLayout root;
+    private final BtEncoder.Cadence cadence=new BtEncoder.Cadence();
+    private final Paint ink=new Paint();
+    private final Choreographer choreographer=Choreographer.getInstance();
+    private final int target;
+    private final Runnable error;
+    private final int callRate;
+    private final boolean local;
+    private BtEncoder encoder;
+    private volatile boolean closed;
+    private boolean force=true,logged;
+    private int seq,limit;
+    private Surface surface;
+    private SurfaceTexture owned;
+    private MediaCodec decoder;
+    private final ArrayDeque<Integer> free=new ArrayDeque<>();
+    private final ArrayDeque<Packet> waiting=new ArrayDeque<>();
+    private static final class Packet {
+        final byte[] data;
+        final long pts;
+        Packet(byte[] data,long pts){this.data=data;this.pts=pts;}
+    }
+    LabBrowse(FrameLayout root,LabStats stats,int rate,int fps,boolean local,Runnable error){
+        this.root=root;this.stats=stats;this.error=error;
+        this.callRate=rate;this.target=fps;this.local=local;
+        thread.start();worker=new Handler(thread.getLooper());
+        view=new TextureView(root.getContext());
+        view.setSurfaceTextureListener(this);
+        int w=Math.max(240,root.getWidth()*3/4),h=Math.max(320,root.getHeight()/2);
+        root.addView(view,new FrameLayout.LayoutParams(w,h,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+    }
+    @Override public void onSurfaceTextureAvailable(SurfaceTexture s,int width,int height){
+        if(closed)return;
+        surface=new Surface(s);
+        owned=s;
+        BtEncoder.setCallActive(true);
+        BtEncoder.setCameraBudget(callRate);
+        int hz=Math.round(root.getDisplay().getRefreshRate());
+        encoder=new BtEncoder(root.getWidth(),root.getHeight(),Math.min(target,hz),hz,this);
+        encoder.binary(true);
+    }
+    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){}
+    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){
+        if(!closed)failed();
+        return s!=owned;
+    }
+    @Override public void onSurfaceTextureUpdated(SurfaceTexture s){if(!closed)stats.bView.tick();}
+    @Override public void ready(){
+        if(closed)return;
+        LabStats.line("BROWSE w="+encoder.width+" h="+encoder.height+" capacity="+encoder.capacity+
+            " fps="+encoder.rate(target)+" local="+(local?1:0));
+        choreographer.postFrameCallback(this);
+    }
+    @Override public void redraw(long t){if(!closed)stats.bSkip++;}
+    @Override public void failed(){if(!closed)main.post(()->{if(!closed)error.run();});}
+    @Override public void doFrame(long ns){
+        if(closed)return;
+        choreographer.postFrameCallback(this);
+        int fps=encoder.rate(target);
+        if(fps!=limit){limit=fps;LabStats.line("BUDGET t="+(stats.timed?stats.time():0)+" fps="+fps);}
+        if(!cadence.ready(ns))return;
+        if(!encoder.available()){if(stats.timed)stats.bBusy++;return;}
+        cadence.advance(ns,fps);
+        int w=encoder.width,h=encoder.height;
+        long now=SystemClock.uptimeMillis();
+        Picture picture=new Picture();
+        Canvas c=picture.beginRecording(w,h);
+        try{
+            c.drawColor(0xff11304a);
+            int cell=Math.max(16,h/10),shift=(int)(ns/1700000L%(13*cell));
+            for(int i=0;i<13;i++){
+                int y=(cell*i+shift)%(cell*13)-cell;
+                ink.setColor(0xff26465c);c.drawRoundRect(10,y,w-10,y+cell-8,12,12,ink);
+                ink.setColor(0xff36926a+i*9497);c.drawRect(20,y+8,w*.26f,y+cell-16,ink);
+                ink.setColor(0xffeef4fa);
+                for(int j=1;j<=4;j++)c.drawRect(w*.32f,y+cell*j/6f,w*(.98f-j*.08f),y+cell*j/6f+6,ink);
+            }
+        }finally{picture.endRecording();}
+        stats.bIn.tick();
+        encoder.submit(picture,now,fps,force);
+        force=false;
+    }
+    @Override public void frame(String text,byte[] raw,boolean key,int w,int h,int fps,int age){
+        if(closed)return;
+        if(!logged){
+            LabStats.line("BENC impl="+LabStats.impl(BtEncoder.activeCodec().split(" ")[0]));
+            logged=true;
+        }
+        stats.bOut.tick();
+        long pts=++seq*1000000L/target;
+        if(stats.timed){
+            long n=System.nanoTime();
+            stats.bAge.enter(pts,n-age*1000000L);
+            stats.bAge.leave(pts,n);
+            stats.bLatency.enter(pts,n-age*1000000L);
+        }
+        if(!local)return;
+        Packet packet=new Packet(raw==null?Base64.decode(text,Base64.NO_WRAP):raw,pts);
+        worker.post(()->{
+            if(closed)return;
+            try{
+                if(decoder==null){
+                    if(!key)return;
+                    MediaFormat format=MediaFormat.createVideoFormat("video/avc",w,h);
+                    format.setInteger(MediaFormat.KEY_LOW_LATENCY,1);
+                    decoder=MediaCodec.createDecoderByType("video/avc");
+                    LabStats.line("BDEC impl="+LabStats.impl(decoder.getName()));
+                    decoder.setCallback(callback,worker);
+                    decoder.configure(format,surface,null,0);
+                    decoder.setOnFrameRenderedListener((codec,stamp,at)->{
+                        if(!closed&&stats.timed){
+                            stats.bPresent.tick(at);
+                            stats.bLatency.leave(stamp,at);
+                        }
+                    },worker);
+                    decoder.start();
+                }
+                if(waiting.size()>=12){failed();return;}
+                waiting.addLast(packet);pump();
+            }catch(Exception e){failed();}
+        });
+    }
+    private void pump(){
+        if(closed)return;
+        while(!free.isEmpty()&&!waiting.isEmpty()){
+            int index=free.removeFirst();
+            Packet packet=waiting.removeFirst();
+            ByteBuffer buffer=decoder.getInputBuffer(index);
+            buffer.clear();buffer.put(packet.data);
+            stats.bDecodeIn.tick();
+            decoder.queueInputBuffer(index,0,packet.data.length,packet.pts,0);
+        }
+    }
+    private final MediaCodec.Callback callback=new MediaCodec.Callback(){
+        @Override public void onInputBufferAvailable(MediaCodec c,int i){
+            if(closed)return;
+            try{free.addLast(i);pump();}catch(RuntimeException e){failed();}
+        }
+        @Override public void onOutputBufferAvailable(MediaCodec c,int i,MediaCodec.BufferInfo info){
+            if(closed)return;
+            try{stats.bDecodeOut.tick();c.releaseOutputBuffer(i,true);}catch(RuntimeException e){failed();}
+        }
+        @Override public void onOutputFormatChanged(MediaCodec c,MediaFormat f){}
+        @Override public void onError(MediaCodec c,MediaCodec.CodecException ex){failed();}
+    };
+    void stop(){
+        if(closed)return;
+        closed=true;
+        choreographer.removeFrameCallback(this);
+        if(encoder!=null)encoder.close();
+        BtEncoder.setCallActive(false);
+        root.removeView(view);
+        worker.post(()->{
+            try{if(decoder!=null)decoder.release();}
+            finally{
+                if(surface!=null)surface.release();
+                if(owned!=null)owned.release();
+                thread.quitSafely();
+            }
+        });
+    }
+}

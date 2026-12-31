@@ -577,6 +577,7 @@ if(carDiagnostics)window.addEventListener('duoCarPerf',event=>{
  s.carHint=event.detail<0?'最近一次上传未确认':'本次启动已确认 '+event.detail+' 份';
  const label=id('carPerfHint');if(label)label.textContent=s.carHint
 });
+if(musicNative)window.addEventListener('duoMusicMotion',e=>party.musicRoom?.motion?.read(e.detail));
 if(musicNative)window.addEventListener('duoMusicPicture',e=>party.musicRoom?.publish(e.detail));
 if(musicNative)window.addEventListener('duoMusic',event=>{
  const state=event.detail?.state;
