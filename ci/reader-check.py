@@ -71,7 +71,7 @@ def guard():
     check('Physical size: 540x1200' in sh('wm', 'size'), 'wrong-panel')
     package = sh('dumpsys', 'package', APP)
     version = os.environ.get('READER_VERSION', '166')
-    check(version in ('166', '183'), 'unreviewed-reader-version')
+    check(version in ('166', '184'), 'unreviewed-reader-version')
     check('versionCode='+version+' ' in package and
           'versionName=1.9.1-ci.'+version in package.split(), 'wrong-version')
     isolated()
@@ -211,11 +211,11 @@ def checked_sources(path, version):
         check(package.namelist().count(key) == 1, 'missing-single-catalogue')
         check(2 <= package.getinfo(key).file_size <= 1024*1024, 'catalogue-size')
         raw = package.read(key)
-    check(version in ('161', '166', '183'), 'unreviewed-catalogue')
+    check(version in ('161', '166', '184'), 'unreviewed-catalogue')
     rows = json.loads(raw)
     check(isinstance(rows, list) and len(rows) >= 48, 'no-sources')
     check(sha256(serialized(rows[:48])).hexdigest() == LEGACY_SHA256, 'legacy-rule-changed')
-    if version == '183':
+    if version == '184':
         check(len(rows)==73 and sha256(raw).hexdigest()=='88f35215ae850c575b7c5c5d282a109f097ae7dc9efcc8f6afc7bc2ba1485380' and raw == expected_sources(), 'candidate-rule-mismatch')
     else:
         check(len(rows) == 48 and sha256(raw).hexdigest() == LEGACY_SHA256, 'legacy-rule-mismatch')
@@ -684,11 +684,11 @@ def leave_paragraph():
 def search_fixture_books():
     step('two offline synthetic books on native shelf')
     rows = shelf_wait(at_fixture_shelf)
-    if os.environ.get('READER_VERSION') == '183':
+    if os.environ.get('READER_VERSION') == '184':
         step('explicit native reader sync entry without network or credentials')
         sync = shelf_wait(lambda rows, blob: shelf_find(rows, '同步') and at_fixture_shelf(rows,blob))
         shelf_tap(sync,'同步')
-        shelf_wait(lambda rows, blob: '连接网页书架' in blob and '#input' in blob and '下一步' in blob)
+        shelf_wait(lambda rows, blob: '查看我的阅读码' in blob and '连接网页书架' in blob and '#input' in blob and '下一步' in blob)
         sh('input','keyevent','4')
         rows=shelf_wait(at_fixture_shelf)
         print('PASS native reader pairing UI with no account or upload before explicit confirmation',flush=True)

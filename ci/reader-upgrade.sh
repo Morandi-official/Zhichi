@@ -2,7 +2,7 @@
 # No production signing, user device, account, playback, camera or microphone.
 set -euo pipefail
 umask 077
-[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(166|183)$ ]]
+[[ "$CONFIRM_OFFLINE_UPGRADE" == true && "$UPGRADE_VERSION" =~ ^(166|184)$ ]]
 [[ "$UPGRADE_NAME" == "1.9.1-ci.$UPGRADE_VERSION" ]]
 export READER_VERSION="$UPGRADE_VERSION"
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
@@ -56,7 +56,7 @@ old,previous=verify('previous.apk','161')
 cur,current=verify('smoke.apk',version)
 assert old==cur[:len(old)]
 extra=cur[len(old):]
-assert (version=='166' and not extra and previous==current) or (version=='183' and len(cur)==73 and len(extra)==25)
+assert (version=='166' and not extra and previous==current) or (version=='184' and len(cur)==73 and len(extra)==25)
 def batch(payload):
     return 'batch:'+base64.b64encode(sha256(payload).digest()).decode('ascii')
 shelf=Path('shelf-smoke')
