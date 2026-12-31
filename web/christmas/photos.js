@@ -117,7 +117,7 @@ async function decodePhoto(f){
  finally{URL.revokeObjectURL(tmp)}
 }
 async function applyFiles(list,index=-1,reset=false){
- if(duetRole==='guest'||!list.length||busy)return;
+ if(!winterActive||duetRole==='guest'||!list.length||busy)return;
  let room=index!==-1?1:reset?5:5-images.length;let added=0,err=[];
  busy=true;slotsUI();
  try{
@@ -126,7 +126,7 @@ async function applyFiles(list,index=-1,reset=false){
    let item;
    try{item=await decodePhoto(list[i])}
    catch(e){if(!err.includes(e.message))err.push(e.message);continue}
-   if(duetRole==='guest'){forget(item);return}
+   if(!winterActive||duetRole==='guest'){forget(item);return}
    if(reset&&!added)images.splice(0).forEach(forget);
    if(index>=0){forget(images[index]);images[index]=item}
    else images.push(item);
@@ -139,7 +139,7 @@ async function applyFiles(list,index=-1,reset=false){
 }
 file.onchange=()=>applyFiles([...file.files],selected,replaceSample);
 window.addEventListener('dragover',e=>e.preventDefault());
-window.addEventListener('drop',e=>{e.preventDefault();if(duetRole==='guest'||viewer.open||busy)return;showDialog(edit);applyFiles([...e.dataTransfer.files],-1,images.every(x=>x.demo))});
+window.addEventListener('drop',e=>{e.preventDefault();if(!winterActive||duetRole==='guest'||viewer.open||busy)return;showDialog(edit);applyFiles([...e.dataTransfer.files],-1,images.every(x=>x.demo))});
 function samples(){return [0,4,2,3,1].map(i=>({url:plates[i],demo:true}))}
 $('#sample').onclick=()=>{
  if(images.length){images=images.filter(i=>!i.demo);feedback.textContent='';rebuild();return}

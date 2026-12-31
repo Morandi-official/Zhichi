@@ -115,7 +115,7 @@ function gestures(){
  },{passive:false});
  hit.onclick=e=>{if(e.detail===0)tapScene()};
  window.addEventListener('keydown',e=>{
-  if(duetRole==='guest'||document.querySelector('dialog[open]'))return;
+  if(!winterActive||duetRole==='guest'||document.querySelector('dialog[open]'))return;
   if(e.key==='0')fit();
   if(e.key==='+'||e.key==='=')moveLens(mag*1.28,panX,panY);
   if(e.key==='-')moveLens(mag/1.28,panX,panY);

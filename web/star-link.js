@@ -45,6 +45,10 @@ export class StarLink{
  stop(){
   clearInterval(this.tick);this.reset();this.scene.role('solo')
  }
+ changed(){
+  if(!this.owner)return;
+  this.force=true;this.pump()
+ }
  publish(previews=[]){
   if(!this.owner)return;
   this.rev++;this.reset();
@@ -66,12 +70,16 @@ export class StarLink{
   }
   if(this.backlog()>12000)return;
   if(ms-this.last>=77||!this.last){
-   const c=this.scene.camera(),key=JSON.stringify([c[0],c[1],...c.slice(3,9),c[11],c[12]]);
+   const year=this.scene.year?.()===true;
+   const c=this.scene.camera();
+   // New Year sends a burst seed, location and timestamp. Its clock advances
+   // locally; unlike the Christmas camera, x/y are not a target/current pair.
+   const key=JSON.stringify([year,c[0],c[1],...c.slice(3,year?10:9),c[11],c[12]]);
    // Extrapolate flight locally. Coasting, motion and idle get different cadences.
-   const idle=c[2]===c[1]&&Math.abs(c[8]-c[9])<.0001;
+   const idle=year||(c[2]===c[1]&&Math.abs(c[8]-c[9])<.0001);
    if(this.force||key!==this.key||ms-this.last>=(idle?920:235)){
     const mail=this.scene.postClock?.();
-    if(this.send({kind:'tree',c,...(mail>=0?{mail}:{}),rev:this.rev,count:this.packets.length,n:++this.seq,at:Math.round(this.clock())})){
+    if(this.send({kind:'tree',c,...(year?{year:1}:{}),...(mail>=0?{mail}:{}),rev:this.rev,count:this.packets.length,n:++this.seq,at:Math.round(this.clock())})){
      this.force=false;this.key=key;this.last=ms
     }
    }
@@ -100,10 +108,11 @@ export class StarLink{
   }
   if(!int(d.rev)||d.rev<this.rev||!int(d.n))return;
   if(d.kind==='tree'){
+   if(d.year!==undefined&&(d.year!==1||d.count!==0))return;
    if(!validCamera(d.c)||d.n<=this.seq||!int(d.count)||d.count<0||d.count>maximum*5||!int(d.at))return;
    if(this.rev!==d.rev){this.reset();this.rev=d.rev;this.scene.clear()}
    this.expected=d.count;this.seq=d.n;
-   this.scene.follow(d.c,Math.min(1200,Math.max(0,this.clock()-d.at)),d.mail);
+   this.scene.follow(d.c,Math.min(1200,Math.max(0,this.clock()-d.at)),d.mail,d.year===1);
    return
   }
   if(d.kind!=='photo'||d.rev!==this.rev||!this.expected||d.n<0||d.n>=this.expected||

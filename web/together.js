@@ -212,14 +212,17 @@ export class Together{
   if(this.tree||this.busy||this.session())return;
   const r=this.room();
   if(r?.players[r.seat]?.ready)this.link.send('ready',{on:false});
-  this.shell.hidden=false;this.refreshScene(true);
+  this.shell.hidden=false;
+  document.body.classList.add('viewing-festival');
+  this.phone?.s?.android?.place();
+  this.refreshScene(true);
   const frame=this.frame=document.createElement('iframe');
-  frame.id='christmas-scene';frame.title='星愿圣诞';frame.src='christmas/index.html';
+  frame.id='christmas-scene';frame.title='星愿新年';frame.src='christmas/index.html';
   frame.allow="camera 'none'; microphone 'none'; geolocation 'none'";
   frame.onload=()=>{
    if(frame!==this.frame)return;
    const scene=this.scene=frame.contentWindow.starScene;
-   if(!scene){this.closeTree(true);this.notice('圣诞场景加载失败');return}
+   if(!scene){this.closeTree(true);this.notice('新年场景加载失败');return}
    this.inset();
    scene.bind((op,value)=>{
     if(scene!==this.scene)return;
@@ -227,12 +230,13 @@ export class Together{
     if(op==='pair'){
      if(!this.active)this.drawPanel()
     }
+    if(op==='change')this.stream?.changed();
     if(op==='share'||op==='clear')this.stream?.publish(value)
    });
    this.connectScene()
   };
   const exit=document.createElement('button');
-  exit.textContent='‹ 返回';exit.onclick=()=>this.closeTree(true);
+  exit.textContent='‹ 返回';exit.onclick=()=>this.back();
   this.panel=document.createElement('div');this.panel.id='starPair';this.panel.hidden=true;
   this.shell.replaceChildren(exit,frame,this.panel);
   if(this.sharing&&!this.treeSid)this.offerTree()
@@ -290,7 +294,10 @@ export class Together{
   if(!this.tree)return;
   if(send&&this.following)this.stop(true);
   if(!this.tree)return;
-  this.shell.hidden=true;this.endStream(send);
+  this.shell.hidden=true;
+  document.body.classList.remove('viewing-festival');
+  this.phone?.s?.android?.place();
+  this.endStream(send);
   this.scene?.close();this.frame=this.scene=this.panel=null;this.shell.replaceChildren();
   this.refreshScene(false)
  }

@@ -919,7 +919,7 @@ html:not(.sand-unity) #stage.sand-stage .playhead{
 .apps .cinema-entry .cinema-pick .cinema-scene{width:123%;max-width:130%;min-width:0;height:auto;right:-5%;bottom:0;mask-image:linear-gradient(transparent,#000 40%);-webkit-mask-image:linear-gradient(transparent,#000 40%)}
 .apps .cinema-entry .cinema-pick .cinema-caption b{font-size:clamp(13px,3.65vw,22px);line-height:1.17;white-space:nowrap}
 .apps .cinema-pick small{font-size:clamp(10px,2.72vw,13px);margin-top:.33em;text-shadow:0 1px 4px #301128}
-.apps .star-pick{background:linear-gradient(150deg,#183560 6%,#133261aa 34%,transparent 72%),url("christmas/cover.jpg") 74% 34% / auto 105% no-repeat,#172443}
+.apps .star-pick{background:linear-gradient(158deg,#081a43 4%,#11204988 40%,transparent 63%),url("christmas/river.webp") 48% 47% / cover no-repeat,#172443}
 .apps .hg-pick{background:linear-gradient(135deg,#952039,#e6423f 60%,#ffac59)}
 .apps .hg-pick .cinema-caption b{letter-spacing:.025em}
 .apps .cinema-entry{container-type:inline-size}
@@ -942,6 +942,21 @@ html:not(.sand-unity) #stage.sand-stage .playhead{
 #sharedShield{position:fixed;inset:0;z-index:12;touch-action:none}
 #starShell,#christmas-scene{position:fixed;inset:0;width:100%;height:100%;border:0;background:#061127}
 #starShell{z-index:14}
+/* Keep both festival navigation bars clear of the floating call. Inline
+   positions from a manual drag still win. The native inset uses this box. */
+body.viewing-festival #duocall.cw-mini .cw-shell{
+ top:calc(max(0px,env(safe-area-inset-top),var(--duo-safe-top,0px)) + clamp(74px,10vmin,86px));
+ right:max(10px,env(safe-area-inset-right),var(--duo-safe-right,0px))
+}
+body.viewing-festival #bondBar.bf-float{
+ left:50%;right:auto;transform:translateX(-50%);top:max(10px,var(--cutout-top,0px))
+}
+@media(max-width:720px){
+ body.viewing-festival #bondBar.bf-float{
+  left:max(8px,var(--cutout-left,0px));transform:none;
+  top:calc(max(0px,var(--cutout-top,0px)) + 72px)
+ }
+}
 #starShell>button{position:absolute;left:16px;top:10%;color:white;min-height:42px}
 #starPair{position:absolute;inset:0;display:grid;place-items:center;background:#0507199c;z-index:1;padding:12px}
 #starPair>div{width:min(350px,96%);text-align:center;padding:22px 20px;border:1px solid #fff2;background:linear-gradient(155deg,#262a4b,#14142f);border-radius:26px}

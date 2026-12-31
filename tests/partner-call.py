@@ -1,5 +1,7 @@
 """Run two isolated Chromium contexts against a temporary authenticated pair.
 From the project root run python3 -IB tests/partner-call.py /path/to/signed.apk
+Append --festival to exercise the New Year and Christmas scenes during the call.
+Use PORTRAIT_HOST=1 with --festival to swap the screen sizes.
 Append --journal to test mixed posts instead of calls. Requires ffmpeg.
 Synthetic profiles, camera and microphone. The APK supplies the original page,
 styles and bundled JS. Only the ephemeral loopback service handles traffic.
@@ -16,7 +18,8 @@ APK=zipfile.ZipFile(sys.argv[1])
 ORIGIN='https://appassets.androidplatform.net/ui/'
 LOOP=None
 journal=sys.argv[2:]==['--journal']
-assert journal or not sys.argv[2:]
+festival=sys.argv[2:]==['--festival']
+assert journal or festival or not sys.argv[2:]
 def journal_source():
  # Only the attachment bridge is simulated. Both pages use the signed
  # application code and its real API with a disposable loopback database.
@@ -184,12 +187,28 @@ async def main():
      if(this.canvas.matches('#duocall .cw-stage canvas'))paints++;
      return result;
     };
+    // The mini view prefers a decoded YUV inset. Counting only the old
+    // canvas would falsely report a stall while this video keeps playing.
+    let composites=0;
+    const observed=new WeakSet();
+    const watchV=()=>{
+     for(const video of document.querySelectorAll('#duocall .cw-stage .cw-inset,#duocall .cw-stage .cw-remote')){
+      if(observed.has(video)||!video.requestVideoFrameCallback)continue;
+      observed.add(video);
+      const next=()=>{
+       if(!video.isConnected)return;
+       const r=video.getBoundingClientRect();
+       if(r.width>1&&r.height>1&&!video.hidden&&getComputedStyle(video).visibility==='visible'&&!video.paused&&video.videoWidth>0)composites++;
+       video.requestVideoFrameCallback(next)
+      };
+      video.requestVideoFrameCallback(next)
+     }
+    };
+    new MutationObserver(watchV).observe(document,{subtree:true,childList:true});
     window.callPictureCount=()=>{
      const root=document.querySelector('#duocall .cw-stage');
      if(!root||root.hidden||!root.querySelector('.cw-silhouette').hidden)return 0;
-     const video=root.querySelector('.cw-remote'),canvas=root.querySelector('canvas');
-     if(!video.hidden&&video.videoWidth>0)return video.getVideoPlaybackQuality().totalVideoFrames;
-     return !canvas.hidden&&canvas.width>1?paints:0;
+     return composites+paints
     };
     const i=INDEX, token="TOKEN", selfRow=JSON.stringify({key:(i?'b':'a').repeat(32),name:i?'远星':'萤火',avatar:i});
     const records={self:'0'+selfRow};
@@ -223,7 +242,7 @@ async def main():
   async def pictures(label):
    async def visible(p):
     n=await p.evaluate("callPictureCount()")
-    await p.wait_for_function("n=>callPictureCount()>=n+3",arg=n,timeout=26000)
+    await wait(p,'()=>callPictureCount()>='+str(n+3))
     return await p.evaluate("callPictureCount()")
    counts=await asyncio.gather(*(visible(p) for p in pages))
    log(label,counts)
@@ -271,7 +290,10 @@ async def main():
    if errors:raise AssertionError()
   async def pair():
    step('signed APK, two authorized synthetic members')
-   a=await client(900,636);g=await client(375,812)
+   if festival and os.getenv('PORTRAIT_HOST')=='1':
+    a=await client(375,812);g=await client(900,636)
+   else:
+    a=await client(900,636);g=await client(375,812)
    if journal:return await exchange(a,g)
    async def mirrored():
     await a.locator('#bondToggle[aria-label="正在共享"]:disabled').wait_for()
@@ -310,17 +332,52 @@ async def main():
    await a.locator('#duocall [data-cmd=video]').click()
    await active()
    await pictures('both remote pictures active')
-   for key,selector in [('day','#day'),('priorShelf','#reader'),('station','.z-station'),('storage','.device-store'),('studio','.studio')]:
-    step('paired and in call '+key)
-    if key!='day':await click(a,'me')
-    await click(a,key)
-    await a.locator('#pages '+selector).wait_for(timeout=12000)
+   if festival:
+    step('enter new year from signed lobby during call')
+    await click(a,'tree')
+    owner=a.frame_locator('#christmas-scene')
+    guest=g.frame_locator('#christmas-scene')
+    await guest.locator('#ny-open').wait_for(state='attached')
+    await wait(g,"()=>document.querySelector('#christmas-scene').contentWindow.document.querySelector('#ny').classList.contains('ny-guest')")
     await active()
-    await pictures(key)
-    if key not in ('priorShelf','day'):await click(a,'me')
-    await click(a,'home')
+    for scene in (1,2,0):
+     step('mirror scene and wish '+str(scene))
+     await owner.locator('[data-ny="'+str(scene)+'"]').click()
+     await guest.locator('[data-ny="'+str(scene)+'"][aria-pressed=true]').wait_for()
+     await owner.locator('#ny-open').click()
+     await guest.locator('#ny-note').wait_for()
+     assert await owner.locator('#ny-message').inner_text()==await guest.locator('#ny-message').inner_text()
+     await owner.locator('#ny-note-close').click()
+     await guest.locator('#ny-note').wait_for(state='hidden')
+     await owner.locator('#ny-world').click(position={'x':a.viewport_size['width']//2,'y':a.viewport_size['height']//3})
+     await wait(g,"()=>document.querySelector('#christmas-scene').contentWindow.starScene.camera()[6]>0")
+     await pictures('in scene '+str(scene))
+    await owner.locator('#ny-history').click()
+    await guest.locator('#ny-memory').wait_for()
+    await owner.locator('#ny-xmas').click()
+    await guest.locator('#leave').wait_for()
+    await active()
+    await pictures('both viewing archived Christmas')
+    await owner.locator('#leave').click()
+    await guest.locator('#ny').wait_for()
+    await active()
+    await pictures('back in New Year')
+    await owner.locator('#ny-exit').click()
+    await g.locator('#christmas-scene').wait_for(state='detached')
     await mirrored()
-    await pictures('return to lobby '+key)
+    await pictures('both returned to lobby, call continues')
+   else:
+    for key,selector in [('day','#day'),('priorShelf','#reader'),('station','.z-station'),('storage','.device-store'),('studio','.studio')]:
+     step('paired and in call '+key)
+     if key!='day':await click(a,'me')
+     await click(a,key)
+     await a.locator('#pages '+selector).wait_for(timeout=12000)
+     await active()
+     await pictures(key)
+     if key not in ('priorShelf','day'):await click(a,'me')
+     await click(a,'home')
+     await mirrored()
+     await pictures('return to lobby '+key)
    step('guest stop, independent call')
    assert await g.locator('#bondToggle').get_attribute('aria-checked')=='true'
    await g.locator('#bondToggle').click()
@@ -331,11 +388,11 @@ async def main():
    await a.locator('#duocall button[data-cmd=end]').click()
    for p in pages:await p.locator('#duocall').wait_for(state='hidden')
    for p in pages:await p.locator('#bondToggle[aria-checked=false]').wait_for()
-   assert len({key for op,key in seen if op=='list'})==2,'both clients must load the feed'
+   if not festival:assert len({key for op,key in seen if op=='list'})==2,'both clients must load the feed'
    if errors:raise AssertionError()
   try:await pair()
   except Exception:
-   log('error detail',str(sys.exc_info()[1])[:300])
+   log('error detail',str(sys.exc_info()[1])[:750])
    for p,s in zip(pages,states):
     log('events',s.get('events'))
     with contextlib.suppress(Exception),asyncio.timeout(3):
@@ -358,6 +415,7 @@ if __name__=='__main__':
      asyncio.run(main())
     finally:node.terminate()
   if journal:log('PASS APK two-way mixed posts with audio playback and image decode')
+  elif festival:log('PASS APK New Year, three greetings, bursts, Christmas archive, return to lobby and independent call')
   else:log('PASS APK','bonded consent, reconnect, profile/studio/favorites, journal, shelf, storage and drive, two-way remote pictures and independent exits')
  except Exception as e:
   import traceback
