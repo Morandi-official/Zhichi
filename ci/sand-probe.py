@@ -655,7 +655,13 @@ def holiday_check():
     time.sleep(4)
     screenshot('winter-snow')
     stage('winter-tree')
-    tap((WIDTH//2,HEIGHT//2))
+    # The first delivery floats over the tree centre. Exercise its actual
+    # buttons, then use the explicit bloom control to enter the galaxy.
+    if modern:
+        tap(target('拆开圣诞来信'))
+        tap(target('收纳到树上'))
+        target('重读树上的圣诞信')
+    tap(target('轻触绽放'))
     target('上滑穿越星系',65)
     time.sleep(9)
     screenshot('winter-galaxy')
