@@ -229,6 +229,8 @@ async def main():
    await p.route_web_socket('**/*',lambda route:wire(route,state))
    await p.goto(start,wait_until='domcontentloaded')
    await p.locator('#bondToggle:visible').wait_for()
+   if b'zhichi.notice.2027.191' in APK.read('assets/app.js'):
+    await p.locator('#ny-update[open]').get_by_text('知道了').click(timeout=9500)
    return p
   async def wait(p,check):
    end=time.monotonic()+18
@@ -352,6 +354,36 @@ async def main():
      await owner.locator('#ny-world').click(position={'x':a.viewport_size['width']//2,'y':a.viewport_size['height']//3})
      await wait(g,"()=>document.querySelector('#christmas-scene').contentWindow.starScene.camera()[6]>0")
      await pictures('in scene '+str(scene))
+    if 'assets/christmas/midnight.js' in APK.NameToInfo:
+     # Replace only the outer room-clock reading on two isolated clients.
+     # Keep the real scene, paint, call, touches and transport running.
+     step('paired countdown on current scene')
+     async def seek(offset):
+      for page in (a,g):
+       await page.evaluate("""offset=>{
+        const f=document.querySelector('#christmas-scene').contentWindow;
+        f.starScene.setClock(()=>Date.UTC(2026,11,31,16)+offset)
+       }""",offset)
+     await seek(-9540)
+     for view in (owner,guest):
+      await view.locator('#chime-number').get_by_text('10',exact=True).wait_for()
+     await seek(-90)
+     for view in (owner,guest):
+      await view.locator('#chime-number').get_by_text('1',exact=True).wait_for()
+     await seek(2700)
+     for view in (owner,guest):
+      await view.locator('.chime-wish').wait_for()
+      assert '新年快乐' in await view.locator('.chime-wish').inner_text()
+      await view.locator('#ny-midnight').click()
+      assert not await view.locator('.chime-tap').is_visible()
+     await pictures('both remote pictures during the midnight burst')
+     await seek(8350)
+     for view in (owner,guest):
+      await view.locator('.chime-tap').wait_for()
+      await view.locator('#ny-midnight').click()
+      await view.locator('#ny-midnight').wait_for(state='detached')
+     await active()
+     await pictures('both pictures after the fade')
     await owner.locator('#ny-history').click()
     await guest.locator('#ny-memory').wait_for()
     await owner.locator('#ny-xmas').click()
