@@ -54,3 +54,12 @@ python3 -B -m unittest discover -s backup
 - 书架、进度、书签、书源与空书架防覆盖检查通过。运行中未读写真实用户的书籍内容。按目录回读校验，检查过备份原文一致之后才移除旧位置的副本。离线通过 25 项私有备份、迁移和恢复测试、9 项阅读备份测试以及 8 项同步与书库测试。
 - 项目根目录运行 `bash tests/saves-tls.sh` 生成隔离的本机证书后，使用 `node tests/reader-code.mjs` 验证账号隔离、换机撤销、无缓存和映射缺失的拒绝逻辑。安卓端 `python3 -IB tests/reader-code-test.py /path/to/android-json.jar` 使用模拟 HTTPS，覆盖身份检查、错误响应和显式合并确认。
 - ci.184 在离线模拟器点「同步」时出现 Android 按钮主题属性类型异常，已停止该版交付。后续版本改用系统对话框上下文和默认按钮，并在模拟器脚本中增加点按查看入口和返回书架的步骤。
+
+## 全屏浏览器实测与 ci.185
+
+- [公网检查](https://github.com/Morandi-official/Zhichi/actions/runs/52907881997)验证了公网 IP 证书、全屏接口代码、安全区域视口、主屏幕资源及匿名访问拒绝。网站仍使用独立的 HTTPS 端口。操作系统与浏览器决定最终能否隐藏系统栏。
+- [Windows Edge](https://github.com/Morandi-official/Zhichi/actions/runs/52908862691/job/163801210927) 在 Windows Server 2025 的 Edge 159.0.4402.55 通过原生全屏、进入正文、退出和重新进入。Linux Edge 159.0.4402.72 的桌面、手机尺寸、主屏幕及拒绝全屏四组测试也已通过。
+- [macOS Safari](https://github.com/Morandi-official/Zhichi/actions/runs/52909083702/job/163801904597) 27.2 的 WebDriver 窗口拒绝标准全屏请求，直接对文档根节点、正文和应用节点调用都返回 InvalidStateError。前缀接口也没有进入系统全屏。此环境验证了沉浸模式、跨页面切换和退出后再进入。没有据此认定 Mac Safari 已通过系统全屏测试。移动端使用模拟视口，未实测 iPhone 和安卓手机。
+- [原生新装](https://github.com/Morandi-official/Zhichi/actions/runs/52907463855)在 Android 15 离线模拟器打开同步菜单和阅读码弹窗，核对未绑定提示后返回书架，通过后续正文定位、重开续读和退出测试。模拟器没有绑定两位用户的设备。没有使用真实用户的登录码做自动登录。
+- [覆盖升级](https://github.com/Morandi-official/Zhichi/actions/runs/52907463931)保留书架、进度、身份、导入与修改后的书源。[双屏幕回归与签名](https://github.com/Morandi-official/Zhichi/actions/runs/52907468589)通过。签名和包名与 ci.183 一致，245 项资源及书源文件逐项相同。本机模拟升级验证保留已有头像、昵称、第四关样本存档和音量。
+- 测试包 `ZhiChi-Test-1.9.1-ci.185-f3d20d77.apk`，回读 348940425 字节。SHA-256 为 `f3d20d770f52b4e209367a332ef044dbf41246d1494669d06c176d7ee946b16f`。未替换正式版本。
