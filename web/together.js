@@ -224,6 +224,8 @@ export class Together{
    const scene=this.scene=frame.contentWindow.starScene;
    if(!scene){this.closeTree(true);this.notice('新年场景加载失败');return}
    this.inset();
+   // RoomTime uses the outer WebView's monotonic time origin.
+   scene.setClock?.(()=>this.cinema.clock.at(now()));
    scene.bind((op,value)=>{
     if(scene!==this.scene)return;
     if(op==='exit')this.closeTree(true);

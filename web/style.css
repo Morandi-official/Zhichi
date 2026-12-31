@@ -1999,3 +1999,27 @@ body:has(#carTogether:not([hidden],.car-detail)){--car-toast-bottom:calc(max(15p
  .mini-open b{font-size:18px}.mini-open em{font-size:13px}.mini-open small{font-size:11px}
  .mini-keys button{width:52px;height:52px}
 }
+
+/* One-off New Year announcement. Its own scrolling surface keeps both
+   actions accessible even on short landscape screens and large type. */
+#ny-update{border:0;overflow:auto;overscroll-behavior:contain;position:fixed;inset:0;width:min(394px,90vw);max-height:88vh;padding:0;margin:auto;box-shadow:0 18px 60px #08102761;background:#fff9ee;color:#4a3040;border-radius:25px;text-align:left;line-height:1.65;color-scheme:light}
+#ny-update::backdrop{background:#0c102375;backdrop-filter:blur(7px)}
+#ny-update .ny-ann-art{height:clamp(154px,25vh,216px);display:flex;flex-direction:column;justify-content:space-between;padding:18px 24px 14px;background:linear-gradient(#03143166,transparent 38%,#061029ce),url(christmas/river.webp) center 39%/cover;color:#fff6d6}
+#ny-update small{font-size:12px;letter-spacing:.11em;font-weight:600;text-shadow:0 1px 5px #0f192d}
+#ny-update h2{font:700 clamp(22px,6vw,29px)/1.38 "Noto Serif CJK SC",serif;letter-spacing:.09em;margin:0;color:#fff3d3;text-shadow:0 2px 12px #081531}
+#ny-update .ny-ann-copy{padding:18px 23px 21px}
+#ny-update p{font-size:15px;margin:0}
+#ny-update .ny-ann-date{margin:12px 0 20px;padding-left:11px;border-left:2px solid #d7984c;font-size:14px;color:#884125}
+#ny-update .ny-ann-copy>div{display:flex;gap:10px}
+#ny-update button{appearance:none;flex:1;min-height:46px;background:#f4e9dd;color:#654334;border:0;font-size:15px;font-weight:650;border-radius:28px;cursor:pointer}
+#ny-update .ny-ann-enter{flex:1.52;color:#fff9e6;background:linear-gradient(140deg,#b54a2c,#942732);box-shadow:inset 0 0 0 1px #89221450,0 3px 10px #9427321a}
+#ny-update button:focus-visible{outline:2px solid #c27d32;outline-offset:2px}
+#ny-update button:active{transform:scale(.97)}
+@media(orientation:landscape) and (max-height:540px){
+ #ny-update[open]{display:grid;grid-template-columns:35% 65%;width:min(92vw,620px)}
+ #ny-update .ny-ann-art{height:100%;padding:16px}
+ #ny-update h2{font-size:clamp(15px,3.2vw,21px);letter-spacing:.04em;text-wrap:balance}
+ #ny-update .ny-ann-copy{padding:16px 18px}
+ #ny-update p{font-size:14px}
+ #ny-update .ny-ann-date{margin:9px 0 14px}
+}

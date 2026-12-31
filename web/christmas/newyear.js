@@ -63,6 +63,10 @@
  const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
  const touches=new Map();
  let gesture=null,lastTap=null;
+ const chime=window.newYearChime(ny,()=>{
+  touches.clear();gesture=null;lastTap=null;clearTimeout(tipTimer);
+  $('tip').classList.remove('ny-visible')
+ },applyInert);
  function layout(){
   if(scene<0||!w||!h)return;
   const s=scenes[scene],a=s.aspect;
@@ -100,6 +104,7 @@
   }
   stamp=now;
   if(!reduce.matches||serial&&time-t0<8)draw();
+  chime.frame(w,h,scene,reduce.matches);
   loop=requestAnimationFrame(frame)
  }
  function animate(){
@@ -131,18 +136,22 @@
   $('clean').innerHTML=icon(off?'show':'hide');
   $('clean').setAttribute('aria-label',off?'显示界面':'隐藏界面')
  }
+ function applyInert(){
+  for(const n of ['top','tabs','caption','world'])$(n).inert=card!==-1
+ }
  function layer(id){
   if(id===card)return;
   if(card===-1)wasFocused=document.activeElement;
   card=id;touches.clear();gesture=null;
   $('note').hidden=id!==0;$('memory').hidden=id!==1;$('overlay').hidden=id===-1;
-  for(const n of ['top','tabs','caption','world'])$(n).inert=id!==-1;
+  if(!chime.visible())applyInert();
   if(!guest){
    if(id===-1)wasFocused?.focus?.({preventScroll:true});
    else $(id===1?'xmas':'note-close').focus({preventScroll:true})
   }
  }
  function dismiss(){
+  if(chime.back())return true;
   if(!active||guest)return false;
   if(card!==-1)layer(-1);
   else if(zoom>1)view(1,0,0);
@@ -214,6 +223,7 @@
   view(z,dx+k*(e.clientX/w-.5-dx),dy+k*(e.clientY/h-.5-dy));api.change()
  };
  addEventListener('keydown',e=>{
+  if(chime.visible()){if(e.key==='Escape')chime.back();e.preventDefault();return}
   if(!active||guest)return;
   if(e.key==='Escape'){if(!dismiss())api.exit();e.preventDefault()}
   if(card<0&&['ArrowLeft','ArrowRight'].includes(e.key)){
@@ -221,13 +231,14 @@
   }
  });
  addEventListener('resize',resize);
- document.addEventListener('visibilitychange',animate);
+ document.addEventListener('visibilitychange',()=>{chime.visibility();animate()});
  reduce.addEventListener?.('change',animate);
  select(0);
  window.newYear={
   bind(f){api=f},
+  setClock:chime.setClock,
   active(value){
-   active=value;
+   active=value;chime.active(value);
    if(active){resize();tip()}else clearTimeout(tipTimer);
    animate()
   },
