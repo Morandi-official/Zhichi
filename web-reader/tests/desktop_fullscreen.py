@@ -61,8 +61,45 @@ def test(driver, url):
         return driver.execute_script('return !!(document.fullscreenElement||document.webkitFullscreenElement)')
 
     driver.get(url)
+    wait.until(expect.element_to_be_clickable((By.CSS_SELECTOR,'.fullscreen-toggle')))
+    driver.execute_script('''
+        window.probe = [document.fullscreenEnabled, document.webkitFullscreenEnabled,
+                       document.visibilityState, document.hasFocus(), innerWidth, innerHeight]
+        for (const key of ['click','fullscreenerror','fullscreenchange','webkitfullscreenchange']) {
+            document.addEventListener(key, e => {
+               probe.push([key, e.isTrusted, navigator.userActivation?.isActive,
+                !!(document.fullscreenElement || document.webkitFullscreenElement), innerWidth, innerHeight])
+            }, true)
+        }
+    ''')
     click('.fullscreen-toggle')
-    wait.until(lambda _: expanded(), 'shelf did not enter native fullscreen')
+    time.sleep(2)
+    print('Browser fullscreen events',driver.execute_script('return probe'),flush=True)
+    if not expanded():
+        print('Immersive selected',driver.execute_script('return document.querySelector(".fullscreen-toggle").getAttribute("aria-pressed")'), flush=True)
+        # Isolate a browser or driver rejection from the production handler.
+        for method in ['requestFullscreen','webkitRequestFullscreen']:
+            available=driver.execute_script('''
+                const method=arguments[0]
+                if (!document.documentElement[method]) return false
+                document.querySelector('#fixture')?.remove()
+                const control=document.createElement('button')
+                control.id='fixture'
+                control.style='position:fixed;left:10px;top:5px;z-index:50000'
+                control.innerText='Test'
+                document.body.append(control)
+                control.onclick=async()=>{
+                    try { await document.documentElement[method](); probe.push([method,'resolved']) }
+                    catch(e) { probe.push([method,e.name,e.message]) }
+                }
+                return true
+            ''',method)
+            if available:
+                click('#fixture')
+                time.sleep(1)
+                print('Direct browser API',driver.execute_script('return probe.slice(-4)'),flush=True)
+                if expanded(): break
+        raise AssertionError('shelf did not enter native fullscreen')
     click('.book')
     wait.until(expect.visibility_of_element_located((By.CSS_SELECTOR,'.paragraph-text')))
     assert expanded()
