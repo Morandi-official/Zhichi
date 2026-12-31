@@ -155,7 +155,15 @@ function courseCard(g,s,id,fx,b,on,other){
  if(on)racerBadge(g,x+w-102,y+9,fx.seat,fx.seat)
  if(other)racerBadge(g,x+w-(on?200:102),y+9,1-fx.seat,fx.seat)
 }
+// Keep the default call windows clear of the four progress lanes while
+// driving. User-dragged windows retain their own inline coordinates.
+function driving(g,fx,on){
+ if(fx.mem.fieldLayout===on)return
+ fx.mem.fieldLayout=on
+ g.canvas?.classList?.toggle('drift-field',on)
+}
 export function selection(g,s,fx){
+ driving(g,fx,false)
  const m=fx.mem,i=fx.seat,vote=fx.now-m.vote?.at<.37?m.vote.v:s.vote[i]
  const cup=fx.now-m.mode?.at<.37?m.mode.v:s.cup[i],other=s.vote[1-i]
  backdrop(g,fx.now)
@@ -290,6 +298,7 @@ function duelProgress(g,s,i,p,o,length){
  }
 }
 export function hud(g,s,i,fx,p,o){
+ driving(g,fx,s.p.length===4&&!s.result)
  const tr=tracks[s.id],m=fx.mem,cup=s.series.length>1,length=s.length??tr.length
  const left=ceil(max(0,s.left??((s.limit??LIMIT)-s.clock))),me=paint[i]
  const done=s.finish?.[i]
@@ -387,6 +396,7 @@ function duelStandings(g,s,i,x,y){
  line(g,'#a5baff32',2,x+47,y+130,x+619,y+130)
 }
 export function intermission(g,s,fx){
+ driving(g,fx,false)
  const i=fx.seat,n=s.stage,m=fx.mem
  const picked=m.repair?.stage===n&&fx.now-m.repair.at<.35?m.repair.v:s.pit[i]
  const tr=tracks[s.series[n+1]]

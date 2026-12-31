@@ -1,19 +1,18 @@
-"""Render shipping drift assets from the web tree or from a signed Android APK."""
+"""Render source modules with the actual Chromium canvas and result sheet."""
 from pathlib import Path
-import mimetypes, os, sys, zipfile
+import mimetypes, os
 from playwright.sync_api import sync_playwright
 
 root='https://appassets.androidplatform.net/ui/'
 source=Path(__file__).resolve().parents[1]/'web'
-archive=zipfile.ZipFile(sys.argv[1]) if len(sys.argv)>1 else None
 out=os.environ.get('DRIFT_SCREENSHOTS')
 def supply(route):
     if not route.request.url.startswith(root): return route.abort()
     f=route.request.url[len(root):]
     if f=='test.html':
-        return route.fulfill(content_type='text/html',body='<meta charset="utf-8"><link rel="stylesheet" href="style.css"><canvas width="1280" height="720" style="width:100%;height:100%"></canvas><div id="finish"></div>')
+        return route.fulfill(content_type='text/html',body='<meta charset="utf-8"><link rel="stylesheet" href="style.css"><div id="bondBar" class="bf-float" style="position:fixed;width:161px;height:38px"></div><div id="duocall" class="cw-play cw-mini"><div class="cw-shell" style="position:fixed;width:100px;height:73px"></div></div><canvas id="board" width="1280" height="720" style="width:100%;height:100%"></canvas><div id="finish"></div>')
     if '..' in f or f.startswith('/'):return route.abort()
-    try:data=archive.read('assets/'+f) if archive else (source/f).read_bytes()
+    try:data=(source/f).read_bytes()
     except (KeyError,FileNotFoundError):return route.abort()
     route.fulfill(body=data,content_type=mimetypes.guess_type(f)[0])
 with sync_playwright() as pw:
@@ -50,6 +49,11 @@ with sync_playwright() as pw:
         for(let n=0;n<92;n++)game.step(s,1/60)
         check(s.phase==='grid'&&s.p.length===4&&s.id===id&&s.series.length===3)
         draw(i)
+        check(g.canvas.classList.contains('drift-field'))
+        const bar=document.querySelector('#bondBar').getBoundingClientRect()
+        const call=document.querySelector('.cw-shell').getBoundingClientRect()
+        check(bar.left>0&&bar.top>innerHeight*.13&&bar.right<innerWidth*.38)
+        check(call.right<innerWidth&&call.top>innerHeight*.18&&call.left>innerWidth*.62)
       }
       window.drive=i=>{
         for(let n=0;n<39000&&!s.result;n++){
@@ -60,6 +64,8 @@ with sync_playwright() as pw:
           game.step(s,1/60)
           if(n%350===0)for(const j of [1-i,i])draw(j)
         }
+        draw(i)
+        check(!g.canvas.classList.contains('drift-field'))
         check(s.result&&s.result.order.length===4)
         window.score=seat=>{
           const r={game:'drift',seat,outcome:s.result,players:[{name:'青色赛车手'},{name:'<b>赛手二</b>'}]}

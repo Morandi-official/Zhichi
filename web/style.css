@@ -2038,3 +2038,15 @@ body:has(#carTogether:not([hidden],.car-detail)){--car-toast-bottom:calc(max(15p
 @media (max-width:620px) and (orientation:landscape){
  .sheet.result .score.race-places{grid-template-columns:1fr}
 }
+
+/* Four-car standings occupy the full width of the top of the road. */
+@media (orientation:landscape){
+ body:has(#board.drift-field):not(:has(#scrim)) #bondBar.bf-float{
+   top:max(calc(50vh - min(36vh,20.25vw)),var(--cutout-top,0px));
+   left:max(1.8vmin,var(--cutout-left,0px));transform:none
+ }
+ body:has(#board.drift-field):not(:has(#scrim)) #duocall.cw-play.cw-mini .cw-shell{
+   top:max(calc(50vh - min(31vh,17.44vw)),var(--duo-safe-top,0px));
+   right:max(1.8vmin,var(--duo-safe-right,0px),env(safe-area-inset-right))
+ }
+}
