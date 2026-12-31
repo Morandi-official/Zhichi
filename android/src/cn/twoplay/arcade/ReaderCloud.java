@@ -262,7 +262,9 @@ final class ReaderCloud {
         return Math.round(a.getResources().getDisplayMetrics().density*n);
     }
     private static LinearLayout panel(Activity a){
-        LinearLayout box=new LinearLayout(a);
+        // The embedded MD3 theme resolves buttonBarButtonStyle to a different
+        // resource type on some API levels. Use only system dialog defaults.
+        LinearLayout box=new LinearLayout(builder(a).getContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(a,20),dp(a,4),dp(a,20),dp(a,4));
         box.setSaveEnabled(false);
@@ -284,10 +286,10 @@ final class ReaderCloud {
     }
     private static void menu(Activity a,String prior,boolean connected){
         LinearLayout box=panel(a);
-        Button see=new Button(a, null,android.R.attr.buttonBarButtonStyle);
+        Button see=new Button(box.getContext());
         see.setText("查看我的阅读码");
         box.addView(see,-1,-2);
-        EditText input=new EditText(a);
+        EditText input=new EditText(box.getContext());
         AlertDialog.Builder b=builder(a).setView(box);
         if(connected){
             b.setTitle("跨端同步 · "+prior)
@@ -327,7 +329,7 @@ final class ReaderCloud {
     }
     private static void reveal(Activity a,String prior,boolean connected){
         LinearLayout box=panel(a);
-        TextView number=new TextView(a);
+        TextView number=new TextView(box.getContext());
         number.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
         number.setGravity(Gravity.CENTER);
         number.setSingleLine(true);
@@ -335,7 +337,7 @@ final class ReaderCloud {
         number.setSaveEnabled(false);number.setTextIsSelectable(false);
         number.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         box.addView(number,-1,dp(a,52));
-        TextView hint=new TextView(a);
+        TextView hint=new TextView(box.getContext());
         hint.setGravity(Gravity.CENTER);
         hint.setText("正在确认这台设备…");
         box.addView(hint,-1,-2);
