@@ -1,3 +1,4 @@
+import {reveal} from './reader-code.mjs';
 import {realpathSync} from 'node:fs';
 import {carPerformance} from './car-performance.mjs';
 import {station} from './station.mjs';
@@ -22,6 +23,9 @@ export function listen(games,opts={}) {
  function request(req,res){
    res.setHeader('Cache-Control','no-store');
    res.setHeader('X-Content-Type-Options','nosniff');
+   if(req.url==='/v1/reader-code'){
+     reveal(req,res,opts.members,opts.readerCodes).catch(()=>res.destroy());return
+   }
    if(req.url==='/v1/car-performance'){
      if(!car){res.statusCode=403;res.end();return}
      car.receive(req,res).catch(()=>res.destroy());return

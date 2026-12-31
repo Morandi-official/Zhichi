@@ -1,7 +1,7 @@
 body {
   padding: 0;
   margin: 0;
-  height:100vh; height:100dvh;
+  height:100vh; height:100dvh; height:var(--reader-height,100dvh);
 }
 
 #app {
@@ -24,11 +24,11 @@ body {
     width:min(94vw,660px)!important;
     max-width:calc(100vw - env(safe-area-inset-right,0px) - env(safe-area-inset-left,0px) - 22px)!important;
     min-width:0!important;
-    max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 92px)!important;
+    max-height:calc(var(--reader-height,100dvh) - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 92px)!important;
     overflow:auto;overscroll-behavior:contain;margin:0!important;
   }
   .pop-setting .setting-list, .pop-cata .cata-wrapper > div:last-child {
-    max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 184px)!important;
+    max-height:calc(var(--reader-height,100dvh) - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 184px)!important;
     overscroll-behavior:contain;
   }
   .pop-setting .settings-title {padding-right:10px!important}

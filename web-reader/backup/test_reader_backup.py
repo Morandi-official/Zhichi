@@ -144,7 +144,7 @@ class BackupTests(unittest.TestCase):
 
         def request(verb, path, headers, body, cap):
             self.assertEqual(verb, 'GET')
-            self.assertTrue(path.startswith('/p/quark2/private/'))
+            self.assertTrue(path.startswith('/p/quark2/private/' + quote('阅读存档') + '/'))
             self.assertIn('sign=' + quote('tiny+test'), path)
             self.assertEqual(headers, {'Accept-Encoding': 'identity'})
             name = path.split('?')[0].rsplit('/', 1)[1]
@@ -153,7 +153,8 @@ class BackupTests(unittest.TestCase):
 
         def api(op, data, name=None):
             if op == 'fs/get':
-                target = data['path'].lstrip('/')
+                self.assertTrue(data['path'].startswith('/阅读存档/'))
+                target = data['path'].split('/')[-1]
                 return dict(name=target, size=len(files[target]), sign='tiny+test', is_dir=False)
             if op == 'fs/put':
                 self.assertNotIn(name, files)
@@ -161,14 +162,15 @@ class BackupTests(unittest.TestCase):
                 # The remote accepted the upload but the caller timed out.
                 raise TimeoutError()
             if op == 'fs/remove':
-                self.assertEqual(data['dir'], '/')
+                self.assertEqual(data['dir'], '/阅读存档')
                 self.assertEqual(len(data['names']), 1)
                 del files[data['names'][0]]
                 return
             self.fail(op)
 
-        stub = SimpleNamespace(Store=lambda settings: SimpleNamespace(
-                list=lambda: set(files), api=api, base=settings['base']), request=request)
+        stub = SimpleNamespace(READING='/阅读存档', Store=lambda settings: SimpleNamespace(
+                view=lambda folder: SimpleNamespace(folder=folder, list=lambda: set(files),
+                api=api, base=settings['base'])), request=request)
         with self.assertRaises(r.Invalid):
             r.Cloud(stub, {'base': '/other/private'})
         cloud = r.Cloud(stub, cfg)

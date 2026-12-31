@@ -143,7 +143,7 @@ class Cloud:
     """Use the already-scoped private-backup account, never the admin password."""
     def __init__(self, store, cfg):
         require(cfg['base'].startswith('/quark2/'), 'wrong drive')
-        self.remote = store.Store(cfg)
+        self.remote = store.Store(cfg).view(store.READING)
         self.request = store.request
 
     def list(self):
@@ -151,10 +151,10 @@ class Cloud:
 
     def get(self, name):
         require(PATTERN.fullmatch(name), 'invalid path')
-        info = self.remote.api('fs/get', {'path': '/' + name})
+        info = self.remote.api('fs/get', {'path': self.remote.folder + '/' + name})
         require(info['name'] == name and not info['is_dir'] and info['sign']
                 and 28 < info['size'] <= CAP, 'invalid remote object')
-        path = '/p' + quote(self.remote.base + '/' + name) + '?' + urlencode(
+        path = '/p' + quote(self.remote.base + self.remote.folder + '/' + name) + '?' + urlencode(
             {'d': '1', 'force': '1', 'sign': info['sign']})
         blob = self.request('GET', path, {'Accept-Encoding': 'identity'}, None, info['size'])
         require(len(blob) == info['size'], 'incomplete read')
@@ -180,7 +180,7 @@ class Cloud:
 
     def retire(self, name):
         require(PATTERN.fullmatch(name), 'bad removal')
-        self.remote.api('fs/remove', {'dir': '/', 'names': [name]})
+        self.remote.api('fs/remove', {'dir': self.remote.folder, 'names': [name]})
 
 
 def retained(names):

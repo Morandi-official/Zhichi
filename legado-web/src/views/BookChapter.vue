@@ -58,6 +58,7 @@
           <div class="iconfont">&#58915;</div>
           <div class="icon-text">底部</div>
         </div>
+        <FullscreenToggle class="tool-icon" rail />
       </div>
     </div>
     <div class="read-bar" @click.stop :style="rightBarTheme">
@@ -123,6 +124,7 @@
 </template>
 
 <script setup lang="ts">
+import { expanded } from '@/hooks/fullscreen'
 import jump from '@/plugins/jump'
 import {live,activeBook,touch,flush,locked,type Mark} from '@/api/session'
 import settings from '@/config/themeConfig'
@@ -339,13 +341,15 @@ const chapterTheme = computed(() => {
   }
 })
 const showToolBar = ref(false)
+watch(expanded, () => { showToolBar.value = false })
+const hideTools = computed(() => (miniInterface.value || expanded.value) && !showToolBar.value)
 const leftBarTheme = computed(() => {
   return {
     background: popupColor.value,
     marginLeft: miniInterface.value
       ? 0
       : -(store.config.readWidth / 2 + 68) + 'px',
-    display: miniInterface.value && !showToolBar.value ? 'none' : 'block',
+    display: hideTools.value ? 'none' : 'block',
   }
 })
 const rightBarTheme = computed(() => {
@@ -354,7 +358,7 @@ const rightBarTheme = computed(() => {
     marginRight: miniInterface.value
       ? 0
       : -(store.config.readWidth / 2 + 52) + 'px',
-    display: miniInterface.value && !showToolBar.value ? 'none' : 'block',
+    display: hideTools.value ? 'none' : 'block',
   }
 })
 
@@ -362,10 +366,23 @@ const rightBarTheme = computed(() => {
  * pc移动端判断 最大阅读宽度修正
  * 阅读宽度最小为640px 加上工具栏 68px 52px 取较大值 为 776px
  */
+let readingLine: Element | undefined
+let previousWidth = window.innerWidth
 const onResize = () => {
+  const line = readingLine
+  const rotated = previousWidth !== window.innerWidth
+  previousWidth = window.innerWidth
   store.setMiniInterface(window.innerWidth <= 820 || window.innerHeight <= 550)
   const width = store.config.readWidth /**包含padding */
   checkPageWidth(width)
+  if (rotated && line && window.scrollY > 0) {
+    // Reflow can move the text several paragraphs away from its old scrollY.
+    nextTick(() => {
+      if (!line.isConnected || leavingReader) return
+      const box = line.getBoundingClientRect()
+      if (box.top > 24 || box.bottom < 24) line.scrollIntoView({block:'start',behavior:'instant'})
+    })
+  }
   scheduleContinuation()
 }
 /** 判断阅读宽度是否超出页面或者低于默认值640 */
@@ -589,7 +606,8 @@ const saveBookProgressThrottle = useThrottleFn(
   true,
 )
 
-const onReadedLengthChange = (index: number, pos: number) => {
+const onReadedLengthChange = (index: number, pos: number, line: Element) => {
+  readingLine = line
   if(!readable||locked()||leavingReader)return
   saveReadingBookProgressToBrowser(index, pos)
   saveBookProgressThrottle()
@@ -1017,6 +1035,7 @@ onBeforeRouteLeave(() => {
     text-align: left;
     padding: 0 65px;
     min-height: 100vh;
+    min-height: var(--reader-height,100dvh);
     width: 670px;
     margin: 0 auto;
 
@@ -1138,5 +1157,12 @@ onBeforeRouteLeave(() => {
 }
 .mark-line{display:flex;justify-content:space-between;margin:12px 0}
 .mark-line button:first-child{white-space:normal;text-align:left}
-@media (max-width:820px), (max-height:550px){.chapter-wrapper .tool-bar .tools .tool-icon{width:16%;font-size:12px}}
+@media (max-width:820px), (max-height:550px) {
+  .chapter-wrapper .tool-bar, .chapter-wrapper .read-bar {
+    box-sizing:border-box;
+    padding-inline:env(safe-area-inset-left,0px) env(safe-area-inset-right,0px);
+  }
+  .chapter-wrapper .tool-bar .tools .tool-icon {flex:1; min-width:0; font-size:12px}
+}
+.night .fullscreen-toggle:deep(.icon-text) {color:#bbb}
 </style>

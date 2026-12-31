@@ -3,15 +3,22 @@ package cn.twoplay.arcade;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Application;
+import android.content.Context;
 import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.util.AtomicFile;
 import android.util.Base64;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 import java.io.ByteArrayInputStream;
@@ -46,6 +53,14 @@ final class ReaderCloud {
     private static volatile String status="";
     private static volatile boolean active;
     private static ScheduledFuture<?> timer;
+    // Only foreground reader windows may reveal the short-lived view of the code.
+    private static AlertDialog sheet;
+    private static volatile long screen;
+    private static final long REVEAL_MS=45000L;
+    private static final class Notice extends IOException {
+        private static final long serialVersionUID=1L;
+        Notice(String safeMessage){super(safeMessage);}
+    }
     private static SSLSocketFactory tls;
     private static final int MAX=8*1024*1024;
     private static final class Auth extends IOException {private static final long serialVersionUID=1L;}
@@ -159,6 +174,8 @@ final class ReaderCloud {
     }
     static synchronized void pause(Activity a){
         active=false;
+        screen++;
+        if(sheet!=null&&sheet.getOwnerActivity()==a)sheet.cancel();
         if(timer!=null)timer.cancel(false);
         Application app=a.getApplication();
         timer=IO.schedule(()->sync(app,null),1000,TimeUnit.MILLISECONDS);
@@ -166,76 +183,234 @@ final class ReaderCloud {
     private static void revoke(String token){
         try{request("unlink",new JSONObject(),token);}catch(Exception ignored){}
     }
-    private static void show(Activity a,AlertDialog d){
-        if(a.isDestroyed()||a.isFinishing())return;
+    private static boolean foreground(Activity a){
+        return active&&!a.isDestroyed()&&!a.isFinishing();
+    }
+    private static boolean visible(Activity a,AlertDialog d){
+        return d==sheet&&d.isShowing()&&foreground(a);
+    }
+    private static boolean show(Activity a,AlertDialog d,Runnable clear){
+        if(!foreground(a))return false;
+        d.setOwnerActivity(a);
         d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        d.setOnDismissListener(dialog->{
+            if(sheet==d)sheet=null;
+            if(clear!=null)clear.run();
+        });
+        sheet=d;
         d.show();
+        return true;
     }
     private static AlertDialog.Builder builder(Activity a){
         return new AlertDialog.Builder(a,android.R.style.Theme_DeviceDefault_Dialog_Alert);
     }
+
+    // Read the same install credentials as ProfileStore. The lobby and Legado
+    // run in different processes. Ask Android to reload on change and always
+    // let the server validate the current pair, including after a device change.
+    @SuppressWarnings("deprecation")
+    private static JSONObject personal(Application app)throws Exception{
+        SharedPreferences auth=app.getSharedPreferences("duo_install_v2",Context.MODE_MULTI_PROCESS);
+        String device=auth.getString("credential",""),record=auth.getString("owner","");
+        if(!auth.getBoolean("offline",false)||auth.getBoolean("restorePending",false)||
+                !device.matches("[a-f0-9]{64}")||record.length()<2||record.length()>512||
+                (record.charAt(0)!='0'&&record.charAt(0)!='1'))
+            throw new Notice("请先回到智齿大厅，完成这台设备的账号绑定。");
+        JSONObject identity=new JSONObject(record.substring(1));
+        Object name=identity.opt("name"),avatar=identity.opt("avatar"),key=identity.opt("key");
+        if(!(name instanceof String)||((String)name).trim().isEmpty()||((String)name).length()>80||
+                !(avatar instanceof Integer)||(Integer)avatar<0||(Integer)avatar>=20||
+                !(key instanceof String)||!((String)key).matches("[a-f0-9]{32}"))
+            throw new Notice("请回到智齿大厅重新确认账号。");
+        // This is a native-only request to the app's existing HTTPS origin.
+        // No WebView/room messages, URL parameters, cookie storage or redirects.
+        HttpsURLConnection c=(HttpsURLConnection)new URL(new URL(LocalSite.SAND_EXIT),"/v1/reader-code").openConnection();
+        try{
+            c.setUseCaches(false);c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(8000);c.setReadTimeout(10000);
+            c.setRequestMethod("POST");c.setDoOutput(true);
+            c.setRequestProperty("X-Zhichi-Install",device);
+            c.setRequestProperty("Content-Type","application/json");
+            c.setRequestProperty("Cache-Control","no-store");
+            byte[] payload=new JSONObject().put("key",key).toString().getBytes(StandardCharsets.UTF_8);
+            c.setFixedLengthStreamingMode(payload.length);
+            try(OutputStream out=c.getOutputStream()){out.write(payload);}
+            int status=c.getResponseCode();
+            if(status==401||status==403)throw new Notice("这台设备未获授权，请回到智齿大厅确认账号。");
+            if(status==429)throw new Notice("查看次数较多，请稍后再试。");
+            if(status==503)throw new Notice("私人阅读码暂不可用，请稍后再试。");
+            if(status!=200)throw new IOException();
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
+                byte[] buf=new byte[512];int count;
+                while((count=in.read(buf))!=-1){
+                    if(data.size()+count>1024)throw new IOException();
+                    data.write(buf,0,count);
+                }
+                JSONObject card=new JSONObject(data.toString("UTF-8"));
+                if(!card.getString("code").matches("[A-Z2-9]{4}(-[A-Z2-9]{4}){3}")||
+                        !card.getString("user").matches("读者[一二]"))throw new IOException();
+                return card;
+            }
+        }finally{c.disconnect();}
+    }
+    private static String failure(Exception e){
+        if(e instanceof Notice)return e.getMessage();
+        return e instanceof Auth?"阅读码验证失败，请重新查看。":"暂时无法连接，请检查网络后重试。";
+    }
+    private static int dp(Activity a,int n){
+        return Math.round(a.getResources().getDisplayMetrics().density*n);
+    }
+    private static LinearLayout panel(Activity a){
+        // The embedded MD3 theme resolves buttonBarButtonStyle to a different
+        // resource type on some API levels. Use only system dialog defaults.
+        LinearLayout box=new LinearLayout(builder(a).getContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(a,20),dp(a,4),dp(a,20),dp(a,4));
+        box.setSaveEnabled(false);
+        box.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        if(android.os.Build.VERSION.SDK_INT>=30)
+            box.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        return box;
+    }
     static void settings(Activity a){
-        Application app=a.getApplication();
+        final long generation=++screen;
         IO.execute(()->{
             try{
-                JSONObject current=account(app);
+                JSONObject current=account(a.getApplication());
                 UI.post(()->{
-                    if(a.isDestroyed()||a.isFinishing())return;
-                    if(current.has("token")){
-                        show(a,builder(a).setTitle("跨端同步 · "+current.optString("user"))
-                            .setMessage((status.isEmpty()?"已连接网页书架":status)+"\n\n打开或离开阅读时自动同步。公开网络书、进度、书签和兼容的书源会合并。私密书和本地文件留在本机。")
-                            .setPositiveButton("立即同步",(d,i)->IO.execute(()->sync(app,a)))
-                            .setNeutralButton("断开连接",(d,i)->IO.execute(()->{
-                                try{
-                                    JSONObject old=account(app);String key=old.getString("token");
-                                    old.remove("token");commit(app,old);status="";
-                                    toast(a,"已断开，书架和进度均保留");revoke(key);
-                                }catch(Exception ex){toast(a,"断开失败，请重试");}
-                            })).setNegativeButton("关闭",null).create());
-                    }else enter(a,current.optString("user",""));
+                    if(generation==screen&&foreground(a))menu(a,current.optString("user",""),current.has("token"));
                 });
             }catch(Exception ex){toast(a,"无法读取连接设置，本机书架已保留");}
         });
     }
-    private static void enter(Activity a,String prior){
-        int pad=Math.round(24*a.getResources().getDisplayMetrics().density);
-        EditText input=new EditText(a);
-        input.setSingleLine();input.setHint("16 位私人阅读码");
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        LinearLayout view=new LinearLayout(a);view.setPadding(pad,0,pad,0);view.addView(input,-1,-2);
-        AlertDialog d=builder(a).setTitle("连接网页书架")
-          .setMessage("输入与 iPhone 网页相同的私人阅读码。"+(prior.isEmpty()?"":"此书架已关联"+prior+"，请使用原阅读码。"))
-          .setView(view).setPositiveButton("下一步",null).setNegativeButton("取消",null).create();
-        show(a,d);
-        d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+    private static void menu(Activity a,String prior,boolean connected){
+        LinearLayout box=panel(a);
+        Button see=new Button(box.getContext());
+        see.setText("查看我的阅读码");
+        box.addView(see,-1,-2);
+        EditText input=new EditText(box.getContext());
+        AlertDialog.Builder b=builder(a).setView(box);
+        if(connected){
+            b.setTitle("跨端同步 · "+prior)
+             .setMessage((status.isEmpty()?"已连接网页书架":status)+"\n打开或离开阅读时自动同步。")
+             .setPositiveButton("立即同步",(d,i)->IO.execute(()->sync(a.getApplication(),a)))
+             .setNeutralButton("断开连接",(d,i)->IO.execute(()->{
+                try{
+                    Application app=a.getApplication();
+                    JSONObject old=account(app);String key=old.getString("token");
+                    old.remove("token");commit(app,old);status="";
+                    toast(a,"已断开，书架和进度均保留");revoke(key);
+                }catch(Exception ex){toast(a,"断开失败，请重试");}
+             })).setNegativeButton("关闭",null);
+        }else{
+            input.setSingleLine();input.setHint("或输入 16 位私人阅读码");
+            input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            input.setSaveEnabled(false);
+            input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            box.addView(input,-1,-2);
+            b.setTitle("连接网页书架")
+             .setMessage(prior.isEmpty()?"iPhone 网页和安卓使用同一个私人阅读码。":"此书架已关联"+prior+"，请使用原阅读码。")
+             .setPositiveButton("下一步",null).setNegativeButton("取消",null);
+        }
+        AlertDialog d=b.create();
+        if(!show(a,d,()->input.setText("")))return;
+        see.setOnClickListener(v->{
+            d.dismiss();
+            reveal(a,prior,connected);
+        });
+        if(!connected)d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             String code=input.getText().toString().trim().replaceFirst("^读者[一二]\\s+","").replaceAll("[\\s-]","").toUpperCase(Locale.ROOT);
             if(!code.matches("[A-Z2-9]{16}")){input.setError("请核对 16 位阅读码");return;}
-            v.setEnabled(false);
-            IO.execute(()->{
-                try{
-                    JSONObject session=request("link",new JSONObject().put("code",code),null);
-                    String who=session.getString("user"),token=session.getString("token");
-                    if(!token.matches("[a-zA-Z0-9_-]{43}"))throw new IOException();
-                    if(!prior.isEmpty()&&!prior.equals(who)){revoke(token);throw new Auth();}
-                    UI.post(()->{
-                        if(!d.isShowing()||a.isDestroyed()||a.isFinishing()){IO.execute(()->revoke(token));return;}
-                        input.setText("");d.dismiss();
-                        AlertDialog confirm=builder(a).setTitle("确认连接「"+who+"」")
-                            .setMessage("请确认这是你在网页使用的身份。将合并两端的网络书架、进度、书签和公开书源，并备份到夸克。空书架不会覆盖已有藏书。私密分组、本地文件和含登录信息的规则留在本机。")
-                            .setPositiveButton("连接并合并",(dialog,i)->IO.execute(()->{
-                                try{
-                                    Application app=a.getApplication();
-                                    commit(app,session);sync(app,a);
-                                }catch(Exception ex){toast(a,"连接未保存，请重试");}
-                            })).setNegativeButton("取消",(dialog,i)->IO.execute(()->revoke(token))).create();
-                        confirm.setOnCancelListener(dialog->IO.execute(()->revoke(token)));
-                        show(a,confirm);
-                    });
-                }catch(Exception e){
-                    UI.post(()->{if(d.isShowing()){v.setEnabled(true);input.setError(e instanceof Auth?"请核对原阅读码":"暂时无法连接，请重试");}});
-                }
-            });
+            see.setEnabled(false);
+            connect(a,d,prior,code,v,()->see.setEnabled(true));
         });
+    }
+    private static void reveal(Activity a,String prior,boolean connected){
+        LinearLayout box=panel(a);
+        TextView number=new TextView(box.getContext());
+        number.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
+        number.setGravity(Gravity.CENTER);
+        number.setSingleLine(true);
+        number.setAutoSizeTextTypeUniformWithConfiguration(11,24,1,TypedValue.COMPLEX_UNIT_SP);
+        number.setSaveEnabled(false);number.setTextIsSelectable(false);
+        number.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        box.addView(number,-1,dp(a,52));
+        TextView hint=new TextView(box.getContext());
+        hint.setGravity(Gravity.CENTER);
+        hint.setText("正在确认这台设备…");
+        box.addView(hint,-1,-2);
+        AlertDialog.Builder b=builder(a).setTitle("我的阅读码").setView(box).setNegativeButton("关闭",null);
+        if(!connected)b.setPositiveButton("用此码连接",null);
+        AlertDialog d=b.create();
+        Runnable hide=()->{if(d.isShowing())d.dismiss();};
+        if(!show(a,d,()->{number.setText("");UI.removeCallbacks(hide);}))return;
+        Button use=d.getButton(DialogInterface.BUTTON_POSITIVE);
+        if(!connected)use.setVisibility(View.GONE);
+        IO.execute(()->{
+            try{
+                if(!active)return;
+                JSONObject card=personal(a.getApplication());
+                String who=card.getString("user"),code=card.getString("code");
+                UI.post(()->{
+                    if(!visible(a,d))return;
+                    d.setTitle("我的阅读码 · "+who);
+                    number.setText(code);
+                    UI.postDelayed(hide,REVEAL_MS);
+                    if(!prior.isEmpty()&&!prior.equals(who)){
+                        hint.setText("与本机已关联的书架不一致，已阻止合并。\n阅读码将在 45 秒后收起。");
+                        return;
+                    }
+                    hint.setText("在 iPhone 网页输入此码即可登录。\n请勿分享，45 秒后自动收起。");
+                    if(!connected){
+                        use.setVisibility(View.VISIBLE);
+                        use.setOnClickListener(v->connect(a,d,who,number.getText().toString().replace("-",""),v,()->{}));
+                    }
+                });
+            }catch(Exception e){
+                String message=failure(e);
+                UI.post(()->{if(visible(a,d))hint.setText(message);});
+            }
+        });
+    }
+    private static void connect(Activity a,AlertDialog d,String prior,String code,View button,Runnable retry){
+        button.setEnabled(false);
+        long generation=screen;
+        IO.execute(()->{
+            try{
+                if(generation!=screen||!active)return;
+                JSONObject card=personal(a.getApplication());
+                String who=card.getString("user");
+                if(!prior.isEmpty()&&!prior.equals(who))throw new Notice("此设备与原书架不一致，未合并数据。");
+                if(!code.equals(card.getString("code").replace("-","")))throw new Notice("请输入本人的私人阅读码。");
+                if(generation!=screen||!active)return;
+                JSONObject session=request("link",new JSONObject().put("code",code),null);
+                String token=session.getString("token");
+                if(!token.matches("[a-zA-Z0-9_-]{43}"))throw new IOException();
+                if(!who.equals(session.optString("user"))){revoke(token);throw new Auth();}
+                UI.post(()->{
+                    if(!visible(a,d)){IO.execute(()->revoke(token));return;}
+                    d.dismiss();
+                    confirm(a,who,token);
+                });
+            }catch(Exception e){
+                String message=failure(e);
+                UI.post(()->{if(visible(a,d)){button.setEnabled(true);retry.run();toast(a,message);}});
+            }
+        });
+    }
+    private static void confirm(Activity a,String who,String token){
+        AlertDialog d=builder(a).setTitle("确认连接「"+who+"」")
+            .setMessage("将合并两端的网络书架、进度、书签和公开书源，并备份到夸克。空书架不会覆盖已有藏书。私密分组、本地文件和含登录信息的规则留在本机。")
+            .setPositiveButton("连接并合并",(dialog,i)->IO.execute(()->{
+                try{
+                    Application app=a.getApplication();
+                    commit(app,new JSONObject().put("user",who).put("token",token));
+                    sync(app,a);
+                }catch(Exception ex){toast(a,"连接未保存，请重试");}
+            })).setNegativeButton("取消",(dialog,i)->IO.execute(()->revoke(token))).create();
+        d.setOnCancelListener(dialog->IO.execute(()->revoke(token)));
+        if(!show(a,d,null))IO.execute(()->revoke(token));
     }
 }

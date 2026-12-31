@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import zhichi_release
 import zhichi_state as state
-from zhichi_store import Store, STATE, MiB, digest, need
+from zhichi_store import ACCOUNTS, Store, STATE, MiB, digest, need
 
 ROOT = Path('/var/lib/private/duo-arcade')
 DAY = Path('/etc/duo-arcade/day-cloud.json')
@@ -218,13 +218,13 @@ def server(action):
     with tempfile.TemporaryDirectory(dir=runtime) as temp:
         tmp=Path(temp)
         if action=='verify':
-            peer=Store(cfg)
+            peer=Store(cfg).view(ACCOUNTS)
             name=generations(peer)[0]
             stats=materialize(tmp/'restored',name,peer.get(name),tmp)
             need((tmp/'restored/day.key').read_bytes()==key)
             print('remote restoration verified',stats)
             return
-        backup(ROOT,tmp,key,lambda:Store(cfg),runtime/'verified.json',action=='force')
+        backup(ROOT,tmp,key,lambda:Store(cfg).view(ACCOUNTS),runtime/'verified.json',action=='force')
 
 
 def main():

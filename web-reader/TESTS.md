@@ -38,3 +38,19 @@
 - [安卓打包与两种屏幕回归](https://github.com/Morandi-official/Zhichi/actions/runs/52791162247)均通过。签名包与 ci.179 的 v2/v3 证书、包名、245 项原有资源和预置规则文件相同。两台模拟器各自完整通过三次进出《沙画消消消》、恢复后继续移动和选关券测试。两台模拟器均未记录 Unity 游戏进程崩溃。紧凑屏的系统 UiAutomation 进程曾报文件描述符异常，完整交互验证仍完成。
 - 上一个候选 ci.182 在普通屏第二轮回前台时，Unity 图形线程在模拟器 GLES 编码、ARM 转译路径中退出，因此未交付。ci.183 使用相同应用源码重新构建，通过两种规格的原有门槛。该结果无法排除模拟器偶发故障或证明 ARM64 实机稳定性。
 - [公网验证](https://github.com/Morandi-official/Zhichi/actions/runs/52790867146)从独立网络验证了 HTTPS IP 证书、网页入口、Vue 静态资源、主屏幕清单和匿名访问限制。
+
+## 浏览器全屏与私人阅读码
+
+复测前在 `legado-web` 执行 `npm ci --ignore-scripts` 和 `npm run build`，使用已安装 Playwright 及两个内核的环境，在 `web-reader` 下运行以下检查。所有登录、书架和章节样本都是合成数据。
+
+```sh
+python3 -B tests/legado_browser.py
+python3 -B tests/legado_fullscreen.py
+python3 -B -m unittest discover -s tests
+python3 -B -m unittest discover -s backup
+```
+
+- Chromium 桌面、窄屏、全屏被拒、主屏幕模式，以及 WebKit 同四组和仅前缀接口共 9 组通过。用 320 到 1280 像素的视口检查书架、工具栏、菜单、Esc、退出登录，以及从正文第 41 段退出全屏和连续横竖切换后的定位。使用 Linux 的浏览器内核，系统级地址栏、刘海和键盘仍需实体设备确认。
+- 书架、进度、书签、书源与空书架防覆盖检查通过。运行中未读写真实用户的书籍内容。按目录回读校验，检查过备份原文一致之后才移除旧位置的副本。离线通过 25 项私有备份、迁移和恢复测试、9 项阅读备份测试以及 8 项同步与书库测试。
+- 项目根目录运行 `bash tests/saves-tls.sh` 生成隔离的本机证书后，使用 `node tests/reader-code.mjs` 验证账号隔离、换机撤销、无缓存和映射缺失的拒绝逻辑。安卓端 `python3 -IB tests/reader-code-test.py /path/to/android-json.jar` 使用模拟 HTTPS，覆盖身份检查、错误响应和显式合并确认。
+- ci.184 在离线模拟器点「同步」时出现 Android 按钮主题属性类型异常，已停止该版交付。后续版本改用系统对话框上下文和默认按钮，并在模拟器脚本中增加点按查看入口和返回书架的步骤。

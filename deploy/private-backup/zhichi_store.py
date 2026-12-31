@@ -1,4 +1,5 @@
 """Scoped OpenList access via loopback only. No proxy, redirects or administrator credentials."""
+from copy import copy
 import hashlib
 import http.client
 import json
@@ -7,6 +8,13 @@ import time
 from urllib.parse import quote, urlencode
 
 MiB = 1 << 20
+ACCOUNTS = '/账户与游戏存档'
+READING = '/阅读存档'
+CODES = '/私人阅读码'
+PACKAGES = '/安装包'
+CARD = '智齿阅读-私人阅读码.txt'
+FOLDERS = (ACCOUNTS, READING, CODES, PACKAGES)
+READER = re.compile(r'reader-v1-([0-9]{16})-([a-f0-9]{64})\.bin')
 STATE = re.compile(r'state-([0-9]{16})-([0-9a-f]{64})\.zip')
 PART = re.compile(r'apk-[0-9a-f]{64}-[0-9]{4}\.bin')
 CHECK = re.compile(r'check-[0-9a-f]{32}\.bin')
@@ -41,7 +49,7 @@ def request(method, path, headers, body, cap):
 
 class Store:
     def __init__(self, cfg, release=False):
-        self.folder = "/安装包" if release else ""
+        self.folder = PACKAGES if release else ""
         self.cfg = cfg
         self.base = cfg['base']
         need(re.fullmatch(r'/[a-zA-Z0-9_-]+/[^/\x00-\x1f]+', self.base)
@@ -49,6 +57,32 @@ class Store:
              and len(cfg['password']) >= 40)
         self.token = None
         self.login()
+
+    def view(self, folder):
+        # API paths are relative to the vault account's fixed private root.
+        # Never concatenate a path supplied by the phone or a remote listing.
+        need(not self.folder and folder in FOLDERS, 'unexpected folder')
+        target = copy(self)
+        target.folder = folder
+        return target
+
+    def ensure(self, folder):
+        target = self.view(folder)
+        label = folder[1:]
+        rows = self.entries()
+        if label not in rows:
+            try:
+                self.api('fs/mkdir', {'path': folder})
+            except Exception:
+                pass  # A timed-out request may already have created it.
+            for delay in (0, 1, 3):
+                if delay:
+                    time.sleep(delay)
+                rows = self.entries()
+                if label in rows:
+                    break
+        need(label in rows and rows[label]['is_dir'] is True, 'folder missing or not a directory')
+        return target
 
     def login(self):
         self.token = None
@@ -76,14 +110,17 @@ class Store:
         return obj.get('data')
 
     def list(self):
-        names = set()
+        return set(self.entries())
+
+    def entries(self):
+        names = {}
         for page in range(1,101):
             obj = self.api('fs/list', {'path':self.folder+'/', 'page':page,'per_page':100,'refresh':page==1})
             need(obj['write'] and isinstance(obj['total'],int), 'read-only folder')
             rows = obj.get('content') or []
             for item in rows:
                 need(item['name'] not in names, 'duplicate listing')
-                names.add(item['name'])
+                names[item['name']] = item
             if len(names)==obj['total']:
                 return names
             need(rows and len(names)<obj['total'],'partial listing')
@@ -91,9 +128,14 @@ class Store:
 
     def get(self, name):
         need(name_ok(name))
+        return self.read_object(name, 44*MiB)
+
+    def read_object(self, name, cap):
+        need(name_ok(name) or READER.fullmatch(name) or name == CARD)
+        need(0 < cap <= 44*MiB, 'invalid object limit')
         info = self.api('fs/get', {'path':self.folder+'/'+name})
         need(info['name']==name and not info['is_dir'] and info['sign'] and
-             0 < info['size'] <= 44*MiB, 'invalid object')
+             0 < info['size'] <= cap, 'invalid object')
         url = '/p'+quote(self.base+self.folder+'/'+name)+'?'+urlencode({'force':'1','d':'1','sign':info['sign']})
         data = request('GET',url,{'Accept-Encoding':'identity'},None,info['size'])
         need(len(data)==info['size'],'partial download')
@@ -117,5 +159,6 @@ class Store:
         raise ValueError('unverified upload')
 
     def retire(self, name):
-        need(not self.folder and (STATE.fullmatch(name) or CHECK.fullmatch(name)))
-        self.api('fs/remove',{'dir':'/','names':[name]})
+        need((self.folder == ACCOUNTS and STATE.fullmatch(name)) or
+             (self.folder in (ACCOUNTS, READING, '') and CHECK.fullmatch(name)))
+        self.api('fs/remove', {'dir': self.folder or '/', 'names': [name]})

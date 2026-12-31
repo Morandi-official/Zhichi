@@ -1,8 +1,9 @@
 <template>
-  <div :class="{ 'index-wrapper': true, night: isNight, day: !isNight }">
+  <div :class="{ 'index-wrapper': true, expanded, night: isNight, day: !isNight }">
     <div class="navigation-wrapper">
       <div class="navigation-title-wrapper">
         <div class="navigation-title">阅读</div>
+        <FullscreenToggle />
         <div class="navigation-sub-title">清风不识字，何故乱翻书</div>
       </div>
       <div class="search-wrapper">
@@ -76,6 +77,7 @@ import '@/assets/bookshelf.css'
 import '@/assets/fonts/shelffont.css'
 import { useBookStore } from '@/store'
 
+import { expanded } from '@/hooks/fullscreen'
 import { useLoading } from '@/hooks/loading'
 import { Search as SearchIcon } from '@element-plus/icons-vue'
 import API,{cancelSearch,searchInfo} from '@api'
@@ -216,7 +218,11 @@ onMounted(async()=>{
   .navigation-wrapper {
     width: 260px;
     min-width: 260px;
-    padding: 48px 36px;
+    padding: max(48px,env(safe-area-inset-top)) 36px max(24px,env(safe-area-inset-bottom)) max(36px,env(safe-area-inset-left));
+    overflow-y:auto;
+    .navigation-title-wrapper {
+      display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+    }
     background-color: #f7f7f7;
 
     .navigation-title {
@@ -229,7 +235,8 @@ onMounted(async()=>{
       font-size: 16px;
       font-weight: 300;
       font-family: FZZCYSK;
-      margin-top: 16px;
+      margin-top: 8px;
+      flex:0 0 100%;
       color: #b1b1b1;
     }
 
@@ -307,7 +314,9 @@ onMounted(async()=>{
   }
 
   .shelf-wrapper {
-    padding: 48px 48px;
+    padding: max(48px,env(safe-area-inset-top)) max(48px,env(safe-area-inset-right)) max(48px,env(safe-area-inset-bottom)) 48px;
+    min-height: 0;
+    min-width: 0;
     width: 100%;
     display: flex;
     flex-direction: column;
@@ -316,13 +325,15 @@ onMounted(async()=>{
   }
 }
 
-@media screen and (max-width: 750px) {
+@media (max-width: 750px) and (min-height:551px), (max-width: 559px) {
   .index-wrapper {
     overflow-x: hidden;
     flex-direction: column;
 
     .navigation-wrapper {
-      padding: 20px 24px;
+      padding: calc(8px + env(safe-area-inset-top)) 18px 8px;
+      max-height: 65%;
+      flex-shrink:0;
       box-sizing: border-box;
       width: 100%;
 
@@ -330,7 +341,13 @@ onMounted(async()=>{
         white-space: nowrap;
         display: flex;
         justify-content: space-between;
-        align-items: flex-end;
+        align-items:center;
+        .navigation-sub-title {
+          flex:1; text-align:center; order:1; margin:0; font-size:14px;
+        }
+        .fullscreen-toggle {order:2}
+        .navigation-title {order:0}
+
       }
 
       .bottom-wrapper {
@@ -353,7 +370,7 @@ onMounted(async()=>{
     }
 
     .shelf-wrapper {
-      padding: 0;
+      padding: 0 0 env(safe-area-inset-bottom);
       flex-grow: 1;
 
       :deep(.el-loading-spinner) {
@@ -394,8 +411,29 @@ onMounted(async()=>{
 .search-more{justify-content:center;gap:12px;font-size:13px;margin:10px}
 .recent-book{max-width:100%;cursor:pointer}
 .recent-book :deep(.el-tag__content){white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-@media(max-width:750px){
- .navigation-wrapper{padding:calc(18px + env(safe-area-inset-top)) 18px 8px!important}
+.night .fullscreen-toggle{color:#ddd}
+.index-wrapper.expanded .navigation-wrapper {
+  .navigation-sub-title {display:none}
+  .search-input {margin-top:8px}
+}
+@media(max-width:360px){
+  .navigation-sub-title {display:none}
+}
+@media(max-height:550px) and (min-width:560px), (min-width:751px) and (max-width:928px){
+  .index-wrapper {
+    .navigation-wrapper {
+      width:clamp(192px,30%,240px); min-width:0; flex-shrink:0;
+      padding: max(6px,env(safe-area-inset-top)) 12px max(8px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
+      .navigation-sub-title {display:none}
+      .search-input,.setting-wrapper,.recent-wrapper,.reading-recent {margin:8px 0 0}
+      .setting-item {margin-top:6px}
+    }
+    .shelf-wrapper {
+      padding: max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) 8px;
+    }
+  }
+}
+@media(max-width:750px) and (min-height:551px), (max-width:559px){
  .setting-wrapper,.recent-wrapper{min-width:0;width:50%}
  .recent-wrapper{padding-right:12px}
  .setting-wrapper{text-align:right}

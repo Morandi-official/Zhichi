@@ -68,7 +68,7 @@ const subJustify = computed(() =>
 
   .wrapper {
     display: grid;
-    grid-template-columns: repeat(auto-fill, 380px);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%,380px),1fr));
     justify-content: space-around;
     grid-gap: 10px;
 
@@ -78,7 +78,10 @@ const subJustify = computed(() =>
       cursor: pointer;
       margin-bottom: 18px;
       padding: 24px 24px;
-      width: 360px;
+      box-sizing: border-box;
+      max-width:408px;
+      width:100%;
+      margin-inline:auto;
       flex-direction: row;
       justify-content: space-around;
 

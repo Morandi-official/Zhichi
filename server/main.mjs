@@ -1,3 +1,4 @@
+import {readerCodes} from './reader-code.mjs';
 import {optionalIce} from './ice.mjs';
 import fs from 'node:fs';
 import {Members} from './admin/members.mjs';
@@ -23,6 +24,7 @@ const dayDrive=live?{
 }:null;
 const server=listen(catalog,{
  dayDrive,
+ readerCodes:live?readerCodes(cred+'/reader-codes.json'):null,
  members:release&&state?new Members(fs.realpathSync(state)):null,
  adminOrigin:release?'https://47.100.198.217':null,
  ice:optionalIce(cred),

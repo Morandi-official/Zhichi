@@ -30,10 +30,16 @@ def check(path, code, present=b''):
     return data
 html = check('/read/', 200, b'id="app"').decode()
 assert '<title>阅读</title>' in html and 'apple-mobile-web-app-capable' in html
+assert 'viewport-fit=cover' in html
 assets = set(re.findall(r'\./(assets/[a-zA-Z0-9_.-]+\.(?:js|css))"', html))
 assert any(a.endswith('.js') for a in assets) and any(a.endswith('.css') for a in assets)
+scripts = []
 for asset in sorted(assets):
-    assert len(check('/read/'+asset, 200))>20
+    content = check('/read/'+asset, 200)
+    assert len(content)>20
+    if asset.endswith('.js'):
+        scripts.append(content)
+assert any(b'requestFullscreen' in script and b'webkitRequestFullscreen' in script for script in scripts)
 check('/read/favicon.ico', 200)
 check('/read/icon-180.png', 200, b'PNG')
 manifest = json.loads(check('/read/manifest.webmanifest', 200))

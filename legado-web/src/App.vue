@@ -9,11 +9,14 @@
       <small role="alert">{{message}}</small>
     </form>
   </div>
+  <div v-if="fullscreenHint" class="fullscreen-hint" role="status">{{ fullscreenHint }}</div>
 </template>
 <script setup lang="ts">
 import {enter,session} from '@/api/session'
+import { fullscreenHint, useFullscreen } from '@/hooks/fullscreen'
 import '@/assets/bookshelf.css'
 import '@/assets/fonts/shelffont.css'
+useFullscreen(() => Boolean(session.value.user))
 const ready=ref(false), busy=ref(false),pass=ref(''),message=ref('')
 onMounted(async()=>{
   try{await enter()}catch(e){if((e as {status?:number}).status!==401)message.value=(e as Error).message}
@@ -35,4 +38,10 @@ async function login(){
 .signin p{color:#74777b;margin-bottom:32px}
 #enter{width:100%;margin:16px 0}
 .signin small{color:#bf443f}
+.fullscreen-hint {
+  position:fixed; z-index:101; pointer-events:none; user-select:none; text-align:center;
+  left:50%; bottom:calc(54px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%);
+  width:max-content; max-width:min(72vw,355px); padding:10px 16px; border-radius:12px;
+  background:rgba(28,32,36,.9); color:#fff; font:14px/1.6 system-ui,sans-serif;
+}
 </style>

@@ -47,15 +47,24 @@ defineExpose({
 })
 let intersectionObserver: IntersectionObserver | null = null
 const emit = defineEmits(['readedLengthChange'])
-onMounted(() => {
+let observedWidth = 0
+let observedHeight = 0
+let updateTimer = 0
+const staleViewport = () => observedWidth !== window.innerWidth || observedHeight !== window.innerHeight
+function observeReadingLine() {
+  observedWidth = window.innerWidth
+  observedHeight = window.innerHeight
+  intersectionObserver?.disconnect()
   intersectionObserver = new IntersectionObserver(
-    entries => {
+    (entries, observer) => {
+      if (observer !== intersectionObserver || staleViewport()) return
       for (const { target, isIntersecting } of entries) {
         if (isIntersecting) {
           emit(
             'readedLengthChange',
             props.chapterIndex,
             parseInt((target as HTMLElement).dataset.chapterpos as string),
+            target,
           )
         }
       }
@@ -68,9 +77,22 @@ onMounted(() => {
   paragraphRef.value!.forEach(element => {
     intersectionObserver!.observe(element)
   })
+}
+// The top reading strip must remain 24px high after rotating or resizing.
+// Coalesce mobile address-bar animation events before rebuilding observers.
+function resizeLine() {
+  clearTimeout(updateTimer)
+  if (staleViewport()) {
+    updateTimer = window.setTimeout(observeReadingLine, 120)
+  }
+}
+onMounted(() => {
+  observeReadingLine()
+  window.addEventListener('resize', resizeLine)
 })
-
 onUnmounted(() => {
+  clearTimeout(updateTimer)
+  window.removeEventListener('resize', resizeLine)
   intersectionObserver?.disconnect()
   intersectionObserver = null
 })

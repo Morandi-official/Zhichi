@@ -1,25 +1,33 @@
 """Offline root provisioning only. Issue two persistent, unrelated bookcase codes.
-Keep the card in the owner's private drive. Never print login data or return it to the app.
+Keep the complete card private. Only the bound user may view their own code.
 """
 import hashlib, hmac, json, os, re, secrets, sys, time
 from pathlib import Path
-from urllib.parse import quote, urlencode
 sys.path.insert(0,'/opt/zhichi-vault')
 import zhichi_store as vault
 
 folder = Path('/etc/zhichi-reader')
 public = folder/'access.json'
 pending = folder/'card.pending'
-name = '智齿阅读-私人阅读码.txt'
+name = vault.CARD
 def check(ok):
     if not ok:
         raise ValueError('private enrollment guard')
 
 def read_card(remote):
-    meta = remote.api('fs/get',{'path':'/'+name})
-    check(meta['name']==name and not meta['is_dir'] and meta.get('sign') and 0<meta['size']<=2000)
-    url = '/p'+quote(remote.base+'/'+name)+'?'+urlencode({'d':1,'force':1,'sign':meta['sign']})
-    return vault.request('GET',url,{'Accept-Encoding':'identity'},None,meta['size'])
+    # Also work during a pre-migration restore. Never silently choose between
+    # two different cards and never print or pass either code to a subprocess.
+    listing = remote.entries()
+    copies = []
+    if vault.CODES[1:] in listing:
+        check(listing[vault.CODES[1:]]['is_dir'] is True)
+        target = remote.view(vault.CODES)
+        if name in target.list():
+            copies.append(target.read_object(name, 2000))
+    if name in listing:
+        copies.append(remote.read_object(name, 2000))
+    check(copies and all(hmac.compare_digest(value, copies[0]) for value in copies))
+    return copies[0]
 
 def main():
     os.umask(0o077)
@@ -29,7 +37,8 @@ def main():
     conf = json.loads(Path('/etc/duo-arcade/cloud-backup.json').read_text())
     check(conf['base'].startswith('/quark2/'))
     drive = vault.Store(conf)
-    if name not in drive.list():
+    cards = drive.ensure(vault.CODES)
+    if name not in drive.list() and name not in cards.list():
         check(not public.exists())
         if not pending.exists():
             alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -41,7 +50,7 @@ def main():
                 f.flush()
                 os.fsync(f.fileno())
         try:
-            drive.api('fs/put',pending.read_bytes(),name)
+            cards.api('fs/put',pending.read_bytes(),name)
         except Exception:
             pass
     for delay in (0,2,5,8):
