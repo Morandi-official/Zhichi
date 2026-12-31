@@ -52,7 +52,10 @@ class TestServer(SimpleHTTPRequestHandler):
 
 def test(driver, url):
     print(driver.capabilities['browserName'], driver.capabilities['browserVersion'], flush=True)
-    driver.set_window_size(1100, 720)
+    # Some Windows runners stall on the first setWindowRect before even
+    # navigating. Set Edge's initial viewport on its command line instead.
+    if platform.system() == 'Darwin':
+        driver.set_window_size(1100, 720)
     wait = WebDriverWait(driver, 12)
     def click(selector):
         wait.until(expect.element_to_be_clickable((By.CSS_SELECTOR,selector))).click()
@@ -78,6 +81,8 @@ def test(driver, url):
     if not expanded():
         print('Immersive selected',driver.execute_script('return document.querySelector(".fullscreen-toggle").getAttribute("aria-pressed")'), flush=True)
         # Isolate a browser or driver rejection from the production handler.
+        if platform.system() != 'Darwin':
+            raise AssertionError('Edge did not enter native fullscreen')
         success=None
         for method,target in [('webkitRequestFullscreen','html'), ('requestFullscreen','html'),('requestFullscreen','body'),('requestFullscreen','#app')]:
             driver.get(url+'?try='+method+target.replace('#',''))
@@ -159,6 +164,7 @@ if __name__ == '__main__':
             else:
                 opts = webdriver.EdgeOptions()
                 opts.add_argument('--headless=new')
+                opts.add_argument('--window-size=1100,720')
                 opts.add_argument('--disable-background-networking')
                 driver = webdriver.Edge(options=opts)
             with driver:
