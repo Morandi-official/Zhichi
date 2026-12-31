@@ -49,6 +49,7 @@ function motionReady(ms){
  return true
 }
 function tick(ms){
+ if(!winterActive||document.hidden)return;
  if(!motionReady(ms)){raf=requestAnimationFrame(tick);return}
  const elapsed=lastStamp?clamp((ms-lastStamp)/1000,0,.4):0,dt=min(.095,elapsed);
  lastStamp=ms;
@@ -113,20 +114,45 @@ $('#full').onclick=async()=>{try{
  else await (document.documentElement.requestFullscreen||document.documentElement.webkitRequestFullscreen).call(document.documentElement)
  }catch{hide(true)}};
 document.addEventListener('keydown',e=>{
- if(document.querySelector('dialog[open]'))return;
- if(e.key==='Escape'){if(!dismissLayer())onCommand('exit');return}
+ if(!winterActive||document.querySelector('dialog[open]'))return;
+ if(e.key==='Escape'){
+  // Returning activates the New Year window listener in this same event.
+  e.preventDefault();e.stopPropagation();if(!dismissLayer())onCommand('exit');return
+ }
  if(duetRole==='guest')return;
  if(['a','b','c'].includes(e.key.toLowerCase()))themeChange('abc'.indexOf(e.key.toLowerCase()));
  if(e.key===' '&&e.target===document.body){e.preventDefault();reveal(!way)}
 });
 let resizeTimer;
-window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(W!==world.clientWidth||H!==world.clientHeight)setup()},125)});
-document.addEventListener('visibilitychange',()=>{lastStamp=motionStamp=severe=healthySince=coolFrame=0;if(document.hidden){cancelAnimationFrame(raf)}else{cancelAnimationFrame(raf);raf=requestAnimationFrame(tick)}});
-async function init(){
+window.addEventListener('resize',()=>{if(!winterActive)return;clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(W!==world.clientWidth||H!==world.clientHeight)setup()},125)});
+document.addEventListener('visibilitychange',()=>{lastStamp=motionStamp=severe=healthySince=coolFrame=0;if(!winterActive||document.hidden){cancelAnimationFrame(raf)}else{cancelAnimationFrame(raf);raf=requestAnimationFrame(tick)}});
+function init(){
  try{setupGPU()}catch(e){
   console.warn('低功耗绘制模式');
   let replacement=C('canvas');stage.replaceWith(replacement);replacement.id='shader';stage=replacement;cpu=stage.getContext('2d');gl=null
  }
- makeMenu();gestures();themeChange(v);tick(performance.now());
+ makeMenu();gestures();themeChange(v)
 }
-init();
+// Keep this archive mounted so uploaded files survive a round trip. No
+// gestures, delayed zoom rasterisation or flight ticks outside the archive.
+let winterReady=false;
+function winterMode(on,scene=v){
+ if(winterActive===on)return;
+ winterActive=on;
+ lastStamp=motionStamp=severe=healthySince=coolFrame=0;
+ cancelAnimationFrame(raf);
+ if(!on){
+  clearTimeout(resizeTimer);clearTimeout(bakeTimer);clearTimeout(tapTimer);
+  tapTimer=shift=suppressPhoto=0;presses.clear();gesture=null;
+  post.close();viewer.close();edit.close();hide(false);
+  return
+ }
+ if(!winterReady){v=scene;init();winterReady=true}
+ else if(v!==scene)themeChange(scene);
+ else{
+  document.title=names[v]+' · 星愿圣诞';
+  if(W!==world.clientWidth||H!==world.clientHeight)setup();
+  else bake()
+ }
+ tick(performance.now())
+}

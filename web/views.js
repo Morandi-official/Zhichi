@@ -145,7 +145,7 @@ const fruitTheatre=`<svg class="cinema-scene" aria-hidden="true" viewBox="0 0 26
 function cinemaEntry(s){
  const entry=(xt,art,name)=>button(xt?'cinema/xt':'cinema',art+'<span class="cinema-caption"><b><em>'+(xt?'XT':'BT')+'</em>'+name+'</b><small><span data-watch-caption>'+watchCaption(s)+'</span>'+I('right',13)+'</small></span>','cinema-pick'+(xt?' xt-pick':''));
  const hg=button('cinema/hg',fruitTheatre+'<span class="cinema-caption"><b>红果 TV</b><small>看短剧'+I('right',13)+'</small></span>','cinema-pick hg-pick','aria-label="打开红果 TV 短剧"');
- const star=button('tree','<span class="cinema-caption"><b>星愿圣诞</b><small>一起赏星'+I('right',13)+'</small></span>','cinema-pick star-pick','aria-label="打开星愿圣诞"');
+ const star=button('tree','<span class="cinema-caption"><b>星愿新年</b><small>共迎元旦'+I('right',13)+'</small></span>','cinema-pick star-pick','aria-label="打开星愿新年"');
  return '<div class="cinema-entry cinema-home">'+star+entry(false,theatre,'B 站')+entry(true,balloon,'小红书')+hg+'</div>'
 }
 const phoneKey=s=>button('call',sign('video')+'<span>'+(s.inCall?'通话中':'视频通话')+'</span>','cw-entry');

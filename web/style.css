@@ -919,7 +919,7 @@ html:not(.sand-unity) #stage.sand-stage .playhead{
 .apps .cinema-entry .cinema-pick .cinema-scene{width:123%;max-width:130%;min-width:0;height:auto;right:-5%;bottom:0;mask-image:linear-gradient(transparent,#000 40%);-webkit-mask-image:linear-gradient(transparent,#000 40%)}
 .apps .cinema-entry .cinema-pick .cinema-caption b{font-size:clamp(13px,3.65vw,22px);line-height:1.17;white-space:nowrap}
 .apps .cinema-pick small{font-size:clamp(10px,2.72vw,13px);margin-top:.33em;text-shadow:0 1px 4px #301128}
-.apps .star-pick{background:linear-gradient(150deg,#183560 6%,#133261aa 34%,transparent 72%),url("christmas/cover.jpg") 74% 34% / auto 105% no-repeat,#172443}
+.apps .star-pick{background:linear-gradient(158deg,#081a43 4%,#11204988 40%,transparent 63%),url("christmas/river.webp") 48% 47% / cover no-repeat,#172443}
 .apps .hg-pick{background:linear-gradient(135deg,#952039,#e6423f 60%,#ffac59)}
 .apps .hg-pick .cinema-caption b{letter-spacing:.025em}
 .apps .cinema-entry{container-type:inline-size}

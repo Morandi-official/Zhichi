@@ -27,6 +27,9 @@ with sync_playwright() as w:
     page.add_init_script('''window.draws=0;window.requestAnimationFrame=fn=>{if(fn.name==='tick')return 0;return setTimeout(()=>fn(performance.now()),16)}''')
     def load():
         page.goto(url+'index.html')
+        page.locator('#ny-history').click()
+        page.locator('#ny-xmas').click()
+        page.wait_for_function("!starScene.year()")
         page.evaluate('''()=>{const flight=drawSleigh;window.drawSleigh=(c,t,...args)=>{
           if(t>0&&t<1)draws++;flight(c,t,...args)};}''')
     def step(n):
@@ -61,11 +64,11 @@ with sync_playwright() as w:
             assert page.evaluate('draws===0&&!letter.open&&postmark.hidden===false')
         touch('#postmark')
         page.locator('#letter[open]').wait_for()
-        text=page.locator('blockquote').inner_text()
+        text=page.locator('#letter blockquote').inner_text()
         assert ['How do I love thee','Shall I compare thee','my dreams'][i] in text
-        rows=page.locator('blockquote>div')
+        rows=page.locator('#letter blockquote>div')
         assert rows.count()==[2,2,3][i]
-        assert page.locator('cite').inner_text() and page.locator('#verso small').inner_text()
+        assert page.locator('#letter cite').inner_text() and page.locator('#verso small').inner_text()
         assert rows.evaluate_all('''lines=>lines.every(line=>{
              const box=line.getBoundingClientRect()
              return ['en','zh-CN'].every(lang=>{

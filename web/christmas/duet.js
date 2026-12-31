@@ -108,7 +108,8 @@ function followTick(dt){
  remote.jump=false
 }
 function postTime(){return post.clock()}
-window.starScene={
+window.winterScene={
+ active(on,scene){winterMode(on,scene)},
  bind(fn){onCommand=fn},
  role,camera,dismissLayer,postClock:postTime,
  follow(c,age,mail){if(Number.isInteger(mail)&&mail>=0&&mail<6100)post.follow(c[0],mail+age);remote={c,at:performance.now()-age,jump:!remote}},
