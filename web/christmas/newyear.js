@@ -29,6 +29,7 @@
  ny.innerHTML=`
   <div id="ny-world" aria-label="新年画卷" role="img">
     ${scenes.map((s,i)=>'<img alt="" draggable="false" src="'+s.image+'.webp" class="ny-paint" fetchpriority="'+(i?'low':'high')+'">').join('')}
+    <canvas id="ny-hd" aria-hidden="true"></canvas>
     <canvas id="ny-sky"></canvas>
   </div>
   <div class="ny-veil"></div>
@@ -56,6 +57,7 @@
   </div>`;
  const $=s=>ny.querySelector('#ny-'+s),imgs=ny.querySelectorAll('.ny-paint'),tabs=ny.querySelectorAll('[data-ny]');
  const sky=new FestivalSky($('sky'));
+ const hd=window.FestivalPaint?.($('hd')),people=window.FestivalVisitors?.($('sky'));
  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
  let scene=-1,active=false,guest=false,api={},card=-1,clean=false;
  let w=0,h=0,geo,zoom=1,dx=0,dy=0,loop=0,serial=0,t0=0,px=.5,py=.3;
@@ -73,15 +75,20 @@
   // Crop once at the painting's focal point. The moon, reflection path and
   // landscape all share this transform, including after an orientation change.
   const iw=Math.max(w,h*a),ih=iw/a,left=(w-iw)*(w<h?s.ax:.5),top=(h-ih)*s.ay;
-  const img=imgs[scene];
-  Object.assign(img.style,{width:iw+'px',height:ih+'px',left:left+'px',top:top+'px'});
+
   const [x,y,r,water]=s.focus;
-  geo={x:left+x*iw,y:top+y*ih,radius:r*ih,water:top+water*ih}
+  geo={iw,ih,left,top,x:left+x*iw,y:top+y*ih,radius:r*ih,water:top+water*ih}
  }
  function view(m,x,y){
   const z=clamp(m,1,4),b=(z-1)*.5;
   zoom=z;dx=clamp(x,-b,b);dy=clamp(y,-b,b);
-  $('world').style.transform=z===1?'none':'translate3d('+dx*w+'px,'+dy*h+'px,0) scale('+z+')';
+  if(active&&w&&h&&geo){
+   const {iw,ih,left,top}=geo,img=imgs[scene];
+   const box={w,h,z,iw:iw*z,ih:ih*z,left:left*z+((1-z)*.5+dx)*w,top:top*z+((1-z)*.5+dy)*h};
+   Object.assign(img.style,{width:box.iw+'px',height:box.ih+'px',left:box.left+'px',top:box.top+'px'});
+   hd?.view(img,box);people?.view(scene,box);sky.project(z,dx,dy);
+   if(reduce.matches)draw()
+  }
   $('reset').hidden=zoom<=1||guest;ny.classList.toggle('ny-magnify',zoom>1)
  }
  function resize(){
@@ -121,7 +128,7 @@
   if(i===scene)return;
   scene=i;ny.dataset.sky=String(i);
   const s=scenes[i];
-  sky.clear();serial=0;lastTap=null;view(1,0,0);layout();
+  sky.clear();serial=0;lastTap=null;layout();view(1,0,0);
   imgs.forEach((img,j)=>img.classList.toggle('ny-current',i===j));
   tabs.forEach((el,j)=>el.setAttribute('aria-pressed',String(i===j)));
   $('world').setAttribute('aria-label',s.name+'，'+s.effect+'，双指缩放');
@@ -239,7 +246,9 @@
   setClock:chime.setClock,
   active(value){
    active=value;chime.active(value);
-   if(active){resize();tip()}else clearTimeout(tipTimer);
+   if(active){resize();tip()}else{
+    clearTimeout(tipTimer);sky.suspend();hd?.suspend();people?.suspend()
+   }
    animate()
   },
   insets(s){

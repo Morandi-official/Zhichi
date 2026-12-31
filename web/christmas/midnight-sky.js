@@ -60,7 +60,7 @@
   resize(w,h){
    this.w=w;this.h=h;
    if(!(w>0&&h>0)||!this.c)return;
-   const scale=min(2.25,window.devicePixelRatio||1,sqrt(1700000/(w*h)));
+   const scale=min(window.devicePixelRatio||1,sqrt(8400000/(w*h)),4096/max(w,h));
    const width=max(1,floor(w*scale)),height=max(1,floor(h*scale));
    if(this.canvas.width!==width||this.canvas.height!==height){
     this.canvas.width=width;this.canvas.height=height

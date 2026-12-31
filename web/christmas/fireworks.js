@@ -9,7 +9,7 @@ window.FestivalSky = function(canvas) {
  const rand=random(20270101),sprites=new Map();
  const gold='#ffbe55',pearl='#ffedd1',pink='#ff6176',ice='#80dcff',lilac='#dbacff';
  function glow(color,x,y,r,a){
-  if(a<.012||x<-r||x>w+r||y<-r||y>h+r)return;
+  if(a<.012||x<left-r||x>right+r||y<top-r||y>bottom+r)return;
   let s=sprites.get(color);
   if(!s){
    s=document.createElement('canvas');s.width=s.height=96;
@@ -21,6 +21,8 @@ window.FestivalSky = function(canvas) {
  }
  function line(c,a,d,x,y,u,v){
   if(a<.014)return;
+  if(d>0 && ((x<left-d&&u<left-d)||(x>right+d&&u>right+d)||
+     (y<top-d&&v<top-d)||(y>bottom+d&&v>bottom+d)))return;
   ctx.globalAlpha=clamp(a);ctx.strokeStyle=c;ctx.lineWidth=d;
   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke()
  }
@@ -32,10 +34,16 @@ window.FestivalSky = function(canvas) {
   return [u*k,ring?v*k*(i%2?.76:.42)+u*.35:v*k,z,rand()*.74+.81,rand()*tau,rand()]
  }));
  let w=0,h=0,unit=1,scale=1,water=0,axis=0,moonY=0,simple=false;
- let bursts=[],quality=1,last=0,slow=0;
+ let bursts=[],quality=1,last=0,slow=0,healthy=0;
+ let zoom=1,panX=0,panY=0,left=0,right=0,top=0,bottom=0;
+ function project(z,x,y){
+  zoom=z;panX=((1-z)*.5+x)*w;panY=((1-z)*.5+y)*h;
+  left=-panX/z;top=-panY/z;right=left+w/z;bottom=top+h/z
+ }
  function size(){
-  // Keep the overlay independent of the sharp, full-resolution scenery.
-  const d=min(devicePixelRatio||1,2.2,Math.sqrt(1740000/(w*h)))*quality;
+  // Fixed physical viewport even at 4x. Reproject before rasterization;
+  // never allocate a 4w x 4h bitmap or stretch a low-res particle texture.
+  const d=min(devicePixelRatio||1,Math.sqrt(8400000/(w*h)),4096/max(w,h));
   const width=Math.round(w*d),height=Math.round(h*d);
   if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
   ctx.setTransform(width/w,0,0,height/h,0,0);
@@ -69,7 +77,7 @@ window.FestivalSky = function(canvas) {
   glow(c,x,y,r*(.71+dt),.29*exp(-2*t));glow(pearl,x,y,r*.75,exp(-10*t));
   ripple(t,x,c,.7*clamp(1-t*.55),r*1.28);
   let n=touch?180:143;
-  if(quality<1||bursts.length>2)n=105;
+  if((quality<1&&zoom<1.5)||bursts.length>2)n=105;
   const rays=shells[kind],gravity=willow?.175:.112;
   for(let i=0;i<n;i++){
    const [u,v,z,length,phase,shade]=rays[i],life=length*(willow?1.66:1.26);
@@ -78,9 +86,14 @@ window.FestivalSky = function(canvas) {
    const px=x+m*u+t*t*r*.019,py=y+m*v+gravityY*t*t;
    const flicker=.74+.26*cos(phase+t*(14+shade*12)),a=clamp((life-t)*2.4)*flicker;
    const color=shade>.61?c2:c;
-   const width=(.62+shade*.82)*scale;
+   const width=(.62+shade*.82)*scale/pow(zoom,.32);
    line(color,a*.91,width,px,py,x+m0*u+t*t*r*.019,y+m0*v+gravityY*(t-trail)**2);
    glow(color,px,py,width*3.65,a);
+   if(zoom>1.25){
+    // A tapered hot core and a finer fading tail become visible on close-up.
+    const core=a*clamp((zoom-1.25)*.8);
+    line(pearl,core*.86,width*.38,px,py,px+(m0-m)*u*.38,py+((m0-m)*v+gravityY*trail*(trail-2*t))*.38)
+   }
    if(i%3===1&&t>.15&&t<1.9){
     // A cooling tail with three points on the same ballistic path, so the
     // trails never slide sideways at low refresh rates.
@@ -105,6 +118,7 @@ window.FestivalSky = function(canvas) {
    const [u,v,z,f]=dust[i+31],phase=fract(v+t*(.027+.019*z)),a=clamp(phase*8)*clamp((1-phase)*4);
    const x=w*(.21+u*.52+phase*.12+.016*sin(t*.69+f)),y=h*(.453-.34*phase);
    const size=(.36+z*z*.96)*scale;
+   if(x<left-size*15||x>right+size*15||y<top-size*15||y>bottom+size*15)continue;
    glow(gold,x,y,size*14,a*(.48+.075*sin(t*9+f)));
    ctx.save();ctx.translate(x,y);ctx.rotate(.135*sin(t*1.6+f));ctx.scale(size,size);
    ctx.globalAlpha=a*.89;ctx.fillStyle='#de4a20';
@@ -112,7 +126,13 @@ window.FestivalSky = function(canvas) {
    ctx.quadraticCurveTo(-2.89,-4.6,0,-4.6);ctx.quadraticCurveTo(2.89,-4.6,2.76,-2.2);
    ctx.lineTo(1.91,3);ctx.closePath();ctx.fill();
    ctx.fillStyle='#ffb949';ctx.fillRect(-1.62,-2,3.24,4.5);
-   ctx.fillStyle='#fff2ba';ctx.fillRect(-1.17,.11,2.34,2.39);ctx.restore()
+   ctx.fillStyle='#fff2ba';ctx.fillRect(-1.17,.11,2.34,2.39);
+   if(zoom>1.3){
+    ctx.fillStyle='#9f331d';ctx.fillRect(-1.84,2.67,3.68,.38);
+    ctx.fillStyle='#fff1ae';ctx.fillRect(-1.91,-3.35,3.82,.22);
+    ctx.fillStyle='#ff8621';ctx.fillRect(-.17,3,.34,1.48)
+   }
+   ctx.restore()
   }
  }
  function meteor(x,y,r,u){
@@ -131,7 +151,13 @@ window.FestivalSky = function(canvas) {
   ctx.save();ctx.translate(x,y);ctx.rotate(rot);ctx.scale(s,s*(.63+.32*cos(rot*2)));
   ctx.fillStyle='#9c3051';ctx.globalAlpha=a*.5;ctx.beginPath();
   ctx.moveTo(-3.6,.2);ctx.bezierCurveTo(-2,-6,5,-5,4,0);ctx.bezierCurveTo(4,5,-1,4,-3.6,.2);
-  ctx.fill();ctx.translate(-.4,-1.4);ctx.fillStyle=sin(rot)>.1?'#ffc5bb':'#f18b97';ctx.globalAlpha=a;ctx.fill();ctx.restore()
+  ctx.fill();ctx.translate(-.4,-1.4);ctx.fillStyle=sin(rot)>.1?'#ffc5bb':'#f18b97';ctx.globalAlpha=a;ctx.fill();
+  if(zoom>1.35){
+   ctx.strokeStyle='#fff7d6';ctx.lineWidth=.29;ctx.globalAlpha=a*.86;
+   ctx.beginPath();ctx.moveTo(-3.4,.1);ctx.quadraticCurveTo(-1.6,-3.8,2,-2.6);ctx.stroke();
+   ctx.strokeStyle='#c55a69';ctx.beginPath();ctx.moveTo(-3.1,.15);ctx.quadraticCurveTo(.3,1,2.85,-.72);ctx.stroke()
+  }
+  ctx.restore()
  }
  function birds(t,x,y,count,seed){
   // Two wings fold at the wrists with a small phase lag. Each bird has its
@@ -154,7 +180,9 @@ window.FestivalSky = function(canvas) {
     ctx.beginPath();ctx.moveTo(1,.1);
     ctx.quadraticCurveTo(wing*.5,bend*6-2,wing,tip-.9);
     ctx.quadraticCurveTo(wing*.62,tip+1,-.8,.88);ctx.fill();
-    line('#ffebc2',fade*.88,.58,wing*.52,bend*4-1.15,wing,tip-.9)
+    // Wing coordinates are local, outside the world-space line culler.
+    ctx.globalAlpha=fade*.88;ctx.strokeStyle='#ffebc2';ctx.lineWidth=.58;
+    ctx.beginPath();ctx.moveTo(wing*.52,bend*4-1.15);ctx.lineTo(wing,tip-.9);ctx.stroke()
    }
    ctx.restore()
   }
@@ -164,10 +192,18 @@ window.FestivalSky = function(canvas) {
   simple=reduced;
   // Only count sustained foreground jank, never an app switch or archive visit.
   if(last>0&&t>last&&t-last<.18&&!simple){
-   slow=max(0,slow+(t-last>.028?1:-.4));
-   if(slow>22&&quality===1){quality=.74;size();slow=0}
+   const delta=t-last;
+   slow=max(0,slow+(delta>.038?1:-.55));
+   if(slow>22&&quality===1){quality=.74;slow=healthy=0}
+   else if(quality<1){
+    healthy=delta<.027?healthy+1:max(0,healthy-3);
+    if(healthy>=90){quality=1;slow=healthy=0}
+   }
   }
-  last=t;ctx.clearRect(0,0,w,h);
+  last=t;
+  ctx.resetTransform();ctx.clearRect(0,0,canvas.width,canvas.height);
+  const sx=canvas.width/w,sy=canvas.height/h;
+  ctx.setTransform(sx*zoom,0,0,sy*zoom,panX*sx,panY*sy);
   water=geo.water;axis=geo.x;moonY=geo.y;
   const radius=min(w*.24,h*.184),glint=scale*1.1;
   ctx.globalCompositeOperation='lighter';
@@ -233,5 +269,8 @@ window.FestivalSky = function(canvas) {
   }
   ctx.globalAlpha=1
  }
- return {draw,flash,clear(){bursts=[]},resize(width,height){w=width;h=height;if(w&&h)size()}}
+ return {draw,flash,project,clear(){bursts=[];slow=last=healthy=0;quality=1},
+  resize(width,height){w=width;h=height;if(w&&h){size();project(1,0,0)}},
+  suspend(){last=0;canvas.width=canvas.height=1}
+ }
 };
