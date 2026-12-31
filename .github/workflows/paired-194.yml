@@ -8,11 +8,11 @@ env:
   CLIENT_SHA: 605217936086b2a5dc5d6d054c2eb8832a4400b1
 jobs:
   android:
-    if: github.event.before == '0000000000000000000000000000000000000000' && github.actor == 'Morandi-official' && github.repository == 'Morandi-official/Zhichi'
+    if: github.actor == 'Morandi-official' && github.repository == 'Morandi-official/Zhichi'
     strategy:
       fail-fast: false
       matrix:
-        mode: [pair, marker]
+        mode: [rotation, motion720]
     runs-on: ubuntu-24.04
     timeout-minutes: 14
     steps:
@@ -24,8 +24,8 @@ jobs:
         run: |
           set -euo pipefail
           measure=false
-          if [[ "${{ matrix.mode }}" == marker ]]; then measure=true; fi
-          env -i SHORT_PROBE=true LATENCY_PROBE="$measure" ROTATION_AB=false MARKER_MODE=stages MARKER_HEIGHT=1080 \
+          if [[ "${{ matrix.mode }}" == motion720 ]]; then measure=true; fi
+          env -i SHORT_PROBE=false LATENCY_PROBE="$measure" ROTATION_AB=true MARKER_MODE=stages MARKER_HEIGHT=720 \
             TEST_DECODER=production GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
             RUNNER_TEMP="$RUNNER_TEMP" HOME="$HOME" LANG=C.UTF-8 ANDROID_HOME="$ANDROID_HOME" \
             PATH="$JAVA_HOME_21_X64/bin:/usr/bin:$PATH" JAVA_HOME="$JAVA_HOME_21_X64" \
@@ -42,7 +42,7 @@ jobs:
       - name: Record concurrent browser call and screen metrics
         run: env -i ADAPTER=webview QUALITY=full STRICT=false SHARE=live PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 bash ci/rtc-web/test.sh "$CLIENT_SHA"
   music:
-    if: github.actor == 'Morandi-official' && github.repository == 'Morandi-official/Zhichi'
+    if: github.event.before == '0000000000000000000000000000000000000000' && github.actor == 'Morandi-official' && github.repository == 'Morandi-official/Zhichi'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
