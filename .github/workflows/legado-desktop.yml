@@ -1,0 +1,44 @@
+name: Legado desktop fullscreen
+on:
+  push:
+    branches: [zhichi-admin-recovery]
+    paths:
+      - '.github/workflows/legado-desktop.yml'
+      - 'web-reader/tests/desktop_fullscreen.py'
+      - 'legado-web/src/hooks/fullscreen.ts'
+      - 'legado-web/src/components/FullscreenToggle.vue'
+permissions:
+  contents: read
+jobs:
+  browser:
+    if: github.repository == 'Morandi-official/Zhichi' && github.actor == 'Morandi-official'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025,macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /legado-web/
+            /web-reader/tests/desktop_fullscreen.py
+          sparse-checkout-cone-mode: false
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+        working-directory: legado-web
+      - run: npm run build-only
+        working-directory: legado-web
+      - name: Enable Safari in disposable macOS job
+        if: runner.os == 'macOS'
+        run: sudo safaridriver --enable
+      - name: Check installed browser on a loopback fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          py=.venv/bin/python
+          if [[ "$RUNNER_OS" = Windows ]];then py=.venv/Scripts/python.exe;fi
+          "$py" -m pip install --disable-pip-version-check -q selenium==4.35.0
+          "$py" -IB web-reader/tests/desktop_fullscreen.py
