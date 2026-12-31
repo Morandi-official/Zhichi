@@ -33,6 +33,7 @@ with sync_playwright() as a:
   assert p.inner_text('#chime-number')==str(n)
  seek(0)
  assert p.locator('.chime-wish').is_visible()
+ assert p.inner_text('.chime-wish p')=='岁岁有今朝，年年有小驰。'
  p.touchscreen.tap(155,320)
  assert not p.locator('.chime-tap').is_visible()
  seek(2320)

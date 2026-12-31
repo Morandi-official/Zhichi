@@ -2009,7 +2009,7 @@ body:has(#carTogether:not([hidden],.car-detail)){--car-toast-bottom:calc(max(15p
 #ny-update h2{font:700 clamp(22px,6vw,29px)/1.38 "Noto Serif CJK SC",serif;letter-spacing:.09em;margin:0;color:#fff3d3;text-shadow:0 2px 12px #081531}
 #ny-update .ny-ann-copy{padding:18px 23px 21px}
 #ny-update p{font-size:15px;margin:0}
-#ny-update .ny-ann-date{margin:12px 0 20px;padding-left:11px;border-left:2px solid #d7984c;font-size:14px;color:#884125}
+#ny-update .ny-ann-note{margin:12px 0 20px;padding-left:11px;border-left:2px solid #d7984c;font-size:14px;color:#884125}
 #ny-update .ny-ann-copy>div{display:flex;gap:10px}
 #ny-update button{appearance:none;flex:1;min-height:46px;background:#f4e9dd;color:#654334;border:0;font-size:15px;font-weight:650;border-radius:28px;cursor:pointer}
 #ny-update .ny-ann-enter{flex:1.52;color:#fff9e6;background:linear-gradient(140deg,#b54a2c,#942732);box-shadow:inset 0 0 0 1px #89221450,0 3px 10px #9427321a}
@@ -2021,5 +2021,5 @@ body:has(#carTogether:not([hidden],.car-detail)){--car-toast-bottom:calc(max(15p
  #ny-update h2{font-size:clamp(15px,3.2vw,21px);letter-spacing:.04em;text-wrap:balance}
  #ny-update .ny-ann-copy{padding:16px 18px}
  #ny-update p{font-size:14px}
- #ny-update .ny-ann-date{margin:9px 0 14px}
+ #ny-update .ny-ann-note{margin:9px 0 14px}
 }

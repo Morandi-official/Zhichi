@@ -906,11 +906,11 @@ if(dayNative){
  }
  window.addEventListener('duoAuthorized',openProfile);openProfile()
 }
-if(typeof __DUO_BUILD__==='number'&&__DUO_BUILD__===190)newYearNotice({
+if(typeof __DUO_BUILD__==='number'&&__DUO_BUILD__===191)newYearNotice({
  upgrade:prior!==firstInstall||installation?.hasBackup,
  locked:()=>membership.locked(),
  available:()=>!session&&!party.tree&&!cinema.active&&!dialog&&s.page==='home',
- open:()=>party.openTree(),clock:()=>cinema.clock.at(now())
+ open:()=>party.openTree()
 });
 if(typeof __PLAY_HOST__==='undefined')window.arcadeQA={party,live,cinema,get phone(){return phone},get session(){return session},get room(){return s.room},get game(){return session?.g},get page(){return s.page},link,frame,handle,visibility,startPractice,go:goto};
 }
