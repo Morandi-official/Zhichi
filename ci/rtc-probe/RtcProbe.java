@@ -483,6 +483,76 @@ public final class RtcProbe extends Activity {
         });
         stage.addView(external,new FrameLayout.LayoutParams(196,248));
     }
+    // Pair-only synthetic bytes over the production negotiated SCTP lane.
+    // Timestamp from sender enqueue through the guest's validated callback.
+    // No WebCodecs playback, camera pixels, user media or room credentials.
+    private MusicProof musicProof;
+    private final class MusicProof implements MusicLane.Sink,Runnable {
+        private final MusicLane host=peers[0].music,guest=peers[1].music;
+        private final String sid="1000000000000000000000000000000"+round;
+        private final int[] delays=new int[1024];
+        private final long start=SystemClock.elapsedRealtime();
+        private long due,renew,lastAck;
+        private int offered,received,highest,invalid,late,requested=-1;
+        private boolean closed,confirmed;
+        @Override public void run(){
+            if(finished||stopping||phase!=6||closed)return;
+            long now=SystemClock.elapsedRealtime();
+            if(now>=renew){
+                host.scope(sid,null,0,false);
+                guest.scope(sid,this,0,false);
+                renew=now+400;
+            }
+            int hz=host.rate();
+            confirmed|=host.live();
+            if(hz<=0){ui.postDelayed(this,25);return;}
+            int repair=host.key();
+            boolean idr=repair!=requested||offered%60==0;
+            requested=repair;
+            // A small multi-fragment packet, with occasional larger bursts.
+            // Never catch up with a train of stale access units.
+            java.nio.ByteBuffer b=java.nio.ByteBuffer.allocate(idr?12000:2048);
+            b.putInt(0x4d555331).putInt(++offered).putLong(now);
+            b.putInt(b.capacity()-4,offered^0x5a5a);
+            host.publish(sid,b.array(),1280,720,hz,idr,0);
+            long at=SystemClock.uptimeMillis();
+            due=Math.max(at*1000,due)+1000000L/hz;
+            ui.postAtTime(this,due/1000);
+        }
+        @Override public synchronized void show(String session,byte[] packet){
+            if(closed)return;
+            long now=SystemClock.elapsedRealtime();
+            if(!sid.equals(session)||packet==null||packet.length<47){invalid++;return;}
+            java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(packet);
+            int seq=b.getInt(21),number=b.getInt(35);
+            long ms=now-b.getLong(39);
+            if(number<=highest||ms<0||b.getInt(31)!=0x4d555331||
+                    packet.length!=(b.get(25)==1?12031:2079)||
+                    b.getInt(packet.length-4)!=(number^0x5a5a)||received>=delays.length){
+                invalid++;return;
+            }
+            highest=number;
+            delays[received++]=(int)ms;
+            if(ms>=200)late++;
+            if(received==1||now-lastAck>=95){
+                lastAck=now;
+                guest.scope(sid,this,seq,false);
+            }
+        }
+        synchronized void finishProof(){
+            closed=true;
+            ui.removeCallbacks(this);
+            confirmed|=host.live();
+            host.scope("",null,0,false);
+            guest.scope("",null,0,false);
+            java.util.Arrays.sort(delays,0,received);
+            int p95=received==0?-1:delays[(95*received-1)/100];
+            int max=received==0?-1:delays[received-1];
+            cap("music round="+round+" offered="+offered+" received="+received+
+                    " live="+(confirmed?1:0)+" p95Ms="+p95+" maxMs="+max+" ge200="+late+
+                    " invalid="+invalid+" spanMs="+(SystemClock.elapsedRealtime()-start));
+        }
+    }
     private void check(){
         if(finished||stopping)return;
         int fps=window.visibleFps();
@@ -496,6 +566,7 @@ public final class RtcProbe extends Activity {
             if(round==1&&!soak)sampleVsync();
             if(soak){startSoak();return;}
             phase=6;
+            musicProof=new MusicProof();musicProof.run();
             inputGaps.start();decodedGaps.start();startRates();
             for(int i=0;i<4;i++){
                 final int height=i%2==0?0:1080;
@@ -514,6 +585,7 @@ public final class RtcProbe extends Activity {
             }
         } else if(phase==7){
             stopRates(null);
+            musicProof.finishProof();musicProof=null;
             Log.i(TAG,"MEASURE round="+round+" opens="+opened+" source="+inputGaps.stop()+" sink="+decodedGaps.stop());
             if(opened!=1){fail("redundant-open");return;}
             phase=1;

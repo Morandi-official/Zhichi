@@ -13,7 +13,7 @@ unzip -p "$aar" classes.jar >rtc.jar
 unzip -p "$aar" "jni/${native#lib/}" >"$native"
 echo '07448a43dc6631a29698f26f8a337af94c4fe24edc5986465624daa42b048686  rtc.jar' | sha256sum -c -
 echo "ef2dc44b37e826464022965daf9c8bf1c4d25efa7d9f0b8d692c6c90fc9ea80b  $native" | sha256sum -c -
-java_files=("$src"/Rtc{Camera,Engine,Meter,Pace,Window}.java "$src"/PlaybackLevel.java "$src"/Car{Stage,Window}.java)
+java_files=("$src"/Rtc{Camera,Engine,Meter,Pace,Window}.java "$src"/PlaybackLevel.java "$src"/Car{Stage,Window,Motion}.java "$src"/MusicLane.java "$src"/BtEncoder.java)
 if [[ -f "$src/RoomLink.java" ]]; then java_files+=("$src/RoomLink.java"); fi
 probe="$fixture/RtcProbe.java"
 if [[ "${LATENCY_PROBE:-false}" == true ]]; then
@@ -115,6 +115,11 @@ for perm in CAMERA RECORD_AUDIO; do
     adb shell pm grant "$pkg" "android.permission.$perm"
 done
 exercise 'PASS native pair' 130
+if [[ "${SHORT_PROBE:-false}" == true ]]; then
+    for round in 1 2; do
+        grep -Eq "^MEASURE music round=$round offered=[1-9][0-9]* received=[1-9][0-9]* live=1 .* invalid=0 " probe.log
+    done
+fi
 adb shell am force-stop "$pkg"
 if [[ "${SHORT_PROBE:-false}" == true ]]; then
     echo 'Short capability check only. Soak NOT tested.'
