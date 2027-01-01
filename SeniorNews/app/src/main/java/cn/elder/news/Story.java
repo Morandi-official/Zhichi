@@ -4,6 +4,14 @@ package cn.elder.news;
 public final class Story {
     public final String title, source, date, url, image, authorId;
 
+    // Source dates use either MM-dd or yyyy-MM-dd. Avoid regular expressions during scrolling.
+    String shortDate(){
+        if(date.length()>4&&date.startsWith("20")&&date.charAt(4)=='-'
+                &&Character.isDigit(date.charAt(2))&&Character.isDigit(date.charAt(3)))
+            return date.substring(5);
+        return date;
+    }
+
     public Story(String title, String source, String date, String url) {
         this(title,source,date,url,"");
     }

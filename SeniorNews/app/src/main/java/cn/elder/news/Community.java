@@ -19,7 +19,8 @@ final class Community {
         +"点击领取|买一送|限时优惠|商品橱窗|购物车|促销|直播间|加微信|返现|好物推荐|领券|优惠券|公众号|购买链接|链接在|保健品|治疗秘方|用药建议|免费问诊|投资建议|买入信号|"
         +"包赚|荐股|稳赚|内部消息|转发扩散|赶快转发|未经证实|网传|据说|小道消息|惊天内幕|煽动仇恨|"
         +"仇[男女]|看完血压|全网炸|最后一张亮了|文末有惊喜|展开全文|点击查看全文|未完待续");
-    static boolean post(Story s){return s!=null&&s.url.matches("https://www\\.toutiao\\.com/w/[1-9][0-9]{12,20}/");}
+    private static final java.util.regex.Pattern STORY_URL=java.util.regex.Pattern.compile("https://www\\.toutiao\\.com/w/[1-9][0-9]{12,20}/");
+    static boolean post(Story s){return s!=null&&STORY_URL.matcher(s.url).matches();}
     private static boolean safe(String s){
         return !UNSAFE.matcher(s.replaceAll("[\\s\\p{Z}\\p{Cf}]+","")).find()&&!Feeds.isAd(s);
     }

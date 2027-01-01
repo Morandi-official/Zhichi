@@ -38,7 +38,15 @@ public class ReaderTest extends InstrumentationTestCase {
         }
         return null;
     }
-    private View button(String name){return find(a.getWindow().getDecorView(),name);}
+    private View button(String name){
+        try{
+            java.lang.reflect.Field field=MainActivity.class.getDeclaredField("modal");
+            field.setAccessible(true);
+            android.app.Dialog dialog=(android.app.Dialog)field.get(a);
+            Window window=dialog!=null&&dialog.isShowing()?dialog.getWindow():a.getWindow();
+            return find(window.getDecorView(),name);
+        }catch(ReflectiveOperationException e){throw new AssertionError(e);}
+    }
     private void click(String name){
         await(name+" present",()->button(name)!=null,45);
         ui(()->button(name).performClick());
@@ -53,7 +61,7 @@ public class ReaderTest extends InstrumentationTestCase {
         await(wide?"landscape":"portrait",()->a.wide==wide,70);
     }
     private void openTop(){
-        await("list",()->a.rows!=null&&a.rows.size()>=3,100);
+        await("list",()->a.rows!=null&&!a.rows.isEmpty(),100);
         await("visible story",()->button(a.rows.get(0).title)!=null,60);
         ui(()->{
             View v=button(a.rows.get(0).title);
@@ -61,6 +69,40 @@ public class ReaderTest extends InstrumentationTestCase {
             parent.performItemClick((View)v.getParent(),0,0);
         });
         await("online body",()->a.body!=null&&a.body.length()>=35,120);
+    }
+    /** This path is also available on a new phone before any feed has loaded. */
+    public void testDisplaySettings(){
+        SharedPreferences prefs=Paper.get(getInstrumentation().getTargetContext()).prefs;
+        int size=prefs.getInt("font",1),weight=prefs.getInt("font.weight",1);
+        boolean contrast=prefs.getBoolean("font.contrast",false);
+        try{
+            new ReadingStyle(0,false).save(prefs,1);
+            launch();rotate(false);
+            click("设置");click("字体与配色");click("超大");click("特粗");click("高对比");
+            click("取消");
+            assertEquals(1,prefs.getInt("font",-1));
+            assertEquals(0,ReadingStyle.load(prefs).weight);
+            assertFalse(ReadingStyle.load(prefs).contrast);
+
+            click("设置");click("字体与配色");click("特大");click("加粗");click("高对比");
+            rotate(true);
+            await("keep draft through rotation",()->button("特大")!=null&&button("特大").isSelected()
+                &&button("加粗").isSelected()&&button("高对比").isSelected(),30);
+            click("确定");
+            assertEquals(2,prefs.getInt("font",-1));
+            assertEquals(1,ReadingStyle.load(prefs).weight);
+            assertTrue(ReadingStyle.load(prefs).contrast);
+            click("字体");
+            ui(()->{
+                assertTrue(button("特大").isSelected());
+                assertTrue(button("加粗").isSelected());
+                assertTrue(button("高对比").isSelected());
+            });
+            click("取消");
+        }finally{
+            if(a!=null)ui(a::finish);
+            new ReadingStyle(weight,contrast).save(prefs,size);
+        }
     }
     public void testNews() throws Exception{
         launch();rotate(false);
@@ -110,7 +152,7 @@ public class ReaderTest extends InstrumentationTestCase {
         },150);
         rotate(true);assertEquals(target.url,a.selected.url);assertEquals(full.text,a.body);
         rotate(false);assertEquals(target.url,a.selected.url);assertEquals(full.text,a.body);
-        click("‹ 返回");click("综合");
+        click("‹ 返回");click("设置");click("新闻来源");click("综合");
         for(String name:Feeds.sources()){
             await("feed "+name,()->!p.feed(name).isEmpty(),125);
             List<Story> l=p.feed(name);
@@ -131,14 +173,17 @@ public class ReaderTest extends InstrumentationTestCase {
         Story before=a.selected;String body=a.body;
         rotate(true);assertSame(before,a.selected);assertEquals(body,a.body);
         rotate(false);assertSame(before,a.selected);assertEquals(body,a.body);
-        if(!p.saved(before))click("收藏");
-        assertTrue(p.saved(before));
-        click("‹ 返回");click("接着读");
+        ui(()->{
+            assertNull(button("收藏"));assertNull(button("已收藏"));
+            assertNotNull(button("字体"));assertNotNull(button("下一篇"));
+        });
+        click("‹ 返回");click("设置");click("最近读过");
+        openTop();
         await("resume reading",()->a.selected!=null&&a.selected.url.equals(before.url)&&body.equals(a.body),80);
-        click("‹ 返回");click("头条");
+        click("‹ 返回");click("‹ 头条");
         await("full news list",()->a.rows.size()>0&&Headlines.full(a.rows.get(0)),80);
         Log.i(tag,"full news list "+a.rows.size());
-        click("综合");ui(a::finish);
+        click("设置");click("新闻来源");click("综合");ui(a::finish);
     }
     public void testPlayback()throws Exception{
         launch();rotate(false);

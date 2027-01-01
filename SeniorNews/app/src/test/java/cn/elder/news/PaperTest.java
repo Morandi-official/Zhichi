@@ -6,6 +6,11 @@ import java.util.*;
 
 public class PaperTest {
     private Story s(String title,String id){return new Story(title,"来源","今天",id);}
+    @Test public void compactDatesKeepLocalDatesAndTimesIntact(){
+        assertEquals("04-27 16:03",new Story("报道","来源","2026-04-27 16:03","a").shortDate());
+        for(String d:new String[]{"04-27","今天","15:00","20xx-01-01",""})
+            assertEquals(d,new Story("报道","来源",d,"a").shortDate());
+    }
     @Test public void cacheRoundTripAndEmptyCache(){
         Story a=s("湖畔公园重新开放","a");
         List<Story> single=Collections.singletonList(a);
