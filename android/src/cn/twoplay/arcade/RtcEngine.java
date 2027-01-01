@@ -65,6 +65,8 @@ final class RtcEngine {
     private RtcCamera camera;
     private boolean caller,remoteSet,negotiating,connected,voice;
     private boolean muted,hot,busy,stats,video=true,front=true;
+    private boolean motion,motionBlocked;
+    private int motionPressure;
     private double volume=1;
     private int requested,qualityEpoch,disconnects;
     private final RtcPace pace=new RtcPace();
@@ -229,7 +231,8 @@ final class RtcEngine {
                         // During startup SDP can finish before the first frame.
                         // Do not issue the same encoder configuration twice.
                         applyRate();
-                        emit("camera",object("video",true,"front",facing,"height",height,"fps",fps));
+                        emit("camera",object("video",true,"front",facing,"height",height,"fps",fps,
+                            "motionOffered",camera.motionOffered(),"motionActive",camera.recording()));
                         appliedFps=fps;
                     });
                 }
@@ -398,6 +401,7 @@ final class RtcEngine {
         video=o.optBoolean("video",video);
         front=o.optBoolean("front",front);
         muted=o.optBoolean("mute",muted);
+        motion=o.optBoolean("motion",motion);
         volume=PlaybackLevel.receiver(o.optDouble("volume",volume),volume);
         busy=o.optBoolean("busy",busy);
         hot=o.optBoolean("hot",hot);
@@ -415,7 +419,7 @@ final class RtcEngine {
 
     void update(JSONObject o){
         post(()->{
-            boolean enabled=video,wasFront=front,wasMuted=muted,wasHot=hot;
+            boolean enabled=video,wasFront=front,wasMuted=muted,wasHot=hot,wasMotion=motion;
             int old=requested,oldHeight=captureHeight(),oldFps=captureFps();
             double previousVolume=volume;
             read(o);
@@ -428,7 +432,9 @@ final class RtcEngine {
             // Auto and 1080p can request the same sensor stream, as can
             // several tiers when hot. Keep the sensor, EGL and pace history.
             // Explicit changes after a camera failure may still retry.
-            boolean retarget=(requested!=old || wasHot!=hot) &&
+            if(!motion||motion!=wasMotion)motionBlocked=false;
+            if(hot&&motion)motionBlocked=true;
+            boolean retarget=motion!=wasMotion || (requested!=old || wasHot!=hot) &&
                     (oldHeight!=captureHeight() || oldFps!=captureFps() || !camera.onPrimaryRequest());
             if (enabled!=video || video && (wasFront!=front || retarget)){
                 capture();
@@ -448,7 +454,8 @@ final class RtcEngine {
         }
         if (!allowed(Manifest.permission.CAMERA)){fail("permission");return;}
         pace.reset(SystemClock.elapsedRealtime());
-        camera.start(front,captureHeight(),captureFps());
+        motionPressure=0;
+        camera.start(front,captureHeight(),captureFps(),motion&&!motionBlocked&&!hot&&!busy);
         applyRate();
     }
 
@@ -519,6 +526,18 @@ final class RtcEngine {
         // still handles bandwidth adaptation and frame pacing.
         pace.sample(now,camera.height(),camera.fps(),meter.sourceFps,meter.txFps,
                 meter.reason,meter.implementation==RtcMeter.SOFTWARE,busy||meter.voicePressure||meter.easing(now));
+        if(camera.recording()){
+            boolean pressured=meter.voicePressure||meter.implementation==RtcMeter.SOFTWARE||
+                pace.fps(camera.fps())<=30||busy&&meter.txFps>0&&meter.txFps<40;
+            motionPressure=pressured?motionPressure+1:0;
+            if(!RtcRecordSurface.cool(activity)||motionPressure>=3){
+                // Retire the additional codec pair. No automatic loop of
+                // expensive camera probes. The user may select motion again.
+                motionBlocked=true;
+                capture();
+                return;
+            }
+        }
         // No binder work for an unchanged plan. Retry a rejected parameter
         // update at the next measurement rather than leaving a stale ceiling.
         applyRate();

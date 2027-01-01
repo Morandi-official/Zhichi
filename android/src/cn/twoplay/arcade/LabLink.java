@@ -43,7 +43,14 @@ final class LabLink {
         byte[] result=new byte[n];in.readFully(result);
         return new JSONObject(new String(result,StandardCharsets.UTF_8));
     }
-    private void problem(){main.post(()->{if(!closed)fail.run();});}
+    private void problem(int phase){
+        main.post(()->{
+            if(!closed){
+                LabStats.line("PROBE kind=usbfailed phase="+phase);
+                fail.run();
+            }
+        });
+    }
     private void sync() throws Exception{
         long[] offsets=new long[14],rtt=new long[14];
         for(int i=0;i<rtt.length;i++){
@@ -65,7 +72,7 @@ final class LabLink {
         @Override public void run(){
             if(closed)return;
             try{sync();work.postDelayed(this,20000);}
-            catch(Exception e){problem();}
+            catch(Exception e){problem(1);}
         }
     };
     void open(LabCall call,boolean offer){
@@ -75,6 +82,7 @@ final class LabLink {
                 socket.open();
                 JSONObject settings=exchange("setup","");
                 int p=socket.port();
+                LabStats.line("PROBE kind=usbendpoint dynamic="+(p>=49152?1:0));
                 if(p<1024||p>65535)throw new IllegalStateException();
                 String user=settings.getString("name"),proof=settings.getString("proof");
                 if(!user.matches("[0-9a-f]{16}")||!proof.matches("[0-9a-f]{40}"))throw new IllegalStateException();
@@ -85,10 +93,10 @@ final class LabLink {
                 main.post(()->{
                     if(closed)return;
                     try{call.start(offer);}
-                    catch(RuntimeException e){problem();return;}
+                    catch(RuntimeException e){problem(2);return;}
                     if(!offer)receive(true,0);
                 });
-            }catch(Exception e){problem();}
+            }catch(Exception e){problem(3);}
         });
     }
     private void receive(boolean offer,int attempt){
@@ -102,7 +110,7 @@ final class LabLink {
                 SessionDescription desc=new SessionDescription(
                     offer?SessionDescription.Type.OFFER:SessionDescription.Type.ANSWER,sdp);
                 main.post(()->{if(!closed)client.accept(desc);});
-            }catch(Exception e){problem();}
+            }catch(Exception e){problem(4);}
         },attempt==0?0:100);
     }
     private static boolean video(String sdp){
@@ -117,12 +125,16 @@ final class LabLink {
         work.post(()->{
             try{
                 if(closed)return;
-                if(!video(desc.description))throw new IllegalStateException();
+                if(!video(desc.description)){
+                    LabStats.line("PROBE kind=usbdescription video="+(desc.description.contains("\nm=video ")?1:0)+
+                        " relay="+(desc.description.contains(" typ relay")?1:0));
+                    throw new IllegalStateException();
+                }
                 boolean offer=desc.type==SessionDescription.Type.OFFER;
                 if(!exchange(offer?"offer":"answer",desc.description).getBoolean("ok"))
                     throw new IllegalStateException();
                 if(offer)receive(false,0);
-            }catch(Exception e){problem();}
+            }catch(Exception e){problem(5);}
         });
     }
     void window(int seconds){
@@ -130,7 +142,7 @@ final class LabLink {
         work.post(()->{
             try{
                 if(!closed)exchange("window",at+","+seconds);
-            }catch(Exception e){problem();}
+            }catch(Exception e){problem(6);}
         });
     }
     int millis(long now){

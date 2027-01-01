@@ -9,6 +9,7 @@ root = Path('android/src/cn/twoplay/arcade')
 ecj = Path(os.environ.get('ECJ', 'tools/ecj.jar')).resolve(strict=True)
 src = (root / 'RtcWindow.java').read_text()
 src = src[src.index('final class RtcWindow'):].replace('android.graphics.Rect', 'Rect').replace('android.view.Surface', 'Target')
+src = src.replace('org.webrtc.', '').replace('android.os.Build', 'Build')
 stub = r"""
 import java.util.*;
 
@@ -52,6 +53,7 @@ class WebView extends View {
 class ViewGroup extends View {
  List<View> children=new ArrayList<>();
  void removeView(View v){children.remove(v);v.parent=null;}
+ void addView(View v,int i,FrameLayout.LayoutParams p){assert v.parent==null;v.parent=this;v.pos=p;children.add(i,v);}
  void addView(View v,FrameLayout.LayoutParams p){assert v.parent==null;v.parent=this;v.pos=p;children.add(v);}
 }
 class FrameLayout extends ViewGroup {
@@ -76,6 +78,20 @@ class TextureView extends View {
   boolean onSurfaceTextureDestroyed(SurfaceTexture s);void onSurfaceTextureUpdated(SurfaceTexture s);
  }
  TextureView(Object c){}void setOpaque(boolean b){}void setSurfaceTextureListener(SurfaceTextureListener l){}
+}
+class Build {static class VERSION {static int SDK_INT=35;}}
+class RendererCommon {enum ScalingType {SCALE_ASPECT_FILL,SCALE_ASPECT_FIT}}
+class SurfaceViewRenderer extends View implements VideoSink {
+ static int alive,reads;boolean secure,overlay;final Target target=new Target();
+ SurfaceViewRenderer(Object c){}
+ void setSecure(boolean value){secure=value;}
+ void setZOrderMediaOverlay(boolean value){overlay=value;}
+ void init(EglBase.Context c,Object options){assert secure&&overlay;alive++;}
+ void setScalingType(RendererCommon.ScalingType fit){}
+ void release(){assert --alive==0;}
+ public void onFrame(VideoFrame f){assert alive==1;reads++;}
+ SurfaceViewRenderer getHolder(){return this;}
+ Target getSurface(){return target;}
 }
 class Target {
  int releases;boolean valid=true;
@@ -209,11 +225,37 @@ public class Tile {
   window.musicSample(next,1,5,999);assert window.visibleFps()==-1&&window.viewMax==-1;
   local.onFrame(tall);assert preview.count==2&&preview.frame==tall;
   remote.onFrame(wide);assert main.frame==wide&&main.count==before+1;
+  JSONObject full=position(880,400,false).field("layer",true);
+  Build.VERSION.SDK_INT=30;
+  window.layout(full);assert !window.usesLayer()&&SurfaceViewRenderer.alive==0;
+  Build.VERSION.SDK_INT=35;
+  window.layout(full);assert window.usesLayer()&&SurfaceViewRenderer.alive==1;
+  SurfaceViewRenderer layer=(SurfaceViewRenderer)box.children.get(0);
+  int origin=main.count;
+  remote.onFrame(wide);
+  assert SurfaceViewRenderer.reads==1&&main.count==origin&&window.visibleFps()==-1;
+  assert layer.getVisibility()==View.VISIBLE&&partner.getVisibility()==View.GONE;
+  window.layout(position(880,400,false).field("layer",true).field("bottom",.5));
+  assert !window.usesLayer()&&layer.getVisibility()==View.GONE;
+  remote.onFrame(wide);assert main.count==origin+1;
+  window.layout(full);
+  Target overlay=new Target();window.musicSurface(overlay,120,210);
+  assert !window.usesLayer();remote.onFrame(tall);assert SurfaceViewRenderer.reads==1;
+  window.musicSurface(null,0,0);assert overlay.releases==1&&window.usesLayer();
+  // A surface can transiently disappear on rotation. Only persistent
+  // loss while receiving frames should fall back to the texture.
+  layer.target.valid=false;remote.onFrame(wide);assert window.usesLayer();
+  SystemClock.now+=220;layer.target.valid=true;remote.onFrame(wide);
+  SystemClock.now+=220;layer.target.valid=false;remote.onFrame(wide);assert window.usesLayer();
+  SystemClock.now+=440;remote.onFrame(wide);assert !window.usesLayer();
+  window.layout(full);assert !window.usesLayer()&&partner.getVisibility()==View.VISIBLE;
+  remote.onFrame(wide);assert main.count==origin+2;
+  System.out.println("PASS composed layer, partial clip, player handoff, persistent surface failure");
   Target late=new Target(),active=new Target();
   window.musicSurface(active,200,400);
   window.dispose();window.dispose();window.musicSurface(late,200,400);
   local.onFrame(wide);assert preview.count==2;
-  assert active.releases==1&&late.releases==1&&EglRenderer.active==0;
+  assert active.releases==1&&late.releases==1&&EglRenderer.active==0&&SurfaceViewRenderer.alive==0;
   System.out.println("PASS covered preview suppressed, first frame after return, late frame after disposal");
   System.out.println("PASS synthetic remote frame forwarded once, resized/replaced/released surfaces, return, late callback");
  }

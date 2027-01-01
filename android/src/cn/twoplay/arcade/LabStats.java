@@ -83,8 +83,13 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
             String s="L stage="+name+" n="+count+" unmatched="+unmatched;
             if(count>0){
                 long total=0;
-                for(int i=0;i<count;i++)total+=samples[i];
-                s+=" meanus="+total/count;
+                int late=0,veryLate=0;
+                for(int i=0;i<count;i++){
+                    total+=samples[i];
+                    if(samples[i]>200000)late++;
+                    if(samples[i]>400000)veryLate++;
+                }
+                s+=" meanus="+total/count+" gt200="+late+" gt400="+veryLate;
                 Arrays.sort(samples,0,count);
                 s+=" p50us="+q(50)+" p95us="+q(95)+" p99us="+q(99)+" maxus="+q(100);
             }
@@ -122,11 +127,11 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     long time(){return Math.max(0,SystemClock.elapsedRealtime()-start);}
     final class Pulse {
         final String name;
-        final int[] gaps=new int[90000];
+        final int[] gaps;
         int frames,prevCount,p,late,veryLate,worst,repeated;
-        long prior,warmPrev,total;
+        long prior,warmPrev,total,worstAt;
         int warmFrames,warmLate,warmVery,warmWorst;
-        Pulse(String n){name=n;}
+        Pulse(String n){name=n;gaps=new int[n.equals("sensor")?156000:90000];}
         void tick(){tick(System.nanoTime());}
         synchronized void tick(long ns){
             if(!timed){
@@ -152,7 +157,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
                     if(late<=240)line("HITCH stage="+name+" t="+time()+" gapus="+us);
                 }
                 if(value>400000000L)veryLate++;
-                worst=Math.max(worst,us);
+                if(us>worst){worst=us;worstAt=time();}
             }
             frames++;
             prior=ns;
@@ -166,7 +171,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
             Arrays.sort(gaps,0,p);
             line("G stage="+name+" n="+frames+" ms="+duration+" repeated="+repeated+" gaps="+p+" meanus="+(p>0?total/p:0)+
                     " p50us="+q(50)+" p95us="+q(95)+" p99us="+q(99)+
-                    " maxus="+worst+" gt200="+late+" gt400="+veryLate);
+                    " maxus="+worst+" maxAt="+worstAt+" gt200="+late+" gt400="+veryLate);
         }
     }
     void begin(){

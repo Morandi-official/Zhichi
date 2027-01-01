@@ -154,11 +154,25 @@ public final class MediaLabActivity extends Activity {
         if(results.length==1&&results[0]==PackageManager.PERMISSION_GRANTED)main.post(this::openCamera);
         else fail("permission");
     }
-    private final class Signal implements RtcCamera.Events,RtcCamera.FrameTimes {
+    private final class Signal implements RtcCamera.Events,RtcCamera.FrameTimes,RtcRecordSurface.Trace {
+        @Override public void opened(String name){
+            LabStats.line("PROBE kind=burst impl="+LabStats.impl(name)+" hw=1");
+        }
+        @Override public void configured(String name,int low,boolean paced){
+            LabStats.line("PROBE kind=fastdecode impl="+LabStats.impl(name)+" hw=1 low="+low+" smooth="+(paced?1:0));
+        }
+        @Override public void decoded(){stats.fastDecoded.tick();}
+        @Override public void output(){stats.fastRelease.tick();}
+        @Override public void dropped(int count){LabStats.line("PROBE kind=faststop skipped="+count);}
+        @Override public void packet(long pts){
+            stats.hwSensor.tick();stats.hwClock.tick(pts*1000L);
+            if(stats.timed)stats.fastToTexture.enter(pts,System.nanoTime());
+        }
         @Override public void started(boolean front,int h,int fps,int fast){
             if(stopped)return;
             LabStats.line("CAM w="+camera.width()+" h="+h+" fps="+fps+" fast="+fast+
                 " front="+(front?1:0)+" primary="+(camera.onPrimaryRequest()?1:0));
+            LabStats.line("PROBE kind=motion offered="+(camera.motionOffered()?1:0)+" active="+(camera.recording()?1:0));
             if(!front){fail("lens");return;}
             if(frontCall){
                 if(call!=null){fail("reopen");return;}
@@ -195,11 +209,12 @@ public final class MediaLabActivity extends Activity {
                 @Override public void onCapturerStopped(){}
                 @Override public void onFrameCaptured(VideoFrame f){
                     stats.texture.tick();stats.textureClock.tick(f.getTimestampNs());
+                    if(camera.recording()&&stats.timed)stats.fastToTexture.leave(f.getTimestampNs()/1000L,System.nanoTime());
                     LabCall c=call;
                     if(c!=null)c.onCameraFrame(f,false);
                 }
             },new Signal());
-            camera.start(true,height,rate);
+            camera.start(true,height,rate,"motion".equals(opt("path")));
         }catch(RuntimeException|LinkageError e){fail("capture");}
     }
     private void startCall(){
@@ -264,7 +279,11 @@ public final class MediaLabActivity extends Activity {
             data.put("remote",true).put("local",!small).put("mirror",true).put("mini",small);
             data.put("x",small?.63:0).put("y",small?.03:0).put("w",small?.34:1).put("h",small?.25:1);
             data.put("right",1).put("bottom",1).put("mx",.69).put("my",.025).put("mw",.28).put("mh",.22);
+            if("native".equals(opt("view")))data.put("layer",true);
             window.layout(data);
+            if("native".equals(opt("view")))root.post(()->{
+                if(!stopped&&window!=null)LabStats.line("PROBE kind=actualLayer active="+(window.usesLayer()?1:0));
+            });
         }catch(Exception e){fail("layout");}
     }
     private final class Motion extends View {

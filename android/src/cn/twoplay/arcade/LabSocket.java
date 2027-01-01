@@ -66,6 +66,7 @@ final class LabSocket {
             rtc=client;
             close(ice);
             if(closed||!client.getInetAddress().isLoopbackAddress()){close(client);return;}
+            LabStats.line("PROBE kind=labice client=1");
             client.setTcpNoDelay(true);
             InputStream a=client.getInputStream(),b=relay.getInputStream();
             OutputStream c=relay.getOutputStream(),d=client.getOutputStream();
@@ -76,10 +77,12 @@ final class LabSocket {
     }
     private void copy(InputStream source,OutputStream target){
         byte[] packet=new byte[16384];
+        boolean seen=false;
         try{
             while(!closed){
                 int n=source.read(packet);
                 if(n<0)break;
+                if(!seen){seen=true;LabStats.line("PROBE kind=labice data=1");}
                 target.write(packet,0,n);
             }
         }catch(IOException ignored){}finally{close(rtc);close(relay);}

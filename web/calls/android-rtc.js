@@ -11,6 +11,7 @@ const signals=new Set(['ice','offer','answer']);
 function mode(s,phone){
  return {video:!!s.camera,front:s.front,mute:!!s.muted,volume:s.quiet?0:outputLevel('call'),
   height:({2:360,4:720,5:1080})[s.tier]||0,hot:!!s.hot,
+  motion:!!(s.fastMotion&&s.tier===4&&s.front&&s.camera),
   busy:!!(phone.urgent||performance.now()<s.slowUntil||s.playing&&phone.link?.lanes?.G?.busy),
   remoteVideo:!!s.peer?.video,
   stats:!!(phone.perfActive&&s.connected&&phone.ready)}
@@ -103,7 +104,7 @@ export class AndroidRtc{
     left:Math.max(0,r.left,clip.left+border)/w,top:Math.max(0,r.top,clip.top+inset)/h,
     right:Math.min(w,r.right,clip.right-border)/w,bottom:Math.min(h,r.bottom,clip.bottom-inset)/h,
     radius:Math.max(0,radius-(s.mini?border:0))/w,
-    local:!!s.camera,remote:!!(s.picture&&s.peer.video),mirror:s.front,label};
+    layer:!!s.fastMotion,local:!!s.camera,remote:!!(s.picture&&s.peer.video),mirror:s.front,label};
    for(const k in box)if(typeof box[k]==='number')box[k]=number(box[k]);
    const next=JSON.stringify(box);
    if(next!==this.box){this.box=next;this.write('position',box)}
@@ -111,7 +112,9 @@ export class AndroidRtc{
  }
  describe(){
   const a=this.stats;
-  if(!a||!this.phone.perfActive||!this.s.connected)return 'Android 原生通话';
+  const label=this.s.fastMotion&&this.s.front&&this.s.camera?
+   (this.s.motionActive?'Android 原生通话 · 高速前摄':'Android 原生通话 · 普通前摄'):'Android 原生通话';
+  if(!a||!this.phone.perfActive||!this.s.connected)return label;
   if(performance.now()-this.at>=4000)return '正在更新通话数据…';
   const path=side=>{
    const w=a[side+'W'],h=a[side+'H'],fps=a[side+'Fps'];
@@ -122,7 +125,8 @@ export class AndroidRtc{
   };
   const rates=[this.s.camera&&path('cTx'),this.s.peer.video&&path('cRx')];
   // A delivered remote frame and a presented one are different measurements.
-  const route=[this.s.camera&&a.cSrcFps!=null?'采集 '+Math.round(a.cSrcFps)+' 帧':'',
+  const route=[this.s.fastMotion&&this.s.camera&&this.s.front?(this.s.motionActive?'高速前摄':'普通前摄'):'',
+    this.s.camera&&a.cSrcFps!=null?'采集 '+Math.round(a.cSrcFps)+' 帧':'',
     this.s.picture&&this.s.peer.video&&a.cViewFps!=null?'显示 '+Math.round(a.cViewFps)+' 帧':'',
     a.cIce===2?'中继':a.cIce===1?'直连':'',
     a.cRtt!=null?'往返 '+Math.round(a.cRtt)+' ms':'',
@@ -160,6 +164,11 @@ export class AndroidRtc{
      s.sendFps=data.fps;
      native.cameraBudget?.(s.sendFps>=50?60:30)
     }
+    if(data.video&&typeof data.motionOffered==='boolean'){
+     s.motionOffered=data.motionOffered;
+     s.motionActive=!!data.motionActive;
+     if(s.details)phone.draw?.()
+    }else if(data.video===false)s.motionActive=false;
     if(data.height)s.quality=data.height>=1080?4:data.height>=720?3:data.height>=540?2:1;
     return;
    case 'stats':{

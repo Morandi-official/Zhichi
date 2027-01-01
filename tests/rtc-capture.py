@@ -24,15 +24,17 @@ class SystemClock{static long elapsedRealtime(){return 1;}}
 class Camera{
  Object mode;
  int ceiling,errors,starts,stops,h,fps;
- boolean front;
- void start(boolean front,int h,int fps){
+ boolean front,motion;
+ void start(boolean front,int h,int fps,boolean motion){
+  this.motion=motion;
   starts++; mode=new Object();errors=0;this.front=front;this.h=h;this.fps=fps;
  }
  void stop(){stops++;mode=null;}
 """ + state + """
 }
 class Check{
- boolean muted,hot,busy,stats,video=true,front=true;
+ boolean muted,hot,busy,stats,video=true,front=true,motion,motionBlocked;
+ int motionPressure;
  double volume=1;
  int requested,qualityEpoch,appliedFps,plans;
  String lastPlan;
@@ -74,6 +76,14 @@ class Check{
   c.errors=1;c.h=720;c.fps=30;e.set("height",1080);
   assert c.starts==9&&c.h==1080&&c.fps==60;
   e.capture();assert c.starts==10;
+  Check f=new Check();f.set("height",720);
+  assert !f.camera.motion;
+  f.set("motion",true);assert f.camera.motion&&f.camera.starts==2;
+  f.set("motion",true);assert f.camera.starts==2;
+  f.set("hot",true);assert !f.camera.motion&&f.motionBlocked;
+  f.set("hot",false);assert !f.camera.motion;
+  f.set("motion",false);f.set("motion",true);assert f.camera.motion;
+  f.set("video",false);assert f.camera.stops==1;
   Check fresh=new Check();fresh.capture();assert fresh.camera.starts==1;
   System.out.println("PASS equivalent capture, heat transitions, flip, stop/start, fallback retry and new session");
  }

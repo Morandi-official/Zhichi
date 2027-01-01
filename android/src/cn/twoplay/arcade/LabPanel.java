@@ -19,7 +19,11 @@ final class LabPanel {
     private final MediaFrames pending=new MediaFrames();
     private final WebView web;
     private final Runnable error;
-    private boolean ready,closed,key;
+    private boolean ready,closed,key,loading,embedded;
+    private static final String PAGE=android.net.Uri.parse(LocalSite.START).buildUpon().path("/.lab-media/view.html").build().toString();
+    private static final String HTML="<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"+
+        "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'\">"+
+        "<body style='margin:0;background:#142330'><canvas style='width:100vw;height:100vh;object-fit:contain'></canvas>";
     private int fps=60,cut;
     private boolean binary=true;
     private static final String[] lanes={"packet","arrival","decoded","drawn","raf","delivery","toDecode","toDraw","toRaf"};
@@ -99,10 +103,21 @@ final class LabPanel {
         web.getSettings().setBlockNetworkLoads(true);
         web.getSettings().setDomStorageEnabled(false);
         web.getSettings().setJavaScriptEnabled(true);
+        web.setWebChromeClient(new android.webkit.WebChromeClient(){
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message){
+                if(!closed&&message.messageLevel()==android.webkit.ConsoleMessage.MessageLevel.ERROR)
+                    LabStats.line("PROBE kind=panelscript line="+Math.max(0,Math.min(9999,message.lineNumber())));
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
+                if(r.isForMainFrame()&&PAGE.equals(url)&&"GET".equals(r.getMethod()))
+                    return new WebResourceResponse("text/html","UTF-8",200,"OK",
+                        Collections.singletonMap("Cache-Control","no-store"),
+                        new ByteArrayInputStream(HTML.getBytes(StandardCharsets.UTF_8)));
                 byte[] data=null;
                 if(!r.isForMainFrame()&&"GET".equals(r.getMethod())&&url.startsWith(MediaFrames.PREFIX)){
                     String k=url.substring(MediaFrames.PREFIX.length());
@@ -112,8 +127,27 @@ final class LabPanel {
                     data==null?"Gone":"OK",Collections.singletonMap("Cache-Control","no-store"),
                     new ByteArrayInputStream(data==null?new byte[0]:data));
             }
+            @Override public void onReceivedError(WebView v,WebResourceRequest r,android.webkit.WebResourceError e){
+                if(!closed&&!embedded&&r.isForMainFrame()&&PAGE.equals(r.getUrl().toString())){
+                    embedded=true;
+                    LabStats.line("PROBE kind=panelnav embedded=1");
+                    v.loadDataWithBaseURL(PAGE,HTML,"text/html","UTF-8",null);
+                }
+            }
             @Override public void onPageFinished(WebView v,String url){
-                if(ready||closed)return;
+                if(ready||closed||loading||!PAGE.equals(url))return;
+                loading=true;
+                web.evaluateJavascript("[+isSecureContext,+(location.hostname==='appassets.androidplatform.net'),"+
+                    "+!!document.querySelector('canvas'),+!!globalThis.VideoDecoder,+!!globalThis.EncodedVideoChunk,"+
+                    "+!!globalThis.fetch,+!!globalThis.requestAnimationFrame]",answer->{
+                    if(closed)return;
+                    try{
+                        JSONArray f=new JSONArray(answer);
+                        LabStats.line("PROBE kind=panelenv secure="+f.getInt(0)+" origin="+f.getInt(1)+
+                            " canvas="+f.getInt(2)+" decoder="+f.getInt(3)+" chunk="+f.getInt(4)+
+                            " fetch="+f.getInt(5)+" raf="+f.getInt(6));
+                    }catch(Exception ignored){LabStats.line("PROBE kind=panelenv invalid=1");}
+                });
                 try(InputStream in=web.getContext().getAssets().open(".lab-media/browse-video.js")){
                     ByteArrayOutputStream source=new ByteArrayOutputStream();
                     byte[] block=new byte[4096];int n;
@@ -123,10 +157,12 @@ final class LabPanel {
                     }
                     String code=new String(source.toByteArray(),StandardCharsets.UTF_8)
                         .replace("export class ","class ");
-                    web.evaluateJavascript("(()=>{"+code+"\nreturn "+RUN+"})()",result->{
+                    web.evaluateJavascript("(()=>{try{"+code+"\nreturn "+RUN+
+                        "}catch(e){return e instanceof ReferenceError?-2:e instanceof TypeError?-3:-4}})()",result->{
                         if(closed)return;
                         ready="1".equals(result);
-                        LabStats.line("PROBE kind=panelready ready="+(ready?1:0));
+                        int codeResult=result!=null&&result.matches("-?[0-9]")?Integer.parseInt(result):-5;
+                        LabStats.line("PROBE kind=panelready ready="+(ready?1:0)+" result="+codeResult);
                         if(!ready)error.run();
                     });
                 }catch(Exception e){
@@ -135,9 +171,7 @@ final class LabPanel {
                 }
             }
         });
-        web.loadDataWithBaseURL(LocalSite.START,"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"+
-            "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'\">"+
-            "<body style='margin:0;background:#142330'><canvas style='width:100vw;height:100vh;object-fit:contain'></canvas>","text/html","UTF-8",null);
+        web.loadUrl(PAGE);
     }
     boolean key(){boolean result=key;key=false;return result;}
     int target(){return Math.max(24,Math.min(60,fps));}

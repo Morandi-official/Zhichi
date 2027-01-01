@@ -27,8 +27,9 @@ import org.webrtc.SurfaceTextureHelper;
 import org.webrtc.VideoFrame;
 
 /**
- * A regular Camera2 session feeding the WebRTC EGL texture. Never opens a
- * high-speed-only session or creates intermediate bitmaps/YUV arrays.
+ * Regular Camera2 feeds WebRTC directly. Only an explicit front motion
+ * selection may open a supported 720p recording surface, without a bitmap
+ * or YUV readback. Camera failures fall back to the ordinary session.
  * Camera/session callbacks run on the engine thread. The only camera frame
  * callback runs on the texture thread, fenced by stopListening on release.
  */
@@ -62,6 +63,8 @@ final class RtcCamera {
     private int ceiling;
     private int errors;
     private boolean fast720;
+    private boolean preferMotion,canRecord;
+    private RtcRecordSurface recording;
 
     RtcCamera(Activity activity, Handler owner, EglBase.Context egl,
               CapturerObserver observer, Events events) {
@@ -168,9 +171,21 @@ final class RtcCamera {
     boolean onPrimaryRequest(){return mode!=null && errors==0;}
 
     @SuppressLint("MissingPermission")
-    void start(boolean front,int height,int fps) {
+    void start(boolean front,int height,int fps) {start(front,height,fps,false);}
+
+    void start(boolean front,int height,int fps,boolean prefer){
         errors=0;
+        preferMotion=prefer&&front&&height==720&&fps==60;
         open(front,height,fps);
+    }
+    boolean motionOffered(){return canRecord;}
+    boolean recording(){return recording!=null;}
+    private boolean allowsMotion(Mode m){
+        if(!m.front||fast720||Build.VERSION.SDK_INT<29)return false;
+        try{
+            return RtcRecordSurface.offered(service.getCameraCharacteristics(m.id))&&
+                RtcRecordSurface.supported();
+        }catch(Exception|LinkageError unavailable){return false;}
     }
 
     @SuppressLint("MissingPermission")
@@ -178,8 +193,13 @@ final class RtcCamera {
         stop();
         final int token=generation;
         try {
-            final Mode selected=choose(front,height,fps);
-            if (selected==null) {events.failed();return;}
+            Mode normal=choose(front,height,fps);
+            if(normal==null){events.failed();return;}
+            canRecord=allowsMotion(normal);
+            boolean use=preferMotion&&errors==0&&canRecord&&RtcRecordSurface.cool(activity)&&
+                RtcRecordSurface.SIZE.equals(normal.size)&&normal.fps<60;
+            final Mode selected=use?new Mode(normal.id,RtcRecordSurface.SIZE,normal.sensor,true,
+                    false,RtcRecordSurface.RANGE,60,0):normal;
             mode=selected;
             texture=SurfaceTextureHelper.create("ZhichiCamera",egl);
             if (texture==null) throw new IllegalStateException("camera surface");
@@ -187,15 +207,49 @@ final class RtcCamera {
             texture.setTextureSize(width(),height());
             surface=new Surface(texture.getSurfaceTexture());
             opening=android.os.SystemClock.elapsedRealtime();
+            if(use){
+                recording=new RtcRecordSurface(()->owner.post(()->retry(token)),
+                    events instanceof RtcRecordSurface.Trace?(RtcRecordSurface.Trace)events:null);
+                recording.open(surface);
+            }
             service.openCamera(mode.id,new CameraDevice.StateCallback(){
                 @Override public void onOpened(CameraDevice device) {
-                    if (!owner.post(()->configure(device,token,selected))) device.close();
+                    if(!owner.post(()->{
+                        if(token!=generation){device.close();return;}
+                        if(use)highSpeed(device,token,selected);
+                        else configure(device,token,selected);
+                    }))device.close();
                 }
                 @Override public void onDisconnected(CameraDevice device){device.close();owner.post(()->retry(token));}
                 @Override public void onError(CameraDevice device,int error){device.close();owner.post(()->retry(token));}
             },callbacks);
             owner.postDelayed(()->watch(token),4000);
         } catch(Exception e){retry(token);}
+    }
+
+    @SuppressWarnings("deprecation")
+    private void highSpeed(CameraDevice device,int token,Mode selected){
+        camera=device;
+        try{
+            Surface target=recording.input();
+            device.createConstrainedHighSpeedCaptureSession(Collections.singletonList(target),
+                new CameraCaptureSession.StateCallback(){
+                    @Override public void onConfigured(CameraCaptureSession s){
+                        if(token!=generation){s.close();return;}
+                        session=s;
+                        try{
+                            CaptureRequest.Builder r=device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+                            r.addTarget(target);
+                            r.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,RtcRecordSurface.RANGE);
+                            android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession fast=
+                                (android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession)s;
+                            fast.setRepeatingBurst(fast.createHighSpeedRequestList(r.build()),timing(token),owner);
+                            listen(selected,token,true);
+                        }catch(Exception e){retry(token);}
+                    }
+                    @Override public void onConfigureFailed(CameraCaptureSession s){s.close();retry(token);}
+                },owner);
+        }catch(Exception e){retry(token);}
     }
 
     // Some camera HALs choose the sensor mode as they configure outputs.
@@ -258,13 +312,11 @@ final class RtcCamera {
         request.set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON);
         if (selected.autofocus)
             request.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
-        // Undo the sensor transform already applied by SurfaceTexture. Use
-        // standard frame rotation metadata so portrait callers stay upright.
-        Matrix transform=new Matrix();
-        transform.preTranslate(.5f,.5f);
-        if (selected.front) transform.preScale(-1,1);
-        transform.preRotate(-selected.sensor);
-        transform.preTranslate(-.5f,-.5f);
+        session.setRepeatingRequest(request.build(),timing(token),owner);
+        listen(selected,token,false);
+    }
+
+    private CameraCaptureSession.CaptureCallback timing(int token) {
         CameraCaptureSession.CaptureCallback clock=null;
         if(events instanceof FrameTimes)clock=new CameraCaptureSession.CaptureCallback(){
             @Override public void onCaptureCompleted(CameraCaptureSession s,CaptureRequest request,
@@ -275,7 +327,19 @@ final class RtcCamera {
                 if(at!=null)((FrameTimes)events).completed(at,duration==null?0L:duration);
             }
         };
-        session.setRepeatingRequest(request.build(),clock,owner);
+        return clock;
+    }
+
+    private void listen(Mode selected,int token,boolean converted) {
+        // A decoder texture has already left Camera2. It carries sensor-space
+        // pixels with no preview transform, only the rotation metadata below.
+        Matrix transform=new Matrix();
+        if(!converted){
+            transform.preTranslate(.5f,.5f);
+            if (selected.front) transform.preScale(-1,1);
+            transform.preRotate(-selected.sensor);
+            transform.preTranslate(-.5f,-.5f);
+        }
         observer.onCapturerStarted(true);
         announced=true;
         final android.view.Display display=activity.getWindowManager().getDefaultDisplay();
@@ -327,6 +391,8 @@ final class RtcCamera {
         if (camera!=null) {try {camera.close();} catch(RuntimeException ignored){} camera=null;}
         if (texture!=null && listening) texture.stopListening();
         listening=false;
+        if(recording!=null){recording.close();recording=null;}
+        canRecord=false;
         if (announced) observer.onCapturerStopped();
         announced=false;
         if (surface!=null) {surface.release();surface=null;}
