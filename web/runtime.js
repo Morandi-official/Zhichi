@@ -139,7 +139,11 @@ export class Session{
      if(kind==='up'||kind==='cancel'||evt.type==='lostpointercapture')this.pointers.delete(a.id);
      this.fx.now=time*.001;
      const input=this.g.touch(this.view,{...a,type:evt.type==='lostpointercapture'?'cancel':kind},this.fx);
-     if(this.fast&&kind==='move'){
+     if(this.g.id==='drift'&&kind==='move'&&input?.k==='boost'){
+       // A tablet thumb can slide from drift to nitro while the other
+       // steers. Never coalesce this one-shot press with an axis update.
+       this.flushMove(time,true);this.action(input,time)
+     }else if(this.fast&&kind==='move'){
        if(input!=null)this.move=input;
        this.flushMove(time)
      }else{
@@ -234,24 +238,35 @@ export class Session{
  resolveQuality(time,dt=0){
    const tier=this.opt.prefs.quality||'auto';
    const hold=this.opt.prefs.fps30;
-   const switching=tier!==this.tier;
+   // Drift uses a centred 16:9 playfield even on 12-inch screens. Keep the
+   // simulation and the touch transform at 1280x720. Only the backing store
+   // follows the physical field (steps of 16x9 pixels, up to 3200x1800).
+   const race=this.g.id==='drift';
+   let raceScale;
+   if(race){
+     const w=globalThis.innerWidth||0,h=globalThis.innerHeight||0;
+     const panel=Math.ceil(Math.min(Math.max(w,h)/16,Math.min(w,h)/9)*devicePixelRatio)/80;
+     raceScale=Math.min(2.5,Math.max(tier==='high'?1.5:1,panel));
+   }
+   const switching=tier!==this.tier||race&&raceScale!==this.raceScale;
+   if(race)this.raceScale=raceScale;
    // One 550px Ice frame -> exactly 1100 canvas pixels on tall phone
    // displays. Avoid uneven nearest-neighbour pixel widths. Auto can
    // still drop this tier on an overloaded device.
    const iceScale=this.g.id==='ice'&&this.H===720&&!hold&&
      Math.min(globalThis.innerWidth||0,globalThis.innerHeight||0)*devicePixelRatio>=1040;
-   const target=tier==='low'?1:iceScale?1100/720:tier==='high'?1.5:devicePixelRatio>=1.8?1.25:1;
+   const target=tier==='low'?1:race?raceScale:iceScale?1100/720:tier==='high'?1.5:devicePixelRatio>=1.8?1.25:1;
    let scale=switching?target:this.scale;
    if(!switching&&tier==='auto'&&dt>0){
      const slow=dt>(hold?.054:.041),fast=dt<(hold?.039:.024);
      this.jank=Math.max(0,this.jank+(slow?3:-1));
      this.smooth=!fast?0:this.smooth+1;
-     if(time-this.scaledAt>3800&&this.jank>=28&&scale>1)scale=scale>1.5?1.25:Math.max(1,scale-.25);
-     if(time-this.scaledAt>9200&&this.smooth>156&&scale<target)scale=scale>=1.25?target:Math.min(target,scale+.25)
+     if(time-this.scaledAt>3800&&this.jank>=28&&scale>1)scale=race?Math.max(1,scale-(scale>2?.5:.25)):scale>1.5?1.25:Math.max(1,scale-.25);
+     if(time-this.scaledAt>9200&&this.smooth>156&&scale<target)scale=!race&&scale>=1.25?target:Math.min(target,scale+.25)
    }
    if(switching||this.scale!==scale){
      this.scale=scale;this.tier=tier;this.scaledAt=time;this.jank=this.smooth=0;
-     const width=this.W*scale,height=this.H*scale;
+     const width=race?Math.round(this.W*scale):this.W*scale,height=race?Math.round(this.H*scale):this.H*scale;
      if(this.canvas.width!==width||this.canvas.height!==height){
        this.canvas.width=width;this.canvas.height=height;
      }

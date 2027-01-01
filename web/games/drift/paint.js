@@ -122,7 +122,7 @@ function distant(g,seat,lean,wing,boost,slide){
  }
 }
 // The cabin, quarters and mirror booms parallax separately around the axle.
-export function coupe(g,x,y,k,seat,yaw,boost,slide,hit,t,id=0,rank=1,kit=0,far=false){
+export function coupe(g,x,y,k,seat,yaw,boost,slide,hit,t,id=0,rank=1,kit=0,far=false,detail=true){
  g.save();g.translate(x,y);g.scale(k,k)
  const coral=seat===1,amber=seat===2,violet=seat===3
  const [main,top,low,mid,flank,roof,spoiler]=liveries[seat]
@@ -158,6 +158,18 @@ export function coupe(g,x,y,k,seat,yaw,boost,slide,hit,t,id=0,rank=1,kit=0,far=f
    52+lean,roof+7,81+a,-77)
  poly(g,'#ffffff4a',-51+lean,roof+7,-24+lean,roof+7,17+a,-76,-27+a,-76)
  poly(g,'#ffffff62',-11+lean,roof+7,-4+lean,roof+7,39+a,-76,29+a,-76)
+ if(detail){
+   // One reflection moves inside the rear glass. The light follows the
+   // location rather than the team colour, even while countersteering.
+   const hue=['#ffc193','#fff0db','#f896fd','#ffeabb','#77f9ff','#c5fff6'][id]
+   const r=lean*.69+sin(t*1.28+id)*15
+   poly(g,hue+'7c',r-29,roof+8,r-23,roof+8,r+13,-79,r-8,-79)
+   line(g,hue+'c0',1.5,lean-51,roof+9,lean+51,roof+9)
+   if(id===2)for(let j=-2;j<=2;j++){
+     const dx=j*15+lean*.87
+     line(g,j%2?'#59e9ff92':'#ffc0f289',2.3,dx,roof+12,dx-6,roof+20+5*sin(t*3+j))
+   }
+ }
  line(g,asphalt,5,-82+a,-78,-52+lean,roof+6,52+lean,roof+6,82+a,-78)
  for(let j=0;j<3;j++)line(g,'#17193070',1.8,-(58+j*7)+lean*(.88-j*.16),roof+17+j*8,
    (58+j*7)+lean*(.88-j*.16),roof+17+j*8)
@@ -188,6 +200,17 @@ export function coupe(g,x,y,k,seat,yaw,boost,slide,hit,t,id=0,rank=1,kit=0,far=f
  poly(g,asphalt,-122,wing-5,122,wing-5,113,wing+7,-113,wing+7)
  poly(g,main,-120,wing-5,120,wing-5,111,wing, -111,wing)
  line(g,top,2.5,-119,wing-4,119,wing-4)
+ if(detail){
+   // Exposed fasteners, shadow under the aerofoil and reflected enamel.
+   const spec=across(g,-110,220,low,reflection,top,main,low)
+   rect(g,-108,wing+1,216,2,spec)
+   poly(g,'#10102642',-84,wing+7,84,wing+7,94,wing+15,-94,wing+15)
+   for(const s of [-1,1]){
+     dot(g,s*104,wing+3,1.45,trim)
+     line(g,reflection+'ca',2.1,s*86+a,-80,s*111,-58)
+     line(g,trim,1.35,s*86+a,-79,s*66,-77)
+   }
+ }
  for(const s of [-1,1]){
    if(rank>=2){
      line(g,trim,4,s*33,wing-3,s*107,wing-3)
@@ -244,6 +267,21 @@ export function coupe(g,x,y,k,seat,yaw,boost,slide,hit,t,id=0,rank=1,kit=0,far=f
    }
    poly(g,asphalt,x-24,-14,x-17,-24,x+16,-24,x+24,-14,x+17,-2,x-17,-2)
    rect(g,x-17,-20,34,17,metal,7);rect(g,x-13,-17,26,12,'#080c18',5)
+   if(detail){
+     line(g,'#a4c6df',1.4,x-12,-18,x+12,-18)
+     line(g,reflection+'ba',1.25,x-10,-6,x+12,-6)
+     line(g,low,2,s*49,-22,s*79,-20,s*99,-23)
+     line(g,top,1.3,s*82,-17,s*102,-21)
+     line(g,'#100b22',1.8,s*111,-19,s*107,7)
+     for(let j=0;j<4;j++)line(g,'#0d0b1cb5',1.5,s*112,-1+j*4,s*100,2+j*4)
+     if(seat===0){
+       for(let j=0;j<6;j++){
+         const v=55+8*j
+         line(g,'#910e396e',1.5,s*v,-48,s*(v+3),-32)
+       }
+       line(g,'#ffe6bb',1.3,s*46,-42,s*103,-44)
+     }
+   }
    if(kit&1)line(g,'#52efff',3.7,x-14,-8,x+14,-8)
    if(boost){
      const len=(kit&1?95:70)+sin(t*48+s)*15

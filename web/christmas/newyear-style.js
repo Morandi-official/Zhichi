@@ -122,9 +122,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 #ny button:disabled{cursor:default}
 #ny button[hidden]{display:none}
 #ny svg{width:21px;height:21px}
-#ny-world,.ny-paint,#ny-hd,#ny-sky,.ny-veil{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#ny-hd{opacity:0}
-#ny-hd.ny-ready{opacity:1;transition:opacity .32s ease-out}
+#ny-world,.ny-paint,#ny-hd,#ny-loupe,#ny-sky,.ny-veil{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#ny-hd,#ny-loupe{opacity:0}
+#ny-hd.ny-ready,#ny-loupe.ny-ready{opacity:1;transition:opacity .16s ease-out}
 #ny-world{overflow:hidden;touch-action:none;cursor:crosshair;pointer-events:auto}
 .ny-paint{opacity:0;transition:opacity .84s cubic-bezier(.17,.53,.54,1);object-fit:fill}
 .ny-current{opacity:1}
