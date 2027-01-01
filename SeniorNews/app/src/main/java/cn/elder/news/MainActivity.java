@@ -19,8 +19,8 @@ import static cn.elder.news.ReaderService.*;
 
 /** Two layouts share the same news selection, text cursor, and audio session. */
 public final class MainActivity extends Activity implements ReaderService.Listener {
-    static final int PAPER=0xfffffcf5, JADE=0xff125548, INK=0xff142f29, SUB=0xff45615a,
-            PALE=0xffe1eee4, RULE=0xffccdcd1, CREAM=0xfff1f4eb, GOLD=0xff864816;
+    private ReadingStyle style;
+    private int[] fontDraft;
     private final int MATCH=-1,WRAP=-2;
     private final int[] sizes={20,24,28,33};
     private final String[] labels={"标准","大字","特大","超大"};
@@ -40,7 +40,11 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     private final Set<String> pending=new HashSet<>(),down=new HashSet<>();
     List<Story> rows=new ArrayList<>();
     private LinearLayout root,page,panel,article,bar,browse,detail;
-    private TextView status,bodyLabel;
+    private TextView status,bodyLabel,readerSource,readerOption,nowPlaying;
+    private enum BarMode { LIST, EMPTY, ARTICLE, SPEECH }
+    private BarMode barMode;
+    private TextView pauseButton,skipButton;
+    private String highlighted;
     private ScrollView reader;
     private ListView list;
     private Stories adapter;
@@ -86,7 +90,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         TextView t=new TextView(this);
         t.setText(s);t.setTextColor(color);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP,sp);
-        t.setTypeface(Typeface.create("sans-serif",bold?Typeface.BOLD:Typeface.NORMAL));
+        style.apply(t,bold);
         t.setIncludeFontPadding(false);
         t.setLineSpacing(dp(2),1.06f);
         if(Build.VERSION.SDK_INT>=29)t.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
@@ -95,26 +99,31 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     }
     private GradientDrawable bg(int fill,int r,int stroke){
         GradientDrawable g=new GradientDrawable();g.setColor(fill);g.setCornerRadius(dp(r));
-        if(stroke!=0)g.setStroke(dp(1),stroke);return g;
+        if(stroke!=0)g.setStroke(dp(2),stroke);return g;
     }
     private RippleDrawable touch(int fill,int r,int stroke){
         return new RippleDrawable(ColorStateList.valueOf(0x3360ad94),bg(fill,r,stroke),null);
     }
+    private void paintButton(TextView b,ReadingStyle theme,boolean primary){
+        theme.apply(b,true);
+        b.setTextColor(primary?Color.WHITE:theme.JADE);
+        b.setBackground(touch(primary?theme.JADE:theme.PAPER,11,primary?0:theme.EDGE));
+        pad(b,4,2);
+    }
     private TextView button(String name,boolean primary,Runnable task){
         TextView b=new Button(this, null, android.R.attr.borderlessButtonStyle);
-        b.setText(name);b.setAllCaps(false);b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setSingleLine(true);b.setGravity(Gravity.CENTER);b.setMinWidth(0);b.setMinimumWidth(0);
+        b.setText(name);b.setAllCaps(false);
+        b.setSingleLine(true);b.setHorizontallyScrolling(false);b.setGravity(Gravity.CENTER);b.setMinWidth(0);b.setMinimumWidth(0);
         b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
-        b.setTextColor(primary?Color.WHITE:JADE);b.setStateListAnimator(null);
-        b.setBackground(touch(primary?JADE:PAPER,11,primary?0:0xffa2bcb1));
+        b.setStateListAnimator(null);paintButton(b,style,primary);
         b.setAutoSizeTextTypeUniformWithConfiguration(14,wide?19:20,1,TypedValue.COMPLEX_UNIT_DIP);
-        pad(b,4,2);b.setOnClickListener(v->task.run());return b;
+        b.setOnClickListener(v->task.run());return b;
     }
     private TextView action(LinearLayout g,String name,boolean primary,Runnable task){
         if(g.getChildCount()!=0)put(g,new View(this),wide?6:8,1,0);
         return put(g,button(name,primary,task),0,wide?48:54,1);
     }
-    private void line(LinearLayout g,boolean v){put(g,new View(this),v?1:MATCH,v?MATCH:1,0).setBackgroundColor(RULE);}
+    private void line(LinearLayout g,boolean v){put(g,new View(this),v?1:MATCH,v?MATCH:1,0).setBackgroundColor(style.RULE);}
     private int font(){return sizes[size];}
     private boolean inReader(){return opened||wide;}
     private boolean playing(){return ReaderService.active();}
@@ -125,8 +134,10 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         paper=Paper.get(this);prefs=paper.prefs;
-        size=prefs.getInt("font",1);
-        root=box(false);root.setBackgroundColor(PAPER);
+        Thumbnails.init(getCacheDir());
+        style=ReadingStyle.load(prefs);
+        size=Math.max(0,Math.min(sizes.length-1,prefs.getInt("font",1)));
+        root=box(false);root.setBackgroundColor(style.PAPER);
         if(Build.VERSION.SDK_INT>=30){
             getWindow().setDecorFitsSystemWindows(false);
             root.setOnApplyWindowInsetsListener((v,i)->{
@@ -138,10 +149,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
         setContentView(root);
-        for(String s:sources)bySource.put(s,paper.feed(s));
         frontVersion=paper.frontVersion;
-        bySource.put(FRONT,paper.feed(FRONT));
-        bySource.put(HOT,paper.feed(HOT));
         if(state!=null){
             channel=state.getString("channel",FRONT);opened=state.getBoolean("open");
             List<Story> restored=Paper.decode(state.getString("selection","[]"));
@@ -168,7 +176,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         super.onStop();
     }
     @Override protected void onDestroy(){
-        closed=true;if(modal!=null)modal.dismiss();super.onDestroy();
+        closed=true;clearArticle();if(modal!=null)modal.dismiss();super.onDestroy();
     }
     @Override protected void onSaveInstanceState(Bundle b){
         capture();b.putString("channel",channel);b.putBoolean("open",opened);
@@ -179,11 +187,13 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     @Override public void onConfigurationChanged(Configuration cfg){
         capture();super.onConfigurationChanged(cfg);
         String draft=editingWords==null?null:editingWords.getText().toString();
+        int[] fontOptions=fontDraft==null?null:fontDraft.clone();
         if(modal!=null)modal.dismiss();
         if(cfg.orientation==Configuration.ORIENTATION_PORTRAIT&&wide&&selected!=null)opened=true;
         render();
         if(inReader()&&selected!=null&&body==null&&!failed)read();
         if(draft!=null)editFilter(draft);
+        else if(fontOptions!=null)fontDialog(fontOptions);
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);onNarration();}
     // Android 13+ uses the onBackInvoked dispatcher registered in onCreate.
@@ -212,7 +222,8 @@ public final class MainActivity extends Activity implements ReaderService.Listen
                 FrameLayout box=figures.get(i).frame;
                 if(scroll>=box.getTop()&&scroll<box.getBottom()){anchor=-i-1;break;}
             }
-            prefs.edit().putInt("pos."+key(selected),anchor).apply();
+            String positionKey="pos."+key(selected);
+            if(prefs.getInt(positionKey,0)!=anchor)prefs.edit().putInt(positionKey,anchor).apply();
         }
     }
     private void change(String name){
@@ -232,7 +243,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         }
         if(channel.equals(HOT)&&!paper.previewReady())force=true;
         if(channel.equals(FRONT)){
-            if(force||!fresh(FRONT)||bySource.get(FRONT).isEmpty()||down.contains(FRONT))topics(false);
+            if(force||!fresh(FRONT)||cached(FRONT).isEmpty()||down.contains(FRONT))topics(false);
             status();return;
         }
         sources(force);
@@ -240,7 +251,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     private void topics(boolean more){
         if(!pending.add(FRONT))return;
         down.remove(FRONT);noMore=false;
-        List<Story> front=bySource.get(FRONT);
+        List<Story> front=cached(FRONT);
         Story tail=front.isEmpty()?null:front.get(front.size()-1);
         status();
         IO.execute(()->{
@@ -253,7 +264,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
                     frontVersion=paper.frontVersion;
                     List<Story> latest=paper.feed(FRONT);
                     if(more){
-                        List<Story> previous=bySource.get(FRONT);
+                        List<Story> previous=cached(FRONT);
                         int oldEnd=previous.isEmpty()?-1:find(latest,previous.get(previous.size()-1));
                         Thumbnails.preload(latest.subList(oldEnd+1,latest.size()));
                     }
@@ -270,7 +281,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
                         return;
                     }
                     down.add(FRONT);
-                    fallback=paper.visible(bySource.get(FRONT)).isEmpty();
+                    fallback=paper.visible(cached(FRONT)).isEmpty();
                     if(fallback&&channel.equals(FRONT))sources(false);
                     received(FRONT,null);
                 });
@@ -279,7 +290,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     }
     private void sources(boolean force){
         String[] names=channel.equals(HOME)||channel.equals(FRONT)?sources:new String[]{channel};
-        for(String s:names)if(!pending.contains(s)&&(force||!fresh(s)||bySource.get(s).isEmpty()||down.contains(s))){
+        for(String s:names)if(!pending.contains(s)&&(force||!fresh(s)||cached(s).isEmpty()||down.contains(s))){
             pending.add(s);down.remove(s);
             IO.execute(()->{
                 List<Story> a=null;
@@ -304,6 +315,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
             if(top!=null)first=Math.max(0,find(rows,top));
             if(list!=null){
                 if(append){
+                    highlighted=selection();
                     adapter.notifyDataSetChanged();list.setSelectionFromTop(Math.min(first,Math.max(0,rows.size()-1)),y);
                 }else populate();
             }
@@ -311,12 +323,17 @@ public final class MainActivity extends Activity implements ReaderService.Listen
             status();buttons();
         }
     }
+    // Open the active section first. Other feeds can contain hundreds of cached rows.
+    private List<Story> cached(String source){
+        return bySource.computeIfAbsent(source,paper::feed);
+    }
+    private boolean archive(){return SAVED.equals(channel)||HISTORY.equals(channel);}
     private void updateRows(){
         if(channel.equals(HOME)||channel.equals(FRONT)&&fallback){
-            List<List<Story>> lists=new ArrayList<>();for(String s:sources)lists.add(bySource.get(s));
+            List<List<Story>> lists=new ArrayList<>();for(String s:sources)lists.add(cached(s));
             rows=paper.visible(combine(lists));
-        }else if(bySource.containsKey(channel))rows=paper.visible(bySource.get(channel));
-        else rows=paper.feed(channel);
+        }else if(archive())rows=paper.feed(channel);
+        else rows=paper.visible(cached(channel));
         if(selected!=null&&!paper.allowed(selected)){selected=null;opened=false;body=null;anchor=0;}
         boolean landscape=isWide();
         if(selected==null&&landscape&&!rows.isEmpty()){
@@ -336,10 +353,13 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         if(!fromAudio)paper.remember(HISTORY,s,true);
         if(wide){
             if(list!=null){
-                adapter.notifyDataSetChanged();
+                highlight();
                 int pos=find(rows,s);
                 if(pos>=0&&(pos<list.getFirstVisiblePosition()||pos>list.getLastVisiblePosition()))list.setSelection(pos);
             }
+            showArticle();buttons();
+        }else if(reader!=null){
+            readerSource.setText(s.source);
             showArticle();buttons();
         }else render();
         read();
@@ -375,47 +395,38 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         if(wide&&selected==null&&!rows.isEmpty()){
             selected=rows.get(0);anchor=prefs.getInt("pos."+key(selected),0);
         }
-        paragraphs.clear();figures.clear();root.removeAllViews();reader=null;list=null;status=null;bodyLabel=null;detail=null;article=null;
+        clearArticle();barMode=null;readerSource=readerOption=null;adapter=null;
+        nowPlaying=pauseButton=skipButton=null;highlighted=null;
+        root.removeAllViews();reader=null;list=null;browse=null;extra=null;status=null;bodyLabel=null;detail=null;article=null;
         boolean single=!wide&&opened;
         LinearLayout top=put(root,box(true),MATCH,wide?54:64,0);pad(top,wide?10:12,3);
         if(single){
             put(top,button("‹ 返回",false,this::back),0,49,1);
-            TextView name=text(selected==null?"阅读":selected.source,17,SUB,true);name.setGravity(Gravity.CENTER);name.setMaxLines(1);
+            TextView name=readerSource=text(selected==null?"阅读":selected.source,17,style.SUB,true);name.setGravity(Gravity.CENTER);name.setMaxLines(1);
             name.setAutoSizeTextTypeUniformWithConfiguration(13,18,1,TypedValue.COMPLEX_UNIT_DIP);
             put(top,name,0,48,1.25f);
-            put(top,button("下一篇",false,this::next),0,49,1);
+            readerOption=put(top,button("字体",false,()->{if(playing())speed();else fontDialog();}),0,49,1);
         }else{
-            action(top,"接着读",true,this::resumeReading);
-            action(top,"筛选",false,this::filters);
-            action(top,"刷新",false,()->refresh(true));
+            boolean home=FRONT.equals(channel);
+            action(top,home?"头条":"‹ 头条",home,()->{
+                if(!FRONT.equals(channel))change(FRONT);
+                else if(list!=null)list.setSelection(0);
+            }).setSelected(home);
+            action(top,"视频",false,this::videos);
+            if(wide){
+                if(!archive())action(top,"刷新",false,()->refresh(true));
+                action(top,"字体",false,this::fontDialog);
+            }
             action(top,"设置",false,this::settings);
-            if(wide)action(top,"下一篇",false,this::next);
         }
         line(root,false);
         page=put(root,box(true),MATCH,0,1);
         if(!single){
             browse=put(page,box(false),0,MATCH,wide?(getResources().getConfiguration().screenWidthDp<625?0.45f:0.40f):1f);
-            LinearLayout tabs=put(browse,box(true),MATCH,wide?54:63,0);pad(tabs,wide?5:11,3);
-            String[] cats={FRONT,"视频",HOME,SAVED,"更多"};String[] names={"头条","视频","综合","收藏","更多"};
-            for(int i=0;i<cats.length;i++){
-                String name=cats[i];boolean more=i==cats.length-1;
-                boolean on=more?!HOME.equals(channel)&&!FRONT.equals(channel)&&!SAVED.equals(channel):name.equals(channel);
-                TextView tab=button(names[i],on,()->{
-                    if(more)channels();
-                    else if(name.equals("视频")){
-                        capture();
-                        if(playing())control(STOP);
-                        startActivity(new Intent(this,VideoActivity.class));
-                    }else change(name);
-                });
-                if(!on)tab.setBackground(touch(PAPER,10,0));
-                tab.setSelected(on);tab.setContentDescription(names[i]+(on?"，已选中":""));
-                put(tabs,tab,0,wide?48:52,1);
-            }
-            status=put(browse,text("",15,SUB,false),MATCH,WRAP,0);
-            status.setBackgroundColor(CREAM);pad(status,wide?10:16,5);
+            status=put(browse,text("",15,style.SUB,false),MATCH,WRAP,0);
+            status.setBackgroundColor(style.CREAM);pad(status,wide?10:16,5);
             list=put(browse,new ListView(this),MATCH,0,1);list.setCacheColorHint(Color.TRANSPARENT);
-            list.setSelector(new ColorDrawable(0x20558877));list.setDivider(new ColorDrawable(RULE));list.setDividerHeight(dp(1));
+            list.setSelector(new ColorDrawable(0x20558877));list.setDivider(new ColorDrawable(style.RULE));list.setDividerHeight(dp(1));
             list.setTag("news");
             extra=button("继续加载",false,()->topics(true));
             extra.setMinimumHeight(dp(54));
@@ -438,10 +449,16 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         }
         LinearLayout holder=wide?detail:root;
         line(holder,false);
-        panel=put(holder,box(false),MATCH,WRAP,0);panel.setBackgroundColor(CREAM);
-        bar=put(holder,box(true),MATCH,WRAP,0);bar.setBackgroundColor(CREAM);
+        panel=put(holder,box(false),MATCH,WRAP,0);panel.setBackgroundColor(style.CREAM);
+        bar=put(holder,box(true),MATCH,WRAP,0);bar.setBackgroundColor(style.CREAM);
         pad(bar,wide?8:10,wide?6:10);
         buttons();
+    }
+    @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
+    private void videos(){
+        capture();
+        if(playing())control(STOP);
+        startActivity(new Intent(this,VideoActivity.class));
     }
     private void status(){
         if(status==null)return;
@@ -468,75 +485,109 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         else if(issues>0)label="上次更新 "+date(last);
         else if(home)label=loaded+" 家媒体  ·  "+date(last).substring(6)+" 更新";
         else label+=" · "+rows.size()+" 篇";
-        status.setText(label);status.setTextColor(issues>0?GOLD:SUB);
+        status.setText(label);status.setTextColor(issues>0?style.GOLD:style.SUB);
         if(rows.isEmpty()){
             String hint;
             if(cache&&paper.hasStored(channel)){
                 hint=channel.equals(SAVED)?"收藏已被筛选隐藏，记录仍在。":"阅读记录已被筛选隐藏。";
-                if(!paper.words().isEmpty())hint+="可在「筛选」里删除相关关键词后保存。";
-            }else if(channel.equals(SAVED))hint="还没有收藏。在文章下方点「收藏」，下次就能在这里找到。";
+                if(!paper.words().isEmpty())hint+="可在「设置 → 筛选」里删除相关关键词后保存。";
+            }else if(channel.equals(SAVED))hint="暂无可读的旧收藏。";
             else if(channel.equals(HISTORY))hint="点开新闻后，会在这里留下记录。";
             else if(busy)hint=front?"正在筛选头条…":"正在获取新闻…";
-            else if(paper.words().isEmpty())hint="暂时没有可读新闻。请检查网络，再点上方「刷新」。";
-            else hint="暂无匹配新闻。请检查「筛选」里的关键词，或点「刷新」。";
+            else if(paper.words().isEmpty())hint="暂时没有可读新闻。请检查网络，再点「刷新」。";
+            else hint="暂无匹配新闻。请检查「设置 → 筛选」里的关键词，或点「刷新」。";
             status.setText(hint);
             pad(status,14,20);
         }else pad(status,wide?10:16,5);
     }
     private void populate(){
+        highlighted=selection();
         Thumbnails.preload(rows);
-        adapter=new Stories();list.setAdapter(adapter);
+        if(adapter==null){adapter=new Stories();list.setAdapter(adapter);}
+        else adapter.notifyDataSetChanged();
         if(first<rows.size())list.setSelectionFromTop(first,y);
+    }
+    private String selection(){
+        if(playing()&&live.headlines)return live.current().url;
+        return wide&&selected!=null?selected.url:null;
+    }
+    private void highlight(){
+        if(list==null||Objects.equals(highlighted,selection()))return;
+        highlighted=selection();
+        for(int i=0;i<list.getChildCount();i++){
+            View view=list.getChildAt(i);
+            if(view instanceof NewsCard)((NewsCard)view).highlight();
+        }
+    }
+    private final class NewsCard extends LinearLayout{
+        final TextView title,meta;
+        final int side,gap;
+        Story bound;
+        NewsCard(){
+            super(MainActivity.this);
+            setOrientation(VERTICAL);pad(this,wide?12:17,wide?12:16);
+            title=put(this,text("",font()-(wide?3:0),style.INK,true),MATCH,WRAP,0);
+            title.setLineSpacing(dp(4),1.10f);
+            meta=put(this,text("",wide?14:16,style.SUB,false),MATCH,WRAP,0);
+            meta.setPadding(0,dp(8),0,0);
+            int w=getResources().getConfiguration().screenWidthDp;
+            side=dp(wide?Math.min(87,Math.round(w*.104f)):Math.min(112,Math.round(w*.277f)));
+            gap=dp(wide?8:12);
+            setBackgroundColor(style.PAPER);
+        }
+        boolean active;
+        void highlight(){
+            boolean on=bound!=null&&bound.url.equals(highlighted);
+            if(active==on)return;
+            active=on;setBackgroundColor(on?style.PALE:style.PAPER);
+            title.setTextColor(on?style.JADE:style.INK);
+            setActivated(on);
+        }
+        void bind(Story s){
+            if(bound!=s){
+                bound=s;
+                title.setText(s.title);
+                String d=s.shortDate();
+                meta.setText(hot(s)?"头条简讯  ·  "+d.substring(Math.max(0,d.length()-5)):
+                        (Community.post(s)?"微头条 · ":"")+s.source+"  "+d);
+            }
+            highlight();
+            Thumbnails.bind(title,s,side,gap);
+        }
     }
     private final class Stories extends BaseAdapter {
         public int getCount(){return rows.size();}
         public Story getItem(int i){return rows.get(i);}
         public long getItemId(int i){return i;}
         public View getView(int i,View reuse,ViewGroup parent){
-            LinearLayout card=(LinearLayout)reuse;
-            if(card==null){
-                card=box(false);pad(card,wide?12:17,wide?12:16);
-                TextView t=put(card,text("",font()-(wide?3:0),INK,true),MATCH,WRAP,0);
-                t.setLineSpacing(dp(4),1.10f);
-                LinearLayout info=put(card,box(true),MATCH,WRAP,0);
-                info.setPadding(0,dp(8),0,0);
-                put(info,text("",wide?14:16,SUB,false),0,WRAP,1);
-                put(info,text("",wide?14:16,JADE,true),WRAP,WRAP,0);
-            }
-            Story s=getItem(i);boolean on=playing()&&live.headlines?s.url.equals(live.current().url):wide&&selected!=null&&s.url.equals(selected.url);
-            card.setBackgroundColor(on?PALE:PAPER);
-            TextView title=(TextView)card.getChildAt(0);
-            title.setText(s.title);title.setTextColor(on?JADE:INK);
-            int width=getResources().getConfiguration().screenWidthDp;
-            int edge=wide?Math.min(87,Math.round(width*.104f)):Math.min(112,Math.round(width*.277f));
-            Thumbnails.bind(title,s,dp(edge),dp(wide?8:12));
-            LinearLayout info=(LinearLayout)card.getChildAt(1);
-            String d=s.date.replaceFirst("^20[0-9]{2}-","");
-            ((TextView)info.getChildAt(0)).setText(hot(s)?"头条简讯  ·  "+d.substring(Math.max(0,d.length()-5)):(Community.post(s)?"微头条 · ":"")+s.source+"  "+d);
-            ((TextView)info.getChildAt(1)).setText(on?"已选":"阅读 ›");
+            NewsCard card=reuse instanceof NewsCard?(NewsCard)reuse:new NewsCard();
+            card.bind(getItem(i));
             return card;
         }
     }
+    private void clearArticle(){
+        for(Figure f:figures)f.unload();
+        paragraphs.clear();figures.clear();
+    }
     private void showArticle(){
         if(article==null)return;
-        paragraphs.clear();figures.clear();article.removeAllViews();restoring=false;bodyLabel=null;reader.scrollTo(0,0);
+        clearArticle();article.removeAllViews();restoring=false;bodyLabel=null;reader.scrollTo(0,0);
         pad(article,wide?17:20,wide?12:20);
         if(selected==null){
-            put(article,text(rows.isEmpty()?"请从左侧选择栏目":"请点左侧的新闻标题",22,SUB,true),MATCH,WRAP,0);
+            put(article,text(rows.isEmpty()?"请从左侧选择栏目":"请点左侧的新闻标题",22,style.SUB,true),MATCH,WRAP,0);
             return;
         }
         Story s=selected;
-        TextView headline=put(article,text(s.title,font()+(wide?2:4),INK,true),MATCH,WRAP,0);
-        headline.setTypeface(Typeface.SERIF,Typeface.BOLD);
+        TextView headline=put(article,text(s.title,font()+(wide?2:4),style.INK,true),MATCH,WRAP,0);
         headline.setLineSpacing(dp(3),1.12f);
         String byline=hot(s)?"头条话题  ·  "+s.date+" 获取":s.source+"  ·  "+s.date;
         if(Community.post(s))byline="微头条 · "+s.source+"  "+s.date;
-        if(Headlines.full(s))byline="头条号 · "+s.source+"  "+s.date.replaceFirst("^20[0-9]{2}-","");
-        TextView meta=put(article,text(byline,16,SUB,false),MATCH,WRAP,0);
+        if(Headlines.full(s))byline="头条号 · "+s.source+"  "+s.shortDate();
+        TextView meta=put(article,text(byline,16,style.SUB,false),MATCH,WRAP,0);
         pad(meta,0,12);line(article,false);
         if(body==null||body.isEmpty()){
             String message=hot(s)?"本话题暂时没有合适的媒体简讯，请看下一篇。":"本篇暂时无法打开，可以重试或阅读下一篇。";
-            TextView hint=put(article,text(failed?message:"正在打开正文…",20,SUB,false),MATCH,WRAP,0);
+            TextView hint=put(article,text(failed?message:"正在打开正文…",20,style.SUB,false),MATCH,WRAP,0);
             pad(hint,0,18);
             if(failed)put(article,button("重新加载",false,()->{failed=false;showArticle();read();}),MATCH,54,0);
             return;
@@ -548,7 +599,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
                 offset=photo.offset;
             }
             paragraph(offset,body.length());
-            TextView end=put(article,text(hot(s)?"简讯完  ·  今日头条":"全文完  ·  "+s.source,16,SUB,false),MATCH,WRAP,0);
+            TextView end=put(article,text(hot(s)?"简讯完  ·  今日头条":"全文完  ·  "+s.source,16,style.SUB,false),MATCH,WRAP,0);
             end.setGravity(Gravity.CENTER);pad(end,0,18);
             restoring=true;ScrollView scroller=reader;TextView label=bodyLabel;
             scroller.setOnScrollChangeListener((v,x,y,oldX,oldY)->{if(scroller==reader)nearby();});
@@ -560,7 +611,6 @@ public final class MainActivity extends Activity implements ReaderService.Listen
                 }
             });
         }
-        if(find(rows,s)+1<rows.size())put(article,button("下一篇  ›",false,this::next),MATCH,54,0);
     }
     private void restorePosition(ScrollView scroller,TextView label){
         if(label!=bodyLabel||scroller!=reader)return;
@@ -580,7 +630,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
             int next=body.indexOf('\n',from);
             if(next<0||next>to)next=to;
             if(next>from){
-                TextView t=put(article,text(body.substring(from,next),font(),INK,false),MATCH,WRAP,0);
+                TextView t=put(article,text(body.substring(from,next),font(),style.INK,false),MATCH,WRAP,0);
                 if(bodyLabel==null)bodyLabel=t;
                 t.setTag("paragraph");pad(t,0,8);t.setLineSpacing(dp(4),1.20f);
                 paragraphs.put(t,from);
@@ -603,25 +653,28 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         final Article.Photo photo;
         final Story story;
         boolean loading,error;
+        Future<?> task;
+        int version;
         Figure(Story s,Article.Photo p){
             photo=p;story=s;
             frame=put(article,new FrameLayout(MainActivity.this),MATCH,wide?124:182,0);
-            frame.setBackgroundColor(CREAM);
+            frame.setBackgroundColor(style.CREAM);
             image=new ImageView(MainActivity.this);
             image.setTag("figure");image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             image.setContentDescription((p.caption.isEmpty()?"新闻配图":p.caption)+"，点按放大");
             frame.addView(image,new FrameLayout.LayoutParams(MATCH,MATCH));
-            hint=text("正在加载配图…",17,SUB,false);hint.setGravity(Gravity.CENTER);
+            hint=text("正在加载配图…",17,style.SUB,false);hint.setGravity(Gravity.CENTER);
             frame.addView(hint,new FrameLayout.LayoutParams(MATCH,MATCH));
             image.setOnClickListener(v->{if(image.getDrawable()!=null)zoom(image.getDrawable(),p.caption);});
             hint.setOnClickListener(v->{if(error){error=false;hint.setText("正在加载配图…");load();}});
             if(!p.caption.isEmpty()){
-                TextView caption=put(article,text(p.caption,Math.max(18,font()-4),SUB,false),MATCH,WRAP,0);
+                TextView caption=put(article,text(p.caption,Math.max(18,font()-4),style.SUB,false),MATCH,WRAP,0);
                 caption.setTag("caption");pad(caption,0,7);
             }
             put(article,new View(MainActivity.this),1,9,0);
         }
         void unload(){
+            if(task!=null){version++;task.cancel(false);task=null;loading=false;}
             if(image.getDrawable()!=null){
                 image.setImageDrawable(null);hint.setVisibility(View.VISIBLE);
             }
@@ -629,7 +682,10 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         void load(){
             if(loading||error||image.getDrawable()!=null)return;
             loading=true;
-            Thumbnails.page(new File(getCacheDir(),"pictures"),story,photo,b->{
+            int current=++version;
+            task=Thumbnails.page(new File(getCacheDir(),"pictures"),story,photo,b->{
+                if(version!=current)return;
+                task=null;
                 loading=false;
                 if(closed||reader==null||!figures.contains(this)||selected!=story)return;
                 if(b==null){error=true;hint.setText("配图未加载，点此重试");return;}
@@ -678,31 +734,43 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     }
     private void buttons(){
         if(bar==null)return;
-        bar.removeAllViews();panel.removeAllViews();
-        if(playing()){
+        BarMode mode=playing()?BarMode.SPEECH:inReader()&&selected!=null?BarMode.ARTICLE:
+                rows.isEmpty()?BarMode.EMPTY:BarMode.LIST;
+        boolean rebuild=barMode!=mode;
+        if(rebuild){
+            barMode=mode;
+            bar.removeAllViews();panel.removeAllViews();nowPlaying=pauseButton=skipButton=null;
+            if(readerOption!=null)readerOption.setText(mode==BarMode.SPEECH?"语速":"字体");
+        }
+        if(mode==BarMode.SPEECH){
             ReaderService r=live;
+            if(rebuild){
+                nowPlaying=put(panel,text("",16,style.JADE,true),MATCH,WRAP,0);
+                nowPlaying.setMaxLines(1);nowPlaying.setEllipsize(TextUtils.TruncateAt.END);
+                nowPlaying.setPadding(dp(12),dp(4),dp(12),0);
+                pauseButton=action(bar,"暂停",true,()->control(TOGGLE));
+                skipButton=action(bar,"下一篇",false,()->control(NEXT));
+                action(bar,"停止",false,()->control(STOP));
+            }
             String info=(r.paused?"已暂停":r.loadingMore()?"正在加载下一批…":r.preparing?"准备语音…":"正在读")+"  "+r.current().title;
-            TextView now=put(panel,text(info,16,JADE,true),MATCH,WRAP,0);now.setMaxLines(1);now.setEllipsize(TextUtils.TruncateAt.END);
-            now.setPadding(dp(12),dp(4),dp(12),0);
-            action(bar,r.paused?"继续":"暂停",true,()->control(TOGGLE));
-            if(r.hasNext())action(bar,r.headlines?"下一条":"下一篇",false,()->control(NEXT));
-            action(bar,"语速",false,this::speed);
-            action(bar,"停止",false,()->control(STOP));return;
+            if(!info.contentEquals(nowPlaying.getText()))nowPlaying.setText(info);
+            String pause=r.paused?"继续":"暂停",skip=r.headlines?"下一条":"下一篇";
+            if(!pause.contentEquals(pauseButton.getText()))pauseButton.setText(pause);
+            if(!skip.contentEquals(skipButton.getText()))skipButton.setText(skip);
+            skipButton.setEnabled(r.hasNext());skipButton.setAlpha(r.hasNext()?1:.45f);
+            return;
         }
-        action(bar,inReader()?"字号":"调整字号",false,this::fontDialog);
-        if(inReader()&&selected!=null){
-            boolean saved=paper.saved(selected);
-            action(bar,saved?"已收藏":"收藏",false,()->{
-                paper.remember(SAVED,selected,!saved);toast(saved?"已取消收藏":"已放入收藏");
-                if(SAVED.equals(channel)&&saved){
-                    if(wide)change(SAVED);
-                    else{rows=paper.feed(SAVED);selected=null;opened=false;first=y=0;render();}
-                }else buttons();
-            });
+        if(!rebuild)return;
+        if(mode==BarMode.ARTICLE){
+            action(bar,"听正文",true,()->play(false));
+            action(bar,"下一篇",false,this::next);
+        }else if(mode==BarMode.EMPTY){
+            if(archive())action(bar,"去看头条",true,()->change(FRONT));
+            else if(!wide)action(bar,"刷新",true,()->refresh(true));
+        }else{
+            if(!archive())action(bar,"刷新",false,()->refresh(true));
+            action(bar,"听新闻",true,()->play(false));
         }
-        if(rows.isEmpty()&&(!inReader()||selected==null))action(bar,channel.equals(SAVED)||channel.equals(HISTORY)?"去看头条":"刷新",true,
-            ()->{if(channel.equals(SAVED)||channel.equals(HISTORY))change(FRONT);else refresh(true);});
-        else action(bar,inReader()?"听正文":"听新闻",true,()->play(false));
     }
     private String newsChannel(){
         if(SAVED.equals(channel)||HISTORY.equals(channel))return null;
@@ -740,7 +808,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
             status();
         }
         syncAudio();buttons();
-        if(list!=null&&!wide)adapter.notifyDataSetChanged();
+        highlight();
         if(playing()&&list!=null&&live.headlines){
             int i=find(rows,live.current());
             if(i>=0&&(i<list.getFirstVisiblePosition()||i>=list.getLastVisiblePosition()))list.setSelection(i);
@@ -748,8 +816,8 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     }
     private void menu(String title,String[] entries,int choice,java.util.function.IntConsumer click){
         if(modal!=null)modal.dismiss();
-        LinearLayout content=box(false);pad(content,16,12);
-        TextView head=put(content,text(title,21,INK,true),MATCH,WRAP,0);pad(head,4,10);
+        LinearLayout content=box(false);content.setBackgroundColor(style.PAPER);pad(content,16,12);
+        TextView head=put(content,text(title,21,style.INK,true),MATCH,WRAP,0);pad(head,4,10);
         for(int i=0;i<entries.length;i++){
             final int n=i;
             TextView option=button(entries[i],choice==i,()->{modal.dismiss();click.accept(n);});
@@ -758,11 +826,94 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         }
         ScrollView scroll=new ScrollView(this);scroll.addView(content);
         modal=new AlertDialog.Builder(this).setView(scroll).setNegativeButton("关闭",null).show();
+        styleCloseButton();
     }
     private void fontDialog(){
-        menu("选择字号",new String[]{"标准　20","大字　24","特大　28","超大　33"},size,i->{
-            capture();size=i;prefs.edit().putInt("font",i).apply();render();
+        fontDialog(new int[]{size,style.weight,style.contrast?1:0});
+    }
+    private void fontDialog(int[] draft){
+        if(modal!=null)modal.dismiss();
+        fontDraft=draft;
+        LinearLayout content=box(false);
+        pad(content,wide?12:15,wide?8:14);
+        LinearLayout body=put(content,box(wide),MATCH,WRAP,1);
+        // A small landscape phone may have less than 240 dp of usable height.
+        // Put the actions under the sample so all three rows stay in view.
+        LinearLayout left=wide?put(body,box(false),0,WRAP,38):body;
+        LinearLayout preview=put(left,box(false),MATCH,WRAP,0);
+        pad(preview,6,wide?10:12);
+        TextView sample=put(preview,text("窗外阳光好",24,style.INK,false),MATCH,WRAP,0);
+        sample.setGravity(Gravity.CENTER);
+        sample.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        TextView note=put(preview,text("阅读示例",16,style.SUB,false),MATCH,WRAP,0);
+        note.setGravity(Gravity.CENTER);note.setPadding(0,dp(6),0,0);
+        if(wide)put(body,new View(this),12,1,0);
+        ScrollView scroll=put(body,new ScrollView(this),wide?0:MATCH,WRAP,wide?62:1);
+        LinearLayout choices=box(false);scroll.addView(choices);
+        String[][] options={labels,{"常规","加粗","特粗"},{"暖白","高对比"}};
+        String[] groups={"字号","粗细","配色"};
+        List<TextView> headings=new ArrayList<>();
+        List<List<TextView>> rows=new ArrayList<>();
+        LinearLayout actions=put(wide?left:content,box(true),MATCH,WRAP,0);
+        actions.setPadding(0,dp(12),0,0);
+        TextView cancel=action(actions,"取消",false,()->modal.dismiss());
+        TextView accept=action(actions,"确定",true,()->{
+            modal.dismiss();
+            if(size==draft[0]&&style.weight==draft[1]&&style.contrast==(draft[2]==1))return;
+            capture();
+            size=draft[0];style=new ReadingStyle(draft[1],draft[2]==1);
+            style.save(prefs,size);
+            root.setBackgroundColor(style.PAPER);
+            render();
         });
+        Runnable update=()->{
+            ReadingStyle theme=new ReadingStyle(draft[1],draft[2]==1);
+            content.setBackgroundColor(theme.PAPER);
+            preview.setBackground(bg(theme.CREAM,12,0));
+            sample.setTextSize(TypedValue.COMPLEX_UNIT_SP,sizes[draft[0]]);
+            sample.setTextColor(theme.INK);theme.apply(sample,false);
+            sample.setContentDescription("阅读示例，窗外阳光好，"+labels[draft[0]]+"，"+options[1][draft[1]]+"，"+options[2][draft[2]]);
+            note.setTextColor(theme.SUB);theme.apply(note,false);
+            for(int i=0;i<groups.length;i++){
+                TextView title=headings.get(i);
+                title.setTextColor(theme.INK);theme.apply(title,true);
+                for(int j=0;j<options[i].length;j++){
+                    TextView key=rows.get(i).get(j);
+                    boolean selected=draft[i]==j;
+                    key.setSelected(selected);
+                    key.setContentDescription(groups[i]+"，"+options[i][j]);
+                    paintButton(key,theme,selected);
+                }
+            }
+            paintButton(cancel,theme,false);paintButton(accept,theme,true);
+        };
+        for(int i=0;i<groups.length;i++){
+            if(wide&&i>0)put(choices,new View(this),1,12,0);
+            LinearLayout groupRow=wide?put(choices,box(true),MATCH,WRAP,0):choices;
+            TextView title=put(groupRow,text(groups[i],18,style.INK,true),wide?46:MATCH,WRAP,0);
+            if(wide){
+                title.setPadding(0,0,dp(6),0);
+                title.setMaxLines(1);
+                title.setAutoSizeTextTypeUniformWithConfiguration(15,18,1,TypedValue.COMPLEX_UNIT_DIP);
+            }else title.setPadding(dp(2),dp(10),0,dp(4));
+            headings.add(title);
+            LinearLayout row=put(groupRow,box(true),wide?0:MATCH,WRAP,wide?1:0);
+            List<TextView> keys=new ArrayList<>();rows.add(keys);
+            for(int j=0;j<options[i].length;j++){
+                int group=i,option=j;
+                keys.add(action(row,options[i][j],false,()->{
+                    draft[group]=option;
+                    update.run();
+                }));
+            }
+        }
+        update.run();
+        modal=new AlertDialog.Builder(this).setView(content).show();
+        modal.setOnDismissListener(d->{if(fontDraft==draft)fontDraft=null;});
+        Window window=modal.getWindow();
+        window.setTitle("字体与配色");
+        int max=dp(wide?820:460),screen=dp(getResources().getConfiguration().screenWidthDp);
+        window.setLayout(Math.min(max,screen),WRAP);
     }
     private void speed(){
         float[] speeds={0.81f,0.94f,1.1f,1.27f};
@@ -773,41 +924,29 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         });
     }
     private void channels(){
-        String[] options={sources[0],sources[1],sources[2],"最近读过","调整字号","朗读语速","头条简讯"};
-        menu("选择来源或功能",options,Arrays.asList(sources).indexOf(channel),i->{
-            if(i<3)change(sources[i]);else if(i==3)change(HISTORY);else if(i==4)fontDialog();else if(i==5)speed();else change(HOT);
-        });
-    }
-    private void resumeReading(){
-        List<Story> prior=paper.feed(HISTORY);
-        if(prior.isEmpty()){
-            if(rows.isEmpty())toast("还没有阅读记录");
-            else select(rows.get(0),false);
-            return;
-        }
-        Story last=prior.get(0);
-        if(find(rows,last)<0)change(HISTORY);
-        select(last,false);
+        String[] keys={FRONT,HOME,sources[0],sources[1],sources[2],HOT};
+        String[] options={"头条","综合",sources[0],sources[1],sources[2],HOT};
+        menu("新闻来源",options,Arrays.asList(keys).indexOf(channel),i->change(keys[i]));
     }
     private void filters(){editFilter(paper.words());}
     private void editFilter(String initial){
         if(modal!=null)modal.dismiss();
-        LinearLayout content=box(false);pad(content,18,14);
-        TextView head=put(content,text("新闻筛选已开启",22,JADE,true),MATCH,WRAP,0);
+        LinearLayout content=box(false);content.setBackgroundColor(style.PAPER);pad(content,18,14);
+        TextView head=put(content,text("新闻筛选已开启",22,style.JADE,true),MATCH,WRAP,0);
         pad(head,0,6);
-        TextView explain=put(content,text("自动隐藏夸张标题、可疑偏方、理财骗局和煽动攻击等内容。筛选可能有遗漏，重要消息请核实。",18,SUB,false),MATCH,WRAP,0);
+        TextView explain=put(content,text("自动隐藏夸张标题、可疑偏方、理财骗局和煽动攻击等内容。筛选可能有遗漏，重要消息请核实。",18,style.SUB,false),MATCH,WRAP,0);
         pad(explain,0,8);
-        TextView label=put(content,text("还想屏蔽哪些词？",20,INK,true),MATCH,WRAP,0);
+        TextView label=put(content,text("还想屏蔽哪些词？",20,style.INK,true),MATCH,WRAP,0);
         pad(label,0,8);
         EditText input=put(content,new EditText(this),MATCH,WRAP,0);
         input.setId(View.generateViewId());label.setLabelFor(input.getId());
         input.setMinLines(2);input.setMaxLines(5);input.setGravity(Gravity.TOP);
-        input.setTextSize(20);input.setTextColor(INK);input.setHintTextColor(SUB);
+        style.apply(input,false);input.setTextSize(20);input.setTextColor(style.INK);input.setHintTextColor(style.SUB);
         input.setHint("例如　炒股，明星八卦");
-        input.setBackground(bg(PAPER,9,0xff769589));pad(input,10,9);
+        input.setBackground(bg(style.PAPER,9,style.EDGE));pad(input,10,9);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(600)});
         input.setText(initial);input.setSelection(input.length());
-        TextView hint=put(content,text("用逗号或换行隔开。删掉词再保存即可恢复。关键词只保存在这部手机上。",16,SUB,false),MATCH,WRAP,0);
+        TextView hint=put(content,text("用逗号或换行隔开。删掉词再保存即可恢复。关键词只保存在这部手机上。",16,style.SUB,false),MATCH,WRAP,0);
         pad(hint,0,8);
         LinearLayout actions=put(content,box(true),MATCH,WRAP,0);
         action(actions,"取消",false,()->modal.dismiss());
@@ -841,24 +980,36 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         modal.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
     private void reloadLists(){
-        for(String source:bySource.keySet())bySource.put(source,paper.feed(source));
+        bySource.clear();
         first=y=anchor=0;selected=null;body=null;opened=false;failed=false;
         updateRows();render();if(wide&&selected!=null)read();
     }
     private void settings(){
-        menu("阅读设置",new String[]{"调整字号 · "+labels[size],"朗读语速","个性化推荐","连续听本栏标题","最近读过","新闻与语音说明"},-1,i->{
-            if(i==0)fontDialog();else if(i==1)speed();else if(i==2)preferences();else if(i==3){if(rows.isEmpty())toast("当前没有标题");else ReaderService.start(this,rows,0,true,newsChannel());}else if(i==4)change(HISTORY);else about();
+        Map<String,Runnable> options=new LinkedHashMap<>();
+        options.put("字体与配色",this::fontDialog);
+        options.put("朗读语速",this::speed);
+        options.put("筛选",this::filters);
+        options.put("新闻来源",this::channels);
+        options.put("个性化推荐",this::preferences);
+        options.put("连续听本栏标题",()->{
+            if(rows.isEmpty())toast("当前没有标题");
+            else ReaderService.start(this,rows,0,true,newsChannel());
         });
+        options.put("最近读过",()->change(HISTORY));
+        if(paper.hasStored(SAVED))options.put("我的收藏",()->change(SAVED));
+        options.put("新闻与语音说明",this::about);
+        String[] names=options.keySet().toArray(new String[0]);
+        menu("阅读设置",names,-1,i->options.get(names[i]).run());
     }
     private void preferences(){
         boolean on=paper.personal();
-        LinearLayout content=box(false);pad(content,18,16);
-        put(content,text(on?"个性化推荐已开启":"个性化推荐已关闭",23,JADE,true),MATCH,WRAP,0);
+        LinearLayout content=box(false);content.setBackgroundColor(style.PAPER);pad(content,18,16);
+        put(content,text(on?"个性化推荐已开启":"个性化推荐已关闭",23,style.JADE,true),MATCH,WRAP,0);
         TextView note=put(content,text(on?
-            "根据读过、收藏的文章和看过的视频，在这部手机上给新内容排序。也会穿插其他话题。":
-            "已停止记录推荐偏好，新内容按来源顺序排列。重新开启后可以继续使用已有偏好。",19,INK,false),MATCH,WRAP,0);
+            "根据读过的文章和看过的视频，在这部手机上给新内容排序。也会穿插其他话题。":
+            "已停止记录推荐偏好，新内容按来源顺序排列。重新开启后可以继续使用已有偏好。",19,style.INK,false),MATCH,WRAP,0);
         pad(note,0,12);
-        TextView privacy=put(content,text("偏好只保存在本机。更改将在刷新或加载更多时生效。新闻筛选始终开启。",17,SUB,false),MATCH,WRAP,0);
+        TextView privacy=put(content,text("偏好只保存在本机。更改将在刷新或加载更多时生效。新闻筛选始终开启。",17,style.SUB,false),MATCH,WRAP,0);
         pad(privacy,0,8);
         put(content,button(on?"关闭推荐":"开启推荐",true,()->{
             paper.personal(!on);reading=null;modal.dismiss();
@@ -873,12 +1024,26 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         }),MATCH,54,0);
         ScrollView scroll=new ScrollView(this);scroll.addView(content);
         modal=new AlertDialog.Builder(this).setView(scroll).setNegativeButton("关闭",null).show();
+        styleCloseButton();
+    }
+    private void styleCloseButton(){
+        Button close=modal.getButton(AlertDialog.BUTTON_NEGATIVE);
+        close.setTextSize(TypedValue.COMPLEX_UNIT_DIP,18);
+        close.setTextColor(style.JADE);
+        close.setMinHeight(dp(48));
+        style.apply(close,true);
     }
     private void about(){
-        String s="「头条」汇集今日头条公开推荐、分类和话题中的图文与微头条，作者包括普通用户、自媒体和新闻机构。个人观点请自行判断。点正文配图可以放大。「更多」里的「头条简讯」单独提供话题摘要、微头条和视频配文，时间为获取时间。综合报道来自央视网、中国新闻网、新华网。内容归原作者和发布机构所有。\n\n「视频」可看公开推荐、话题与头条号中的视频。点标题或封面全屏播放，点画面可显示控制栏。在画面中间向上滑看下一条，向下滑看上一条，也可以直接点按钮。开启连播会自动加载下一批，直到关闭连播、离开播放页或没有可用内容。连续播放会消耗流量，建议使用无线网络。离开播放页面会暂停。\n视频筛选检查账号、标题、配文和推广标记，无法识别所有画面和声音中的广告及错误信息。\n\n本机筛选夸张标题、可疑养生理财宣传和煽动攻击等内容。筛选可能误判或漏过，不能核实每条新闻的真伪。用药、转账等重要决定请另行核实。\n\n点「听新闻」或「听正文」可连续收听正文和图注。正文和标题朗读会在本栏目联网续载。没有新内容时自动停止。点「停止」可随时结束收听。收藏、阅读记录仅播放所选列表。锁屏时也可继续收听。暂停 15 分钟后结束本次播放。\n\n「头条」和「视频」列表向下浏览时会自动加载更多内容。初次升级会参考近期阅读记录和收藏，之后按主动阅读、收藏和实际播放时长学习。偏好只保存在本机，可在「设置」的「个性化推荐」里关闭或清空。\n\n新闻和新闻配图通过加密连接获取。列表优先预载前五张可用配图，正文配图按阅读进度加载，图片缓存可由系统自动清理。筛选词、阅读记录、收藏和近期正文保存在本机，语音在本地生成。无需注册，不含广告组件。未标明的推广文字可能无法完全识别。\n\n";
+        String s="「头条」汇集今日头条公开推荐、分类和话题中的图文与微头条，作者包括普通用户、自媒体和新闻机构。个人观点请自行判断。点正文配图可以放大。「设置 → 新闻来源」里的「头条简讯」单独提供话题摘要、微头条和视频配文，时间为获取时间。综合报道来自央视网、中国新闻网、新华网。内容归原作者和发布机构所有。\n\n「视频」可看公开推荐、话题与头条号中的视频。点标题或封面全屏播放，点画面可显示控制栏。在画面中间向上滑看下一条，向下滑看上一条，也可以直接点按钮。开启连播会自动加载下一批，直到关闭连播、离开播放页或没有可用内容。连续播放会消耗流量，建议使用无线网络。离开播放页面会暂停。\n视频筛选检查账号、标题、配文和推广标记，无法识别所有画面和声音中的广告及错误信息。\n\n本机筛选夸张标题、可疑养生理财宣传和煽动攻击等内容。筛选可能误判或漏过，不能核实每条新闻的真伪。用药、转账等重要决定请另行核实。\n\n点「听新闻」或「听正文」可连续收听正文和图注。正文和标题朗读会在本栏目联网续载。没有新内容时自动停止。点「停止」可随时结束收听。收藏、阅读记录仅播放所选列表。锁屏时也可继续收听。暂停 15 分钟后结束本次播放。\n\n「头条」和「视频」列表向下浏览时会自动加载更多内容。初次升级会参考近期阅读记录和收藏，之后按主动阅读和实际播放时长学习。偏好只保存在本机，可在「设置」的「个性化推荐」里关闭或清空。\n\n新闻和新闻配图通过加密连接获取。列表优先预载前五张可用配图，正文配图按阅读进度加载，图片缓存可由系统自动清理。筛选词、阅读记录、收藏和近期正文保存在本机，语音在本地生成。无需注册，不含广告组件。未标明的推广文字可能无法完全识别。\n\n";
         try(BufferedReader in=new BufferedReader(new InputStreamReader(getAssets().open("notices/voice-sources.txt")))){
             StringBuilder sb=new StringBuilder(s);String line;while((line=in.readLine())!=null)sb.append(line).append('\n');s=sb.toString();
         }catch(IOException ignored){}
-        modal=new AlertDialog.Builder(this).setTitle("新闻与语音说明").setMessage(s).setPositiveButton("知道了",null).show();
+        LinearLayout content=box(false);pad(content,18,14);content.setBackgroundColor(style.PAPER);
+        put(content,text("新闻与语音说明",23,style.INK,true),MATCH,WRAP,0);
+        TextView copy=put(content,text(s,Math.max(20,font()-3),style.INK,false),MATCH,WRAP,0);
+        copy.setLineSpacing(dp(4),1.16f);copy.setPadding(0,dp(12),0,0);
+        ScrollView scroll=new ScrollView(this);scroll.addView(content);
+        modal=new AlertDialog.Builder(this).setView(scroll).setNegativeButton("知道了",null).show();
+        styleCloseButton();
     }
 }

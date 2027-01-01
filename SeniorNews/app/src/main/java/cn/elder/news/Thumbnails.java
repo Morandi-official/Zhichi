@@ -20,18 +20,39 @@ final class Thumbnails {
     private static boolean trusted(Story s,String url){
         return Clips.video(s)?Clips.imageUrl(url):Headlines.full(s)?LongRead.imageUrl(url):(Paper.hot(s)||Community.post(s))?Toutiao.imageUrl(url):Feeds.imageUrl(url);
     }
-    private static final LruCache<String,Bitmap> memory=new LruCache<String,Bitmap>(4*1024*1024){
+    // Decoded previews have priority. Lend the unused part of the original
+    // 4 MiB budget to compressed covers until the user opens an article.
+    private static final CoverCache covers=new CoverCache(3*LIMIT);
+    // A Story is immutable. Memoize only its own cover validation, never the
+    // validity of a URL across different stories, authors or source types.
+    private static final LruCache<Story,Boolean> permitted=new LruCache<Story,Boolean>(32){
+        @Override protected Boolean create(Story story){return trusted(story,story.image);}
+    };
+    private static volatile File pictures;
+    static void init(File dir){pictures=new File(dir,"pictures");}
+    private static final LruCache<String,Bitmap> memory=new LruCache<String,Bitmap>(3*LIMIT){
         protected int sizeOf(String key,Bitmap value){return value.getByteCount();}
     };
     private static final LruCache<String,Long> failed=new LruCache<>(72);
-    private static final Map<String,List<Consumer>> waiting=new HashMap<>();
+    private static final Map<String,List<Target>> waiting=new HashMap<>();
     private static final int PARALLEL=2, MAX_WAITING=16;
     private static final ExecutorService workers=Executors.newFixedThreadPool(PARALLEL);
     // UI thread only. Keep unfinished requests bounded even through a long fling.
     private static final Deque<Story> queued=new ArrayDeque<>();
     private static int running;
     private static final Handler ui=new Handler(Looper.getMainLooper());
-    private interface Consumer{void done(Bitmap value);}
+    private static final class Target extends WeakReference<TextView>{
+        final Story story;
+        final int side;
+        Target(TextView view,Story story,int side){super(view);this.story=story;this.side=side;}
+        void done(Bitmap bitmap){
+            TextView v=get();
+            if(v==null||v.getTag()!=story||bitmap==null)return;
+            Picture picture=new Picture(bitmap);
+            picture.setBounds(0,0,side,Math.round(side*0.91f));
+            v.setCompoundDrawables(null,null,picture,null);
+        }
+    }
 
     static void preload(List<Story> stories){
         int left=5;
@@ -43,45 +64,48 @@ final class Thumbnails {
     }
     static boolean ready(Story s){return !s.image.isEmpty()&&memory.get(s.image)!=null;}
     static void bind(TextView title,Story item,int side,int gap){
+        Drawable old=title.getCompoundDrawables()[2];
+        if(title.getTag()==item&&old instanceof Picture&&old.getBounds().width()==side
+                &&title.getCompoundDrawablePadding()==gap)return;
         title.setTag(item);
-        title.setCompoundDrawables(null,null,null,null);
-        if(item.image.isEmpty())return;
-        title.setCompoundDrawablePadding(gap);
-        WeakReference<TextView> ref=new WeakReference<>(title);
-        request(item,bitmap->{
-            TextView v=ref.get();
-            if(v==null||v.getTag()!=item)return;
-            if(bitmap==null){v.setCompoundDrawables(null,null,null,null);return;}
-            Picture picture=new Picture(bitmap);
-            picture.setBounds(0,0,side,Math.round(side*0.91f));
-            v.setCompoundDrawables(null,null,picture,null);
-        });
+        if(!item.image.isEmpty()){
+            if(title.getCompoundDrawablePadding()!=gap)title.setCompoundDrawablePadding(gap);
+            if(request(item,new Target(title,item,side)))return;
+        }
+        if(old!=null)title.setCompoundDrawables(null,null,null,null);
     }
-    // UI thread only. A recycled view cannot accidentally paint an earlier story.
-    private static void request(Story s,Consumer callback){
+    // True only if the picture was installed synchronously. Avoid clearing it
+    // first and triggering a second layout of an already cached story.
+    private static boolean request(Story s,Target callback){
         String url=s.image;
-        if(!trusted(s,url))return;
+        if(!permitted.get(s))return false;
         Bitmap existing=memory.get(url);
-        if(existing!=null){if(callback!=null)callback.done(existing);return;}
+        if(existing!=null){if(callback!=null)callback.done(existing);return true;}
         Long last=failed.get(url);
-        if(last!=null&&SystemClock.elapsedRealtime()-last<60000)return;
-        List<Consumer> callbacks=waiting.get(url);
+        if(last!=null&&SystemClock.elapsedRealtime()-last<60000)return false;
+        List<Target> callbacks=waiting.get(url);
         if(callbacks!=null){
-            if(callback==null)return;
+            if(callback==null)return false;
+            // A list may bind the same row repeatedly while its preview loads.
+            TextView row=callback.get();
+            callbacks.removeIf(t->{
+                TextView v=t.get();
+                return v==null||v==row||v.getTag()!=t.story;
+            });
             callbacks.add(callback);
-            // A preloaded row that just became visible takes priority.
             if(queued.removeIf(item->url.equals(item.image)))queued.addFirst(s);
-            return;
+            return false;
         }
         callbacks=new ArrayList<>();
         if(callback!=null)callbacks.add(callback);
         if(queued.size()>=MAX_WAITING){
-            if(callback==null)return;
+            if(callback==null)return false;
             waiting.remove(queued.removeLast().image);
         }
         waiting.put(url,callbacks);
         if(callback==null)queued.addLast(s);else queued.addFirst(s);
         pump();
+        return false;
     }
     private static void pump(){
         while(running<PARALLEL&&!queued.isEmpty()){
@@ -94,9 +118,12 @@ final class Thumbnails {
                 Bitmap photo=decoded;
                 ui.post(()->{
                     running--;
-                    List<Consumer> listeners=waiting.remove(url);
-                    if(photo!=null)memory.put(url,photo);else failed.put(url,SystemClock.elapsedRealtime());
-                    for(Consumer listener:listeners)listener.done(photo);
+                    List<Target> listeners=waiting.remove(url);
+                    if(photo!=null){
+                        memory.put(url,photo);
+                        covers.resize(Math.min(3*LIMIT,LARGE-memory.size()));
+                    }else failed.put(url,SystemClock.elapsedRealtime());
+                    for(Target listener:listeners)listener.done(photo);
                     pump();
                 });
             });
@@ -104,8 +131,9 @@ final class Thumbnails {
     }
     static Bitmap load(Story s)throws IOException{
         if(s.image.isEmpty()||!trusted(s,s.image))return null;
-        byte[] data=download(s.image,Headlines.full(s)?LARGE:LIMIT);
-        return data==null?null:decode(data,520,Headlines.full(s)?LARGE:LIMIT);
+        int max=Headlines.full(s)?LARGE:LIMIT;
+        // Never read or persist video covers on disk.
+        return image(Clips.video(s)?null:pictures,s,s.image,520,max,false);
     }
     private static byte[] download(String url,int max)throws IOException{
         HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
@@ -113,10 +141,18 @@ final class Thumbnails {
         c.setConnectTimeout(4500);c.setReadTimeout(5500);
         c.setRequestProperty("Accept","image/jpeg, image/png, image/webp");
         try{
-            if(c.getResponseCode()!=200||c.getContentLengthLong()>max)return null;
+            if(c.getResponseCode()!=200)return null;
+            long length=c.getContentLengthLong();
+            if(length>max||length==0)return null;
             String type=c.getContentType();
             if(type==null||!type.toLowerCase(Locale.ROOT).matches("image/(jpe?g|png|webp)(;.*)?"))return null;
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                // Known sizes need no growing temporary buffer or final copy.
+                if(length>0){
+                    byte[] bytes=new byte[(int)length];
+                    new DataInputStream(in).readFully(bytes);
+                    return in.read()==-1?bytes:null;
+                }
                 byte[] buf=new byte[8192];int n;
                 while((n=in.read(buf))!=-1){
                     if(out.size()+n>max)return null;
@@ -139,27 +175,40 @@ final class Thumbnails {
         return BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
     }
     // Load original aspect-ratio pictures only near the visible part of an article.
-    static void page(File dir,Story story,Article.Photo photo,java.util.function.Consumer<Bitmap> complete){
-        pages.execute(()->{
+    static Future<?> page(File dir,Story story,Article.Photo photo,java.util.function.Consumer<Bitmap> complete){
+        return pages.submit(()->{
             Bitmap result=null;
             try{
-                if(trusted(story,photo.url)){
-                    String path=photo.url.split("[?]",2)[0];
-                    File cache=new File(dir,java.util.UUID.nameUUIDFromBytes(path.getBytes("UTF-8")).toString()+".pic");
-                    if(cache.isFile()&&cache.length()<=LARGE){
-                        result=decode(java.nio.file.Files.readAllBytes(cache.toPath()),1536,LARGE);
-                        if(result!=null)cache.setLastModified(System.currentTimeMillis());
-                    }
-                    if(result==null){
-                        byte[] bytes=download(photo.url,LARGE);
-                        if(bytes!=null)result=decode(bytes,1536,LARGE);
-                        if(result!=null)store(dir,cache,bytes);
-                    }
-                }
+                if(trusted(story,photo.url))result=image(dir,story,photo.url,1536,LARGE,true);
             }catch(IOException|RuntimeException ignored){}
             Bitmap delivered=result;
             ui.post(()->complete.accept(delivered));
         });
+    }
+    // Both callers validate the source and URL before any disk or memory hit.
+    private static Bitmap image(File dir,Story story,String url,int edge,int max,boolean article)throws IOException{
+        File cache=null;
+        if(dir!=null){
+            String path=url.split("[?]",2)[0];
+            cache=new File(dir,UUID.nameUUIDFromBytes(path.getBytes("UTF-8"))+".pic");
+            if(cache.isFile()&&cache.length()<=max){
+                try{
+                    Bitmap hit=decode(java.nio.file.Files.readAllBytes(cache.toPath()),edge,max);
+                    if(hit!=null){
+                        if(article)cache.setLastModified(System.currentTimeMillis());
+                        return hit;
+                    }
+                }catch(IOException ignored){/* A concurrent trim can remove the file. */}
+            }
+        }
+        boolean cover=url.equals(story.image)&&(Headlines.full(story)||Community.post(story));
+        byte[] bytes=cover?covers.get(url,max,()->download(url,max)):download(url,max);
+        if(bytes==null)return null;
+        Bitmap result=decode(bytes,edge,max);
+        if(result==null){
+            if(cover)covers.reject(url,bytes);
+        }else if(article&&cache!=null)store(dir,cache,bytes);
+        return result;
     }
     private static synchronized void store(File dir,File target,byte[] bytes){
         dir.mkdirs();
@@ -168,9 +217,17 @@ final class Thumbnails {
         try{out=file.startWrite();out.write(bytes);file.finishWrite(out);}
         catch(IOException e){if(out!=null)file.failWrite(out);}
         File[] all=dir.listFiles((d,n)->n.endsWith(".pic"));if(all==null)return;
-        Arrays.sort(all,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
         long total=0;
-        for(File f:all)if((total+=f.length())>48L*LIMIT)f.delete();
+        for(File f:all)total+=f.length();
+        if(total<=48L*LIMIT)return;
+        // Reclaim room for another large photo. Avoid a full sort on every save.
+        Arrays.sort(all,Comparator.comparingLong(File::lastModified));
+        for(File f:all){
+            if(total<=44L*LIMIT)break;
+            if(target.equals(f))continue;
+            long length=f.length();
+            if(f.delete())total-=length;
+        }
     }
     private static final class Picture extends Drawable {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);

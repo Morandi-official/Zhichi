@@ -53,8 +53,9 @@ final class Headlines {
         Collections.rotate(names,-(int)Math.floorMod((long)round*2,(long)names.size()));
         return names.subList(0,Math.min(count,names.size()));
     }
+    private static final java.util.regex.Pattern STORY_URL=java.util.regex.Pattern.compile("https://www\\.toutiao\\.com/article/[1-9][0-9]{14,19}/");
     static boolean full(Story s){
-        return s!=null&&s.url.matches("https://www\\.toutiao\\.com/article/[1-9][0-9]{14,19}/");
+        return s!=null&&STORY_URL.matcher(s.url).matches();
     }
     private static boolean excluded(JSONObject r){
         for(String field:new String[]{"is_ad","is_paid","is_pay","is_promotion","has_video","is_live","ban_status","is_rumor"})

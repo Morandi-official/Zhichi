@@ -17,18 +17,17 @@ import java.util.*;
 import java.util.concurrent.Future;
 import cn.elder.news.Clips.Clip;
 
-import static cn.elder.news.MainActivity.*;
-
 /** Rotation lays out the same surface and the same player. No restart or second sound track. */
 @UnstableApi
 public final class VideoActivity extends Activity {
-    private static final int F=-1,W=-2,BLACK=0xff07120f;
+    private static final int F=-1,W=-2;
     private static final long CONTROLS_MS=6000;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private Paper paper;
+    private ReadingStyle style;
     private FrameLayout root,stage,controls;
     private LinearLayout library,top,foot;
-    private TextView counter,refresh,playBatch,autoList,back,title,turn,info,toggle,previous,next,auto,notice,time,end;
+    private TextView counter,refresh,back,title,turn,info,toggle,previous,next,auto,notice,time,end;
     private ListView list;
     private SeekBar seek;
     private SurfaceView surface;
@@ -43,7 +42,7 @@ public final class VideoActivity extends Activity {
     private Cards cards;
     private TextView more;
     private int generation,route,revision;
-    private long resumeAt;
+    private long resumeAt,shownPosition=-1,shownDuration=-1;
     private boolean active,loading,autoPlay,dragging,finished,waiting,userWantsPlay,streamError,renewed;
     private String savedUrl;
     private float ratio=16f/9;
@@ -63,22 +62,28 @@ public final class VideoActivity extends Activity {
     };
     private final Runnable tick=new Runnable(){
         public void run(){
-            if(!active||index<0)return;
-            if(player!=null&&watched.sample(SystemClock.uptimeMillis(),!dragging&&player.isPlaying(),player.getDuration()))
+            if(!active||index<0||player==null)return;
+            boolean playing=player.isPlaying();
+            long duration=player.getDuration();
+            if(watched.sample(SystemClock.uptimeMillis(),!dragging&&playing,duration))
                 paper.learned(current().story,automatic?Interests.AUTO:Interests.ENGAGED);
-            if(player!=null&&!dragging){
-                long d=player.getDuration(),pos=player.getCurrentPosition();
-                maybePrefetch();
-                queueNext(d,pos);
+            if(!dragging){
+                long pos=player.getCurrentPosition();
+                if(playing){
+                    maybePrefetch();
+                    queueNext(duration,pos);
+                }
                 if(controls.getVisibility()==View.VISIBLE){
-                    if(d>0){
-                        seek.setProgress((int)Math.min(1000,1000*pos/d));
-                        if(!clock(d).contentEquals(end.getText()))end.setText(clock(d));
+                    if(duration>0){
+                        int progress=(int)Math.min(1000,1000*pos/duration);
+                        if(seek.getProgress()!=progress)seek.setProgress(progress);
+                        showDuration(duration);
                     }
-                    if(!clock(pos).contentEquals(time.getText()))time.setText(clock(pos));
+                    showPosition(pos);
                 }
             }
-            ui.postDelayed(this,500);
+            // A paused player only needs a single refresh on seek or state change.
+            if(playing)ui.postDelayed(this,500);
         }
     };
     private int dp(int n){return n<0?n:Math.round(n*getResources().getDisplayMetrics().density);}
@@ -95,36 +100,48 @@ public final class VideoActivity extends Activity {
     }
     private TextView text(String s,int sp,int color,boolean bold){
         TextView v=new TextView(this);v.setText(s);v.setTextColor(color);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_SP,sp);v.setIncludeFontPadding(false);
-        v.setTypeface(Typeface.DEFAULT,bold?Typeface.BOLD:Typeface.NORMAL);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP,sp);style.apply(v,bold);
         v.setLineSpacing(dp(3),1.08f);return v;
     }
     private void fit(TextView v,int min,int max){
-        v.setSingleLine(true);
+        // Single-line mode enables horizontal scrolling, which bypasses width fitting.
+        v.setSingleLine(true);v.setHorizontallyScrolling(false);
         v.setAutoSizeTextTypeUniformWithConfiguration(min,max,1,TypedValue.COMPLEX_UNIT_DIP);
     }
     private TextView button(String s,boolean primary,boolean night,Runnable task){
         Button v=new Button(this,null,android.R.attr.borderlessButtonStyle);
-        v.setText(s);v.setAllCaps(false);v.setGravity(Gravity.CENTER);v.setTypeface(Typeface.DEFAULT_BOLD);
-        fit(v,14,20);v.setMinWidth(0);v.setMinimumWidth(0);v.setMinHeight(dp(48));v.setMinimumHeight(dp(48));
-        v.setTextColor(night||primary?Color.WHITE:JADE);v.setStateListAnimator(null);pad(v,4,1);
+        v.setText(s);v.setAllCaps(false);v.setGravity(Gravity.CENTER);v.setLetterSpacing(0);
+        v.setMinWidth(0);v.setMinimumWidth(0);v.setMinHeight(dp(48));v.setMinimumHeight(dp(48));
+        v.setTextColor(night||primary?Color.WHITE:style.JADE);v.setStateListAnimator(null);
         GradientDrawable bg=new GradientDrawable();
-        bg.setColor(primary?(night?0xff12685a:JADE):night?0xe12b403d:PAPER);
-        bg.setCornerRadius(dp(12));bg.setStroke(dp(1),night?0x889bb8b1:primary?JADE:0xff96b9ad);
-        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x559abfae),bg,null));
+        bg.setColor(night?(primary?0xff085548:0xff182e2d):(primary?style.JADE:style.PAPER));
+        bg.setCornerRadius(dp(12));bg.setStroke(dp(2),night?0xff98bbb5:style.EDGE);
+        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x339abfae),bg,null));
+        pad(v,4,2);style.apply(v,true);fit(v,14,20);
         v.setOnClickListener(z->task.run());return v;
     }
     private void gap(LinearLayout l){add(l,new View(this),6,1,0);}
     private static String clock(long millis){
         long sec=Math.max(millis,0)/1000;
-        return String.format(Locale.ROOT,"%02d:%02d",sec/60,sec%60);
+        long minutes=sec/60,seconds=sec%60;
+        return (minutes<10?"0":"")+minutes+(seconds<10?":0":":")+seconds;
+    }
+    private void showPosition(long millis){
+        if(shownPosition==millis/1000)return;
+        shownPosition=millis/1000;time.setText(clock(millis));
+    }
+    private void showDuration(long millis){
+        if(shownDuration==millis/1000)return;
+        shownDuration=millis/1000;end.setText(clock(millis));
     }
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
-        paper=Paper.get(this);autoPlay=paper.prefs.getBoolean("video.auto",true);
+        Thumbnails.init(getCacheDir());
+        paper=Paper.get(this);style=ReadingStyle.load(paper.prefs);
+        autoPlay=paper.prefs.getBoolean("video.auto",true);
         font=new int[]{20,24,28,33}[Math.min(3,Math.max(0,paper.prefs.getInt("font",1)))];
         if(ReaderService.active())ReaderService.control(ReaderService.STOP);
-        root=new FrameLayout(this);root.setBackgroundColor(PAPER);setContentView(root);
+        root=new FrameLayout(this);root.setBackgroundColor(style.PAPER);setContentView(root);
         if(Build.VERSION.SDK_INT>=30){
             getWindow().setDecorFitsSystemWindows(false);
             root.setOnApplyWindowInsetsListener((v,insets)->{
@@ -155,7 +172,7 @@ public final class VideoActivity extends Activity {
         }
     }
     @Override protected void onPause(){
-        active=false;watched.pause();gesture.cancel();cancelAdvance();
+        active=false;ui.removeCallbacks(tick);watched.pause();gesture.cancel();cancelAdvance();
         if(index>=0){
             userWantsPlay=false;ui.removeCallbacks(timeout);
             if(player!=null)player.pause();
@@ -195,16 +212,16 @@ public final class VideoActivity extends Activity {
         release();ui.removeCallbacksAndMessages(null);
         index=-1;savedUrl=null;
         root.removeView(stage);stage=null;controls=null;surface=null;
-        root.setBackgroundColor(PAPER);library.setVisibility(View.VISIBLE);
+        refreshCards(previousIndex);
+        root.setBackgroundColor(style.PAPER);library.setVisibility(View.VISIBLE);
         systemBars(false);keepAwake(false);
         if(getRequestedOrientation()!=ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         list.setSelection(previousIndex);
-        list.post(()->{if(index<0)cards.notifyDataSetChanged();});
     }
     private void systemBars(boolean full){
         Window w=getWindow();
-        w.setStatusBarColor(full?Color.BLACK:CREAM);w.setNavigationBarColor(full?Color.BLACK:JADE);
+        w.setStatusBarColor(full?Color.BLACK:style.CREAM);w.setNavigationBarColor(full?Color.BLACK:style.JADE);
         if(Build.VERSION.SDK_INT>=30){
             WindowInsetsController bar=w.getInsetsController();
             if(bar!=null){
@@ -224,13 +241,13 @@ public final class VideoActivity extends Activity {
         library=box(false);root.addView(library,new FrameLayout.LayoutParams(F,F));
         LinearLayout nav=add(library,box(true),F,62,0);pad(nav,10,5);
         add(nav,button("‹ 返回",false,false,this::goBack),0,50,1);
-        TextView heading=add(nav,text("新闻视频",24,INK,true),0,F,1.45f);
+        TextView heading=add(nav,text("新闻视频",24,style.INK,true),0,F,1.45f);
         fit(heading,18,24);heading.setGravity(Gravity.CENTER);
         refresh=add(nav,button("换一批",false,false,()->loadBatch(false)),0,50,1);
-        counter=add(library,text("",16,SUB,false),F,W,0);
-        counter.setBackgroundColor(CREAM);pad(counter,15,6);
+        counter=add(library,text("",16,style.SUB,false),F,W,0);
+        counter.setBackgroundColor(style.CREAM);pad(counter,15,6);
         list=add(library,new ListView(this),F,0,1);
-        list.setTag("clips");list.setCacheColorHint(Color.TRANSPARENT);list.setDivider(new ColorDrawable(RULE));
+        list.setTag("clips");list.setCacheColorHint(Color.TRANSPARENT);list.setDivider(new ColorDrawable(style.RULE));
         list.setDividerHeight(dp(1));list.setOnItemClickListener((g,v,pos,id)->{
             if(pos<clips.size()&&(!loading||appending))watch(pos,true,0);
         });
@@ -243,12 +260,19 @@ public final class VideoActivity extends Activity {
         new PagingScroll(list,()->{
             if(active&&index<0&&!noMore&&!clips.isEmpty())loadBatch(false,true);
         });
-        add(library,new View(this),F,1,0).setBackgroundColor(RULE);
-        LinearLayout bar=add(library,box(true),F,68,0);pad(bar,10,6);bar.setBackgroundColor(CREAM);
-        autoList=add(bar,button(autoLabel(),false,false,this::changeAuto),0,54,1);gap(bar);
-        playBatch=add(bar,button("从头播放",true,false,()->{
-            if(clips.isEmpty())loadBatch(false);else watch(0,true,0);
-        }),0,54,1);
+    }
+    // During playback the list is GONE. Publish the latest rows before showing it again.
+    private void refreshCards(int start){
+        Set<String> names=new HashSet<>();
+        List<Story> thumbs=new ArrayList<>(5);
+        for(int i=0;i<clips.size();i++){
+            Story story=clips.get(i).story;
+            names.add(story.source);
+            if(i>=start&&thumbs.size()<5&&!story.image.isEmpty())thumbs.add(story);
+        }
+        counter.setText(names.size()+" 位作者 · "+clips.size()+" 条视频　全屏可上下滑");
+        Thumbnails.preload(thumbs);
+        cards.notifyDataSetChanged();
     }
     private void loadBatch(boolean restore){loadBatch(restore,false);}
     private void loadBatch(boolean restore,boolean append){
@@ -259,9 +283,7 @@ public final class VideoActivity extends Activity {
         Recent exclude=append?seen:new Recent();
         loading=true;appending=append;noMore=false;
         refresh.setEnabled(false);more.setEnabled(false);more.setText("正在加载…");
-        if(!append){
-            playBatch.setEnabled(false);playBatch.setText("加载中…");counter.setText("正在筛选新闻视频…");
-        }
+        if(!append)counter.setText("正在筛选新闻视频…");
         int token=++revision;
         feedRequest=Paper.IO.submit(()->{
             List<Clip> data=new ArrayList<>();
@@ -276,7 +298,7 @@ public final class VideoActivity extends Activity {
             int nextRound=(round+used)%10000;
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing()||revision!=token)return;
-                loading=false;appending=false;refresh.setEnabled(true);playBatch.setEnabled(true);
+                loading=false;appending=false;refresh.setEnabled(true);
                 more.setEnabled(true);
                 // Fetching does not grant permission to play. Recheck changed
                 // exclusions and expired addresses before publishing any row.
@@ -287,9 +309,8 @@ public final class VideoActivity extends Activity {
                     int y=list.getChildCount()==0?0:list.getChildAt(0).getTop();
                     if(!append){clips.clear();seen.clear();}
                     pages=positions;
-                    List<Story> thumbs=new ArrayList<>();
                     for(Clip item:ready){
-                        clips.add(item);seen.add(item.story,item.videoId);thumbs.add(item.story);
+                        clips.add(item);seen.add(item.story,item.videoId);
                     }
                     // Never evict a playing item or change its successor during a pending append.
                     int trim=Math.max(0,clips.size()-128);
@@ -299,22 +320,18 @@ public final class VideoActivity extends Activity {
                         if(index>=0)index-=trim;
                         if(queued>=0)queued-=trim;
                     }
-                    Set<String> names=new HashSet<>();
-                    for(Clip item:clips)names.add(item.story.source);
-                    counter.setText(String.format(Locale.CHINA,"%d 位作者 · %d 条视频　全屏可上下滑",names.size(),clips.size()));
-                    Thumbnails.preload(thumbs);
-                    cards.notifyDataSetChanged();
                     if(index>=0){
-                        info.setText(String.format(Locale.CHINA,"%s  %d/%d",current().story.source,index+1,clips.size()));
-                        updateButtons();
-                    }else if(append)list.setSelectionFromTop(Math.max(0,first-trim),y);
-                    else list.setSelection(0);
+                        showInfo();updateButtons();
+                    }else{
+                        refreshCards(Math.max(0,clips.size()-ready.size()));
+                        if(append)list.setSelectionFromTop(Math.max(0,first-trim),y);
+                        else list.setSelection(0);
+                    }
                 }else if(append)noMore=true;
                 else counter.setText(clips.isEmpty()?"暂时没有可播放的视频，请换一批或检查网络":"更新失败，保留上次列表");
                 if(append||!ready.isEmpty())paper.prefs.edit().putInt("video.round",nextRound).apply();
                 more.setText(noMore?"暂无新内容，点此重试":"继续加载");
                 more.setVisibility(clips.isEmpty()?View.GONE:View.VISIBLE);
-                playBatch.setText(clips.isEmpty()?"重新加载":"从头播放");
                 if(append)resolveAdvance();
                 if(savedUrl!=null){
                     String old=savedUrl;savedUrl=null;
@@ -326,26 +343,37 @@ public final class VideoActivity extends Activity {
         });
     }
     private final class Cards extends BaseAdapter{
-        @Override public int getCount(){return clips.size();}
-        @Override public Clip getItem(int i){return clips.get(i);}
+        // Media pagination may trim and grow clips while a hidden ListView
+        // still has pending layout work. Keep its rows stable until notified.
+        private final List<Clip> rows=new ArrayList<>();
+        @Override public void notifyDataSetChanged(){
+            rows.clear();rows.addAll(clips);
+            super.notifyDataSetChanged();
+        }
+        @Override public int getCount(){return rows.size();}
+        @Override public Clip getItem(int i){return rows.get(i);}
         @Override public long getItemId(int i){return i;}
         @Override public View getView(int i,View row,ViewGroup group){
             LinearLayout card=(LinearLayout)row;
             if(card==null){
                 card=box(false);pad(card,16,13);
-                add(card,text("",font,INK,true),F,W,0);
+                card.setBackgroundColor(style.PAPER);
+                add(card,text("",font,style.INK,true),F,W,0).setLineSpacing(dp(4),1.09f);
                 LinearLayout by=add(card,box(true),F,W,0);by.setPadding(0,dp(8),0,0);
-                add(by,text("",16,SUB,false),0,W,1);
-                add(by,text("",17,JADE,true),W,W,0);
+                add(by,text("",16,style.SUB,false),0,W,1);
+                add(by,text("",17,style.JADE,true),W,W,0);
             }
             Clip c=getItem(i);
-            TextView label=(TextView)card.getChildAt(0);label.setText(c.story.title);
-            label.setLineSpacing(dp(4),1.09f);
+            TextView label=(TextView)card.getChildAt(0);
+            if(card.getTag()!=c){
+                card.setTag(c);
+                label.setText(c.story.title);
+                LinearLayout by=(LinearLayout)card.getChildAt(1);
+                ((TextView)by.getChildAt(0)).setText(c.story.source+"  "+c.story.shortDate());
+                ((TextView)by.getChildAt(1)).setText("▶  "+clock(1000L*c.seconds));
+            }
             Thumbnails.bind(label,c.story,dp(Math.min(125,Math.round(getResources().getConfiguration().screenWidthDp*.275f))),dp(11));
-            LinearLayout by=(LinearLayout)card.getChildAt(1);
-            ((TextView)by.getChildAt(0)).setText(String.format(Locale.CHINA,"%s  %s",c.story.source,c.story.date.replaceFirst("^20[0-9]{2}-","")));
-            ((TextView)by.getChildAt(1)).setText(String.format(Locale.CHINA,"▶  %s",clock(1000L*c.seconds)));
-            card.setBackgroundColor(PAPER);return card;
+            return card;
         }
     }
     private String autoLabel(){return autoPlay?"连播 开":"连播 关";}
@@ -361,8 +389,8 @@ public final class VideoActivity extends Activity {
             int from=player.getCurrentMediaItemIndex()+1;
             if(from<player.getMediaItemCount())player.removeMediaItems(from,player.getMediaItemCount());
         }
-        autoList.setText(autoLabel());autoList.setContentDescription("自动连续播放，"+(autoPlay?"已开启":"已关闭"));
-        if(index>=0){auto.setText(autoLabel());auto.setContentDescription(autoList.getContentDescription());showControls();}
+        auto.setText(autoLabel());auto.setContentDescription("自动连续播放，"+(autoPlay?"已开启":"已关闭"));
+        showControls();
         maybePrefetch();
         Toast.makeText(this,autoPlay?"将自动播放下一条":"本条播放完就停止",Toast.LENGTH_SHORT).show();
     }
@@ -397,6 +425,7 @@ public final class VideoActivity extends Activity {
     }
     private void buildStage(){
         library.setVisibility(View.GONE);root.setBackgroundColor(Color.BLACK);
+        shownPosition=shownDuration=-1;
         stage=new PlayerStage();stage.setBackgroundColor(Color.BLACK);stage.setTag("fullVideo");
         root.addView(stage,new FrameLayout.LayoutParams(F,F));
         surface=new SurfaceView(this);surface.setTag("screen");
@@ -409,7 +438,7 @@ public final class VideoActivity extends Activity {
         });
         stage.setContentDescription("点按显示或隐藏播放控制，上滑看下一条，下滑看上一条");
         controls=new FrameLayout(this);stage.addView(controls,new FrameLayout.LayoutParams(F,F));
-        top=box(false);top.setBackgroundColor(0xd5091715);pad(top,9,5);
+        top=box(false);top.setBackgroundColor(0xed091715);pad(top,9,5);
         controls.addView(top,new FrameLayout.LayoutParams(F,W,Gravity.TOP));
         LinearLayout heading=add(top,box(true),F,50,0);
         back=add(heading,button("‹ 返回",false,true,this::goBack),0,48,1);
@@ -423,11 +452,11 @@ public final class VideoActivity extends Activity {
         title=add(top,text("",wide()?18:21,Color.WHITE,true),F,W,0);title.setTag("clipTitle");
         title.setGravity(Gravity.CENTER);title.setMaxLines(wide()?1:3);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);pad(title,6,4);
-        notice=text("",19,Color.WHITE,true);notice.setBackgroundColor(0xe1152724);
+        notice=text("",19,Color.WHITE,true);notice.setBackgroundColor(0xf0152724);
         notice.setGravity(Gravity.CENTER);pad(notice,14,9);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         stage.addView(notice,new FrameLayout.LayoutParams(W,W,Gravity.CENTER));
-        foot=box(false);foot.setBackgroundColor(0xe3091715);pad(foot,8,6);
+        foot=box(false);foot.setBackgroundColor(0xed091715);pad(foot,8,6);
         controls.addView(foot,new FrameLayout.LayoutParams(F,W,Gravity.BOTTOM));
         LinearLayout progress=add(foot,box(true),F,48,0);
         time=add(progress,text("00:00",16,Color.WHITE,true),56,F,0);time.setGravity(Gravity.CENTER);fit(time,13,17);
@@ -441,7 +470,7 @@ public final class VideoActivity extends Activity {
             public void onStopTrackingTouch(SeekBar s){dragging=false;moveTo(s.getProgress());}
             public void onProgressChanged(SeekBar s,int value,boolean user){
                 if(user&&player!=null&&player.getDuration()>0){
-                    time.setText(clock(player.getDuration()*value/1000));
+                    showPosition(player.getDuration()*value/1000);
                     if(!dragging)moveTo(value);
                 }
             }
@@ -458,6 +487,7 @@ public final class VideoActivity extends Activity {
         if(player==null||player.getDuration()<=0)return;
         cancelAdvance();finished=false;notice(null);
         player.seekTo(player.getDuration()*value/1000);
+        startClock();
         updateButtons();showControls();
     }
     private void sizeVideo(){
@@ -470,8 +500,9 @@ public final class VideoActivity extends Activity {
     private void showControls(){
         ui.removeCallbacks(hide);
         if(controls==null)return;
+        if(controls.getVisibility()!=View.VISIBLE)startClock();
         controls.setVisibility(View.VISIBLE);
-        if(player!=null&&player.isPlaying()&&!dragging)ui.postDelayed(hide,CONTROLS_MS);
+        if(active&&player!=null&&player.isPlaying()&&!dragging)ui.postDelayed(hide,CONTROLS_MS);
     }
     private void notice(String value){
         if(notice==null||index<0)return;
@@ -545,13 +576,19 @@ public final class VideoActivity extends Activity {
     }
     private void updateButtons(){
         if(index<0||controls==null)return;
-        previous.setEnabled(index>0);previous.setAlpha(index>0?1:.42f);
+        previous.setEnabled(index>0);previous.setAlpha(index>0?1:.65f);
         boolean pending=pendingAdvance!=Advance.NONE;
-        next.setEnabled(!pending);next.setText(pending?"加载中":"下一条");next.setAlpha(pending?.65f:1);
-        toggle.setText(pending?"取消":streamError?"重试":finished?"重播":userWantsPlay?"暂停":"继续");
+        next.setEnabled(!pending);next.setAlpha(pending?.65f:1);
+        String nextLabel=pending?"加载中":"下一条";
+        String action=pending?"取消":streamError?"重试":finished?"重播":userWantsPlay?"暂停":"继续";
+        if(!nextLabel.contentEquals(next.getText()))next.setText(nextLabel);
+        if(!action.contentEquals(toggle.getText()))toggle.setText(action);
         seek.setEnabled(player!=null&&!streamError&&player.getDuration()>0);
     }
-    private void startClock(){ui.removeCallbacks(tick);ui.post(tick);}
+    private void startClock(){
+        ui.removeCallbacks(tick);
+        if(active&&player!=null&&index>=0)ui.post(tick);
+    }
     private void release(){
         gesture.cancel();pendingAdvance=Advance.NONE;
         watched.pause();queued=-1;generation++;ui.removeCallbacks(timeout);ui.removeCallbacks(hide);ui.removeCallbacks(tick);
@@ -573,12 +610,15 @@ public final class VideoActivity extends Activity {
         userWantsPlay=play&&active;
         showControls();open();maybePrefetch();
     }
+    private void showInfo(){
+        info.setText(current().story.source+"  "+(index+1)+"/"+clips.size());
+    }
     private void describe(long offset){
         watched.reset();gesture.cancel();pendingAdvance=Advance.NONE;
         Clip c=current();
-        info.setText(String.format(Locale.CHINA,"%s  %d/%d",c.story.source,index+1,clips.size()));
+        showInfo();
         title.setText(c.story.title);
-        end.setText(clock(c.seconds*1000L));time.setText(clock(offset));seek.setProgress(0);
+        showDuration(c.seconds*1000L);showPosition(offset);seek.setProgress(0);
         route=0;renewed=false;finished=streamError=false;resumeAt=offset;
     }
     // Keep just one checked successor in the existing player. Media3 can keep
@@ -639,6 +679,7 @@ public final class VideoActivity extends Activity {
                 @Override public void onIsPlayingChanged(boolean playing){
                     if(stale())return;
                     if(!playing)watched.pause();
+                    startClock();
                     keepAwake(playing||waiting&&userWantsPlay);
                     if(playing){notice(null);showControls();}
                 }
@@ -654,7 +695,7 @@ public final class VideoActivity extends Activity {
                         waiting=true;notice("正在加载视频…");
                         ui.removeCallbacks(timeout);if(userWantsPlay)ui.postDelayed(timeout,55000);
                     }else if(state==Player.STATE_READY){
-                        waiting=false;notice(null);ui.removeCallbacks(timeout);updateButtons();
+                        waiting=false;notice(null);ui.removeCallbacks(timeout);updateButtons();startClock();
                     }else if(state==Player.STATE_ENDED){
                         waiting=false;ui.removeCallbacks(timeout);keepAwake(false);
                         // Avoid changing Media3's playlist during event dispatch.
