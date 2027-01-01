@@ -131,26 +131,48 @@ final class ReaderCloud {
     private static void toast(Activity a,String text){
         if(a!=null)UI.post(()->{if(!a.isDestroyed()&&!a.isFinishing())Toast.makeText(a,text,Toast.LENGTH_LONG).show();});
     }
+    // Retain only enabled bits for public origins in this account's current
+    // snapshot. Removed origins and newly private rules stay off the wire.
+    private static JSONObject flagBase(JSONObject flags,JSONObject allowed)throws Exception{
+        JSONObject out=new JSONObject();
+        if(flags!=null&&allowed!=null)for(java.util.Iterator<?> it=allowed.keys();it.hasNext();){
+            String url=(String)it.next();
+            if(flags.opt(url) instanceof Boolean)out.put(url,flags.opt(url));
+        }
+        return out;
+    }
     private static void sync(Application app,Activity notify){
         try{
             JSONObject store=account(app);
             String token=store.optString("token","");
             if(token.isEmpty())return;
             Thread.currentThread().setContextClassLoader(app.getClass().getClassLoader());
-            JSONObject state=ReaderLibrary.snapshot(app);
+            // Capture before the snapshot so a concurrent first install
+            // causes a full merge on the next pass.
+            String catalogue=ReaderSeeds.syncVersion();
+            ReaderLibrary.SourceGuard guard=new ReaderLibrary.SourceGuard();
+            JSONObject state=ReaderLibrary.snapshot(app,guard);
             byte[] local=state.toString().getBytes(StandardCharsets.UTF_8);
             if(local.length>MAX)throw new Full();
-            String hash=Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(local),Base64.NO_WRAP);
+            MessageDigest digest=MessageDigest.getInstance("SHA-256");
+            digest.update(catalogue.getBytes(StandardCharsets.UTF_8));
+            String hash=Base64.encodeToString(digest.digest(local),Base64.NO_WRAP);
             int rev=store.optInt("revision",-1);
             JSONObject data=null;
-            if(rev>=0 && hash.equals(store.optString("hash"))){
+            if(rev>=0 && !catalogue.isEmpty() && hash.equals(store.optString("hash"))){
                 data=request("sync",new JSONObject().put("probe",true).put("revision",rev),token);
                 if(!data.optBoolean("unchanged"))data=null;
             }
             if(data==null){
+                JSONObject eligible=state.getJSONObject("sourceFlags");
+                // This is a three-way merge baseline, outside the local digest.
+                // Pairing creates a fresh account record without this field.
+                state.put("priorFlags",flagBase(store.optJSONObject("sourceFlags"),eligible));
                 data=request("sync",new JSONObject().put("revision",rev).put("state",state),token);
                 if(!data.getString("user").equals(store.getString("user")))throw new Auth();
-                ReaderLibrary.merge(app,state,data);
+                ReaderLibrary.merge(app,state,data,guard);
+                JSONObject received=data.optJSONObject("sourceFlags");
+                if(received!=null)store.put("sourceFlags",flagBase(received,eligible));
                 store.put("revision",data.getInt("revision")).put("hash",hash)
                     .put("skipped",data.optInt("skipped",0));
                 commit(app,store);

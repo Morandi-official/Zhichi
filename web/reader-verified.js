@@ -1728,7 +1728,684 @@ export default {
           "content": "body > p.1@html"
         }
       }
+    },
+    {
+      "source": {
+        "bookSourceName": "得奇小说网",
+        "bookSourceUrl": "https://www.deqitxt.com",
+        "bookSourceType": 0,
+        "searchUrl": "https://www.deqitxt.com/so/so.aspx?key={{key}}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": "div.container div.item",
+          "name": "tag.h3@tag.a@text",
+          "bookUrl": "tag.h3@tag.a@href",
+          "author": "tag.p.1@tag.a@text"
+        },
+        "ruleBookInfo": {
+          "name": "class.itemtxt@tag.h1@tag.a@text",
+          "author": "class.itemtxt@tag.p.1@tag.a@text"
+        },
+        "ruleToc": {
+          "chapterList": "id.list@tag.li@tag.a",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "div.con p@text",
+          "nextContentUrl": "div.prenext a:contains(下一页)@href"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/tickmao/Novel/5e83f92ef569c4fa7b3b684c5852b9d830448c24/sources/legado/main/working.json",
+      "samples": [
+        {
+          "query": "十日终焉",
+          "results": 1,
+          "chapters": 1496,
+          "characters": [
+            2379,
+            2207,
+            2359
+          ]
+        },
+        {
+          "query": "夜无疆",
+          "results": 1,
+          "chapters": 963,
+          "characters": [
+            2580,
+            7165,
+            2751
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "抖音小说",
+        "bookSourceUrl": "https://www.douyinxs.com",
+        "bookSourceType": 0,
+        "searchUrl": "https://www.douyinxs.com/search/,{\"method\":\"POST\",\"body\":\"searchkey={{key}}&Submit=\"}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": "class.novelslist2@li!0",
+          "name": "class.s2@a@text",
+          "bookUrl": "class.s2@a@href",
+          "author": "class.s4@text"
+        },
+        "ruleBookInfo": {
+          "name": "[property=og:novel:book_name]@content",
+          "author": "[property=og:novel:author]@content"
+        },
+        "ruleToc": {
+          "chapterList": "#list dt:contains(正文) ~ dd",
+          "chapterName": "a@text",
+          "chapterUrl": "a@href",
+          "nextTocUrl": ".index-container a:contains(下一页)@href"
+        },
+        "ruleContent": {
+          "content": "id.content@html",
+          "nextContentUrl": "text.下一页@href"
+        }
+      },
+      "candidateList": "https://legado.aoaostar.com/sources/3bb7b751.json",
+      "samples": [
+        {
+          "query": "深海余烬",
+          "results": 2,
+          "chapters": 835,
+          "characters": [
+            3205,
+            4593,
+            3382
+          ]
+        },
+        {
+          "query": "宿命之环",
+          "results": 1,
+          "chapters": 900,
+          "characters": [
+            3488,
+            3110,
+            3433
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "笔趣阁 · conglianhao.com",
+        "bookSourceUrl": "https://www.conglianhao.com",
+        "bookSourceType": 0,
+        "searchUrl": "https://www.conglianhao.com/search/,{\"method\":\"POST\",\"body\":\"searchkey={{key}}&searchtype=all&Submit=\"}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": "[class=\"searchresult\"]",
+          "name": "a.1@text",
+          "bookUrl": "a.1@href",
+          "author": "p.0@textNodes"
+        },
+        "ruleBookInfo": {
+          "name": "[property=\"og:title\"]@content",
+          "author": "[property=\"og:novel:author\"]@content"
+        },
+        "ruleToc": {
+          "chapterList": "[id=\"ul_all_chapters\"]@li",
+          "chapterName": "a@text",
+          "chapterUrl": "a@href"
+        },
+        "ruleContent": {
+          "content": "[id=\"article\"]@html",
+          "nextContentUrl": "text.下一页@href"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/tickmao/Novel/5e83f92ef569c4fa7b3b684c5852b9d830448c24/sources/legado/main/working.json",
+      "samples": [
+        {
+          "query": "十日终焉",
+          "results": 1,
+          "chapters": 1395,
+          "characters": [
+            2383,
+            2197,
+            2714
+          ]
+        },
+        {
+          "query": "深海余烬",
+          "results": 1,
+          "chapters": 1118,
+          "characters": [
+            2396,
+            2366,
+            866
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "天天看小说",
+        "bookSourceUrl": "https://www.ttkan.cc",
+        "bookSourceType": 0,
+        "searchUrl": "https://www.ttkan.cc/book/so/{{key}}.html",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": "div.newbox > ul > li",
+          "name": "div.newnav h3 a@text",
+          "bookUrl": "div.newnav h3 a@href",
+          "author": "div.labelbox label:first-child@text"
+        },
+        "ruleBookInfo": {
+          "name": "h1@text",
+          "tocUrl": "a.btn[href^=/book/chapter/]@href"
+        },
+        "ruleToc": {
+          "chapterList": "#catalog ul li a",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "div.txtnav p@text"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/XziXmn/legado-hub/0190661286fba7687233d7e763a90cd2fd8b6137/plugins/sources/thirdparty/ttkan_co/README.md",
+      "samples": [
+        {
+          "query": "十日终焉",
+          "results": 1,
+          "chapters": 1496,
+          "characters": [
+            2379,
+            2207,
+            2359
+          ]
+        },
+        {
+          "query": "道诡异仙",
+          "results": 1,
+          "chapters": 1061,
+          "characters": [
+            2761,
+            2111,
+            6201
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "格格党八八",
+        "bookSourceUrl": "https://www.haogushi8.cc",
+        "bookSourceType": 0,
+        "searchUrl": "https://www.haogushi8.cc/search/,{\"method\":\"POST\",\"body\":\"searchkey={{key}}\"}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": ".bookbox",
+          "name": "h4@a@text",
+          "bookUrl": "a.0@href",
+          "author": ".author.0@text"
+        },
+        "ruleBookInfo": {
+          "name": "[property$=book_name]@content",
+          "author": "[property$=author]@content"
+        },
+        "ruleToc": {
+          "chapterList": "id.list-chapterAll@a",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "id.rtext@p@html",
+          "nextContentUrl": "id.linkNext@href"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/tickmao/Novel/5e83f92ef569c4fa7b3b684c5852b9d830448c24/sources/legado/main/working.json",
+      "samples": [
+        {
+          "query": "十日终焉",
+          "results": 1,
+          "chapters": 2943,
+          "characters": [
+            2383,
+            2215,
+            2714
+          ]
+        },
+        {
+          "query": "深海余烬",
+          "results": 1,
+          "chapters": 1118,
+          "characters": [
+            2396,
+            2366,
+            866
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "格格党站",
+        "bookSourceUrl": "https://www.huilingtian.com",
+        "bookSourceType": 0,
+        "searchUrl": "https://www.huilingtian.com/search/,{\"method\":\"POST\",\"body\":\"searchkey={{key}}\"}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": ".bookbox",
+          "name": "h4@text",
+          "bookUrl": "a.0@href",
+          "author": ".author.0@text"
+        },
+        "ruleBookInfo": {
+          "name": "name",
+          "author": "author"
+        },
+        "ruleToc": {
+          "chapterList": "#list-chapterAll@dd@a",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "#rtext@p!0@html",
+          "nextContentUrl": "#linkNext@href"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/qishangjh/ku-sources/86281e58aedfc6c1850a9d43277a620aa932704d/sources/verified.json",
+      "samples": [
+        {
+          "query": "深海余烬",
+          "results": 1,
+          "chapters": 1118,
+          "characters": [
+            2363,
+            2257,
+            850
+          ]
+        },
+        {
+          "query": "宿命之环",
+          "results": 1,
+          "chapters": 5732,
+          "characters": [
+            3429,
+            2072,
+            1870
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "全本小说",
+        "bookSourceUrl": "https://www.qbxs.net",
+        "bookSourceType": 0,
+        "searchUrl": "https://www.qbxs.net/search/?searchkey={{key}}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": "table#rankinglist tr:has(td)",
+          "name": "tag.td.0@text",
+          "bookUrl": "tag.td.0@tag.a.0@href",
+          "author": "tag.td.2@text"
+        },
+        "ruleBookInfo": {
+          "name": ".introduce h1@text",
+          "author": ".bq>span:nth-child(2)>a@text"
+        },
+        "ruleToc": {
+          "chapterList": ".ml_list ul>li",
+          "chapterName": "a@text",
+          "chapterUrl": "a@href"
+        },
+        "ruleContent": {
+          "content": "#articlecontent@html"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/qishangjh/ku-sources/86281e58aedfc6c1850a9d43277a620aa932704d/sources/verified.json",
+      "samples": [
+        {
+          "query": "十日终焉",
+          "results": 15,
+          "chapters": 1374,
+          "characters": [
+            1211,
+            1105,
+            1022
+          ]
+        },
+        {
+          "query": "深海余烬",
+          "results": 1,
+          "chapters": 862,
+          "characters": [
+            1813,
+            1133,
+            1122
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "999书吧",
+        "bookSourceUrl": "https://www.999shuba.com",
+        "bookSourceType": 0,
+        "searchUrl": "https://www.999shuba.com/search.php,{\"method\":\"POST\",\"body\":\"type=articlename&s={{key}}\",\"charset\":\"gbk\"}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": "class.l@tag.ul.0@tag.li",
+          "name": "tag.span.0@text",
+          "bookUrl": "tag.a.0@href",
+          "author": "tag.span.2@text"
+        },
+        "ruleBookInfo": {
+          "name": "[property=\"og:title\"]@content",
+          "tocUrl": "text.全文目录@href",
+          "author": "[property=\"og:novel:author\"]@content"
+        },
+        "ruleToc": {
+          "chapterList": "tag.dl@tag.a",
+          "chapterName": "tag.dd@text",
+          "chapterUrl": "href",
+          "nextTocUrl": "text.下一页@href"
+        },
+        "ruleContent": {
+          "content": "id.booktxt@html",
+          "nextContentUrl": "text.下一页@href"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/daiaji/LegadoSource/1f983d60c5b481ac5700bc18db3cf1677c04f22a/自校.json",
+      "samples": [
+        {
+          "query": "深海余烬",
+          "results": 1,
+          "chapters": 500,
+          "characters": [
+            3206,
+            2863,
+            3106
+          ]
+        },
+        {
+          "query": "道诡异仙",
+          "results": 1,
+          "chapters": 162,
+          "characters": [
+            2768,
+            2096,
+            2067
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "爱看小说",
+        "bookSourceUrl": "https://m.jcxs.cc",
+        "bookSourceType": 0,
+        "searchUrl": "https://m.jcxs.cc/s.php,{\"method\":\"POST\",\"body\":\"s={{key}}&type=articlename\",\"charset\":\"gbk\"}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": ".content_link||.tt",
+          "name": "a.1@text",
+          "bookUrl": "a.1@href",
+          "author": "a.2@text"
+        },
+        "ruleBookInfo": {
+          "name": "[property$=book_name]@content",
+          "author": "[property$=author]@content"
+        },
+        "ruleToc": {
+          "chapterList": ".info_chapters@ul.1@li@a",
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "nextTocUrl": "text.下一页@href"
+        },
+        "ruleContent": {
+          "content": "#novelcontent@textNodes",
+          "nextContentUrl": "text.下一页@href"
+        }
+      },
+      "candidateList": "https://legado.aoaostar.com/sources/3bb7b751.json",
+      "samples": [
+        {
+          "query": "深海余烬",
+          "results": 1,
+          "chapters": 120,
+          "characters": [
+            3205,
+            2777,
+            2600
+          ]
+        },
+        {
+          "query": "宿命之环",
+          "results": 1,
+          "chapters": 90,
+          "characters": [
+            3465,
+            3228,
+            3115
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "搜小说网",
+        "bookSourceUrl": "https://wap.sou78.com",
+        "bookSourceType": 0,
+        "searchUrl": "https://wap.sou78.com/s.php,{\"method\":\"POST\",\"body\":\"s={{key}}&type=articlename\",\"charset\":\"gbk\"}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": "class.search_list",
+          "name": "tag.a.0@text",
+          "bookUrl": "tag.a.0@href",
+          "author": "tag.a.2@text"
+        },
+        "ruleBookInfo": {
+          "name": "tag.h1@text",
+          "author": "class.tab@tag.p.0@text"
+        },
+        "ruleToc": {
+          "chapterList": "class.info_chapters@class.p2.1@tag.li",
+          "chapterName": "tag.a@text",
+          "chapterUrl": "tag.a@href",
+          "nextTocUrl": "text.下一页@href"
+        },
+        "ruleContent": {
+          "content": "id.novelcontent@textNodes"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/feyakit/idj-booksource/99effab3316342d0ad82a6a24b21e92221f39936/curated.json",
+      "samples": [
+        {
+          "query": "深海余烬",
+          "results": 1,
+          "chapters": 240,
+          "characters": [
+            3289,
+            3127,
+            3202
+          ]
+        },
+        {
+          "query": "宿命之环",
+          "results": 1,
+          "chapters": 180,
+          "characters": [
+            2301,
+            3451,
+            3305
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "笔趣阁 · biquluo.la",
+        "bookSourceUrl": "https://www.biquluo.la",
+        "bookSourceType": 0,
+        "searchUrl": "https://www.biquluo.la/search.html?name={{key}}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": "class.novelslist2@tag.li",
+          "name": "class.s2@tag.a@text",
+          "bookUrl": "class.s2@tag.a@href",
+          "author": "class.s4@text"
+        },
+        "ruleBookInfo": {
+          "name": "id.info@tag.h1@text",
+          "author": "id.info@tag.p.0@text"
+        },
+        "ruleToc": {
+          "chapterList": "#list dt:contains(正文) ~ dd:not(:contains(欢迎收藏))",
+          "chapterName": "tag.a@text",
+          "chapterUrl": "tag.a@href"
+        },
+        "ruleContent": {
+          "content": "id.content@html"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/feyakit/idj-booksource/99effab3316342d0ad82a6a24b21e92221f39936/curated.json",
+      "samples": [
+        {
+          "query": "宿命之环",
+          "results": 80,
+          "chapters": 1194,
+          "characters": [
+            3622,
+            3315,
+            3418
+          ]
+        },
+        {
+          "query": "道诡异仙",
+          "results": 80,
+          "chapters": 1073,
+          "characters": [
+            2895,
+            2260,
+            2476
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "免费言情",
+        "bookSourceUrl": "https://wap.k798.org",
+        "bookSourceType": 0,
+        "searchUrl": "https://wap.k798.org/s.php,{\"method\":\"POST\",\"body\":\"submit=&type=articlename&s={{key}}\",\"charset\":\"gbk\"}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": ".fk@li",
+          "name": "a.1@text",
+          "bookUrl": "a.1@href",
+          "author": "a.2@text"
+        },
+        "ruleBookInfo": {
+          "name": "[name=\"og:novel:book_name\"]@content",
+          "author": "[name=\"og:novel:author\"]@content"
+        },
+        "ruleToc": {
+          "chapterList": ".gengduo:contains(章节目录) + ul li a",
+          "chapterName": "text",
+          "chapterUrl": "href"
+        },
+        "ruleContent": {
+          "content": "id.nr@textNodes",
+          "nextContentUrl": "text.下一页@href"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/qishangjh/ku-sources/86281e58aedfc6c1850a9d43277a620aa932704d/sources/verified.json",
+      "samples": [
+        {
+          "query": "难哄",
+          "results": 40,
+          "chapters": 85,
+          "characters": [
+            4257,
+            5509,
+            5642
+          ]
+        },
+        {
+          "query": "坤宁",
+          "results": 3,
+          "chapters": 253,
+          "characters": [
+            3263,
+            4683,
+            2083
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "bookSourceName": "连载书网",
+        "bookSourceUrl": "https://m.lianzaisu.com",
+        "bookSourceType": 0,
+        "searchUrl": "https://m.lianzaisu.com/modules/article/waps.php,{\"method\":\"POST\",\"body\":\"searchtype=articlename&searchkey={{key}}&submit=\",\"charset\":\"gbk\"}",
+        "enabledCookieJar": false,
+        "enabledExplore": false,
+        "ruleSearch": {
+          "bookList": "class.cover@p",
+          "name": "tag.a.1@text",
+          "bookUrl": "tag.a.1@href",
+          "author": "tag.a.2@text"
+        },
+        "ruleBookInfo": {
+          "tocUrl": "class.ablum_read.0@a@href",
+          "name": "h1@text"
+        },
+        "ruleToc": {
+          "chapterList": ".chapter a:not(:contains(欢迎收藏))",
+          "chapterName": "text",
+          "chapterUrl": "href",
+          "nextTocUrl": "text.下一页@href"
+        },
+        "ruleContent": {
+          "content": "id.nr1@html"
+        }
+      },
+      "candidateList": "https://raw.githubusercontent.com/daiaji/LegadoSource/1f983d60c5b481ac5700bc18db3cf1677c04f22a/自校.json",
+      "samples": [
+        {
+          "query": "宿命之环",
+          "results": 6,
+          "chapters": 298,
+          "characters": [
+            3488,
+            3095,
+            10581
+          ]
+        },
+        {
+          "query": "剑来",
+          "results": 2,
+          "chapters": 360,
+          "characters": [
+            3274,
+            5233,
+            12993
+          ]
+        }
+      ]
     }
   ],
-  "supplementSha256": "a1fc8615a94b9699aadaa16b01dee113322021b48949393d8cef4e50927d7fdd"
+  "supplementSha256": "5e2a30c6d74254ca7b2076e7ea5fe84db10b6b19845780a68b7abf21addf6797"
 }

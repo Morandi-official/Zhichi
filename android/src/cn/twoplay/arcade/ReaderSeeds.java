@@ -31,14 +31,25 @@ import java.util.zip.ZipFile;
 final class ReaderSeeds {
     private static final String TAG="ReaderSeeds";
     private static final String SEEN="zhichi_reader_seeds";
-    // Positions in the append-only ci.179 catalogue, one-based. Keep reader/sources.json
-    // intact: old book/source links and earlier batch digests depend on these indices.
-    private static final int[] RETIRED={4,56,57,58,59,60,61,62,63,64,66};
-    private static final String RETIREMENT="policy:default-sources:"+java.util.Arrays.toString(RETIRED);
-    private static boolean retired(int ordinal){
-        for(int id:RETIRED)if(ordinal==id)return true;
+    // These are one-based positions in the append-only Android asset. Web
+    // source IDs live in a different namespace. Never rewrite a saved origin.
+    private static final int[] POLICY_63={4,56,57,58,59,60,61,62,63,66};
+    private static final int[] POLICY_62={4,56,57,58,59,60,61,62,63,64,66};
+    private static final int[] RETIRED={4,10,11,12,13,20,22,23,24,26,31,33,35,36,37,39,40,41,42,43,45,46,47,48,49,51,54,55,56,57,58,59,60,61,62,63,64,65,66,67,69,70,71,72,73};
+    private static String policy(int[] ids){
+        return "policy:default-sources:"+java.util.Arrays.toString(ids);
+    }
+    private static final String RETIREMENT=policy(RETIRED);
+    static boolean retired(int ordinal){return contains(RETIRED,ordinal);}
+    private static boolean contains(int[] ids,int ordinal){
+        for(int id:ids)if(ordinal==id)return true;
         return false;
     }
+
+    // Snapshots intentionally exclude matching built-ins. Invalidate a
+    // connected reader's unchanged probe when the installed catalogue changes.
+    private static volatile String syncVersion="";
+    static String syncVersion(){return syncVersion;}
 
     private static final int LIMIT=1024*1024;
     private static final AtomicBoolean started=new AtomicBoolean();
@@ -71,6 +82,7 @@ final class ReaderSeeds {
                 stage=3;
                 store.importOnce(batch,rules);
             }
+            syncVersion=batch+RETIREMENT;
             Log.i(TAG,"ready");
         } catch(Exception | LinkageError failure) {
             // No exception text, SQL, URLs, paths or other profile data.
@@ -177,13 +189,27 @@ final class ReaderSeeds {
         // the user. It cannot prove ownership. Never delete a row. The BookSource
         // equals() override compares URLs only. Compare the 33 actual constructor
         // fields (including all nested rules) through this release's typed Room DAO.
-        private void disableOriginal(Object expected,String url){
+        // Old fresh installs skipped retired rows when assigning order. An
+        // upgrade from 48/55 rows kept the first part's original numbering.
+        // Accept only these historical ranks, never arbitrary user sorting.
+        private static boolean historicalRank(int ordinal,int rank,int[] policy){
+            int compact=ordinal-1;
+            for(int retired:policy)if(retired<ordinal)compact--;
+            return rank==compact || (ordinal>48&&rank==compact+1);
+        }
+
+        private void disableOriginal(Object expected,String url,int ordinal,boolean had63,boolean had62){
             try{
                 Object row=dao.getClass().getMethod("d",String.class).invoke(dao,url);
                 if(row==null)return;
                 for(int i=1;i<=33;i++){
                     Method field=entity.getMethod("component"+i);
-                    if(!java.util.Objects.equals(field.invoke(expected),field.invoke(row)))return;
+                    Object value=field.invoke(row);
+                    if(java.util.Objects.equals(field.invoke(expected),value))continue;
+                    if(i==6&&value instanceof Integer&&
+                            ((had63&&historicalRank(ordinal,(int)value,POLICY_63))
+                            ||(had62&&historicalRank(ordinal,(int)value,POLICY_62))))continue;
+                    return;
                 }
             }catch(ReflectiveOperationException | LinkageError unsupported){
                 // No reliable match means no permission to modify an old source.
@@ -201,6 +227,8 @@ final class ReaderSeeds {
             boolean installed=applied(batch);
             boolean migrate=!applied(RETIREMENT);
             if(installed&&!migrate)return;
+            boolean had63=migrate&&applied(policy(POLICY_63));
+            boolean had62=migrate&&applied(policy(POLICY_62));
             Set<String> existing=new HashSet<>();
             // The upstream manager can normalize duplicate customOrder values.
             // Append new sources after user rows, never reorder the user's list.
@@ -223,8 +251,15 @@ final class ReaderSeeds {
                     String id=ids.get(i);
                     claim.bindString(1,id);
                     boolean fresh=claim.executeUpdateDelete()==1;
-                    if(retired(i+1)){
-                        if(migrate&&!fresh&&existing.contains(id))disableOriginal(rules.get(i),id);
+                    if(contains(RETIRED,i+1)){
+                        // Respect users who explicitly re-enabled an older
+                        // retired source. A new list only retires new entries.
+                        if(!migrate)continue;
+                        claim.bindString(1,"retired:"+id);
+                        if(claim.executeUpdateDelete()==1&&!fresh&&existing.contains(id)&&
+                                !(had63&&contains(POLICY_63,i+1))&&
+                                !(had62&&contains(POLICY_62,i+1)))
+                            disableOriginal(rules.get(i),id,i+1,had63,had62);
                         continue;
                     }
                     if(installed||!fresh||existing.contains(id))continue;

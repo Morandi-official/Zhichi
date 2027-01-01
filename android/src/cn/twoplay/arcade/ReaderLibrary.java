@@ -160,26 +160,110 @@ final class ReaderLibrary {
         Map<String,JSONObject> rules=new HashMap<>();
         for(int i=0;i<items.length();i++){
             JSONObject v=items.getJSONObject(i);
+            // Keep old origins for books, positions and bookmarks even when
+            // a preset is no longer suggested for new searches.
+            if(ReaderSeeds.retired(i+1))v.put("_retired",true);
             rules.put(key(v.getString("bookSourceUrl")),v);
         }
         return rules;
     }
-    static JSONObject snapshot(Application app)throws Exception{
+    private static final String SOURCE_ROWS="SELECT bookSourceUrl,bookSourceName,searchUrl,ruleSearch,ruleBookInfo,ruleToc,ruleContent,enabled,"
+            +"jsLib,header,loginUrl,loginUi,loginCheckJs,coverDecodeJs,exploreUrl,exploreScreen,ruleExplore,ruleReview,homepageModules,"
+            +"eventListener,customButton,enabledCookieJar,enabledExplore,bookSourceGroup,bookSourceComment,variableComment,bookUrlPattern,"
+            +"concurrentRate,customOrder,lastUpdateTime FROM book_sources WHERE bookSourceType=0 ORDER BY customOrder,bookSourceUrl";
+
+    // A witness lives only for the duration of one request. It is never
+    // serialized, persisted, added to the protocol or logged.
+    static final class SourceGuard {
+        final Set<String> observed=new HashSet<>();
+        final Map<String,String[]> rows=new HashMap<>();
+        private static boolean matches(Cursor c,JSONObject spec,JSONObject preset){
+            // Login, headers and JS are already rejected by read(). Also
+            // exclude active optional rules that the public projection omits.
+            for(int k=14;k<=18;k++){
+                String value=val(c,k).trim();
+                if(!value.isEmpty()&&!value.equals("null")&&!value.equals("{}")&&!value.equals("[]"))return false;
+            }
+            if(c.getInt(19)!=0||c.getInt(20)!=0||c.getInt(21)!=0)return false;
+            for(int k=25;k<=27;k++)if(!val(c,k).isEmpty())return false;
+            if(preset!=null&&(preset.optBoolean("_retired")||c.getInt(22)!=0
+                    ||!str(preset,"bookSourceGroup").equals(val(c,23))
+                    ||!str(preset,"bookSourceComment").equals(val(c,24))))return false;
+            for(int i=0;i<RULES.length;i++){
+                String group=RULES[i];
+                JSONObject actual=spec.optJSONObject(group);
+                JSONObject expected=preset==null?null:preset.optJSONObject(group);
+                if(actual!=null)for(java.util.Iterator<?> keys=actual.keys();keys.hasNext();){
+                    String k=(String)keys.next();Object v=actual.opt(k);
+                    if(actual.isNull(k)||"".equals(v)||Boolean.FALSE.equals(v))continue;
+                    if(!(v instanceof String))return false;
+                    if(preset==null){
+                        boolean known=java.util.Arrays.asList(FIELDS[i]).contains(k);
+                        if(!known&&!k.matches("intro|kind|wordCount|lastChapter|coverUrl|title|updateTime"))return false;
+                        if(!clean((String)v,false))return false;
+                    }else if(expected==null||!v.equals(expected.opt(k)))return false;
+                }
+                if(expected!=null)for(java.util.Iterator<?> keys=expected.keys();keys.hasNext();){
+                    String k=(String)keys.next();
+                    if(!str(expected,k).equals(actual==null?"":str(actual,k)))return false;
+                }
+            }
+            return true;
+        }
+        void remember(Cursor c,String origin,JSONObject flags)throws JSONException{
+            String[] row=new String[c.getColumnCount()];
+            for(int j=0;j<row.length;j++)row[j]=c.getString(j);
+            rows.put(origin,row);
+            flags.put(origin,c.getInt(7)!=0);
+        }
+        void apply(SQLiteDatabase db,JSONObject before,JSONObject after){
+            if(before==null||after==null||rows.isEmpty())return;
+            Set<String> seen=new HashSet<>();
+            Map<String,Boolean> change=new HashMap<>();
+            try(Cursor c=db.rawQuery(SOURCE_ROWS,null)){
+                while(c.moveToNext()){
+                    String id=key(val(c,0));
+                    if(!seen.add(id)){change.remove(id);continue;}
+                    String[] row=rows.get(id);
+                    Object next=after.opt(id),old=before.opt(id);
+                    if(row==null||!(old instanceof Boolean)||!(next instanceof Boolean)||old.equals(next)
+                            ||!old.equals(c.getInt(7)!=0)||row.length!=c.getColumnCount())continue;
+                    // Same Room write transaction as the book merge. A changed
+                    // selector, new secret, toggle, deletion or duplicate wins.
+                    boolean same=true;
+                    for(int j=0;j<row.length;j++)if(!java.util.Objects.equals(row[j],c.getString(j))){same=false;break;}
+                    if(same)change.put(id,(Boolean)next);
+                }
+            }
+            for(Map.Entry<String,Boolean> e:change.entrySet()){
+                boolean enabled=e.getValue();
+                db.execSQL("UPDATE book_sources SET enabled=? WHERE bookSourceUrl=? AND bookSourceType=0 AND enabled=?",
+                        new Object[]{enabled?1:0,rows.get(e.getKey())[0],enabled?0:1});
+            }
+        }
+    }
+
+    static JSONObject snapshot(Application app,SourceGuard guard)throws Exception{
         ClassLoader loader=app.getClass().getClassLoader();
         Room r=new Room(loader);
-        JSONObject result=read(r.db,seeds(app));
+        JSONObject result=read(r.db,seeds(app),guard);
         try{new Cache(loader,r.room).attach(result.getJSONArray("books"));}
         catch(ReflectiveOperationException|LinkageError ignored){/* character offsets remain usable */}
         return result;
     }
     static JSONObject read(SQLiteDatabase db,Map<String,JSONObject> known)throws JSONException{
+        return read(db,known,new SourceGuard());
+    }
+    static JSONObject read(SQLiteDatabase db,Map<String,JSONObject> known,SourceGuard guard)throws JSONException{
+        JSONObject flags=new JSONObject();
         JSONArray sources=new JSONArray(),books=new JSONArray();
         int skipped=0;
         Set<String> origins=new HashSet<>();
-        try(Cursor c=db.rawQuery("SELECT bookSourceUrl,bookSourceName,searchUrl,ruleSearch,ruleBookInfo,ruleToc,ruleContent,enabled,"
-                +"jsLib,header,loginUrl,loginUi,loginCheckJs,coverDecodeJs FROM book_sources WHERE bookSourceType=0 ORDER BY customOrder,bookSourceUrl",null)){
+        try(Cursor c=db.rawQuery(SOURCE_ROWS,null)){
             while(c.moveToNext()){
                 String origin=key(val(c,0));
+                boolean unique=guard.observed.add(origin);
+                if(!unique){guard.rows.remove(origin);flags.remove(origin);}
                 JSONObject bundled=known.get(origin);
                 if(bundled!=null)origins.add(origin);
                 try{
@@ -191,9 +275,14 @@ final class ReaderLibrary {
                         String json=val(c,i+3);
                         if(!json.isEmpty()&&!"null".equals(json))spec.put(RULES[i],new JSONObject(json));
                     }
-                    if(bundled!=null&&equal(spec,bundled))continue;
+                    if(bundled!=null){
+                        if(!equal(spec,bundled)){skipped++;continue;}
+                        if(unique&&SourceGuard.matches(c,spec,bundled))guard.remember(c,origin,flags);
+                        continue;
+                    }
                     JSONObject safe=project(spec);
                     if(safe==null){skipped++;continue;}
+                    if(unique&&SourceGuard.matches(c,spec,null))guard.remember(c,origin,flags);
                     sources.put(safe);
                     origins.add(origin);
                 }catch(JSONException invalid){skipped++;}
@@ -223,7 +312,7 @@ final class ReaderLibrary {
                     .put("position",Math.max(0,c.getInt(5))).put("note",val(c,6)).put("excerpt",val(c,7)).put("updated",c.getLong(8)));
             }
         }
-        return new JSONObject().put("books",books).put("sources",sources).put("skipped",skipped);
+        return new JSONObject().put("books",books).put("sources",sources).put("sourceFlags",flags).put("skipped",skipped);
     }
 
     // Same native file lookup as BookHelp.getCachedContentLength. Never load from the network.
@@ -269,11 +358,11 @@ final class ReaderLibrary {
             }
         }
     }
-    static void merge(Application app,JSONObject prior,JSONObject response)throws Exception{
+    static void merge(Application app,JSONObject prior,JSONObject response,SourceGuard guard)throws Exception{
         Room r=new Room(app.getClass().getClassLoader());
         r.run(new Runnable(){ public void run(){
             if(!r.db.inTransaction())throw new IllegalStateException();
-            try{write(r.db,prior,response);}
+            try{write(r.db,prior,response,guard);}
             catch(JSONException invalid){throw new IllegalArgumentException();}
         }
         });
@@ -304,7 +393,7 @@ final class ReaderLibrary {
         }
         return true;
     }
-    private static void sources(SQLiteDatabase db,JSONArray rules,Map<String,String[]> origins)throws JSONException{
+    private static void sources(SQLiteDatabase db,JSONArray rules,Map<String,String[]> origins,SourceGuard guard)throws JSONException{
         Set<Integer> used=new HashSet<>();
         int next=0;
         try(Cursor c=db.rawQuery("SELECT bookSourceUrl,bookSourceName,customOrder,bookSourceType FROM book_sources",null)){
@@ -321,7 +410,7 @@ final class ReaderLibrary {
             JSONObject s=project(rules.getJSONObject(i));
             if(s==null||!nativeRule(s))continue;
             String url=s.getString("bookSourceUrl"),name=s.getString("bookSourceName");
-            if(origins.containsKey(url))continue;
+            if(origins.containsKey(url)||guard.observed.contains(url))continue;
             if(used.size()>=199999)break;
             while(used.contains(next))next=next>=99999?-99999:next+1;
             used.add(next);
@@ -334,8 +423,12 @@ final class ReaderLibrary {
         }
     }
     static void write(SQLiteDatabase db,JSONObject prior,JSONObject response)throws JSONException{
+        write(db,prior,response,new SourceGuard());
+    }
+    static void write(SQLiteDatabase db,JSONObject prior,JSONObject response,SourceGuard guard)throws JSONException{
+        guard.apply(db,prior.optJSONObject("sourceFlags"),response.optJSONObject("sourceFlags"));
         Map<String,String[]> origins=new HashMap<>();
-        sources(db,response.optJSONArray("sources"),origins);
+        sources(db,response.optJSONArray("sources"),origins,guard);
         Map<String,JSONObject> previous=new HashMap<>();
         JSONArray before=prior.getJSONArray("books"),books=response.getJSONArray("books");
         for(int i=0;i<before.length();i++){
