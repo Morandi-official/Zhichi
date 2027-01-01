@@ -50,6 +50,7 @@ public final class MediaLabActivity extends Activity {
                     current.getPhysicalWidth()!=option.getPhysicalWidth())continue;
             WindowManager.LayoutParams params=getWindow().getAttributes();
             params.preferredRefreshRate=option.getRefreshRate();
+            if("panel".equals(opt("view")))params.preferredDisplayModeId=option.getModeId();
             getWindow().setAttributes(params);
             refresh=requested;
             break;
@@ -65,11 +66,32 @@ public final class MediaLabActivity extends Activity {
     private volatile LabCall call;
     private boolean frontCall,fastCall,pairedLoad;
     private LabBrowse browse;
+    private LabPanel panel;
     private WebView web;
     private RtcWindow window;
     private FrameLayout root;
     private TextView title;
     private TextureView player;
+    private org.webrtc.SurfaceViewRenderer layer;
+    // A single independent surface only, so the compositor's per-layer
+    // presentation samples cannot be confused with the rest of the UI.
+    private void partnerLayer(boolean small){
+        if("1".equals(opt("stamp"))||scenario.matches("frontmusic|music|resume|frontleave|share")){
+            throw new IllegalArgumentException();
+        }
+        layer=new org.webrtc.SurfaceViewRenderer(this);
+        layer.setSecure(true);
+        layer.setZOrderMediaOverlay(true);
+        layer.init(egl.getEglBaseContext(),null);
+        layer.setScalingType(org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT);
+        int w=root.getWidth(),h=root.getHeight();
+        int displayWidth=small?Math.max(240,w/3):Math.max(480,w);
+        int displayHeight=small?Math.max(200,h/4):Math.max(360,h*3/4);
+        root.addView(layer,new FrameLayout.LayoutParams(displayWidth,displayHeight,
+            small?Gravity.TOP|Gravity.END:Gravity.CENTER));
+        call.remote=layer;
+        LabStats.line("PROBE kind=overlay partner=1 small="+(small?1:0));
+    }
     private View workload;
     private long origin;
     private final Runnable guard=()->fail("start");
@@ -196,7 +218,12 @@ public final class MediaLabActivity extends Activity {
             window.previewUpdate=stats.preview::tick;
             window.meter(true);
             boolean small=pairedLoad||scenario.matches("mini|share|music|flash|rotate|frontrotate|frontmusic");
-            if(pairedLoad||scenario.matches("share|flash|music|rotate|frontrotate|frontmusic")){
+            if("browser".equals(opt("scene"))){
+                if(!pairedLoad||scenario.matches("sender|frontleave")||"share".equals(opt("view"))){
+                    fail("scene");return;
+                }
+                panel=new LabPanel(web,()->fail("panel"));
+            }else if(pairedLoad||scenario.matches("share|flash|music|rotate|frontrotate|frontmusic")){
                 workload=new Motion(this);
                 root.addView(workload,new FrameLayout.LayoutParams(-1,-1));
             }
@@ -204,6 +231,7 @@ public final class MediaLabActivity extends Activity {
             if(scenario.matches("music|frontmusic"))playerSurface();
             call=new LabCall(stats,egl.getEglBaseContext(),window,height*16/9,height,rate,
                 this::ready,()->fail("rtc"));
+            if("layer".equals(opt("view")))partnerLayer(small);
             call.cameraInput=frontCall;
             if(opt("seed").matches("450|650|850|900|1200|1500|1800|2400|3000"))
                 call.seedKbps=Integer.parseInt(opt("seed"));
@@ -213,7 +241,7 @@ public final class MediaLabActivity extends Activity {
                     if("device".equals(opt("policy")))
                         seed=RtcEngine.estimateFor(getSystemService(android.net.ConnectivityManager.class),height,rate);
                     else if("fixed".equals(opt("policy"))||"metered".equals(opt("policy")))
-                        seed=RtcPace.startBps(height,rate,12000,"fixed".equals(opt("policy")));
+                        seed=RtcPace.startBps(height,rate,12000,"fixed".equals(opt("policy")),"metered".equals(opt("policy")));
                     else{fail("policy");return;}
                 }catch(RuntimeException|LinkageError unavailable){seed=0;}
                 LabStats.line("PROBE kind=policy bps="+seed);
@@ -284,13 +312,15 @@ public final class MediaLabActivity extends Activity {
         armed=true;
         main.removeCallbacks(guard);
         LabStats.line("READY ok=1 age="+stats.age());
-        if(call!=null&&workload!=null)call.configure(true);
+        if(call!=null&&(workload!=null||panel!=null))call.configure(true);
         if(pairedLoad){
-            browse=new LabBrowse(root,stats,rate,browseRate,!"sender".equals(scenario),"clocked".equals(opt("path")),()->fail("browse"));
+            browse=new LabBrowse(root,stats,rate,browseRate,!"sender".equals(scenario)&&panel==null,"clocked".equals(opt("path")),"share".equals(opt("view")),panel,()->fail("browse"));
         }
         main.postDelayed(()->{
             if(stopped)return;
             origin=SystemClock.uptimeMillis();
+            if(panel!=null)panel.begin();
+            if(stopped)return;
             stats.begin();
             if(call!=null&&call.link!=null)call.link.window(seconds);
             if(call!=null)call.sample(0);
@@ -354,6 +384,7 @@ public final class MediaLabActivity extends Activity {
             return;
         }
         if("route".equals(scenario))state.stop();
+        if(panel!=null)panel.finish();
         stats.finish();
         main.postDelayed(()->close(true),350);
     }
@@ -373,7 +404,9 @@ public final class MediaLabActivity extends Activity {
             if(camera!=null)camera.stop();
             if(high!=null)high.stop();
             if(browse!=null)browse.stop();
+            if(panel!=null)panel.close();
             if(call!=null)call.stop();
+            if(layer!=null){layer.release();root.removeView(layer);layer=null;}
             if(window!=null)window.dispose();
             if(web!=null){root.removeView(web);web.destroy();}
             if(egl!=null)egl.release();

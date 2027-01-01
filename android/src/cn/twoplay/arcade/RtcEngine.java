@@ -380,10 +380,17 @@ final class RtcEngine {
         if (active==null) return 0;
         android.net.NetworkCapabilities link=manager.getNetworkCapabilities(active);
         if (link==null || !link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return 0;
-        boolean fixed=link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+        boolean direct=!link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN);
+        boolean fixed=direct && link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
                 (link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
                  link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
-        return RtcPace.startBps(height,fps,link.getLinkUpstreamBandwidthKbps(),fixed);
+        // Do not infer cellular performance from the radio generation. Require
+        // an available, validated, non-roaming path and a conservative budget.
+        boolean cellular=direct && !fixed && android.os.Build.VERSION.SDK_INT>=28 &&
+                link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING) &&
+                link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED);
+        return RtcPace.startBps(height,fps,link.getLinkUpstreamBandwidthKbps(),fixed,cellular);
     }
 
     private void read(JSONObject o) {

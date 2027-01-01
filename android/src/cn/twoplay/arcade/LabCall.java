@@ -21,7 +21,7 @@ final class LabCall {
     final int width,height,hz;
     final EglBase.Context egl;
     final RtcWindow window;
-    final VideoSink remote;
+    VideoSink remote;
     boolean observe=true,stamp,preview=true;
     int seedKbps;
     LabLink link;

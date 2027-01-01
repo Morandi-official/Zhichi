@@ -27,7 +27,11 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
     private final Handler main=new Handler(Looper.getMainLooper());
     private final HandlerThread thread=new HandlerThread("LabBrowseDecode");
     private final Handler worker;
-    private final TextureView view;
+    private final android.view.View view;
+    private final boolean independent;
+    private final LabPanel panel;
+    private int appliedCut=-1;
+    private boolean binaryOn=true;
     private final FrameLayout root;
     private final BtEncoder.Cadence cadence=new BtEncoder.Cadence();
     private final Paint ink=new Paint();
@@ -51,12 +55,42 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
         final long pts;
         Packet(byte[] data,long pts){this.data=data;this.pts=pts;}
     }
-    LabBrowse(FrameLayout root,LabStats stats,int rate,int fps,boolean local,boolean clocked,Runnable error){
+    LabBrowse(FrameLayout root,LabStats stats,int rate,int fps,boolean local,boolean clocked,boolean independent,LabPanel panel,Runnable error){
         this.root=root;this.stats=stats;this.error=error;
         this.callRate=rate;this.target=fps;this.local=local;this.clocked=clocked;
         thread.start();worker=new Handler(thread.getLooper());
-        view=new TextureView(root.getContext());
-        view.setSurfaceTextureListener(this);
+        this.panel=panel;
+        this.independent=independent;
+        if(panel!=null){
+            view=null;
+            main.post(this::startEncoder);
+            return;
+        }
+        if(independent){
+            android.view.SurfaceView target=new android.view.SurfaceView(root.getContext());
+            view=target;
+            target.setSecure(true);
+            target.getHolder().addCallback(new android.view.SurfaceHolder.Callback(){
+                @Override public void surfaceCreated(android.view.SurfaceHolder holder){
+                    if(closed)return;
+                    surface=holder.getSurface();
+                    if(android.os.Build.VERSION.SDK_INT>=30){
+                        try{surface.setFrameRate(fps,Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);}
+                        catch(RuntimeException ignored){}
+                    }
+                    LabStats.line("PROBE kind=overlay partner=0");
+                    startEncoder();
+                }
+                @Override public void surfaceChanged(android.view.SurfaceHolder holder,int format,int w,int h){}
+                @Override public void surfaceDestroyed(android.view.SurfaceHolder holder){
+                    if(!closed)failed();
+                }
+            });
+        }else{
+            TextureView target=new TextureView(root.getContext());
+            target.setSurfaceTextureListener(this);
+            view=target;
+        }
         int w=Math.max(240,root.getWidth()*3/4),h=Math.max(320,root.getHeight()/2);
         root.addView(view,new FrameLayout.LayoutParams(w,h,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
     }
@@ -64,6 +98,10 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
         if(closed)return;
         surface=new Surface(s);
         owned=s;
+        startEncoder();
+    }
+    private void startEncoder(){
+        if(encoder!=null||closed)return;
         BtEncoder.setCallActive(true);
         BtEncoder.setCameraBudget(callRate);
         int hz=Math.round(root.getDisplay().getRefreshRate());
@@ -93,7 +131,12 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
     @Override public void doFrame(long ns){
         if(closed)return;
         choreographer.postFrameCallback(this);
-        int fps=encoder.rate(target);
+        if(panel!=null){
+            if(panel.key())force=true;
+            if(appliedCut!=panel.cut()){appliedCut=panel.cut();encoder.bandwidth(appliedCut);}
+            if(binaryOn!=panel.binary()){binaryOn=panel.binary();encoder.binary(binaryOn);}
+        }
+        int fps=encoder.rate(panel!=null?Math.min(target,panel.target()):target);
         if(fps!=limit){limit=fps;LabStats.line("BUDGET t="+(stats.timed?stats.time():0)+" fps="+fps);}
         if(!cadence.ready(ns))return;
         if(!encoder.available()){if(stats.timed)stats.bBusy++;return;}
@@ -132,11 +175,13 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
         lastPts=pts;
         if(stats.timed){
             if(raw!=null)stats.bBytes+=raw.length;
+            else if(text!=null)stats.bBytes+=text.length()/4*3-(text.endsWith("==")?2:text.endsWith("=")?1:0);
             stats.bAge.enter(pts,n-age*1000000L);
             stats.bAge.leave(pts,n);
             stats.bLatency.enter(pts,started);
             stats.bVisible.enter(pts,started);
         }
+        if(panel!=null){panel.send(text,raw,key,w,h,fps,age);return;}
         if(!local)return;
         Packet packet=new Packet(raw==null?Base64.decode(text,Base64.NO_WRAP):raw,pts);
         worker.post(()->{
@@ -197,11 +242,11 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
         choreographer.removeFrameCallback(this);
         if(encoder!=null)encoder.close();
         BtEncoder.setCallActive(false);
-        root.removeView(view);
+        if(view!=null)root.removeView(view);
         worker.post(()->{
             try{if(decoder!=null)decoder.release();}
             finally{
-                if(surface!=null)surface.release();
+                if(surface!=null&&!independent)surface.release();
                 if(owned!=null)owned.release();
                 thread.quitSafely();
             }
