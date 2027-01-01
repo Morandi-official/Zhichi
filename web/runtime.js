@@ -59,7 +59,10 @@ export class Session{
    if(this.solo){
      const data=this.room.restore?practiceSlot(g)?.data:null;
      this.state=data&&g.restore?g.restore(data):null;
-     if(!this.state||this.state.result)this.state=g.create(crypto.getRandomValues(new Uint32Array(1))[0],g.id==='air'?true:g.adaptive?this.h:undefined);
+     if(!this.state||this.state.result){
+       const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+       this.state=g.id==='drift'?g.create(seed,2,true):g.create(seed,g.id==='air'?true:g.adaptive?this.h:undefined);
+     }
      this.snap({s:g.view(this.state,this.h),n:0,q:0});
    }
    this.sound.scene(g.id);

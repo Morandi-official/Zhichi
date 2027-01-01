@@ -32,21 +32,21 @@ export function route(seed,id){
 }
 const spans=(d,l,r,e=18)=>clamp(min(d-l,r-d)/e,0,1)
 export function bridge(id,d){
- if(id===0)return spans(d,370,1260)+spans(d,2080,3020)+spans(d,3850,4600)
- if(id===3)return spans(d,607,995)+spans(d,1990,2600)+spans(d,3180,3490)+spans(d,4220,4910)
- if(id===1)return spans(d,1720,2270)+spans(d,4080,4720)
+ if(id===0)return spans(d,370,1260)+spans(d,2080,3020)+spans(d,3850,4600)+spans(d,5230,6030)
+ if(id===3)return spans(d,607,995)+spans(d,1990,2600)+spans(d,3180,3490)+spans(d,4220,4910)+spans(d,5510,6520)
+ if(id===1)return spans(d,1720,2270)+spans(d,4080,4720)+spans(d,5430,6090)
  return 0
 }
 export function tunnel(id,d){
- if(id===2)return spans(d,696,1218)+spans(d,2520,3210)+spans(d,4700,5520)
- if(id===4)return spans(d,1220,1720)+spans(d,2670,3060)+spans(d,4450,4880)
- if(id===5)return spans(d,436,1630)+spans(d,2102,3490)+spans(d,4280,5480)
+ if(id===2)return spans(d,696,1218)+spans(d,2520,3210)+spans(d,4700,5520)+spans(d,6060,7120)
+ if(id===4)return spans(d,1220,1720)+spans(d,2670,3060)+spans(d,4450,4880)+spans(d,5610,6050)
+ if(id===5)return spans(d,436,1630)+spans(d,2102,3490)+spans(d,4280,5480)+spans(d,5910,6810)
  return 0
 }
 export function conditions(id,d){
  const cover=tunnel(id,d),cross=bridge(id,d)
  const rain=id===2?(1-cover)*(.63+.34*sin(d*.007)):0
- const ice=id===4?spans(d,323,1070,115)+spans(d,1790,2540,110)+spans(d,3110,3620,125)+spans(d,4920,5440,110):0
+ const ice=id===4?spans(d,323,1070,115)+spans(d,1790,2540,110)+spans(d,3110,3620,125)+spans(d,4920,5440,110)+spans(d,6260,6880,105):0
  const wind=id===3?cross*.59*cos(d*.014):0
  return {rain,ice,wind,cover,cross}
 }
@@ -72,7 +72,36 @@ export const duration=p=>BOOST+(has(p,0)?.45:0)
 export const credits=p=>floor(p.d/600)+p.items+p.pads+p.perfect*2
 export const level=p=>1+min(3,floor(credits(p)/6))
 const grid=[-.28,.28,-.86,.86],FINISH_WINDOW=15
-export const raceLength=(id,count=2)=>count===4?round(tracks[id].length*1.45/10)*10:tracks[id].length
+const scale=(count,gates)=>count===4?(gates?1.82:1.45):(gates?1.28:1)
+export const raceLength=(id,count=2,gates=false)=>round(tracks[id].length*scale(count,gates)/10)*10
+export const FINALE=600,STAR=3.2
+// Three forks per sector. Compute a fork straight from its marker index so
+// prediction, reconnects and both screens need no additional layout packets.
+// The middle fork swaps sides. Choosing one colour throughout costs a lane change.
+export function gateFor(s,n){
+ if(!s.gates||!s.length||n<1)return null
+ const count=s.p.length===4?4:3
+ const span=(s.length-FINALE)/(INTERVAL*count)
+ const section=floor(n/span)
+ if(section>=count)return null
+ const k=s.seed+s.id*318,offset=floor(rand(k,820+section)*3)-1
+ const index=(n-round((section+.5)*span)-offset)/3+1
+ if(index<0||index>2||!Number.isInteger(index))return null
+ const cyan=(rand(k,840+section)<.5?-1:1)*(index===1?-1:1)
+ return {kind:'gate',cyan,index,d:marker(s.seed,s.id,n).d}
+}
+function resetStars(p){p.star=0;p.stars=0;p.gate=0}
+function award(p,m){
+ if(abs(abs(p.x)-.52)>.37+1e-8)return
+ const charge=p.x*m.cyan>0
+ p.gate=charge?1:2;p.stars++
+ if(charge)p.energy=min(100,p.energy+36)
+ else p.dash=max(p.dash,1.55)
+ if(p.stars%3===0){
+   p.star=STAR
+   p.impact=0
+ }
+}
 // A time is recorded only on crossing. Equal distances at the flag are
 // ordered by the interpolated time, not by car index or packet arrival.
 export function raceOrder(s,overall=false){
@@ -84,7 +113,7 @@ function car(i,kit=0,count=2){
  return {kit,d:0,v:0,x:count===4?grid[i]:i?.39:-.39,dx:0,energy:kit&8?100:46,turn:0,hold:0,tap:0,slide:false,bank:0,
    boost:0,dash:0,air:0,impact:0,rough:0,slip:false,next:1,items:0,hits:0,bursts:0,perfect:0,pads:0,last:''}
 }
-export function create(seed,count=2){
+export function create(seed,count=2,gates=false){
  const s={seed:seed>>>0,t:0,phase:'pick',wait:20,vote:[-1,-1],cup:[false,false],pit:[-1,-1],series:[],
    stage:0,id:-1,clock:0,grace:0,p:[car(0),car(1)],total:[0,0],result:null}
  if(count===4){
@@ -93,11 +122,17 @@ export function create(seed,count=2){
    s.finish=[0,0,0,0];s.left=null
    s.limit=Math.ceil(LIMIT*1.45)
  }
+ if(gates===true){
+   s.gates=1
+   s.limit=Math.ceil(LIMIT*scale(count,true))
+   s.p.forEach(resetStars)
+ }
  return s
 }
 function gridStart(s){
+ if(s.gates)s.p.forEach(resetStars)
+ if(s.p.length===4||s.gates)s.length=raceLength(s.id,s.p.length,s.gates)
  if(s.p.length===4){
-   s.length=raceLength(s.id,4)
    s.finish.fill(0);s.left=null
  }
 }
@@ -168,6 +203,7 @@ function drive(p,other,road,s,dt){
  p.hold=max(0,p.hold-dt);p.tap=max(0,p.tap-dt)
  if(!p.hold){p.turn=0;p.slide=false}
  for(const key of ['boost','dash','impact','air'])p[key]=max(0,p[key]-dt)
+ if(p.star)p.star=max(0,p.star-dt)
  const bend=road.bend(p.d),off=abs(p.x)>.944
  const drifting=p.turn*bend>.205&&!off&&!p.air
  const slip=other.d-p.d
@@ -185,20 +221,22 @@ function drive(p,other,road,s,dt){
    p.bank=0
  }else p.bank=max(0,p.bank-.38*dt)
  const base=tr.pace+((rank-1)*3+(has(p,5)?5:0))/3.6+(p.slip?6+(has(p,4)?11/3.6:0):0)+(drifting?2:0)
- const pace=off?27:base+(p.boost?24:0)+(p.dash?13:0)-(p.slide&&!p.air?(drifting?3:9):0)
- p.v+=(pace-p.v)*(1-exp(-dt*(off?2.93:p.boost||p.dash?3.53:p.v<32?3.02:1.32)))
+ const pace=off?27:base+(p.boost?24:0)+(p.dash?13:0)+(p.star?15:0)-(p.slide&&!p.air?(drifting?3:9):0)
+ p.v+=(pace-p.v)*(1-exp(-dt*(off?2.93:p.boost||p.dash||p.star?3.53:p.v<32?3.02:1.32)))
  const {v,rate}=steering(p,bend,env)
  p.dx+=(v-p.dx)*(1-exp(-dt*rate))
  p.x=clamp(p.x+p.dx*dt,-1.18,1.18)
  if(abs(p.x)>=1.18&&p.x*p.dx>0)p.dx=0
  p.d+=p.v*dt
- if(!off&&!p.boost)p.energy=min(100,p.energy+dt*(2.73+(drifting?p.slide?21:14:0)+(p.slip?6:0)))
+ const recharge=s.gates&&p.d>=s.length-FINALE?2:1
+ if(!off&&!p.boost)p.energy=min(100,p.energy+dt*recharge*(2.73+(drifting?p.slide?21:14:0)+(p.slip?6:0)))
  if(INTERVAL*p.next+24<=p.d){
-   const m=marker(s.seed,s.id,p.next)
+   const m=gateFor(s,p.next)||marker(s.seed,s.id,p.next)
    if(m.d<=p.d){
-     if(m.d<(s.length??tr.length)-34&&abs(p.x-m.x)<(m.kind==='cone'?.226:.33)){
+     if(m.kind==='gate')award(p,m)
+     else if(m.d<(s.length??tr.length)-34&&abs(p.x-m.x)<(m.kind==='cone'?.226:.33)){
        if(m.kind==='cone'){
-         if(!p.air){
+         if(!p.air&&!p.star){
            p.v*=has(p,2)?.82:.64;p.impact=has(p,2)?.32:.57;p.hits++
            if(!has(p,2))p.boost=p.dash=p.bank=0
          }
@@ -214,8 +252,18 @@ function drive(p,other,road,s,dt){
    }
  }
 }
+// Keep cup highlights off the wire until the result sheet.
+function collect(s){
+ if(!s.gates)return
+ if(!s.highlights)s.highlights=[0,1].map(()=>({gates:0,perfect:0,stars:0}))
+ for(const [i,v] of s.highlights.entries()){
+   const p=s.p[i]
+   v.gates+=p.stars;v.perfect+=p.perfect;v.stars+=floor(p.stars/3)
+ }
+}
 function finish(s){
- const length=tracks[s.id].length,[a,b]=s.p
+ collect(s)
+ const length=s.length??tracks[s.id].length,[a,b]=s.p
  // Stop both cars at the interpolated crossing rather than rounding to the
  // next network tick. In the cup every metre of a lead carries forward.
  const over=max(0,(a.d-length)/max(.01,a.v),(b.d-length)/max(.01,b.v))
@@ -228,9 +276,11 @@ function finish(s){
  }
  const gap=abs(s.total[0]-s.total[1]),draw=gap<.2
  s.result={winner:draw?'draw':s.total[0]>s.total[1]?0:1,score:s.total.map(round),
-   text:draw?'并驾齐驱，平分秋色':(s.series.length>1?'三站累计':s.clock>=LIMIT?'时间到，':'冲线')+(gap<1?'领先不到 1 米':'领先 '+round(gap)+' 米')}
+   ...(s.gates?{highlights:s.highlights}:{}),
+   text:draw?'并驾齐驱，平分秋色':(s.series.length>1?'三站累计':s.clock>=(s.limit??LIMIT)?'时间到，':'冲线')+(gap<1?'领先不到 1 米':'领先 '+round(gap)+' 米')}
 }
 function finishGrid(s){
+ collect(s)
  for(const [i,p] of s.p.entries()){
    s.total[i]+=p.d;s.times[i]+=s.finish[i]||s.clock
  }
@@ -243,6 +293,7 @@ function finishGrid(s){
  const draw=gap<.001&&Math.abs(lead)<.001
  const text=draw?'并列第一':gap>=.001?'冠军领先 '+(gap<1?'不到 1':round(gap))+' 米':'冠军领先 '+max(.001,lead).toFixed(3)+' 秒'
  s.result={winner:draw?'draw':a,score:s.total.map(round),order,times:s.times.map(v=>round(v*1000)),
+   ...(s.gates?{highlights:s.highlights}:{}),
    text:(s.series.length>1?'三站总成绩':'四车竞速')+' · '+text}
 }
 function gridStep(s,dt){
@@ -263,6 +314,7 @@ function gridStep(s,dt){
    if(p.d<s.length)continue
    s.finish[i]=s.clock-clamp((p.d-s.length)/max(.01,p.v),0,dt)
    p.d=s.length;p.v=p.dx=p.turn=p.boost=p.dash=p.air=p.impact=0
+   if(s.gates)p.star=0
    p.slip=p.slide=false
  }
  const first=min(s.finish[0]||Infinity,s.finish[1]||Infinity)
@@ -300,7 +352,7 @@ export function step(s,dt){
  s.clock+=dt
  const road=route(s.seed,s.id),[a,b]=s.p,old={x:a.x,d:a.d}
  drive(a,b,road,s,dt);drive(b,old,road,s,dt)
- if(s.clock>=LIMIT||max(a.d,b.d)>=tracks[s.id].length)finish(s)
+ if(s.clock>=(s.limit??LIMIT)||max(a.d,b.d)>=(s.length??tracks[s.id].length))finish(s)
 }
 export function bot(s,i,dt=1/30,course){
  if(s.result||!s.p[i]||s.finish?.[i]||i>=2&&s.phase!=='race')return
@@ -324,7 +376,7 @@ export function bot(s,i,dt=1/30,course){
  const lag=floor(s.clock*cadence)
  if(lag===floor((s.clock-dt)*cadence))return
  if(p.energy>=100&&!p.boost&&abs(road.bend(p.d+41))<.53-.42*safety&&abs(p.x)<.53-.33*safety)return {k:'boost'}
- const m=marker(s.seed,s.id,p.next)
+ const gate=gateFor(s,p.next),m=gate||marker(s.seed,s.id,p.next)
  let aim=(rand(s.seed,lag+1000+i*1500)-.5)*.61
  if(i>=2){
    const side=i===2?-1:1
@@ -334,7 +386,11 @@ export function bot(s,i,dt=1/30,course){
      break
    }
  }
- if(m.d-p.d<42&&rand(s.seed,p.next+203+i*100)>.57+.32*safety){
+ // 追风 builds reserves, 星芒 prefers instant speed. Both still have to steer.
+ if(gate&&m.d-p.d<74&&rand(s.seed,1790+p.next+i*171)>.14+.27*safety){
+   const charge=p.energy<(i===3?32:64)&&!p.boost
+   aim=aim*.27+(charge?m.cyan:-m.cyan)*.52
+ }else if(!gate&&m.d-p.d<42&&rand(s.seed,p.next+203+i*100)>.57+.32*safety){
    if(m.kind!=='cone')aim+=m.x*.87
    else if(abs(m.x)<.35)aim+=p.x<0?-.52:.52
  }
@@ -345,10 +401,12 @@ export function bot(s,i,dt=1/30,course){
  if(v!==0||p.turn||p.slide)return {k:'turn',v,slide}
 }
 export function view(s){
- return {...s,p:s.p.map(p=>{
+ const {highlights,...state}=s
+ return {...state,p:s.p.map(p=>{
    const r={...p}
    for(const k of ['v','x','dx','energy','d','bank','boost','air','dash','rough','impact'])
      r[k]=round(1000*r[k])/1000
+   if(s.gates)r.star=round(100*p.star)/100
    delete r.tap;delete r.hold
    return r
  })}

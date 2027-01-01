@@ -2025,6 +2025,7 @@ body:has(#carTogether:not([hidden],.car-detail)){--car-toast-bottom:calc(max(15p
  #ny-update .ny-ann-note{margin:9px 0 14px}
 }
 
+.sheet.result .race-recap{font-size:13px;line-height:1.4;color:var(--paper-sub);font-variant-numeric:tabular-nums;margin:-3px 0 8px}
 .sheet.result .score.race-places{grid-template-columns:1fr;gap:0;padding:3px 12px;font-variant-numeric:tabular-nums}
 .sheet.result .race-places .race-place{min-width:0;gap:7px;padding:5px 0;font-size:14px}
 .race-place i{display:grid;place-items:center;width:21px;height:21px;border-radius:7px;font-weight:bold;color:#11132a}
