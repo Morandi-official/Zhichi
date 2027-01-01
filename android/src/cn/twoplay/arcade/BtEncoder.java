@@ -28,6 +28,11 @@ import java.util.List;
  * submission and codec calls off that thread, including shutdown.
  */
 final class BtEncoder {
+    interface FrameClock {
+        void submitted(long start);
+        void encoded(long start);
+        void posted(long start);
+    }
     interface Listener {
         void ready();
         void redraw(long skipped);
@@ -472,6 +477,7 @@ final class BtEncoder {
             } finally {
                 surface.unlockCanvasAndPost(canvas);
             }
+            if(listener instanceof FrameClock)((FrameClock)listener).submitted(started);
             submitted.addLast(new Timing(started, fps));
         } catch (RuntimeException | LinkageError | OutOfMemoryError failure) {
             main.post(this::fail);
@@ -514,6 +520,7 @@ final class BtEncoder {
                 if (frame == null) return;
                 boolean key = units.key;
                 Timing stamp = submitted.removeFirst();
+                if(listener instanceof FrameClock)((FrameClock)listener).encoded(stamp.started);
                 if (frame.length > LIMIT) {
                     if (++oversize >= 3) throw new IllegalStateException();
                     maximumBitrate = Math.max(1800000, bitrate * 2 / 3);
@@ -526,7 +533,10 @@ final class BtEncoder {
                 // The callback owns this byte array, not a MediaCodec buffer.
                 byte[] raw = !waitKey && (rawOnly || useBinary(binary, frame.length)) ? frame : null;
                 String text = waitKey || raw != null ? null : Base64.encodeToString(frame, Base64.NO_WRAP);
-                main.post(() -> complete(stamp, text, raw, key));
+                main.post(() -> {
+                    if(!closed&&listener instanceof FrameClock)((FrameClock)listener).posted(stamp.started);
+                    complete(stamp, text, raw, key);
+                });
             } catch (RuntimeException | OutOfMemoryError invalid) {
                 main.post(BtEncoder.this::fail);
             }

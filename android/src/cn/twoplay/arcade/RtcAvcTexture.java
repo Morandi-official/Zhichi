@@ -25,7 +25,8 @@ final class RtcAvcTexture {
     private volatile boolean closed;
     private boolean needKey=true;
     private long basePts=-1,baseNs,lastPts=-1;
-    private int scheduled;
+    private int scheduled,discarded;
+    RtcRecordSurface.Trace trace;
     private static final class Frame {
         final int id,size,offset,flags;
         final long key;
@@ -67,6 +68,7 @@ final class RtcAvcTexture {
             decoder.setCallback(callback,worker);
             decoder.configure(target,texture,null,0);
             decoder.start();
+            if(trace!=null)trace.configured(decoder.getName(),target.getInteger(MediaFormat.KEY_LOW_LATENCY,0),true);
         }catch(Exception e){if(!closed)error.run();}
     }
     // Take ownership of the codec index. Never copy compressed payloads to
@@ -76,13 +78,13 @@ final class RtcAvcTexture {
         Frame frame=new Frame(index,info);
         if(decoder==null){input.releaseOutputBuffer(index,false);error.run();return;}
         if(waiting.size()>=3){
-            while(!waiting.isEmpty())input.releaseOutputBuffer(waiting.removeFirst().id,false);
+            while(!waiting.isEmpty()){discarded++;input.releaseOutputBuffer(waiting.removeFirst().id,false);}
             needKey=true;
             Bundle request=new Bundle();
             request.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);
             input.setParameters(request);
         }
-        if(needKey&&frame.flags==0){
+        if(needKey&&frame.flags==0){discarded++;
             input.releaseOutputBuffer(index,false);return;
         }
         needKey=false;
@@ -105,9 +107,10 @@ final class RtcAvcTexture {
     private void release(MediaCodec c,int index,long pts){
         if(closed||c!=decoder)return;
         try{
-            if(pts<=lastPts){c.releaseOutputBuffer(index,false);return;}
+            if(pts<=lastPts){discarded++;c.releaseOutputBuffer(index,false);return;}
             lastPts=pts;
             c.releaseOutputBuffer(index,true);
+            if(trace!=null)trace.output();
         }catch(RuntimeException e){if(!closed)error.run();}
     }
     private void display(MediaCodec c,int index,long pts){
@@ -118,7 +121,7 @@ final class RtcAvcTexture {
         if(basePts<0||ahead< -34000000L||ahead>44000000L){
             basePts=pts;baseNs=now;ahead=0;
         }
-        if(scheduled>=3){c.releaseOutputBuffer(index,false);return;}
+        if(scheduled>=3){discarded++;c.releaseOutputBuffer(index,false);return;}
         if(ahead<=1000000L&&scheduled==0){release(c,index,pts);return;}
         scheduled++;
         worker.postAtTime(()->{
@@ -135,6 +138,7 @@ final class RtcAvcTexture {
             if(closed)return;
             try{
                 if(info.size<=0){c.releaseOutputBuffer(i,false);return;}
+                if(trace!=null)trace.decoded();
                 display(c,i,info.presentationTimeUs);
             }catch(RuntimeException e){if(!closed)error.run();}
         }
@@ -147,6 +151,7 @@ final class RtcAvcTexture {
         java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
         Runnable finish=()->{
             try{
+                if(trace!=null)trace.dropped(discarded);
                 if(decoder!=null)decoder.release();
             }catch(RuntimeException ignored){}finally{
                 try{releaseEncoder.run();}finally{done.countDown();}

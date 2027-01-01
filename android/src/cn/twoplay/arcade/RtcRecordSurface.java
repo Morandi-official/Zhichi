@@ -34,6 +34,15 @@ final class RtcRecordSurface {
     private RtcAvcTexture output;
     private Surface input;
     private long previous=-1;
+    interface Trace {
+        void opened(String name);
+        void packet(long pts);
+        void configured(String name,int low,boolean paced);
+        void decoded();
+        void output();
+        void dropped(int count);
+    }
+    Trace trace;
 
     static boolean cool(Context context){
         if(Build.VERSION.SDK_INT<29)return false;
@@ -86,6 +95,7 @@ final class RtcRecordSurface {
         Handler worker=new Handler(thread.getLooper());
         encoder=MediaCodec.createByCodecName(name);
         output=new RtcAvcTexture(worker,encoder,target,error);
+        output.trace=trace;
         MediaFormat f=MediaFormat.createVideoFormat(MIME,1280,720);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         f.setInteger(MediaFormat.KEY_FRAME_RATE,60);
@@ -99,6 +109,7 @@ final class RtcRecordSurface {
         encoder.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
         input=encoder.createInputSurface();
         encoder.start();
+        if(trace!=null)trace.opened(encoder.getName());
     }
     Surface input(){return input;}
     private final MediaCodec.Callback callback=new MediaCodec.Callback(){
@@ -117,6 +128,7 @@ final class RtcRecordSurface {
                     c.releaseOutputBuffer(index,false);error.run();return;
                 }
                 previous=info.presentationTimeUs;
+                if(trace!=null)trace.packet(previous);
                 output.encoded(index,info);
             }catch(RuntimeException e){if(!closed)error.run();}
         }
