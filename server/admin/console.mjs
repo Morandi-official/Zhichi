@@ -1,4 +1,5 @@
 import {lookup} from './reports.mjs';
+import {readChime,chimeWriter} from './chime.mjs';
 import {promises as fs,readFileSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
 import {join} from 'node:path';
@@ -62,12 +63,13 @@ function auditLog(dir){
  return {add,async recent(){await queue;return (await read()).slice(0,60)}}
 }
 
-export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day,previews}){
+export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day,previews,onChime}){
  if(!dir||new URL(origin).protocol!=='https:'||new URL(origin).origin!==origin)throw Error('admin configuration');
  const host=new URL(origin).host;
  const files=typeof __ZHICHI_ADMIN_FILES__!=='undefined'?__ZHICHI_ADMIN_FILES__:
    Object.fromEntries(Object.values(pages).map(([file])=>[file,readFileSync(join('server/admin/public',file),'utf8')]));
  const sessions=new Map(),labels=new WeakMap(),limits=new Map(),audit=auditLog(dir);
+ const setChime=chimeWriter(dir,audit,onChime);
  function allow(k,n,ms){
    const now=Date.now(),ticks=limits.get(k)||[];
    while(ticks.length&&ticks[0]<=now-ms)ticks.shift();
@@ -84,7 +86,7 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
  }
  async function snapshot(){
    const g=hub.gifts;
-   const [disk,rows,apk,events,enabled,car]=await Promise.all([fs.statfs(dir),metrics(dir).catch(()=>[]),release(dir),audit.recent(),g.ready,carMetrics(dir).catch(()=>[])]);
+   const [disk,rows,apk,events,enabled,car,chime]=await Promise.all([fs.statfs(dir),metrics(dir).catch(()=>[]),release(dir),audit.recent(),g.ready,carMetrics(dir).catch(()=>[]),readChime(dir).catch(()=>false)]);
    const unit=disk.bsize/1048576;
    const rooms=[...hub.rooms.values()].map(r=>({
      id:label(r),game:names[r.cinema?.app]||names[r.spectate?.game]||names[r.game]||'好友房间',
@@ -93,7 +95,7 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
    }));
    return {now:Date.now(),uptime:Math.floor(process.uptime()),rss:Math.round(process.memoryUsage().rss/1048576),
      storage:{free:Math.floor(disk.bavail*unit),total:Math.floor(disk.blocks*unit)},peers:hub.clients.size,
-     day:day.sockets.clients.size,previews:previews.clients.size,rooms,metrics:rows,car,release:apk,audit:events,
+     day:day.sockets.clients.size,previews:previews.clients.size,rooms,metrics:rows,car,release:apk,audit:events,chime,
      gifts:{enabled,total:g.byId.size,used:g.used.size,items:enabled?[...g.byId.values()].slice(-100).reverse().map(({id,coins})=>({id,coins,used:g.used.has(id)})):[]}}
  }
  async function route(req,res){
@@ -123,7 +125,7 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
      if(!apk||apk.sha256!==key)return fail(res,409,'版本已更新，请刷新');
      return download(dir,apk,res)
    }
-   if(!/^\/admin\/api\/(login|logout|status|report|issue|closeRoom|download|users|grant|invite)$/.test(url))return fail(res,404,'无此页面');
+   if(!/^\/admin\/api\/(login|logout|status|report|issue|closeRoom|download|users|grant|invite|chime)$/.test(url))return fail(res,404,'无此页面');
    if(method!=='POST'||h.origin!==origin||h['x-zhichi-admin']!=='1'||
      !/^application\/json(?:\s*;|$)/i.test(h['content-type']||'')||
      (h['sec-fetch-site']&&h['sec-fetch-site']!=='same-origin'))return fail(res,403,'请从管理页面发起');
@@ -172,6 +174,12 @@ export function createAdmin({dir,origin,openlist='http://127.0.0.1:5244',hub,day
      return reply(res,200,{url:s.link.url})
    }
    if(b.confirm!==true)return fail(res,400,'需要确认操作');
+   if(op==='chime'){
+     if(sessions.get(sid)!==s||s.expires<=Date.now())return fail(res,401,'请登录');
+     if(!allow('chime-write',20,60000))return fail(res,429,'操作频繁，请稍后再试');
+     const {status,message,chime}=await setChime(b);
+     return status===200?reply(res,200,{now:Date.now(),chime}):fail(res,status,message)
+   }
    if(op==='grant'||op==='invite'){
      if(!allow('member-write',20,60000))return fail(res,429,'请稍后再试');
      const result=op==='grant'?hub.members.grant(b):hub.members.invite(b);

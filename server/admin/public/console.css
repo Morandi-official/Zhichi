@@ -231,3 +231,27 @@ dialog p{font-size:15px;margin-top:13px;overflow-wrap:anywhere}
 }
 
 #quality details{margin-top:18px}#quality summary{cursor:pointer;font-weight:650;padding-block:8px}#carStats .list{max-height:24rem;overflow:auto}
+
+/* In-app countdown */
+#chime{background:linear-gradient(125deg,#4a323963,transparent 65%),var(--sheet)}
+.chime-heading,.chime-live{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.chime-heading{margin-bottom:7px}
+.chime-live{justify-content:space-between;padding:13px 16px;background:#1e1b2270;border:1px solid var(--line);margin-top:13px;border-radius:14px}
+#chimeClock{display:block;color:var(--mint);font-size:23px;line-height:1.4}
+#chimeControls{margin-top:16px;border-top:1px solid var(--line);padding-top:16px;display:flex;align-items:start;gap:18px 30px;flex-wrap:wrap}
+.chime-now{display:grid;gap:6px;justify-items:start;flex:1 0 12rem}
+#chimeForm{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:end;flex:2 1 26rem;min-width:0}
+#chimeForm label{flex:1 1 16rem;min-width:0}
+#chimeTime{height:44px;max-width:100%;appearance:none}
+#chime button{min-height:44px}
+#chimeHint{flex-basis:100%}
+@media(min-width:700px) and (max-width:915px),(min-width:1000px){
+ .chime-now{padding-top:28px}
+}
+@media(max-width:699px),(min-width:916px) and (max-width:999px){
+ #chimeControls{display:grid;grid-template-columns:minmax(0,1fr)}
+ #chime button{width:100%}
+ #chimeTime{font-size:16px;padding-inline:6px}
+ #chimeForm{display:grid;grid-template-columns:minmax(0,1fr)}
+ .chime-live{padding:11px}
+}

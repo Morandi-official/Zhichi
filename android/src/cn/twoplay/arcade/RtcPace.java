@@ -15,8 +15,18 @@ final class RtcPace {
     // Use a fraction of Android's nominal upstream link only at call
     // creation. This is not a speed test; cellular and metered paths use
     // a lower ceiling. An unknown or slow uplink retains WebRTC's default.
-    static int startBps(int height,int upstreamKbps,boolean fixed){
+    static int startBps(int height,int captureFps,int upstreamKbps,boolean fixed,boolean cellular){
         if(height<720 || upstreamKbps<3000)return 0;
+        // On 30 fps HD cameras the default 300 kbps can cause four resizes
+        // before the first usable frame and four more on the way back up.
+        // Start below the first adaptation step's recovery rate. A mobile
+        // estimate must have more than 10x headroom. This is never a floor.
+        if(captureFps==30){
+            if(fixed && upstreamKbps>=6000)return 1500000;
+            if(cellular && upstreamKbps>=9600)return 850000;
+            return 0;
+        }
+        if(captureFps<58)return 0;
         int cap=fixed?(height>=1080?2400:1500):850;
         return 1000*Math.min(cap,upstreamKbps/(fixed?4:6));
     }

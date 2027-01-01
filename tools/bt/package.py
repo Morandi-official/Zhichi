@@ -623,16 +623,6 @@ def prepare(tmp, old):
     app.set(a+'name', PKG+'.CinemaApplication')
     check(len(app.findall('activity')) == 1 and app.find('activity').get(a+'name') == '.MainActivity')
     check(app.get(a+'usesCleartextTraffic') == 'false')
-    # Device lab branch only. No additional exported activity or permission.
-    if (os.environ.get('DUO_SAND_NATIVE') == '1' and
-            re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-ci\.[0-9]+', manifest.get(a+'versionName',''))):
-        ET.SubElement(manifest, 'instrumentation', {
-            a+'name': PKG+'.MediaLabDriver', a+'targetPackage': APPLICATION_ID})
-        ET.SubElement(app, 'activity', {
-            a+'name': PKG+'.MediaLabActivity', a+'exported': 'false',
-            a+'launchMode': 'singleTask', a+'excludeFromRecents': 'true',
-            a+'taskAffinity': APPLICATION_ID+'.media_lab',
-            a+'configChanges': 'orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|uiMode|density|navigation|colorMode'})
     for permission in ('ACCESS_NETWORK_STATE', 'WAKE_LOCK'):
         manifest.insert(1, ET.Element('uses-permission', {a+'name': 'android.permission.'+permission}))
     # Retain only in-app TV entry points. There are no extra launchers,

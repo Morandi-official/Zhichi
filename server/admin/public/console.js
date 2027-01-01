@@ -45,7 +45,7 @@
      return body;
    } catch (e) {
      if (e instanceof TypeError || e.name==='AbortError') {
-       throw new Error(['issue','closeRoom','grant','invite'].includes(action)
+       throw new Error(['issue','closeRoom','grant','invite','chime'].includes(action)
          ? '未收到操作结果。请先刷新并核对操作记录，避免重复操作。' : '连接中断，请稍后重试。');
      }
      throw e;
@@ -74,10 +74,12 @@
    $('warning').textContent=message;
    $('login').reset();
    $('lookup').reset();
+   $('chimeForm').reset();$('chimeTime').setCustomValidity('');
+   clearTimeout(chimeTimer);currentChime=null;
    selected.clear();
    $('members').hidden=true;$('grantHistory').open=false;
    $('toast').textContent='';
-   for(const id of ['pending','accountNote','profiles','access','ledger','result','totals','health','sessions','stats','carStats','events','codes','release','issued','checked']) $(id).replaceChildren();
+   for(const id of ['chimeStatus','chimeClock','chimeTarget','pending','accountNote','profiles','access','ledger','result','totals','health','sessions','stats','carStats','events','codes','release','issued','checked']) $(id).replaceChildren();
  }
  function table(id, headings, rows, empty) {
    if(!rows.length) return $(id).replaceChildren(mk('p',empty,'blank'));
@@ -333,7 +335,70 @@
      }finally{mutating=yes.disabled=no.disabled=false}
    };
  }
+ const bjTime=ms=>new Date(ms+8*3600000).toISOString().slice(0,19).replace('T',' ');
+ let currentChime=null, chimeTimer, clockOffset=0, chimeRevision=0;
+ function showChime(chime,now){
+   clearTimeout(chimeTimer);
+   currentChime=chime;
+   clockOffset=now-Date.now();
+   $('chimeControls').hidden=chime===false;
+   $('chimeLive').hidden=!chime;
+   const status=$('chimeStatus');
+   if(!chime){
+     status.replaceChildren(pill(chime===false?'读取失败，请刷新':'未设置',false));
+     $('chimeTarget').textContent=$('chimeClock').textContent='';
+     return;
+   }
+   $('chimeTarget').textContent='北京时间 '+bjTime(chime.target)+' 归零';
+   let phase;
+   function tick(){
+     const ms=chime.target-(Date.now()+clockOffset);
+     if(ms<=-8000){showChime(null,Date.now()+clockOffset);return}
+     const text=ms<=0?'已归零':ms<=10000?'倒计时中':'已设置';
+     if(phase!==text){
+       phase=text;
+       status.replaceChildren(pill(text,true));
+       $('cancelChime').hidden=ms<=0;
+     }
+     const s=Math.max(0,Math.ceil(ms/1000)),days=Math.floor(s/86400);
+     const digits=[Math.floor(s%86400/3600),Math.floor(s%3600/60),s%60].map(v=>String(v).padStart(2,'0'));
+     $('chimeClock').textContent=(days?days+' 天 ':'')+digits.join(':');
+     chimeTimer=setTimeout(tick,Math.max(30,ms>0?(ms%1000||1000):ms+8000));
+   }
+   tick();
+ }
+ function requestChime(mode,target){
+   if(currentChime===false)return;
+   const expectedId=currentChime?.id??null;
+   const replace=expectedId&&currentChime.target>Date.now()+clockOffset?
+     '将替换原定北京时间 '+bjTime(currentChime.target)+' 的倒计时。':'';
+   if(mode==='cancel'){
+     if(!expectedId)return;
+     ask('chime',{mode,expectedId},'取消本次倒计时？',
+       '原定北京时间 '+bjTime(currentChime.target)+' 归零。「星愿新年」收到取消通知后会停止本次倒计时。','确认取消');
+   }else if(mode==='now'){
+     ask('chime',{mode,expectedId},'立即发起跨年倒计时？',
+       replace+'请确认双方已在新版安卓 App 打开「星愿新年」并保持联网。确认后预留 5 秒同步，再倒数 10 秒。','确认发起');
+   }else{
+     ask('chime',{mode,target,expectedId},'定时发起跨年倒计时？',
+       replace+'「星愿新年」将在北京时间 '+bjTime(target-10000)+' 开始倒数，'+bjTime(target)+' 归零。请双方届时保持在线。','确认定时');
+   }
+ }
+ $('startChime').onclick=()=>requestChime('now');
+ $('cancelChime').onclick=()=>requestChime('cancel');
+ $('chimeTime').oninput=e=>e.target.setCustomValidity('');
+ $('chimeForm').onsubmit=e=>{
+   e.preventDefault();
+   const field=$('chimeTime');
+   const iso=field.value.length===16?field.value+':00':field.value;
+   const target=Date.parse(iso+'+08:00');
+   if(!Number.isSafeInteger(target)||bjTime(target)!==iso.replace('T',' ')||target<Date.now()+clockOffset+15000){
+     field.setCustomValidity('请选择至少 15 秒后的北京时间。');field.reportValidity();return;
+   }
+   requestChime('schedule',target);
+ };
  function render(s) {
+   showChime(s.chime===undefined?false:s.chime,s.now);
    const rooms=s.rooms||[], store=s.storage||{}, gifts=s.gifts||{}, apk=s.release;
    $('checked').textContent='更新于 '+when(s.now)+' · 每 30 秒刷新';
    $('totals').replaceChildren(...[
@@ -378,15 +443,17 @@
  async function refresh() {
    if(loading || mutating || dialog.open) return;
    loading=true;
-   const turn=generation;
+   const turn=generation, revision=chimeRevision;
    $('refresh').disabled=true;
    try{
      const s=await api('status');
-     if(!s || turn!==generation || dialog.open) return;
+     if(!s || turn!==generation || revision!==chimeRevision || dialog.open) return;
+     const firstLogin=!signed;
      signed=true;
      $('signin').hidden=true;
      $('desk').hidden=false;
      render(s);
+     if(firstLogin&&location.hash==='#chime')$('chime').scrollIntoView();
      current();
      try{
        const result=await api('users');
@@ -404,7 +471,10 @@
      if(turn!==generation)return;
      if(signed) $('checked').textContent='更新失败，保留上一次数据。请手动刷新。';
      else $('warning').textContent=e.message;
-   }finally{loading=false;$('refresh').disabled=false;}
+   }finally{
+     loading=false;$('refresh').disabled=false;
+     if(signed&&turn===generation&&revision!==chimeRevision)refresh();
+   }
  }
  $('login').onsubmit=async e=>{
    e.preventDefault();
@@ -448,15 +518,27 @@
    $('toast').hidden=true;
    $('title').textContent=title;
    $('description').textContent=description;
-   no.textContent='取消';yes.textContent=label;
-   yes.className=action==='issue'?'main':'danger';
+   no.textContent=action==='chime'&&values.mode==='cancel'?'保留倒计时':'取消';yes.textContent=label;
+   yes.className=action==='issue'||(action==='chime'&&values.mode!=='cancel')?'main':'danger';
+   if(action==='chime'){
+     yes.disabled=true;
+     readyTimer=setTimeout(()=>{yes.disabled=false},350);
+   }
    yes.onclick=async()=>{
-     if(mutating)return;
+     if(!signed||mutating||yes.disabled||!dialog.open)return;
      mutating=yes.disabled=no.disabled=true;
+     // A status request that started before this confirmation may arrive late.
+     if(action==='chime')chimeRevision++;
      try{
        const result=await api(action,{...values,confirm:true});
        if(action==='issue') showCodes(result.codes);
-       else{dialog.close();toast('房间已关闭。');}
+       else if(action==='chime'){
+         if(!signed)return;
+         showChime(result.chime,result.now);
+         if(values.mode==='schedule')$('chimeForm').reset();
+         dialog.close();
+         toast(result.chime?(values.mode==='now'?'已发起倒计时。':'已定时，请核对归零时间。'):'本次倒计时已取消。');
+       }else{dialog.close();toast('房间已关闭。');}
      }catch(e){
        $('problem').textContent=e.message;
        yes.hidden=true;

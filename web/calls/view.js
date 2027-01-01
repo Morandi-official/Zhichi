@@ -121,7 +121,13 @@ export class CallView{
   this.aux.hidden=!more;
   this.aux.innerHTML=!more?'':(s.camera?button('flip','flip','翻转镜头'):'')+
     button('listen','speaker',s.quiet?'恢复声音':'静音对方',s.quiet?'cw-offkey':'',s.quiet);
-  this.quality.value=String(s.tier);
+  const motion=!!(s.android&&s.front&&s.camera&&(s.motionOffered||s.fastMotion));
+  if(motion&&!this.fast){
+   this.fast=document.createElement('option');this.fast.value='6';
+   this.fast.textContent='高速前摄 · 720p（本次通话）';
+   this.quality.appendChild(this.fast)
+  }else if(!motion&&this.fast){this.fast.remove();this.fast=null}
+  this.quality.value=String(motion&&s.fastMotion?6:s.tier);
   if(talk){
    const toggle=this.buttons.querySelector('[data-cmd=more]');
    toggle.setAttribute('aria-expanded',String(!!more));

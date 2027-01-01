@@ -70,5 +70,26 @@ with sync_playwright() as a:
  seek(20);seek(9000);p.touchscreen.tap(400,410);p.wait_for_timeout(80)
  assert not exists() and p.locator('#ny-open').is_visible()
  print('PASS reduced motion, late corrections and idle')
+ # Administrative schedules are relay epochs, independent of the client timezone.
+ go(123456789)
+ def issue(letter,delay=0):
+  p.evaluate('([letter,delay])=>starScene.setChime(letter?{id:letter.repeat(32),target:epoch+delay}:null)',[letter,delay])
+ base_time=200000000
+ issue('a',base_time);seek(base_time-9999,True)
+ assert p.inner_text('#chime-number')=='10'
+ issue('b',base_time+30000);assert not exists()
+ seek(base_time+23001,True);assert p.inner_text('#chime-number')=='7'
+ issue(None);seek(base_time+30000,True);assert not exists()
+ issue('c',base_time+35000);seek(base_time+31000);assert p.inner_text('#chime-number')=='4'
+ issue('c',base_time+35000);seek(base_time+35000);assert p.locator('.chime-wish').is_visible()
+ seek(base_time+43000);p.touchscreen.tap(400,410);p.wait_for_timeout(100)
+ issue('c',base_time+35000);seek(base_time+35001,True);assert not exists()
+ issue('d',base_time+40000);seek(base_time+35900);assert p.inner_text('#chime-number')=='5'
+ issue(None);assert not exists()
+ p.locator('#ny-history').tap();p.locator('#ny-xmas').tap();p.locator('#album').wait_for()
+ issue('e',base_time+44000);seek(base_time+36000,True);assert not exists()
+ p.locator('#leave').tap();seek(base_time+40000,True);assert p.inner_text('#chime-number')=='4'
+ issue(None);assert not exists()
+ print('PASS reschedule, cancel, replay suppression, repeated events and archive isolation')
  assert not errors,errors
  b.close()

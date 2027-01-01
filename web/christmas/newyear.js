@@ -251,6 +251,7 @@
  window.newYear={
   bind(f){api=f},
   setClock:chime.setClock,
+  setChime:chime.schedule,
   active(value){
    active=value;chime.active(value);
    if(active){resize();tip()}else{

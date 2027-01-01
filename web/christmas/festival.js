@@ -72,6 +72,7 @@ let winterActive=false;
  window.starScene={
   bind(fn){send=fn},
   setClock:ny.setClock,
+  setChime:ny.setChime,
   role(value){
    if(closed||value===role)return;
    if(waiting&&role==='guest')leave();

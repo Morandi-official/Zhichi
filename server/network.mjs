@@ -3,6 +3,7 @@ import {realpathSync} from 'node:fs';
 import {carPerformance} from './car-performance.mjs';
 import {station} from './station.mjs';
 import {Saves} from './admin/saves.mjs';
+import {readChime} from './admin/chime.mjs';
 import {createAdmin} from './admin/console.mjs';
 import {createServer as http} from 'node:http';
 import {createServer as https} from 'node:https';
@@ -60,7 +61,13 @@ export function listen(games,opts={}) {
  const day=mountDay(opts.dir,{...opts.day,members:opts.members,bindingChanged:()=>hub.bonds.check()},opts.dayDrive);
  hub.bondLink=day.bondLink;
  hub.refreshBindings=day.refreshBindings;
- const admin=!local&&opts.dir&&opts.adminOrigin?createAdmin({dir:opts.dir,hub,day,previews,origin:opts.adminOrigin,openlist:opts.openlist}):null;
+ const admin=!local&&opts.dir&&opts.adminOrigin?createAdmin({dir:opts.dir,hub,day,previews,origin:opts.adminOrigin,openlist:opts.openlist,
+   onChime:event=>hub.publishChime(event)}):null;
+ // 'undefined' is the startup sentinel. A cancellation during the file
+ // read has precedence over the previous event, just like a replacement.
+ if(opts.dir)readChime(opts.dir).then(event=>{
+   if(event&&hub.chime===undefined)hub.publishChime(event)
+ }).catch(()=>{hub.stats.errors++});
  const rates=new Map();
  // Only cinema JPEGs may exceed the older game and call packet size. The
  // hub enforces separate limits for controls, SDP/ICE and each media type.

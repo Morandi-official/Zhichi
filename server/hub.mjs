@@ -529,6 +529,21 @@ export class Hub {
    this.countdown=options.countdown??2250;
    this.stats={started:0,ended:0,saves:0,errors:0,snapshots:0,reconnects:0,input:0};
  }
+ // Only server-side admin writes can publish an event. Never accept a
+ // client-supplied target or adjust the clock used by calls and co-watching.
+ publishChime(event){
+   this.chime=event;
+   for(const p of this.clients)this.sendChime(p)
+ }
+ sendChime(p){
+   if(!p.hello||!p.chime||p.revoked||p.ws?.readyState!==1)return;
+   try{
+     if(this.members&&(!p.installed||!p.authorized()))return;
+     const server=Date.now();
+     const event=this.chime&&this.chime.target+8000>server?this.chime:null;
+     emit(p,{t:'chime',server,event})
+   }catch{this.stats.errors++}
+ }
  videoPacket(p,b){return b[0]===67?callMedia(p,b):media(p,b)}
  connect(ws,ip='') {
    const peer=newPeer(ws);
@@ -789,12 +804,14 @@ export class Hub {
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.xt=p.cinema&&m.xt===1;p.hg=p.cinema&&m.hg===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
      p.tree=p.cinema&&m.tree===1;p.follow=m.follow===1;
      p.drift4=m.drift4===1;
+     p.chime=p.tree&&m.chime===1;
      p.musicView=p.follow&&Number.isSafeInteger(m.build)&&m.build>=165;
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;p.fastVideo=m.fastVideo===1;p.rtc60=p.call&&m.rtc60===1;
      p.stream=m.delta===1?new SnapWriter():null;
      this.bonds.hello(p,m);
      p.hello=true;emit(p,{t:'hello',v:2,...(p.bondCap?{bond:1}:{}),returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1}:{})});
      if(p.installed)this.notifyUser(p.member,p);
+     this.sendChime(p);
      return;
    }
    if(!p.hello)return;

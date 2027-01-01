@@ -18,13 +18,14 @@
   <path d="M8 24q2 3 4 0M19 29q2 3 4 0" stroke="#582f2e"/>
  </symbol>
  <symbol id="dashboard" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v11h-7zM3 14h7v7H3zM14 18h7v3h-7z"/></symbol>
+ <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
  <symbol id="person" viewBox="0 0 24 24"><circle cx="10" cy="7" r="4"/><path d="M2 21a8 8 0 0 1 13-6.2m0 3.7 2.5 2.5L23 15"/></symbol>
  <symbol id="duo" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 5a3 3 0 0 1 0 6m2 4q4 1 4 6"/></symbol>
  <symbol id="line" viewBox="0 0 24 24"><path d="M1 12h5l4-9 5 18 3-9h5"/></symbol>
  <symbol id="ticket" viewBox="0 0 24 24"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4ZM14 5v3m0 3v2m0 3v3"/></symbol>
  <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v13m-6-6 6 6 6-6M3 17v4h18v-4"/></symbol>
  <symbol id="history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6m3-3v5l4 2"/></symbol>
- <symbol id="refresh" viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14A9 9 0 0 1 5 18l-2-3m0 6v-6h6"/></symbol>
+ <symbol id="refreshIcon" viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14A9 9 0 0 1 5 18l-2-3m0 6v-6h6"/></symbol>
  <symbol id="exit" viewBox="0 0 24 24"><path d="M10 4H3v16h7m-1-8h13m-5-5 5 5-5 5"/></symbol>
 </svg>
 <main id="signin">
@@ -44,6 +45,7 @@
   <a href="#overview" class="brand"><svg aria-hidden="true" class="moon"><use href="#logo"/></svg>智齿组合</a>
   <nav aria-label="管理台">
    <a href="#overview"><svg><use href="#dashboard"/></svg>服务概览</a>
+   <a href="#chime"><svg><use href="#clock"/></svg>跨年倒计时</a>
    <a href="#members"><svg><use href="#person"/></svg>用户管理 · 换机码</a>
    <a href="#rooms"><svg><use href="#duo"/></svg>好友房间</a>
    <a href="#quality"><svg><use href="#line"/></svg>通话与同步</a>
@@ -57,10 +59,32 @@
  <main id="overview">
   <header>
    <div><h1>服务概览</h1><p id="checked" role="status"></p></div>
-   <button id="refresh"><svg><use href="#refresh"/></svg>刷新</button>
+   <button id="refresh"><svg><use href="#refreshIcon"/></svg>刷新</button>
   </header>
   <div id="totals" class="tiles"></div>
   <div id="health"></div>
+  <section id="chime" class="paper" aria-labelledby="chimeTitle">
+   <div class="chime-heading">
+    <h2 id="chimeTitle">星愿新年 · 跨年倒计时</h2>
+    <span id="chimeStatus" role="status"></span>
+   </div>
+   <p>请双方先更新安卓 App，打开「星愿新年」，倒计时期间保持联网并停留在该页面。</p>
+   <div class="chime-live" id="chimeLive" hidden>
+    <div><small id="chimeTarget"></small><strong id="chimeClock" role="timer"></strong></div>
+    <button id="cancelChime" class="danger" type="button">取消本次倒计时</button>
+   </div>
+   <div id="chimeControls">
+    <div class="chime-now">
+     <button id="startChime" class="main" type="button">立即发起</button>
+     <p>确认后预留 5 秒同步，再从 10 秒倒数到零。</p>
+    </div>
+    <form id="chimeForm" autocomplete="off">
+     <label>归零时间 <small>北京时间</small><input id="chimeTime" type="datetime-local" step="1" max="9999-12-31T23:59:59" required aria-describedby="chimeHint"></label>
+     <button type="submit">定时发起</button>
+     <p id="chimeHint">请选至少 15 秒后的时间。「星愿新年」会提前 10 秒开始倒数。</p>
+    </form>
+   </div>
+  </section>
   <section id="members" aria-labelledby="memberTitle">
    <div class="member-title">
     <h2 id="memberTitle">用户管理 · 换机码</h2>

@@ -41,6 +41,11 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     private final FrameLayout box;
     private final TextView label;
     private final Surface near,far;
+    private volatile org.webrtc.SurfaceViewRenderer independent;
+    private volatile boolean layered;
+    private boolean layerFailed;
+    private long layerInvalidAt;
+    private volatile long checkLayerAt;
     private JSONObject last;
     private boolean disposed;
     private float radius;
@@ -165,8 +170,64 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         // When the player covers the room, deliver the same decoded frame to
         // its Surface instead of continuing to paint the invisible WebView.
         EglRenderer output=music;
-        if(output!=null)output.onFrame(f);else far.onFrame(f);
+        if(output!=null){output.onFrame(f);return;}
+        org.webrtc.SurfaceViewRenderer current=layered?independent:null;
+        if(current==null){far.onFrame(f);return;}
+        current.onFrame(f);
+        // Check a newly created or lost Surface only while frames arrive.
+        // The decoder thread must never query Android View or Surface state.
+        long now=SystemClock.elapsedRealtime();
+        if(now>=checkLayerAt){
+            checkLayerAt=now+200;
+            main.post(()->checkLayer(current));
+        }
     }
+    private void checkLayer(org.webrtc.SurfaceViewRenderer target){
+        if(!layered||disposed||independent!=target||!target.isShown()||
+                !owner.isAttachedToWindow()||target.getHolder().getSurface().isValid()){
+            layerInvalidAt=0;
+            return;
+        }
+        long now=SystemClock.elapsedRealtime();
+        if(layerInvalidAt==0){layerInvalidAt=now;return;}
+        if(now-layerInvalidAt<400)return;
+        layerFailed=true;
+        chooseLayer(false,true);
+        fitRemote();
+    }
+    // The independent surface stays inside the original hit-free box.
+    // Keep a TextureView for partial visibility, old APIs and player handoff.
+    // Never put this surface above the application window or its controls.
+    private void chooseLayer(boolean available,boolean show){
+        boolean enable=available&&show&&android.os.Build.VERSION.SDK_INT>=31&&
+            !disposed&&!layerFailed&&music==null;
+        if(enable&&independent==null){
+            org.webrtc.SurfaceViewRenderer next=null;
+            try{
+                next=new org.webrtc.SurfaceViewRenderer(owner.getContext());
+                next.setVisibility(View.GONE);
+                next.setSecure(true);
+                next.setZOrderMediaOverlay(true);
+                next.init(context,null);
+                box.addView(next,0,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+                independent=next;
+            }catch(RuntimeException|LinkageError unavailable){
+                layerFailed=true;
+                if(next!=null)try{next.release();}catch(RuntimeException|LinkageError ignored){}
+                enable=false;
+            }
+        }
+        if(independent!=null){
+            if(enable)independent.setScalingType(compact?
+                org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FILL:
+                org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT);
+            independent.setVisibility(enable?View.VISIBLE:View.GONE);
+        }
+        if(layered!=enable){restartMeter();layerInvalidAt=checkLayerAt=0;}
+        layered=enable;
+        far.setVisibility(show&&!enable&&music==null?View.VISIBLE:View.GONE);
+    }
+    boolean usesLayer(){return layered;}
     private void fitRemote(){
         if(boxWidth<1||boxHeight<1)return;
         int w=boxWidth,h=boxHeight,a=aspect;
@@ -179,6 +240,11 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)far.getLayoutParams();
         if(w!=p.width||h!=p.height)
             far.setLayoutParams(new FrameLayout.LayoutParams(w,h,Gravity.CENTER));
+        if(independent!=null&&layered){
+            FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)independent.getLayoutParams();
+            if(lp.width!=w||lp.height!=h)independent.setLayoutParams(
+                new FrameLayout.LayoutParams(w,h,Gravity.CENTER));
+        }
     }
     // The Binder recipient transfers ownership of this Surface. Only the
     // optional preview is affected if the player process has already exited.
@@ -198,6 +264,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         restartMeter();
         if(!usable){
             if(output!=null&&output!=previous)output.release();
+            if(!disposed)relayout();
             return;
         }
         EglRenderer next=null;
@@ -208,9 +275,11 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
             next.createEglSurface(output);
             musicOutput=output;
             music=next;
+            if(layered)chooseLayer(false,false);
         }catch(RuntimeException|LinkageError ignored){
             if(next!=null)releaseMusic(next);
             output.release();
+            if(!disposed)relayout();
         }
     }
     private static void releaseMusic(EglRenderer renderer){
@@ -232,7 +301,9 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
             resetMusicSample();
             return value;
         }
-        if(from==0||box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
+        // SurfaceView has no per-buffer View update callback. Do not
+        // report decoder delivery as a displayed frame.
+        if(layered||from==0||box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
                 far.getVisibility()!=View.VISIBLE||!far.isShown()){
             restartMeter();return -1;
         }
@@ -252,6 +323,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     }
     private void detach(){
         previewVisible=false;
+        if(layered)chooseLayer(false,false);
         if(box.getParent() instanceof ViewGroup)((ViewGroup)box.getParent()).removeView(box);
         restartMeter();
     }
@@ -268,7 +340,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     @Override public void onViewAttachedToWindow(View v){owner.post(this::relayout);}
     @Override public void onLayoutChange(View v,int l,int t,int r,int b,int a,int c,int d,int e){
         if(l!=a||t!=c||r!=d||b!=e){
-            if(last!=null&&!matchesViewport(last,r-l,b-t)){previewVisible=false;box.setAlpha(0f);}
+            if(last!=null&&!matchesViewport(last,r-l,b-t)){previewVisible=false;if(layered)chooseLayer(false,false);box.setAlpha(0f);}
             owner.post(this::relayout);
         }
     }
@@ -291,9 +363,9 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         if(!owner.isAttachedToWindow()||!(owner.getParent() instanceof FrameLayout)){detach();return;}
         FrameLayout host=(FrameLayout)owner.getParent();
         int w=owner.getWidth(),h=owner.getHeight();
-        if(!matchesViewport(data,w,h)){previewVisible=false;box.setAlpha(0f);return;}
+        if(!matchesViewport(data,w,h)){previewVisible=false;if(layered)chooseLayer(false,false);box.setAlpha(0f);return;}
         int width=pixel(data,"w",w),height=pixel(data,"h",h);
-        if(width<=1||height<=1){previewVisible=false;box.setVisibility(View.GONE);return;}
+        if(width<=1||height<=1){previewVisible=false;if(layered)chooseLayer(false,false);box.setVisibility(View.GONE);return;}
         int x=pixel(data,"x",w),y=pixel(data,"y",h);
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
         // getX/getY already include the host padding. FrameLayout adds it
@@ -311,9 +383,9 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         int top=Math.max(0,Math.max(-y,pixel(data,"top",h)-y));
         int right=Math.min(width,Math.min(w-x,pixel(data,"right",w)-x));
         int bottom=Math.min(height,Math.min(h-y,pixel(data,"bottom",h)-y));
-        if(right<=left||bottom<=top){previewVisible=false;box.setAlpha(0f);return;}
+        if(right<=left||bottom<=top){previewVisible=false;if(layered)chooseLayer(false,false);box.setAlpha(0f);return;}
         if(box.getAlpha()==0||box.getVisibility()!=View.VISIBLE||
-                data.optBoolean("remote")!=(far.getVisibility()==View.VISIBLE))restartMeter();
+                data.optBoolean("remote")!=(layered||far.getVisibility()==View.VISIBLE))restartMeter();
         box.setClipBounds(new android.graphics.Rect(left,top,right,bottom));
         box.setVisibility(View.VISIBLE);
         box.setAlpha(1f);
@@ -321,8 +393,9 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         box.invalidateOutline();
         near.invalidateOutline();
         boxWidth=width;boxHeight=height;compact=data.optBoolean("mini");
+        chooseLayer(data.optBoolean("layer")&&left==0&&top==0&&right==width&&bottom==height,
+            data.optBoolean("remote"));
         fitRemote();
-        far.setVisibility(data.optBoolean("remote")?View.VISIBLE:View.GONE);
         int mx=Math.max(0,pixel(data,"mx",w)),my=Math.max(0,pixel(data,"my",h));
         int mw=Math.min(width-mx,pixel(data,"mw",w)),mh=Math.min(height-my,pixel(data,"mh",h));
         boolean preview=data.optBoolean("local")&&mw>0&&mh>0;
@@ -347,6 +420,11 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         musicSurface(null,0,0);
         owner.removeOnAttachStateChangeListener(this);
         owner.removeOnLayoutChangeListener(this);
-        detach();near.dispose();far.dispose();
+        detach();
+        if(independent!=null){
+            try{independent.release();}catch(RuntimeException|LinkageError ignored){}
+            independent=null;
+        }
+        near.dispose();far.dispose();
     }
 }
