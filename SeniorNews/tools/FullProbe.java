@@ -13,8 +13,14 @@ public final class FullProbe {
         ExecutorService pool=Executors.newFixedThreadPool(3);
         try{
             for(int k=1;k<=rounds;k++){
-                List<Story> list=Headlines.candidates(pool);
-                System.out.println(Instant.now()+" round="+k+" candidates="+list.size());
+                Community.Batch stream=new Community.Batch();
+                List<Story> list=Headlines.candidates(pool,new FeedPages(),stream);
+                Set<String> authors=new HashSet<>();
+                for(Story s:list)authors.add(s.authorId);
+                int extra=0;
+                for(Story s:stream.posts.keySet())if(authors.add(s.authorId))extra++;
+                System.out.println(Instant.now()+" round="+k+" candidates="+list.size()
+                        +" posts="+stream.posts.size()+" additionalAuthors="+extra+" linkedTopics="+stream.related.size());
                 int usable=0,illustrated=0,total=0;
                 for(int start=0;start<Math.min(list.size(),12);start+=3){
                     List<Story> batch=list.subList(start,Math.min(start+3,list.size()));

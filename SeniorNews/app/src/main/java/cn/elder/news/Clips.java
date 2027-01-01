@@ -155,7 +155,8 @@ final class Clips {
 
     // Legacy timelines use snake_case, the public feed uses camelCase.
     private static final String[] UNSAFE = {
-                "is_paid","is_pay","need_pay","pay_info","ad_label","ad_creative",
+                "is_paid","is_pay","need_pay","pay_info","ad_label","ad_creative","need_login","needLogin",
+                "is_pay_article","isPayArticle","is_trial","isTrial","is_preview","isPreview","hasPaywall","paywall",
                 "is_live","is_rumor","is_private","is_deleted","ban_status","ban_play","is_sponsored",
                 "is_commerce","commerce_data","product_list","shopping_info","qrcode","is_qr_code",
                 "isAD","isAd","adID","adId","adInfo","adData","adLabel","adCreative","rawAdData",
@@ -200,19 +201,23 @@ final class Clips {
                 && (expectedUri==null||m.group(1).equals(expectedUri)) ? url : "";
     }
 
-    private static Clip read(String name, String uid, JSONObject row, long now, SimpleDateFormat fmt) {
+    private static boolean matchesPublisher(JSONObject user,String name,String uid,boolean creator){
+        if(excluded(user)||!uid.equals(user.optString("user_id")))return false;
+        return creator?name.equals(user.optString("name"))&&!user.optBoolean("is_blocked")&&user.optInt("is_blocked")==0
+                :name.equals(Toutiao.verified(user));
+    }
+    private static Clip read(String name,String uid,JSONObject row,long now,SimpleDateFormat fmt,boolean creator){
         // Video cards do not supply the group_source or item_id_str fields
         // required by the text feed. Keep the original 64-bit group IDs intact.
         if(excluded(row)||row.optInt("cell_type",-1)!=0||row.optInt("article_type",-1)!=2
                 ||!row.isNull("group_source")||row.optInt("article_sub_type")!=0
                 ||!row.optBoolean("has_video")||!"ugc_video".equals(row.optString("video_source")))return null;
         JSONObject author=row.optJSONObject("user_info");
-        if(excluded(author)||!name.equals(row.optString("source"))||!name.equals(Toutiao.verified(author))
-                ||!uid.equals(author.optString("user_id")))return null;
+        if(!name.equals(row.optString("source"))||!matchesPublisher(author,name,uid,creator))return null;
         JSONObject user=row.optJSONObject("user");
         if(user!=null){
             JSONObject info=user.optJSONObject("info");
-            if(excluded(info)||!uid.equals(info.optString("user_id"))||!name.equals(Toutiao.verified(info)))return null;
+            if(!matchesPublisher(info,name,uid,creator))return null;
         }
         String gid=row.optString("group_id","");
         if(!gid.matches("[1-9][0-9]{14,19}")||!gid.equals(row.optString("item_id"))
@@ -252,17 +257,27 @@ final class Clips {
             if(urls.isEmpty())continue;
             Story story=new Story(title,name,fmt.format(new Date(published*1000L)),
                     "https://www.toutiao.com/video/"+gid+"/",cover(row,video,gid),uid);
-            return new Clip(story,seconds,vid,description,urls,expires);
+            return new Clip(story,seconds,vid,description,urls,expires,creator?"creator":"");
         }
         return null;
     }
 
     static List<Clip> parse(String name,String json) throws IOException {
-        String uid=DESKS.get(name);
+        return parse(name,DESKS.get(name),json,false);
+    }
+    static List<Clip> parseCreator(Story seed,String json)throws IOException{
+        if(!PublicFeed.independent(seed))throw new IOException("无效的视频作者");
+        return parse(seed.source,seed.authorId,json,true);
+    }
+    static List<Clip> creatorVideos(Story seed)throws IOException{
+        if(!PublicFeed.independent(seed))throw new IOException("无效的视频作者");
+        return parseCreator(seed,download("feed/dongtai/v1/?category=profile_video&visited_uid="+seed.authorId));
+    }
+    private static List<Clip> parse(String name,String uid,String json,boolean creator)throws IOException{
         if(uid==null||json==null||json.length()>MAX_BYTES)throw new IOException("视频列表不可用");
         try {
             JSONObject root=new JSONObject(json);
-            if(!"success".equals(root.optString("message")))throw new IOException("视频列表暂不可用");
+            if(!"success".equals(root.optString("message"))||excluded(root))throw new IOException("视频列表暂不可用");
             JSONArray cards=root.getJSONArray("data");
             SimpleDateFormat fmt=new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.CHINA);
             fmt.setTimeZone(TimeZone.getTimeZone("Asia/Shanghai"));
@@ -275,9 +290,9 @@ final class Clips {
                 try {
                     JSONObject row=card.optJSONObject("content");
                     if(row==null)row=new JSONObject(card.getString("content"));
-                    Clip c=read(name,uid,row,now,fmt);
+                    Clip c=read(name,uid,row,now,fmt,creator);
                     if(c!=null&&ids.add(c.story.url)&&videos.add(c.videoId)
-                            &&titles.add(c.story.title.replaceAll("[\\p{P}\\s]+","")))result.add(c);
+                            &&titles.add(Recent.normalizedTitle(c.story)))result.add(c);
                 }catch(JSONException ignored){/* A malformed card need not hide other stories. */}
             }
             return result;

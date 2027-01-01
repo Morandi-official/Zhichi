@@ -56,4 +56,67 @@ public class CommunityTest {
         assertEquals(other,result.get(4));
         assertTrue(result.containsAll(open));
     }
+
+    private static final String EVENT="7712345678123456790";
+    private JSONObject micro()throws Exception{
+        return new JSONObject().put("cellCtrl",new JSONObject().put("cellType",32))
+                .put("articleBase",new JSONObject().put("gidStr",ID).put("groupID",Long.parseLong(ID))
+                        .put("itemStatus",20).put("visibilityLevel",69).put("publishTime",NOW-500).put("content",TEXT))
+                .put("articleClassification",new JSONObject().put("groupSource",5).put("bizTag",2).put("bizID",15))
+                .put("userInfo",new JSONObject().put("name","东村小满").put("userID","123456789"))
+                .put("relatedInfo",new JSONObject().put("hotEventID",EVENT));
+    }
+    private Community.Batch stream(JSONObject item,JSONObject mirror)throws Exception{
+        JSONObject slot=new JSONObject();
+        if(mirror!=null)slot.put("content",mirror.put("itemCell",item).toString());
+        else slot.put("dataType",1).put("assembleCell",new JSONObject().put("itemCell",item));
+        String json=new JSONObject().put("message","success").put("data",new JSONArray().put(slot)).toString();
+        Community.Batch b=new Community.Batch();
+        assertTrue(PublicFeed.parse("recommend",json,NOW,null,b).isEmpty());
+        return b;
+    }
+    @Test public void publicOriginalsAreReadOnceAcrossFeedAndTopic()throws Exception{
+        Community.Batch first=stream(micro(),null),second=stream(micro(),post());
+        assertEquals(1,first.posts.size());
+        assertEquals(1,second.posts.size());
+        assertEquals(Collections.singleton(EVENT),first.related);
+        Community.Batch result=Community.merge(first,second,read(post()));
+        assertEquals(1,result.posts.size());
+        assertEquals(TEXT,result.posts.values().iterator().next().text);
+    }
+    @Test public void neverUseEventsFromBlockedOrInconsistentCards()throws Exception{
+        for(String key:new String[]{"is_ad","isAD","is_truncated","has_more","isRepost","isPreview","needLogin","isPrivate"}){
+            JSONObject item=micro();
+            item.getJSONObject("articleBase").put(key,true);
+            Community.Batch batch=stream(item,null);
+            assertTrue(key,batch.posts.isEmpty());
+            assertTrue(key,batch.related.isEmpty());
+        }
+        JSONObject labels=new JSONObject().put("feedCornerMark",new JSONObject().put("label","推广"));
+        assertTrue(stream(micro().put("tagInfo",labels),null).posts.isEmpty());
+        JSONObject item=micro();
+        item.getJSONObject("articleBase").put("visibilityLevel",1);
+        assertTrue(stream(item,null).posts.isEmpty());
+        item=micro();
+        item.getJSONObject("articleBase").put("content",TEXT+"请扫码领福利");
+        assertTrue(stream(item,null).related.isEmpty());
+        assertTrue(stream(micro(),post().put("thread_id",EVENT)).posts.isEmpty());
+        assertTrue(stream(micro(),post().put("content",TEXT+"有修改")).posts.isEmpty());
+        JSONObject author=post().getJSONObject("user").put("user_id","123456788");
+        assertTrue(stream(micro(),post().put("user",author)).posts.isEmpty());
+    }
+    @Test public void neverUseRestrictedTopics()throws Exception{
+        JSONObject data=new JSONObject().put("content",post().toString());
+        String root=new JSONObject().put("message","success").put("need_login",1)
+                .put("data",new JSONArray().put(data)).toString();
+        assertThrows(java.io.IOException.class,()->Community.parse(root,EVENT,NOW));
+    }
+    @Test public void linkedTopicsUseExistingSlotsWithoutReplayingStaleEvents(){
+        Community.offerTopics(Arrays.asList("invalid",EVENT,EVENT),NOW);
+        assertNull(Community.pollTopic(0,NOW));
+        assertEquals(EVENT,Community.pollTopic(1,NOW));
+        assertNull(Community.pollTopic(1,NOW));
+        Community.offerTopics(Collections.singleton(EVENT),NOW);
+        assertNull(Community.pollTopic(4,NOW+1800001L));
+    }
 }

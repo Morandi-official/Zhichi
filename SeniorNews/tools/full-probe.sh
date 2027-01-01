@@ -14,5 +14,5 @@ build=app/build/article-check
 mkdir -p "$build"
 classpath="$build:$jsoup:$json:$ANDROID_HOME/platforms/android-36/android.jar"
 javac --release 17 -encoding UTF-8 -classpath "$classpath" -d "$build" \
-    app/src/main/java/cn/elder/news/{Feeds,Story,Toutiao,Screening,Quality,Paper,Interests,Recent,FeedPages,Article,Headlines,LongRead,Community,Clips,PublicFeed,OpenVideos}.java tools/FullProbe.java
+    app/src/main/java/cn/elder/news/{Feeds,Story,Toutiao,Screening,Quality,Paper,Interests,Recent,SeenItems,FeedPages,Article,Headlines,LongRead,Community,Clips,PublicFeed,OpenVideos}.java tools/FullProbe.java
 java -cp "$classpath" cn.elder.news.FullProbe "$@"

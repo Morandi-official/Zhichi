@@ -51,25 +51,33 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     private TextView extra;
     private boolean fallback,noMore,resumed;
     private Story reading;
-    // A split-screen preview or an automatically narrated item is not a deliberate open.
-    private final Runnable countRead=()->{
-        if(reading!=null&&reading==selected&&inReader()&&resumed&&!failed&&body!=null&&!body.isEmpty()){
-            paper.learned(reading,Interests.ENGAGED);
-            reading=null;
-        }
-    };
+    private boolean focused;
+    private final ReadingTime dwell=new ReadingTime();
+    private final Runnable countRead=this::timeReading;
+    // Only a manual selection starts a reading session. A split-screen preview and
+    // an automatic narration switch do not count, even if the window remains open.
+    private void track(Story story){
+        root.removeCallbacks(countRead);
+        reading=story;
+        dwell.reset();
+    }
     private void timeReading(){
         root.removeCallbacks(countRead);
-        if(resumed&&reading!=null&&reading==selected&&inReader()&&!failed&&body!=null&&!body.isEmpty()
-                &&(modal==null||!modal.isShowing()))
-            root.postDelayed(countRead,Interests.READ_MS);
+        if(reading==null)return;
+        if(reading!=selected||!inReader()||!paper.personal()||closed){track(null);return;}
+        boolean visible=resumed&&focused&&!failed&&body!=null&&!body.isEmpty()
+                &&(modal==null||!modal.isShowing());
+        int weight=dwell.update(SystemClock.uptimeMillis(),visible);
+        if(weight>0)paper.learned(reading,weight);
+        long delay=dwell.nextDelay();
+        if(delay>0)root.postDelayed(countRead,delay);
     }
     @Override protected void onResume(){super.onResume();resumed=true;timeReading();}
     @Override protected void onPause(){resumed=false;timeReading();super.onPause();}
-    @Override public void onWindowFocusChanged(boolean focused){
-        super.onWindowFocusChanged(focused);
-        if(root==null)return;
-        if(focused)timeReading();else root.removeCallbacks(countRead);
+    @Override public void onWindowFocusChanged(boolean value){
+        super.onWindowFocusChanged(value);
+        focused=value;
+        if(root!=null)timeReading();
     }
     private int first,y,anchor;
     private AlertDialog modal;
@@ -176,7 +184,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         super.onStop();
     }
     @Override protected void onDestroy(){
-        closed=true;clearArticle();if(modal!=null)modal.dismiss();super.onDestroy();
+        closed=true;track(null);clearArticle();if(modal!=null)modal.dismiss();super.onDestroy();
     }
     @Override protected void onSaveInstanceState(Bundle b){
         capture();b.putString("channel",channel);b.putBoolean("open",opened);
@@ -201,7 +209,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed(){back();}
     private void back(){
-        if(!wide&&opened){capture();reading=null;opened=false;updateRows();render();}
+        if(!wide&&opened){capture();track(null);opened=false;updateRows();render();}
         else if(!FRONT.equals(channel))change(FRONT);
         else moveTaskToBack(true);
     }
@@ -228,7 +236,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
     }
     private void change(String name){
         if(playing())control(STOP);
-        capture();reading=null;channel=name;first=y=anchor=0;selected=null;body=null;failed=false;opened=false;
+        capture();track(null);channel=name;first=y=anchor=0;selected=null;body=null;failed=false;opened=false;
         updateRows();render();
         if(inReader()&&selected!=null)read();
         refresh(false);
@@ -349,7 +357,7 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         if(!paper.allowed(s)){updateRows();render();if(wide&&selected!=null)read();return;}
         if(!fromAudio&&playing())control(STOP);
         capture();selected=s;body=null;failed=false;anchor=prefs.getInt("pos."+key(s),0);opened=true;
-        reading=fromAudio?null:s;timeReading();
+        track(fromAudio?null:s);
         if(!fromAudio)paper.remember(HISTORY,s,true);
         if(wide){
             if(list!=null){
@@ -438,6 +446,10 @@ public final class MainActivity extends Activity implements ReaderService.Listen
             new PagingScroll(list,()->{
                 if(resumed&&list==currentList&&channel.equals(FRONT)&&!fallback&&!noMore&&!rows.isEmpty())
                     topics(true);
+            },item->{
+                if(resumed&&focused&&list==currentList&&FRONT.equals(channel)&&!fallback
+                        &&item instanceof Story&&!(wide&&selected!=null&&selected.url.equals(((Story)item).url)))
+                    paper.learned((Story)item,Interests.SKIP);
             });
             populate();status();
         }
@@ -1006,20 +1018,20 @@ public final class MainActivity extends Activity implements ReaderService.Listen
         LinearLayout content=box(false);content.setBackgroundColor(style.PAPER);pad(content,18,16);
         put(content,text(on?"个性化推荐已开启":"个性化推荐已关闭",23,style.JADE,true),MATCH,WRAP,0);
         TextView note=put(content,text(on?
-            "根据读过的文章和看过的视频，在这部手机上给新内容排序。也会穿插其他话题。":
+            "根据阅读时间和视频看了多少，推荐你喜欢的内容。快速划过的内容会少推荐，也会穿插其他话题。":
             "已停止记录推荐偏好，新内容按来源顺序排列。重新开启后可以继续使用已有偏好。",19,style.INK,false),MATCH,WRAP,0);
         pad(note,0,12);
-        TextView privacy=put(content,text("偏好只保存在本机。更改将在刷新或加载更多时生效。新闻筛选始终开启。",17,style.SUB,false),MATCH,WRAP,0);
+        TextView privacy=put(content,text("偏好只保存在本机。刷新或加载更多时生效。新闻筛选始终开启。",17,style.SUB,false),MATCH,WRAP,0);
         pad(privacy,0,8);
         put(content,button(on?"关闭推荐":"开启推荐",true,()->{
-            paper.personal(!on);reading=null;modal.dismiss();
+            paper.personal(!on);track(null);modal.dismiss();
             toast(on?"推荐已关闭，筛选仍生效":"已开启个性化推荐");
         }),MATCH,54,0);
         put(content,new View(this),1,10,0);
         put(content,button("清空偏好",false,()->{
             modal.dismiss();
             menu("清空推荐偏好？收藏、阅读记录和屏蔽词都会保留。",new String[]{"确认清空","取消"},-1,i->{
-                if(i==0){paper.forgetInterests();reading=null;toast("推荐偏好已清空");}
+                if(i==0){paper.forgetInterests();track(null);toast("推荐偏好已清空");}
             });
         }),MATCH,54,0);
         ScrollView scroll=new ScrollView(this);scroll.addView(content);

@@ -162,4 +162,25 @@ public class ClipsTest {
         assertThrows(IOException.class,()->Clips.parse(SOURCE,"malformed"));
         assertThrows(IOException.class,()->Clips.parse(SOURCE,"{\"message\":\"error\"}"));
     }
+
+    @Test public void contributorTimelineIsBoundToBothIdAndName()throws Exception{
+        Story owner=new Story("村里的竹编师傅","东村小满","","other","","123456789");
+        JSONObject author=new JSONObject().put("name",owner.source).put("user_id",owner.authorId);
+        JSONObject row=sample().put("source",owner.source).put("user_info",author);
+        JSONArray cards=new JSONArray().put(new JSONObject().put("content",row));
+        Clips.Clip clip=Clips.parseCreator(owner,wrap(cards)).get(0);
+        assertEquals("creator",clip.channel);
+        assertEquals(owner.authorId,clip.story.authorId);
+        assertTrue(VideoFeed.eligible(clip,new Screening("")));
+        assertTrue(Clips.parse(SOURCE,wrap(cards)).isEmpty());
+        author.put("user_id","999999999");
+        assertTrue(Clips.parseCreator(owner,wrap(cards)).isEmpty());
+        author.put("user_id",owner.authorId).put("name","另一个作者");
+        assertTrue(Clips.parseCreator(owner,wrap(cards)).isEmpty());
+        author.put("name",owner.source);
+        row.getJSONObject("video").put("need_login",true);
+        assertTrue(Clips.parseCreator(owner,wrap(cards)).isEmpty());
+        Story desk=new Story("新闻",SOURCE,"","","",Clips.DESKS.get(SOURCE));
+        assertThrows(IOException.class,()->Clips.parseCreator(desk,wrap(cards)));
+    }
 }

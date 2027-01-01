@@ -17,9 +17,9 @@ public class HeadlinesRotationTest {
     private static final long UID=4194259846L;
 
     @Test public void rotationsBoundTrafficAndCoverEveryDesk(){
-        for(int count:new int[]{2,5}){
+        for(int count:new int[]{1,2,4,5}){
             Set<String> seen=new HashSet<>();
-            for(int round=0;round<12;round++){
+            for(int round=0;round<(count==1?Headlines.DESKS.size():12);round++){
                 List<String> desks=Headlines.edition(round,count);
                 assertEquals(count,desks.size());
                 assertEquals(count,new HashSet<>(desks).size());

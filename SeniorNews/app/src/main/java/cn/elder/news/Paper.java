@@ -35,6 +35,7 @@ final class Paper {
         return instance;
     }
     private static final String PREFERENCES="personal.signals", ENABLED="personal.enabled";
+    private static final String SEEN="personal.seen";
     private final Recent frontSeen=new Recent();
     boolean personal(){return prefs.getBoolean(ENABLED,true);}
     synchronized void personal(boolean on){
@@ -42,7 +43,7 @@ final class Paper {
     }
     synchronized void forgetInterests(){
         // Keep an explicit empty snapshot so the one-time migration never reimports history.
-        prefs.edit().putString(PREFERENCES,"[]").apply();
+        prefs.edit().putString(PREFERENCES,"[]").remove(SEEN).apply();
     }
     private Interests interests(){
         return new Interests(prefs.getString(PREFERENCES,"[]"),System.currentTimeMillis());
@@ -51,12 +52,41 @@ final class Paper {
         if(!personal()||!allowed(s))return;
         Interests model=interests();
         model.add(s,strength);
-        prefs.edit().putString(PREFERENCES,model.encode()).apply();
+        SharedPreferences.Editor editor=prefs.edit().putString(PREFERENCES,model.encode());
+        mark(editor,s,null);
+        editor.apply();
+    }
+    private SeenItems recentViews(){
+        return new SeenItems(prefs.getString(SEEN,"[]"),System.currentTimeMillis());
+    }
+    private boolean mark(SharedPreferences.Editor editor,Story s,String id){
+        SeenItems recent=recentViews();
+        if(!recent.remember(s,id))return false;
+        editor.putString(SEEN,recent.encode());
+        return true;
+    }
+    synchronized void exposed(Story s,String videoId){
+        if(!personal()||!allowed(s))return;
+        SharedPreferences.Editor editor=prefs.edit();
+        if(mark(editor,s,videoId))editor.apply();
+    }
+    private <T> List<T> ordered(List<T> candidates,java.util.function.Function<T,Story> story,
+                                java.util.function.Function<T,String> id,Recent previous){
+        if(!personal())return new ArrayList<>(candidates);
+        List<T> ranked=interests().rank(candidates,story);
+        return recentViews().freshFirst(ranked,story,id,previous);
     }
     <T> List<T> order(List<T> candidates,java.util.function.Function<T,Story> story){
-        return personal()?interests().rank(candidates,story):new ArrayList<>(candidates);
+        return ordered(candidates,story,it->null,null);
+    }
+    List<Clips.Clip> orderVideos(List<Clips.Clip> clips,Recent previous){
+        return ordered(clips,c->c.story,c->c.videoId,previous);
     }
     private synchronized void migrate(){
+        if(prefs.contains(SEEN)){
+            String valid=recentViews().encode();
+            if(!valid.equals(prefs.getString(SEEN,"[]")))prefs.edit().putString(SEEN,valid).apply();
+        }
         Interests model=interests();
         if(prefs.contains(PREFERENCES)){
             String valid=model.encode();
@@ -172,24 +202,25 @@ final class Paper {
         int turn=prefs.getInt("discovery.round",0);
         prefs.edit().putInt("discovery.round",(turn+1)%10000).apply();
         Future<Community.Batch> topic=BRIEFS.submit(()->Community.load(turn));
-        List<Story> pool=Headlines.candidates(BRIEFS,pages);
-        try{
-            Community.Batch batch=topic.get();
-            int inserted=0;
-            Set<String> authors=new HashSet<>();
-            for(Map.Entry<Story,Article> entry:batch.posts.entrySet()){
-                Story story=entry.getKey();
-                if(!allowed(story)||!authors.add(story.authorId))continue;
-                Article article=entry.getValue();
-                try{check(story,article.spoken());}catch(Filtered e){continue;}
-                synchronized(loading){
-                    if(loading.containsKey(story.url)||!write(new AtomicFile(new File(files,key(story))),article.encode()))continue;
-                }
-                pool.add(Math.min(2+inserted*6,pool.size()),story);
-                if(++inserted>=5)break;
-            }
-        }catch(ExecutionException unavailable){/* Keep the open article feeds. */}
+        Community.Batch stream=new Community.Batch();
+        List<Story> pool=Headlines.candidates(BRIEFS,pages,stream);
+        Community.Batch batch=stream;
+        try{batch=Community.merge(topic.get(),stream);}
+        catch(ExecutionException unavailable){/* The dynamic channel can still supply posts. */}
         catch(InterruptedException ex){Thread.currentThread().interrupt();throw new IOException(ex);}
+        int inserted=0;
+        Set<String> authors=new HashSet<>();
+        for(Map.Entry<Story,Article> entry:batch.posts.entrySet()){
+            Story story=entry.getKey();
+            if(!allowed(story)||!authors.add(story.authorId))continue;
+            Article article=entry.getValue();
+            try{check(story,article.spoken());}catch(Filtered e){continue;}
+            synchronized(loading){
+                if(loading.containsKey(story.url)||!write(new AtomicFile(new File(files,key(story))),article.encode()))continue;
+            }
+            pool.add(Math.min(2+inserted*6,pool.size()),story);
+            if(++inserted>=5)break;
+        }
         return pool;
     }
     // Speech and manual scrolling share the same cursor. A second caller that
@@ -270,6 +301,7 @@ final class Paper {
             int initial=out.size();
             Recent seen=append?frontSeen:new Recent();
             for(Story old:out)seen.add(old,null);
+            if(!append)for(Story old:stored(FRONT))frontSeen.add(old,null);
             FeedPages pages=append?new FeedPages(prefs.getString("full.pages","")):new FeedPages();
             List<Story> pool=append?stored("full.pool"):new ArrayList<>();
             // beta4 saved both consumed and pending rows in the pool.
@@ -285,7 +317,7 @@ final class Paper {
                     pool=combine(Arrays.asList(incoming,pool));
                     batches=0;
                 }
-                List<Story> ranked=order(pool,s->s);
+                List<Story> ranked=ordered(pool,s->s,s->null,append?null:frontSeen);
                 Set<String> tried=new HashSet<>();
                 int at=0,limit=Math.min(ranked.size(),15);
                 while(at<limit&&out.size()-initial<7){
@@ -443,14 +475,14 @@ final class Paper {
     }
     static List<Story> combine(List<List<Story>> lists){
         List<Story> result=new ArrayList<>();
-        Set<String> titles=new HashSet<>(),urls=new HashSet<>();
+        Recent distinct=new Recent();
         for(int i=0;result.size()<75;i++){
             boolean any=false;
             for(List<Story> l:lists){
                 if(i>=l.size())continue;
                 any=true;
                 Story s=l.get(i);
-                if(urls.add(s.url)&&titles.add(s.title.replaceAll("[\\p{P}\\s　]+","")))result.add(s);
+                if(!distinct.contains(s,null)){distinct.add(s,null);result.add(s);}
             }
             if(!any)break;
         }

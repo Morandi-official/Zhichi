@@ -26,11 +26,22 @@ public final class VideoProbe {
     public static void main(String[] args)throws Exception{
         List<List<Clip>> groups=new ArrayList<>();
         int topics=args.length==0?3:Math.max(0,Math.min(10,Integer.parseInt(args[0])));
+        List<Story> seeds=new ArrayList<>();
         for(String channel:OpenVideos.categories()){
             try{
                 List<Clip> feed=OpenVideos.fetch(channel);
+                if("video".equals(channel)||"__all__".equals(channel))
+                    for(Clip c:feed)seeds.add(c.story);
                 System.out.println(channel+" candidates="+feed.size());groups.add(feed);
             }catch(IOException unavailable){System.out.println("Unavailable "+channel);}
+        }
+        Story author=PublicFeed.pickCreator(seeds,0);
+        if(author!=null){
+            try{
+                List<Clip> more=Clips.creatorVideos(author);
+                more.removeIf(c->author.url.equals(c.story.url));
+                groups.add(more.subList(0,Math.min(3,more.size())));
+            }catch(IOException unavailable){System.out.println("Unavailable creator");}
         }
         int posts=0;
         for(int n=0;n<topics;n++){
@@ -42,15 +53,16 @@ public final class VideoProbe {
         }
         Screening filter=new Screening("");
         List<Clip> candidates=VideoFeed.combine(groups,c->VideoFeed.eligible(c,filter),System.currentTimeMillis()/1000);
-        int other=0,images=0;
+        int other=0,images=0,creator=0;
         Set<String> people=new HashSet<>();
         for(Clip c:candidates){
             people.add(c.story.authorId);
+            if("creator".equals(c.channel))creator++;
             if(!Clips.DESKS.containsValue(c.story.authorId))other++;
             if(Clips.imageUrl(c.story.image))images++;
         }
-        System.out.printf("posts=%d clips=%d authors=%d outsideSupplementaryList=%d covers=%d%n",
-                        posts,candidates.size(),people.size(),other,images);
+        System.out.printf("posts=%d clips=%d authors=%d outsideSupplementaryList=%d covers=%d viaCreator=%d%n",
+                        posts,candidates.size(),people.size(),other,images,creator);
         int tested=0,ok=0;
         for(Clip c:candidates){
             if(tested>=8)break;

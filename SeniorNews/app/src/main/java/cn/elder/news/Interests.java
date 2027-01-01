@@ -8,9 +8,9 @@ import org.json.JSONException;
 
 /** Local-only ranking. The candidate set and all policy decisions belong to the caller. */
 final class Interests {
-    static final int PREVIOUS=1, AUTO=2, ENGAGED=4, SAVED=6;
+    static final int SKIP=-1, PREVIOUS=1, AUTO=2, LIGHT=2, ENGAGED=4, FINISHED=6, SAVED=6;
     static final long READ_MS=8000;
-    private static final int LIMIT=120;
+    private static final int LIMIT=120, SKIP_LIMIT=32, SKIP_RESERVE=8;
     private static final long DAY=86400000L;
     // Append new topics at the end: these bits are persisted, not their labels or the input text.
     private static final String[][] TOPICS={
@@ -36,7 +36,15 @@ final class Interests {
         {"汽车","车主","新能源车","驾驶","电动车","新车","油价","电动汽车","二手车","充电桩","轿车","车展"},
         {"交通","公交","高铁","地铁","铁路","航班","出行","火车","高速","乘客","客运","航线","通车","机场","大桥","隧道","春运","道路"},
         {"公安","警方","反诈","诈骗","法院","民警","判决","案件","法律","法治","纠纷","消防","救援","安全","事故","辟谣"},
-        {"生活","家居","装修","妙招","清洗","清洁","收纳","家具","家电","阳台","修理","维修","供暖","供水","供电","水电","超市","菜市场","穿搭"}
+        {"生活","家居","装修","妙招","清洗","清洁","收纳","家具","家电","阳台","修理","维修","供暖","供水","供电","水电","超市","菜市场","穿搭"},
+        {"赶集","集市","市集","街巷","老街","早市","夜市","商户","小摊","老字号","庙会","大集","早茶"},
+        {"赶海","捕鱼","采摘","山村","乡亲","家乡","村里","新农人","老家","田间","大集","菜园","养蜂","秋收"},
+        {"旧物","修复","匠人","木工","裁缝","编织","织毛衣","钩针","绣花","手艺人","老物件","老行当"},
+        {"家常饭","家常味","腌菜","年糕","馒头","面食","馄饨","煲汤","烧菜","厨房","菜谱","地方菜","老味道"},
+        {"花卉","兰花","月季","多肉","盆景","花园","花鸟","鱼缸","栽培","垂钓","观赏鱼"},
+        {"象棋","围棋","棋牌","健步走","合唱团","老年大学","戏曲","曲艺","评书","秦腔","京韵","秧歌","评弹"},
+        {"身边事","邻居","街坊","街头","邻里","乡音","老乡","见义勇为","老城区","村民","百姓故事","志愿服务"},
+        {"县志","文史","地方志","老建筑","旧址","老照片","老城","古村","岁月","老厂","古街","老城墙","故居"}
     };
     static long topics(String title){
         long bits=0;
@@ -76,7 +84,7 @@ final class Interests {
                 int w=row.optInt(4,0);
                 String key=row.optString(0,""),a=row.optString(1,"");
                 if(t<=now-30*DAY||t>now||key.length()!=36||(!a.isEmpty()&&a.length()!=36)
-                        ||w<1||w>SAVED)continue;
+                        ||(w==SKIP?t<=now-7*DAY:w<1||w>SAVED))continue;
                 records.put(key,new Signal(a,row.optLong(2,0),t,w));
             }
         }catch(JSONException ignored){/* Corrupt local state starts empty. */}
@@ -90,10 +98,25 @@ final class Interests {
         return data.toString();
     }
     void add(Story s,int strength){
+        if(strength!=SKIP&&(strength<1||strength>SAVED))return;
         String key=id(s.url);
-        Signal old=records.remove(key);
-        // Reopening the same piece cannot multiply its weight.
-        if(old!=null)strength=Math.max(strength,old.strength);
+        Signal old=records.get(key);
+        // A re-open or skip cannot renew an older, stronger preference.
+        if(old!=null&&strength<=old.strength)return;
+        if(strength==SKIP){
+            int skipped=0;
+            String oldest=null;
+            for(Map.Entry<String,Signal> e:records.entrySet()){
+                if(e.getValue().strength!=SKIP)continue;
+                if(oldest==null)oldest=e.getKey();
+                skipped++;
+            }
+            // Keep accepting feedback even with 120 positive records. At capacity,
+            // a burst may displace at most eight old positives, then only other skips.
+            if(skipped>=SKIP_LIMIT||(records.size()>=LIMIT&&skipped>=SKIP_RESERVE))
+                records.remove(oldest);
+        }
+        records.remove(key);
         records.put(key,new Signal(author(s),topics(s.title),now,strength));
         if(records.size()>LIMIT)records.remove(records.keySet().iterator().next());
     }
@@ -103,12 +126,15 @@ final class Interests {
     }
     <T> List<T> rank(List<T> input,Function<T,Story> story){
         if(input.size()<2||records.isEmpty())return new ArrayList<>(input);
-        double[] scores=new double[TOPICS.length];
-        Map<String,Double> authors=new HashMap<>();
+        double[] scores=new double[TOPICS.length],skips=new double[TOPICS.length];
+        Map<String,Double> authors=new HashMap<>(),skippedAuthors=new HashMap<>();
         for(Signal e:records.values()){
-            double value=e.strength*Math.pow(0.5,(now-e.when)/(7.0*DAY));
-            if(!e.author.isEmpty())authors.put(e.author,authors.getOrDefault(e.author,0.0)+value);
-            for(int i=0;i<scores.length;i++)if((e.bits&(1L<<i))!=0)scores[i]+=value;
+            boolean skip=e.strength==SKIP;
+            double value=Math.abs(e.strength)*Math.pow(0.5,(now-e.when)/((skip?2.0:7.0)*DAY));
+            Map<String,Double> byAuthor=skip?skippedAuthors:authors;
+            if(!e.author.isEmpty())byAuthor.put(e.author,byAuthor.getOrDefault(e.author,0.0)+value);
+            double[] byTopic=skip?skips:scores;
+            for(int i=0;i<scores.length;i++)if((e.bits&(1L<<i))!=0)byTopic[i]+=value;
         }
         List<Candidate<T>> fresh=new ArrayList<>();
         List<T> seen=new ArrayList<>();
@@ -118,11 +144,16 @@ final class Interests {
             if(records.containsKey(id(s.url))){seen.add(item);continue;}
             String a=author(s);
             long bits=topics(s.title);
-            double best=0;
-            for(int i=0;i<scores.length;i++)if((bits&(1L<<i))!=0)best=Math.max(best,scores[i]);
-            double score=Math.log1p(best)+0.5*Math.log1p(authors.getOrDefault(a,0.0));
+            double best=0,avoid=0;
+            for(int i=0;i<scores.length;i++)if((bits&(1L<<i))!=0){
+                best=Math.max(best,scores[i]);
+                avoid=Math.max(avoid,skips[i]);
+            }
+            // A weak, bounded penalty. One positive engagement outweighs many skips.
+            double penalty=Math.min(0.85,0.22*avoid+0.12*skippedAuthors.getOrDefault(a,0.0));
+            double score=Math.log1p(best)+0.5*Math.log1p(authors.getOrDefault(a,0.0))-penalty;
             fresh.add(new Candidate<>(item,a,score));
-            if(score>0)match=true;
+            if(score!=0)match=true;
         }
         List<T> out=new ArrayList<>();
         if(match)fresh.sort((x,y)->Double.compare(y.score,x.score));
@@ -134,7 +165,10 @@ final class Interests {
                 for(int i=0;i<fresh.size();i++)if(fresh.get(i).score==0){pick=i;break;}
             }
             if(match&&!last.isEmpty()&&fresh.get(pick).author.equals(last)){
-                for(int i=pick+1;i<fresh.size();i++)if(!fresh.get(i).author.equals(last)){pick=i;break;}
+                for(int i=pick+1;i<fresh.size();i++){
+                    if(fresh.get(i).score<0&&fresh.get(pick).score>=0)break;
+                    if(!fresh.get(i).author.equals(last)){pick=i;break;}
+                }
             }
             Candidate<T> c=fresh.remove(pick);
             out.add(c.item);last=c.author;

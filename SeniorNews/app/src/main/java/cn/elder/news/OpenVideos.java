@@ -36,7 +36,7 @@ final class OpenVideos {
             throw new IOException("视频频道不可用");
         try{
             JSONObject root=new JSONObject(json);
-            if(!"success".equals(root.optString("message"))||(root.optInt("errno")!=0&&root.optInt("errno")!=20100))
+            if(!"success".equals(root.optString("message"))||Clips.excluded(root)||(root.optInt("errno")!=0&&root.optInt("errno")!=20100))
                 throw new IOException("视频推荐暂不可用");
             JSONArray cards=root.getJSONArray("data");
             SimpleDateFormat fmt=new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.CHINA);
@@ -64,7 +64,7 @@ final class OpenVideos {
                                 clip.urls,clip.expires,clip.channel,page.origin());
                     }
                     if(clip!=null&&groups.add(clip.story.url)&&videos.add(clip.videoId)
-                            &&titles.add(clip.story.title.replaceAll("[\\p{P}\\s]+","")))result.add(clip);
+                            &&titles.add(Recent.normalizedTitle(clip.story)))result.add(clip);
                 }catch(JSONException ignored){/* A malformed embedded player affects one card. */}
             }
             if(page!=null)page.accept(root);

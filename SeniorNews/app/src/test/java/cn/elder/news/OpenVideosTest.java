@@ -243,4 +243,20 @@ public class OpenVideosTest {
         String json=new JSONObject().put("message","success").put("data",new JSONArray().put(card)).toString();
         assertTrue(OpenVideos.parse("video",json).isEmpty());
     }
+
+    @Test public void neverUseLoginOnlyOrPreviewVideos()throws Exception{
+        for(boolean shortForm:new boolean[]{false,true}){
+            JSONObject open=sample(shortForm).put("needLogin",false);
+            assertEquals(1,parse(open).size());
+            for(String key:new String[]{"needLogin","need_login","is_trial","isPreview","paywall"}){
+                JSONObject row=sample(shortForm);
+                row.getJSONObject("articleBase").put(key,true);
+                assertTrue(key,parse(row).isEmpty());
+                row=sample(shortForm);
+                video(row).put(key,1);
+                assertTrue(key,parse(row).isEmpty());
+                assertTrue(key,parse(sample(shortForm).put(key,1)).isEmpty());
+            }
+        }
+    }
 }

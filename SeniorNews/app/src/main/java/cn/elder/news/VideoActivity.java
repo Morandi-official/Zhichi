@@ -12,6 +12,7 @@ import android.view.accessibility.AccessibilityManager;
 import android.widget.*;
 import androidx.media3.common.*;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.ExoPlayer;
 import java.util.*;
 import java.util.concurrent.Future;
@@ -65,10 +66,9 @@ public final class VideoActivity extends Activity {
             if(!active||index<0||player==null)return;
             boolean playing=player.isPlaying();
             long duration=player.getDuration();
-            if(watched.sample(SystemClock.uptimeMillis(),!dragging&&playing,duration))
-                paper.learned(current().story,automatic?Interests.AUTO:Interests.ENGAGED);
+            long pos=player.getCurrentPosition();
+            observe(pos,duration,false);
             if(!dragging){
-                long pos=player.getCurrentPosition();
                 if(playing){
                     maybePrefetch();
                     queueNext(duration,pos);
@@ -86,6 +86,20 @@ public final class VideoActivity extends Activity {
             if(playing)ui.postDelayed(this,500);
         }
     };
+    private void observe(long position,long duration,boolean forward){
+        if(!active||!hasWindowFocus()||dragging||waiting||streamError||finished||!player.isPlaying()){
+            watched.pause();
+            return;
+        }
+        DecoderCounters video=player.getVideoDecoderCounters();
+        if(video==null){watched.pause();return;}
+        video.ensureUpdated();
+        int weight=watched.sample(SystemClock.uptimeMillis(),position,duration,video.renderedOutputBufferCount,automatic);
+        Clip clip=current();
+        if(watched.takeExposure())paper.exposed(clip.story,clip.videoId);
+        if(weight>0)paper.learned(clip.story,weight);
+        else if(forward&&watched.quickSkip(duration))paper.learned(clip.story,Interests.SKIP);
+    }
     private int dp(int n){return n<0?n:Math.round(n*getResources().getDisplayMetrics().density);}
     private boolean wide(){return getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;}
     private LinearLayout box(boolean row){
@@ -172,7 +186,7 @@ public final class VideoActivity extends Activity {
         }
     }
     @Override protected void onPause(){
-        active=false;ui.removeCallbacks(tick);watched.pause();gesture.cancel();cancelAdvance();
+        active=false;ui.removeCallbacks(tick);watched.interrupt();gesture.cancel();cancelAdvance();
         if(index>=0){
             userWantsPlay=false;ui.removeCallbacks(timeout);
             if(player!=null)player.pause();
@@ -192,7 +206,7 @@ public final class VideoActivity extends Activity {
     }
     @Override public void onConfigurationChanged(Configuration c){
         super.onConfigurationChanged(c);
-        gesture.cancel();
+        watched.interrupt();gesture.cancel();
         if(index>=0){
             turn.setText(wide()?"转竖屏":"转横屏");
             title.setMaxLines(wide()?1:3);title.setTextSize(wide()?18:21);
@@ -202,6 +216,7 @@ public final class VideoActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean b){
         super.onWindowFocusChanged(b);
         if(b&&index>=0)systemBars(true);
+        if(!b)watched.interrupt();
     }
     @SuppressWarnings("deprecation")
     @android.annotation.SuppressLint("GestureBackNavigation")
@@ -259,6 +274,8 @@ public final class VideoActivity extends Activity {
         cards=new Cards();list.setAdapter(cards);
         new PagingScroll(list,()->{
             if(active&&index<0&&!noMore&&!clips.isEmpty())loadBatch(false,true);
+        },item->{
+            if(active&&index<0&&item instanceof Clip)paper.learned(((Clip)item).story,Interests.SKIP);
         });
     }
     // During playback the list is GONE. Publish the latest rows before showing it again.
@@ -290,7 +307,7 @@ public final class VideoActivity extends Activity {
             int used=0;
             try{
                 do{
-                    data=VideoFeed.load(paper,round+used,positions,exclude);
+                    data=VideoFeed.load(paper,round+used,positions,exclude,append||restore?null:seen);
                     used++;
                 }while(append&&data.isEmpty()&&used<2);
             }catch(Exception ignored){/* Keep all previously displayed rows available. */}
@@ -466,7 +483,7 @@ public final class VideoActivity extends Activity {
         seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff788783));
         end=add(progress,text("00:00",16,Color.WHITE,true),56,F,0);end.setGravity(Gravity.CENTER);fit(end,13,17);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onStartTrackingTouch(SeekBar s){dragging=true;showControls();}
+            public void onStartTrackingTouch(SeekBar s){watched.interrupt();dragging=true;showControls();}
             public void onStopTrackingTouch(SeekBar s){dragging=false;moveTo(s.getProgress());}
             public void onProgressChanged(SeekBar s,int value,boolean user){
                 if(user&&player!=null&&player.getDuration()>0){
@@ -486,6 +503,7 @@ public final class VideoActivity extends Activity {
     private void moveTo(int value){
         if(player==null||player.getDuration()<=0)return;
         cancelAdvance();finished=false;notice(null);
+        watched.interrupt();
         player.seekTo(player.getDuration()*value/1000);
         startClock();
         updateButtons();showControls();
@@ -567,7 +585,13 @@ public final class VideoActivity extends Activity {
     }
     private void jump(int step){
         if(index<0||!active)return;
-        if(step>0){requestNext(Advance.MANUAL);return;}
+        if(step>0){
+            // A request waiting for pagination may be cancelled or fail. Never infer a skip there.
+            if(index+1<clips.size()&&player!=null&&pendingAdvance==Advance.NONE)
+                observe(player.getCurrentPosition(),player.getDuration(),true);
+            requestNext(Advance.MANUAL);
+            return;
+        }
         if(index>0)watch(index-1,true,0);
         else {
             cancelAdvance();updateButtons();showControls();
@@ -604,7 +628,9 @@ public final class VideoActivity extends Activity {
     private void watch(int at,boolean play,long offset){
         if(at<0||at>=clips.size())return;
         if(ReaderService.active())ReaderService.control(ReaderService.STOP);
-        release();index=at;dragging=false;automatic=false;
+        boolean continuing=at==index&&!finished;
+        release();index=at;dragging=false;
+        if(!continuing){automatic=false;watched.reset(offset);}
         if(stage==null)buildStage();
         describe(offset);
         userWantsPlay=play&&active;
@@ -614,7 +640,7 @@ public final class VideoActivity extends Activity {
         info.setText(current().story.source+"  "+(index+1)+"/"+clips.size());
     }
     private void describe(long offset){
-        watched.reset();gesture.cancel();pendingAdvance=Advance.NONE;
+        gesture.cancel();pendingAdvance=Advance.NONE;
         Clip c=current();
         showInfo();
         title.setText(c.story.title);
@@ -657,7 +683,7 @@ public final class VideoActivity extends Activity {
                         ui.post(()->{if(!stale())stopOnError("连播已停止，请选择视频");});
                         return;
                     }
-                    index=queued;queued=-1;dragging=false;automatic=true;
+                    index=queued;queued=-1;dragging=false;automatic=true;watched.reset(0);
                     describe(0);updateButtons();showControls();maybePrefetch();
                     android.util.Log.i("VideoNews","playlist advanced to "+index);
                     // Drop past sources only after the current event dispatch.
@@ -674,7 +700,13 @@ public final class VideoActivity extends Activity {
                 @Override public void onRenderedFirstFrame(){
                     if(stale())return;
                     rendered++;
+                    // Anchor short clips at the first rendered frame, not the next half-second tick.
+                    if(session.isPlaying())startClock();
                     android.util.Log.i("VideoNews","first frame at "+index+" source="+current().story.source);
+                }
+                @Override public void onPositionDiscontinuity(Player.PositionInfo before,Player.PositionInfo after,int reason){
+                    if(!stale()&&(reason==Player.DISCONTINUITY_REASON_SEEK||reason==Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT))
+                        watched.interrupt();
                 }
                 @Override public void onIsPlayingChanged(boolean playing){
                     if(stale())return;

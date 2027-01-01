@@ -48,6 +48,9 @@ final class VideoFeed {
         return out;
     }
     static List<Clip> load(Paper paper,int round,FeedPages pages,Recent seen)throws IOException{
+        return load(paper,round,pages,seen,null);
+    }
+    static List<Clip> load(Paper paper,int round,FeedPages pages,Recent seen,Recent previous)throws IOException{
         List<Future<List<Clip>>> tasks=new ArrayList<>();
         List<String> open=new ArrayList<>(OpenVideos.categories());
         open.remove("video");open.remove("__all__");
@@ -59,13 +62,26 @@ final class VideoFeed {
             tasks.add(NETWORK.submit(()->OpenVideos.fetch(category,pages)));
         tasks.add(NETWORK.submit(()->Community.load(round*2+1).videos));
         List<String> desks=desks(Clips.DESKS.keySet(),round);
-        for(String name:desks)
-            tasks.add(NETWORK.submit(()->Clips.fetch(name)));
+        String reserve=desks.remove(Math.floorMod(round,desks.size()));
+        for(String name:desks)tasks.add(NETWORK.submit(()->Clips.fetch(name)));
         List<List<Clip>> groups=new ArrayList<>();
         try{
-            for(Future<List<Clip>> task:tasks){
-                try{groups.add(task.get());}
+            for(int i=0;i<tasks.size();i++){
+                try{groups.add(tasks.get(i).get());}
                 catch(ExecutionException skipped){/* Remaining publishers can still be used. */}
+                if(i==1){
+                    // Profile discovery uses only this page's two public inputs.
+                    // A failed author request never takes down the other sources.
+                    List<Story> seeds=new ArrayList<>();
+                    for(List<Clip> group:groups)for(Clip c:group)seeds.add(c.story);
+                    Story owner=PublicFeed.pickCreator(seeds,round);
+                    tasks.add(NETWORK.submit(()->{
+                        if(owner==null)return Clips.fetch(reserve);
+                        List<Clip> extras=Clips.creatorVideos(owner);
+                        extras.removeIf(c->owner.url.equals(c.story.url));
+                        return new ArrayList<>(extras.subList(0,Math.min(3,extras.size())));
+                    }));
+                }
             }
         }catch(InterruptedException e){
             for(Future<?> f:tasks)f.cancel(true);
@@ -74,7 +90,7 @@ final class VideoFeed {
         Screening filter=new Screening(paper.words());
         List<Clip> verified=combine(groups,c->eligible(c,filter)&&paper.allowed(c.story),
                 System.currentTimeMillis()/1000,seen,96);
-        List<Clip> result=paper.order(verified,c->c.story);
+        List<Clip> result=paper.orderVideos(verified,previous);
         return new ArrayList<>(result.subList(0,Math.min(MAX,result.size())));
     }
     static boolean same(Clip a,Clip b){
@@ -83,6 +99,7 @@ final class VideoFeed {
     static Clip renew(Paper paper,Clip old)throws IOException{
         Screening filter=new Screening(paper.words());
         List<Clip> batch=old.channel.isEmpty()?Clips.fetch(old.story.source):
+                "creator".equals(old.channel)?Clips.creatorVideos(old.story):
                 old.channel.startsWith("topic.")?Community.fetch(old.channel.substring(6)).videos:OpenVideos.fetch(old.channel,new FeedPages(old.origin));
         for(Clip c:batch){
             if(same(old,c)&&fresh(c,System.currentTimeMillis()/1000)&&eligible(c,filter)&&paper.allowed(c.story))return c;

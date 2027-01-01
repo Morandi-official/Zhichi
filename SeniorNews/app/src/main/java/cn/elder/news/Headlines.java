@@ -58,7 +58,7 @@ final class Headlines {
         return s!=null&&STORY_URL.matcher(s.url).matches();
     }
     private static boolean excluded(JSONObject r){
-        for(String field:new String[]{"is_ad","is_paid","is_pay","is_promotion","has_video","is_live","ban_status","is_rumor"})
+        for(String field:new String[]{"is_ad","is_paid","is_pay","is_promotion","has_video","is_live","ban_status","is_rumor","is_private","needLogin","need_login"})
             if(r.optBoolean(field)||r.optInt(field)>0)return true;
         return Toutiao.promotional(r)||r.optString("label").matches(".*(?:广告|赞助|推广|付费|专栏|直播).*");
     }
@@ -78,7 +78,7 @@ final class Headlines {
         fmt.setTimeZone(TimeZone.getTimeZone("Asia/Shanghai"));
         try{
             JSONObject root=new JSONObject(json);
-            if(!"success".equals(root.optString("message")))throw new IOException("头条号暂时不可用");
+            if(!"success".equals(root.optString("message"))||excluded(root))throw new IOException("头条号暂时不可用");
             JSONArray rows=root.getJSONArray("data");
             for(int i=0;i<Math.min(rows.length(),30);i++){
                 JSONObject slot=rows.optJSONObject(i);
@@ -139,20 +139,38 @@ final class Headlines {
         return candidates(pool,new FeedPages());
     }
     static List<Story> candidates(ExecutorService pool,FeedPages pages)throws IOException{
+        return candidates(pool,pages,new Community.Batch());
+    }
+    static List<Story> candidates(ExecutorService pool,FeedPages pages,Community.Batch stream)throws IOException{
         int round=nextRound.getAndIncrement();
         List<String> channels=new ArrayList<>(PublicFeed.categories());
         channels.remove("recommend");channels.remove("dynamic");
         Collections.rotate(channels,-Math.floorMod(round,channels.size()));
         List<Future<List<Story>>> publicTasks=new ArrayList<>();
-        publicTasks.add(pool.submit(()->PublicFeed.fetch("recommend",pages)));
-        publicTasks.add(pool.submit(()->PublicFeed.fetch("dynamic",pages)));
-        for(String channel:channels.subList(0,Math.min(4,channels.size())))
-            publicTasks.add(pool.submit(()->PublicFeed.fetch(channel,pages)));
+        List<Community.Batch> batches=new ArrayList<>();
+        channels.add(0,"dynamic");
+        channels.add(0,"recommend");
+        for(String channel:channels.subList(0,Math.min(6,channels.size()))){
+            Community.Batch batch=new Community.Batch();
+            batches.add(batch);
+            publicTasks.add(pool.submit(()->PublicFeed.fetch(channel,pages,batch)));
+        }
         List<Story> open=Paper.combine(collect(publicTasks));
+        Community.Batch combined=Community.merge(batches.toArray(new Community.Batch[0]));
+        stream.posts.putAll(combined.posts);
+        stream.related.addAll(combined.related);
+        Community.offerTopics(stream.related,System.currentTimeMillis());
         // Ordinary authors and media are in the same candidate pool. When the
         // open channels are sparse, fill gaps without blocking on every desk.
         List<Future<List<Story>>> backups=new ArrayList<>();
         int count=open.size()<7?5:2;
+        Story author=PublicFeed.pickCreator(open,round);
+        // Trade one optional newsroom request for up to three additional
+        // articles by one independent contributor, within the existing budget.
+        if(author!=null){
+            backups.add(pool.submit(()->PublicFeed.creatorArticles(author)));
+            count--;
+        }
         for(String name:edition(round,count))backups.add(pool.submit(()->fetch(name,pages)));
         return blend(open,Paper.combine(collect(backups)));
     }

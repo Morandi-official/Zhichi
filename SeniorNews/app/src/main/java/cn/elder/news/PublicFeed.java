@@ -48,7 +48,7 @@ final class PublicFeed {
             +"(?:病|癌|心梗|血栓|高血压|糖尿病).{0,8}(?:吃它|有救|特效|秘方|克星|偏方)|"
             +"(?:投资|股票|基金|白银|黄金).{0,14}(?:走势预测|翻倍|稳赚|买入|最后机会|买点|卖点|止盈|补仓)");
     private static final String[] BLOCKED_FIELDS={
-            "isAd","is_ad","adId","ad_id","adInfo","ad_info","adData","ad_data","rawAdData","adCell",
+            "isAD","isAd","is_ad","adID","adId","ad_id","adInfo","ad_info","adData","ad_data","rawAdData","adCell",
             "adCreative","creativeId","adLabel","isPromotion","is_promotion","promotionInfo","promotion_info",
             "commerceInfo","commerce_info","productInfo","product_info","goodsInfo","shopInfo","buyURL",
             "isPay","isPaid","needPay","payInfo","paywall","isPayArticle","isTrial","isPreview","needLogin",
@@ -68,6 +68,10 @@ final class PublicFeed {
     }
 
     static List<Story> fetch(String category,FeedPages pages)throws IOException{
+        return fetch(category,pages,null);
+    }
+
+    static List<Story> fetch(String category,FeedPages pages,Community.Batch posts)throws IOException{
         if(!CATEGORIES.contains(category))throw new IOException("无效的推荐栏目");
         FeedPages.Page page=pages.begin(category);
         String base="https://api.toutiaoapi.com/api/";
@@ -88,12 +92,12 @@ final class PublicFeed {
                     if(out.size()+n>LIMIT)throw new IOException("列表过大");
                     out.write(buf,0,n);
                 }
-                return parse(category,out.toString("UTF-8"),System.currentTimeMillis()/1000L,page);
+                return parse(category,out.toString("UTF-8"),System.currentTimeMillis()/1000L,page,posts);
             }
         }finally{c.disconnect();}
     }
 
-    private static boolean blocked(JSONObject o){
+    static boolean blocked(JSONObject o){
         if(o==null)return false;
         for(String key:BLOCKED_FIELDS){
             if(o.isNull(key))continue;
@@ -129,10 +133,41 @@ final class PublicFeed {
         return true;
     }
 
-    static List<Story> parse(String category,String json,long now)throws IOException{
-        return parse(category,json,now,null);
+    // This is a rotating sample of the public feed, not a request for a viewer's
+    // preferred author. Never allow the supplemental desk path to lose its checks.
+    static boolean independent(Story owner){
+        return owner!=null&&author(owner.source,owner.authorId,false,"")
+                &&!Clips.DESKS.containsKey(owner.source)&&!Clips.DESKS.containsValue(owner.authorId)
+                &&!owner.source.matches(".*(?:政府|官方|头条客服|报社|日报|电视台|新闻客户端|融媒|新闻网|发布厅).*")
+                &&!owner.source.equals(Paper.HOT)&&!owner.source.equals("头条热榜")
+                &&!Clips.blocked(owner.source)&&!Screening.unsuitable(owner.source);
     }
-    private static List<Story> parse(String category,String json,long now,FeedPages.Page page)throws IOException{
+    static Story pickCreator(List<Story> open,int round){
+        Map<String,Story> choices=new LinkedHashMap<>();
+        for(Story s:open)if(independent(s))choices.putIfAbsent(s.authorId,s);
+        return choices.isEmpty()?null:new ArrayList<>(choices.values()).get(Math.floorMod(round,choices.size()));
+    }
+    static List<Story> creatorArticles(Story seed,String json,long now)throws IOException{
+        if(!independent(seed))throw new IOException("无效的作者");
+        List<Story> result=new ArrayList<>();
+        for(Story s:parse("recommend",json,now)){
+            if(seed.authorId.equals(s.authorId)&&seed.source.equals(s.source)&&!seed.url.equals(s.url)){
+                result.add(s);
+                if(result.size()==3)break;
+            }
+        }
+        return result;
+    }
+    static List<Story> creatorArticles(Story seed)throws IOException{
+        if(!independent(seed))throw new IOException("无效的作者");
+        String json=Clips.download("feed/dongtai/v1/?category=profile_article&visited_uid="+seed.authorId);
+        return creatorArticles(seed,json,System.currentTimeMillis()/1000L);
+    }
+
+    static List<Story> parse(String category,String json,long now)throws IOException{
+        return parse(category,json,now,null,null);
+    }
+    static List<Story> parse(String category,String json,long now,FeedPages.Page page,Community.Batch posts)throws IOException{
         if(!CATEGORIES.contains(category)||json==null||json.length()>LIMIT)throw new IOException("推荐数据无效");
         SimpleDateFormat fmt=new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.CHINA);
         fmt.setTimeZone(TimeZone.getTimeZone("Asia/Shanghai"));
@@ -151,7 +186,9 @@ final class PublicFeed {
                     // Either response format can be sent for the same category.
                     // Never retry a rejected modern card as an older, less detailed one.
                     if(!item.isNull("assembleCell")&&!item.isNull("content"))continue;
-                    Story s=item.isNull("content")?card(item,fmt,now):legacy(item,fmt,now);
+                    JSONObject raw=item.isNull("content")?null:new JSONObject(item.getString("content"));
+                    if(posts!=null&&Community.readFeedPost(item,raw,fmt,now,posts))continue;
+                    Story s=raw==null?card(item,fmt,now):legacy(item,raw,fmt,now);
                     if(s!=null&&seen.add(s.url))out.add(s);
                 }catch(JSONException ignored){/* A malformed slot cannot invalidate its neighbors. */}
             }
@@ -202,9 +239,8 @@ final class PublicFeed {
                 &&!blocked(c.optJSONObject("optionalData"))&&!blocked(tags)
                 &&(tags==null||!blocked(tags.optJSONObject("feedCornerMark")));
     }
-    private static Story legacy(JSONObject slot,SimpleDateFormat fmt,long now)throws JSONException{
+    private static Story legacy(JSONObject slot,JSONObject r,SimpleDateFormat fmt,long now)throws JSONException{
         if(!matches(slot,"dataType","1")||!matches(slot,"cell_type","0"))return null;
-        JSONObject r=new JSONObject(slot.getString("content"));
         JSONObject a=r.getJSONObject("user_info");
         if(blocked(r)||blocked(a)||r.optInt("cell_type",-1)!=0||r.optInt("group_source")!=2
                 ||blocked(r.optJSONObject("optional_data"))||blocked(r.optJSONObject("common_raw_data"))

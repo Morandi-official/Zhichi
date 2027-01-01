@@ -158,4 +158,25 @@ public class PublicFeedTest {
         assertThrows(IOException.class,()->PublicFeed.fetch("news_hot&redirect=elsewhere"));
         assertThrows(IOException.class,()->PublicFeed.parse("recommend","{}",NOW));
     }
+
+    @Test public void rotateUniquePublicAuthorsAndOnlyAcceptTheirOwnOtherArticles()throws Exception{
+        Story owner=new Story("田里的故事",NAME,"","other","",UID);
+        Story second=new Story("乡里新鲜事","北村小何","","","","123456");
+        Story invalid=new Story("消息",NAME,"","","","1234&track=1");
+        Story desk=new Story("消息","央视新闻","","","",Clips.DESKS.get("央视新闻"));
+        List<Story> seeds=java.util.Arrays.asList(invalid,owner,desk,owner,second);
+        assertSame(owner,PublicFeed.pickCreator(seeds,0));
+        assertSame(second,PublicFeed.pickCreator(seeds,1));
+        assertSame(owner,PublicFeed.pickCreator(seeds,2));
+        assertThrows(IOException.class,()->PublicFeed.creatorArticles(invalid,"",NOW));
+        JSONObject article=cell();
+        String response=response(card(article));
+        List<Story> others=PublicFeed.creatorArticles(owner,response,NOW);
+        assertEquals(1,others.size());
+        assertTrue(PublicFeed.creatorArticles(others.get(0),response,NOW).isEmpty());
+        article.getJSONObject("userInfo").put("userID",second.authorId);
+        assertTrue(PublicFeed.creatorArticles(owner,response(card(article)),NOW).isEmpty());
+        assertTrue(PublicFeed.creatorArticles(second,response(card(article)),NOW).isEmpty());
+        assertTrue(PublicFeed.creatorArticles(owner,response(card(cell().put("needLogin",1))),NOW).isEmpty());
+    }
 }

@@ -67,6 +67,7 @@ public class PagingTest extends InstrumentationTestCase {
             }
             Log.i("ScrollQA","PASS screened full articles "+n+" -> "+after.size());
             String old=p.prefs.getString("personal.signals","[]");
+            String seen=p.prefs.getString("personal.seen",null);
             boolean enabled=p.personal();
             try{
                 p.personal(true);p.forgetInterests();
@@ -78,11 +79,18 @@ public class PagingTest extends InstrumentationTestCase {
                 waitFor("accepted body visible",()->a.opened&&a.body!=null&&!a.body.isEmpty(),100);
                 waitFor("local reading signal",()->!p.prefs.getString("personal.signals","[]").equals("[]"),60);
                 assertFalse(p.prefs.getString("personal.signals","[]").contains(a.selected.title));
+                String viewed=p.prefs.getString("personal.seen","[]");
+                assertFalse(viewed.equals("[]"));
+                assertFalse(viewed.contains(a.selected.url));
+                assertFalse(viewed.contains(a.selected.title));
                 p.personal(false);p.forgetInterests();p.learned(after.get(0),Interests.ENGAGED);
+                p.exposed(after.get(0),"fixture");
+                assertFalse(p.prefs.contains("personal.seen"));
                 assertEquals("[]",p.prefs.getString("personal.signals","[]"));
                 Log.i("ScrollQA","PASS preference pause and reset");
             }finally{
-                p.prefs.edit().putString("personal.signals",old).putBoolean("personal.enabled",enabled).commit();
+                p.prefs.edit().putString("personal.signals",old).putString("personal.seen",seen)
+                        .putBoolean("personal.enabled",enabled).commit();
             }
         }finally{ui(a::finish);}
     }

@@ -369,9 +369,9 @@ node tests/browse-video.mjs
 
 ## 今日头条 · 大字新闻阅读器
 
-[下载 Android 测试版 1.0.0-beta7](https://github.com/Morandi-official/Zhichi/releases/tag/toutiao-v1.0.0-beta7) · [源码与构建说明](SeniorNews/README.md)
+[下载 Android 测试版 1.0.0-beta8](https://github.com/Morandi-official/Zhichi/releases/tag/toutiao-v1.0.0-beta8) · [源码与构建说明](SeniorNews/README.md)
 
-独立安装，支持 Android 8.0 及以上。首页保留 5 个常用按钮，在「设置 → 字体与配色」中可调字号、粗细和对比度。支持连续听新闻、全屏看视频、横竖屏切换、本机推荐与内容筛选。使用 Android Studio 打开 `SeniorNews/` 即可单独构建。
+独立安装，支持 Android 8.0 及以上。首页保留 5 个常用按钮，在「设置 → 字体与配色」中可调字号、粗细和对比度。支持连续听新闻、全屏看视频、横竖屏切换、本机推荐与内容筛选。增加个人作者的图文与视频，结合阅读时长、观看完成度和快速划过调整排序，减少重复内容。使用 Android Studio 打开 `SeniorNews/` 即可单独构建。
 
 ## 红果短剧
 

@@ -13,6 +13,7 @@ final class Community {
     static final class Batch {
         final Map<Story,Article> posts=new LinkedHashMap<>();
         final List<Clip> videos=new ArrayList<>();
+        final Set<String> related=new LinkedHashSet<>();
     }
     private static final Pattern UNSAFE=Pattern.compile(
         "(?i)https?[:：]|[<>]|二维码|微信号|加我|扫码|私信|全网最低|领福利|下单|带货|推广|广告合作|"
@@ -41,7 +42,10 @@ final class Community {
         if(row.optInt("group_source")!=5||!id.matches("[1-9][0-9]{12,20}")||
            !id.equals(row.optString("thread_id"))||!id.equals(row.optString("id"))||row.optBoolean("has_video")||
            row.optBoolean("has_more")||row.optBoolean("is_truncated"))return;
-        String text=tidy(row.optString("content","")).replace("#媒体原创","").replace('#',' ').trim();
+        publish(b,id,row.optString("content",""),row.optJSONArray("large_image_list"),date,name,uid);
+    }
+    private static void publish(Batch b,String id,String content,JSONArray pics,String date,String name,String uid){
+        String text=tidy(content).replace("#媒体原创","").replace('#',' ').trim();
         if(text.length()<38||text.length()>5000||!safe(text)||text.endsWith("…")||text.endsWith("...")||
                 text.indexOf('\ufffd')>=0)return;
         String title=text.split("[。！？\\n]",2)[0].trim();
@@ -49,7 +53,6 @@ final class Community {
         if(title.length()>36)title=title.substring(0,title.offsetByCodePoints(0,Math.min(32,title.codePointCount(0,title.length()))))+"…";
         if(Screening.unsuitable(title)||Quality.blockArticle(title,text))return;
         List<Article.Photo> photos=new ArrayList<>();
-        JSONArray pics=row.optJSONArray("large_image_list");
         if(pics!=null)for(int p=0;p<Math.min(9,pics.length());p++){
             String image=Toutiao.matching(pics.optJSONObject(p),"post",id);
             if(!image.isEmpty())photos.add(new Article.Photo(text.length(),image,""));
@@ -57,6 +60,100 @@ final class Community {
         Story s=new Story(title,name,date,"https://www.toutiao.com/w/"+id+"/",photos.isEmpty()?"":photos.get(0).url,uid);
         b.posts.put(s,new Article(text,photos));
     }
+    // A public channel mixes articles with original micro-posts. Only complete,
+    // visible type-32 originals qualify. Never use a teaser, repost or a web link.
+    static boolean readFeedPost(JSONObject slot,JSONObject legacy,SimpleDateFormat fmt,long now,Batch posts)throws JSONException{
+        JSONObject cell;
+        if(legacy!=null){
+            if(legacy.optInt("cell_type",-1)!=32)return false;
+            if(PublicFeed.blocked(legacy)||legacy.optInt("group_source")!=5||partial(legacy)
+                    ||PublicFeed.blocked(legacy.optJSONObject("optional_data"))
+                    ||PublicFeed.blocked(legacy.optJSONObject("common_raw_data"))
+                    ||PublicFeed.blocked(legacy.optJSONObject("style_dsp")))return true;
+            cell=legacy.getJSONObject("itemCell");
+        }else{
+            if(slot.optInt("dataType",-1)!=1)return false;
+            JSONObject container=slot.getJSONObject("assembleCell");
+            if(PublicFeed.blocked(container))return true;
+            cell=container.getJSONObject("itemCell");
+        }
+        JSONObject ctrl=cell.getJSONObject("cellCtrl");
+        if(ctrl.optInt("cellType",-1)!=32)return legacy!=null;
+        JSONObject base=cell.getJSONObject("articleBase"),tags=cell.getJSONObject("articleClassification");
+        JSONObject user=cell.getJSONObject("userInfo"),custom=cell.optJSONObject("threadCustom");
+        if(tags.optInt("groupSource")!=5||tags.optInt("bizTag")!=2||tags.optInt("bizID")!=15
+                ||base.optInt("itemStatus")!=20||!ctrl.isNull("dspStyle"))return true;
+        JSONObject labels=cell.optJSONObject("tagInfo");
+        if(partial(slot)||labels!=null&&PublicFeed.blocked(labels.optJSONObject("feedCornerMark")))return true;
+        for(JSONObject part:new JSONObject[]{cell,ctrl,base,tags,user,custom,labels,
+                cell.optJSONObject("containsElements"),cell.optJSONObject("optionalData"),cell.optJSONObject("relatedInfo")}){
+            if(PublicFeed.blocked(part)||partial(part))return true;
+        }
+        String id=base.optString("gidStr",""),name=user.optString("name",""),uid=user.optString("userID","");
+        if(!id.matches("[1-9][0-9]{12,19}")||!id.equals(base.optString("groupID"))
+                ||!PublicFeed.author(name,uid,user.optBoolean("userVerified")||user.optInt("userVerified")==1,
+                        user.optString("verifiedContent",""))||!safe(name)||Screening.unsuitable(name))return true;
+        String text;
+        long published;
+        JSONArray pics=null;
+        if(legacy==null){
+            if(base.optInt("visibilityLevel")!=69)return true;
+            published=base.optLong("publishTime");
+            text=base.getString("content");
+        }else{
+            JSONObject author=legacy.getJSONObject("user");
+            text=legacy.getString("content");
+            published=legacy.optLong("publish_time");
+            if(!id.equals(legacy.optString("thread_id"))||!id.equals(legacy.optString("thread_id_str"))
+                    ||!id.equals(legacy.optString("id",id))||!name.equals(author.optString("name"))
+                    ||!uid.equals(author.optString("user_id"))||!publisher(author,name,uid)
+                    ||base.optInt("visibilityLevel",69)!=69||base.optLong("publishTime",published)!=published
+                    ||!text.equals(base.optString("content",text)))return true;
+            pics=legacy.optJSONArray("large_image_list");
+        }
+        if(published<now-7L*86400||published>now+600)return true;
+        int before=posts.posts.size();
+        publish(posts,id,text,pics,fmt.format(new Date(published*1000L)),name,uid);
+        JSONObject related=cell.optJSONObject("relatedInfo");
+        if(posts.posts.size()>before&&related!=null){
+            String event=related.optString("hotEventID","");
+            if(event.matches("[1-9][0-9]{12,19}"))posts.related.add(event);
+        }
+        return true;
+    }
+    private static boolean partial(JSONObject obj){
+        if(obj==null)return false;
+        for(String key:new String[]{"has_more","hasMore","truncated","isRepost","is_repost","isForward","is_forward"}){
+            if(obj.optBoolean(key)||obj.optInt(key)>0)return true;
+        }
+        return false;
+    }
+
+    // Interleave independently checked inputs, rather than exhausting the first
+    // topic before a local author or another channel can appear.
+    static Batch merge(Batch... batches){
+        Batch result=new Batch();
+        Recent seen=new Recent();
+        List<Iterator<Map.Entry<Story,Article>>> rows=new ArrayList<>();
+        for(Batch b:batches){
+            rows.add(b.posts.entrySet().iterator());
+            result.related.addAll(b.related);
+        }
+        while(!rows.isEmpty()){
+            for(Iterator<Iterator<Map.Entry<Story,Article>>> it=rows.iterator();it.hasNext();){
+                Iterator<Map.Entry<Story,Article>> row=it.next();
+                if(!row.hasNext()){it.remove();continue;}
+                Map.Entry<Story,Article> entry=row.next();
+                Story s=entry.getKey();
+                if(!seen.contains(s,null)){
+                    seen.add(s,null);
+                    result.posts.put(s,entry.getValue());
+                }
+            }
+        }
+        return result;
+    }
+
     private static void video(Batch b,JSONObject r,String date,String name,String uid,String topic,long now){
         String id=r.optString("group_id_str","");
         if(!id.matches("[1-9][0-9]{14,19}")||!id.equals(r.optString("group_id"))||
@@ -100,7 +197,7 @@ final class Community {
         fmt.setTimeZone(TimeZone.getTimeZone("Asia/Shanghai"));
         try{
             JSONObject root=new JSONObject(raw);
-            if(!"success".equals(root.optString("message")))throw new IOException("无法读取话题");
+            if(!"success".equals(root.optString("message"))||Clips.excluded(root))throw new IOException("无法读取话题");
             JSONArray rows=root.getJSONArray("data");
             for(int i=0;i<Math.min(30,rows.length());i++)try{
                 JSONObject slot=rows.optJSONObject(i);
@@ -126,6 +223,29 @@ final class Community {
     static Batch fetch(String topic)throws IOException{
         return parse(Toutiao.topicJson(topic),topic,System.currentTimeMillis()/1000L);
     }
+    // Related topics come only from newly received public cards, before
+    // preference ranking. They expire in memory, and use existing request slots.
+    private static final LinkedHashMap<String,Long> events=new LinkedHashMap<>();
+    static void offerTopics(Collection<String> related,long now){
+        synchronized(events){
+            for(String event:related)if(event.matches("[1-9][0-9]{12,19}")){
+                events.put(event,now);
+                if(events.size()>40)events.remove(events.keySet().iterator().next());
+            }
+        }
+    }
+    static String pollTopic(int round,long now){
+        if(Math.floorMod(round,3)!=1)return null;
+        synchronized(events){
+            Iterator<Map.Entry<String,Long>> it=events.entrySet().iterator();
+            while(it.hasNext()){
+                Map.Entry<String,Long> first=it.next();
+                it.remove();
+                if(now-first.getValue()<=1800000L&&now>=first.getValue())return first.getKey();
+            }
+            return null;
+        }
+    }
     private static List<Story> topics=Collections.emptyList();
     private static long last;
     private static synchronized String next(int round)throws IOException{
@@ -139,5 +259,8 @@ final class Community {
         String url=topics.get(Math.floorMod(round,topics.size())).url;
         return url.substring(url.lastIndexOf('/',url.length()-2)+1,url.length()-1);
     }
-    static Batch load(int round)throws IOException{return fetch(next(round));}
+    static Batch load(int round)throws IOException{
+        String related=pollTopic(round,System.currentTimeMillis());
+        return fetch(related==null?next(round):related);
+    }
 }

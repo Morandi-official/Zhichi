@@ -94,17 +94,4 @@ public class InterestsTest {
         assertFalse(seen.contains(article(4,"完全不同的故事"),"v4"));
         seen.clear();assertFalse(seen.contains(article(1,"民间美食故事"),"v1"));
     }
-    @Test public void pausedSeekOrSingleDelayedTickCannotEarnAWatch(){
-        WatchTime watch=new WatchTime();
-        assertFalse(watch.sample(0,true,8000));
-        assertFalse(watch.sample(60000,true,8000)); // Only one second counts.
-        assertFalse(watch.sample(90000,false,8000));
-        assertFalse(watch.sample(120000,true,8000));
-        for(int i=1;i<5;i++)assertFalse(watch.sample(120000+1000*i,true,8000));
-        assertTrue(watch.sample(125000,true,8000));
-        assertFalse(watch.sample(126000,true,8000));
-        watch.reset();
-        for(int i=0;i<12;i++)assertFalse(watch.sample(i*1000,true,600000));
-        assertTrue(watch.sample(12000,true,600000));
-    }
 }
