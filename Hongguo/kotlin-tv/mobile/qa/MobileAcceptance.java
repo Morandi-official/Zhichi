@@ -149,7 +149,7 @@ public class MobileAcceptance extends Instrumentation {
                 if(now-last>=9000){note("BROWSE step="+stage+" area="+root.getWidth()+"x"+root.getHeight());last=now;}
                 switch(stage){
                     case 0:
-                        if(find("选集")!=null && click("找剧看"))next();
+                        if(find("查看剧集")!=null && click("找剧看"))next();
                         break;
                     case 1:
                         int cards=0;for(View v:shown)if(v.isClickable()&&text(v).contains("查看介绍"))cards++;
@@ -158,7 +158,10 @@ public class MobileAcceptance extends Instrumentation {
                             if(click("返回"))next();
                         }
                         break;
-                    case 2: if(click("选集"))next();break;
+                    case 2:
+                        if(click("选集"))next();
+                        else click("查看剧集");
+                        break;
                     case 3:
                         for(View v:shown)if(v.isClickable()&&text(v).startsWith("第 1 集")){
                             v.performClick();note("PICK 1");next();break;

@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.format.DateFormat
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -20,8 +19,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 class PreferencesPage(val ui: PhoneUi, val prefs: PhonePrefs) {
-    private val fontNames = listOf("标准", "大", "特大", "极大")
-    private val factors = floatArrayOf(0.9f, 1f, 1.15f, 1.3f)
+    var draft: DisplayDraft? = null
+        private set
     private val side = when {
         ui.land && ui.w >= 760 -> 32
         ui.w >= 400 -> 20
@@ -36,6 +35,7 @@ class PreferencesPage(val ui: PhoneUi, val prefs: PhonePrefs) {
     fun dismiss() {
         dialog?.dismiss()
         dialog = null
+        draft = null
     }
 
     private fun layout(vertical: Boolean = true) = LinearLayout(ui.ctx).apply {
@@ -66,13 +66,12 @@ class PreferencesPage(val ui: PhoneUi, val prefs: PhonePrefs) {
         }
     }
 
-    fun render(back: () -> Unit, refresh: () -> Unit): View = layout().apply {
+    fun render(back: () -> Unit, favorites: () -> Unit = {}, refresh: () -> Unit): View = layout().apply {
         dismiss()
         setPadding(ui.dp(side), ui.dp(if (ui.land) 4 else 10), ui.dp(side), ui.dp(20))
         add(ui.header("设置", back))
-        if (!ui.land) add(preview(ui.label("桂花巷里", 25, true),
-            ui.label("第 12 集　接着看", 19, true, ui.muted)), top = 14)
-
+        val display = DisplayDraft(prefs)
+        add(setting("字体与配色", display.summary, false) { appearance(display.copy(), refresh) }, top = 10)
         val until = prefs.sleepUntil
         val timer = if (until > System.currentTimeMillis()) DateFormat.format("HH:mm", until).toString() else "关"
         fun option(
@@ -83,7 +82,6 @@ class PreferencesPage(val ui: PhoneUi, val prefs: PhonePrefs) {
                 choices(name, description, labels, if (enabled) 0 else 1, refresh) { save(it == 0) }
             }
         rows(listOf(
-            setting("文字大小", fontNames[prefs.font]) { fontPreview(refresh) },
             option("按钮常显", "打开后，播放按钮会一直显示。轻点画面可以收起或找回按钮。",
                 prefs.sticky) { prefs.sticky = it },
             option("同季自动连播", "每集播完等 10 秒。可以点「停止连播」。这一季结束就停下。",
@@ -97,15 +95,14 @@ class PreferencesPage(val ui: PhoneUi, val prefs: PhonePrefs) {
             },
             option("仅用无线网络播放", "允许手机流量后，没有无线网络也会加载视频，可能产生费用。",
                 prefs.wifiOnly, listOf("只用无线网络", "允许手机流量")) { prefs.wifiOnly = it },
-            setting("背景颜色", if (prefs.light) "浅色" else "深色") {
-                choices("背景颜色", "选择看着舒服的背景颜色。", listOf("深色", "浅色"),
-                    if (prefs.light) 1 else 0, refresh) { prefs.light = it == 1 }
-            }
         ), split)
+        if (prefs.favorites.isNotEmpty()) {
+            add(setting("我的收藏", "${prefs.favorites.size} 部", false, favorites), top = 12)
+        }
         add(ui.button("关于红果短剧", size = 18) {
             show("关于红果短剧") {
-                add(ui.label("红果短剧 · 1.0.0-beta2", 19, true), top = 12)
-                add(ui.label("本应用是非官方客户端，与红果官方无关联。观看记录和收藏保存在这部手机上。"), top = 12)
+                add(ui.label("红果短剧 · 1.0.0-beta3", 19, true), top = 12)
+                add(ui.label("观看记录、旧收藏和显示设置保存在这部手机上。字体调整不影响视频中自带的字幕。"), top = 12)
                 add(ui.label("基于 jycao2/hongguoTV 二次开发，遵循 GPL-3.0 许可。", 18, color = ui.muted), top = 12)
                 add(ui.button("知道了", primary = true) { dismiss() }, top = 20)
             }
@@ -113,8 +110,8 @@ class PreferencesPage(val ui: PhoneUi, val prefs: PhonePrefs) {
     }
 
     /** One accessible target for the name and the current value, including for TalkBack. */
-    private fun setting(name: String, value: String, click: () -> Unit): View {
-        val available = if (split) (width - 12) / 2 else width
+    private fun setting(name: String, value: String, half: Boolean = split, click: () -> Unit): View {
+        val available = if (half) (width - 12) / 2 else width
         val nameView = ui.label(name, 20, true)
         val valueView = ui.label(value, 20, true, ui.accent).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
@@ -146,48 +143,27 @@ class PreferencesPage(val ui: PhoneUi, val prefs: PhonePrefs) {
         }
     }
 
-    private fun preview(title: TextView, progress: TextView) = layout().apply {
-        setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
-        background = ui.shape(ui.panel, 18, ui.edge)
-        add(ui.label("文字大小示例", 17, true, ui.muted))
-        add(title, top = 12)
-        add(progress, top = 6)
-    }
-
-    private fun fontPreview(refresh: () -> Unit) = show("文字大小") {
-        var chosen = prefs.font
-        val title = ui.label("桂花巷里", 25, true)
-        val progress = ui.label("第 12 集　接着看", 19, true, ui.muted)
-        val titlePx = title.textSize / factors[chosen]
-        val textPx = progress.textSize / factors[chosen]
-        add(preview(title, progress), top = 12)
-        val buttons = mutableListOf<TextView>()
-        fun select(i: Int) {
-            chosen = i
-            title.setTextSize(TypedValue.COMPLEX_UNIT_PX, titlePx * factors[i])
-            progress.setTextSize(TypedValue.COMPLEX_UNIT_PX, textPx * factors[i])
-            buttons.forEachIndexed { which, button ->
-                val selected = which == i
-                button.isSelected = selected
-                button.setTextColor(if (selected) ui.onAccent else ui.textColor)
-                button.background = ui.shape(if (selected) ui.accent else ui.panel, 16, if (selected) 0 else ui.edge)
-                val check = if (selected) ui.icon("check", 20, ui.onAccent).apply {
-                    setBounds(0, 0, ui.dp(20), ui.dp(20))
-                } else null
-                button.setCompoundDrawables(check, null, null, null)
-                button.compoundDrawablePadding = ui.dp(4)
-            }
-        }
-        fontNames.forEachIndexed { i, label -> buttons.add(ui.button(label) { select(i) }) }
-        select(chosen)
-        rows(buttons, dialogWidth >= 220 * ui.scale)
-        add(ui.label("片中自带的字幕大小不会改变。", 17, color = ui.muted), top = 12)
-        add(ui.button("保存", primary = true) {
-            prefs.font = chosen
+    fun appearance(choice: DisplayDraft, refresh: () -> Unit) {
+        dismiss()
+        if (ui.ctx.isFinishing || ui.ctx.isDestroyed) return
+        draft = choice
+        val panel = DisplayPanel(ui, choice)
+        val popup = Dialog(ui.ctx)
+        dialog = popup
+        popup.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        popup.setTitle("字体与配色")
+        popup.setContentView(panel.render(::dismiss) {
+            val changed = choice != DisplayDraft(prefs)
+            if (changed) prefs.setDisplay(choice.font, choice.weight, choice.palette)
             dismiss()
-            refresh()
-        }, top = 16)
-        add(ui.button("取消") { dismiss() }, top = 12)
+            if (changed) refresh()
+        })
+        popup.setOnDismissListener {
+            if (dialog === popup) { dialog = null; draft = null }
+        }
+        popup.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.show()
+        popup.window?.setLayout(ui.dp(panel.width), WRAP_CONTENT)
     }
 
     private fun choices(

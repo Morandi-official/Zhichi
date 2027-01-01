@@ -13,39 +13,52 @@ import androidx.core.graphics.PathParser
 import com.hongguotv.core.Series
 import com.hongguotv.nativeapp.ArtworkLoader
 import kotlin.math.roundToInt
-import java.util.Locale
 
 /** Sizes use density-independent units and follow both the system and the in-app font scale. */
 class PhoneUi(val ctx: Activity, val w: Int, val h: Int, prefs: PhonePrefs,
               private val images: ArtworkLoader, cinema:Boolean = false) {
     val land = w > h
     private val density = ctx.resources.displayMetrics.density
-    private val light = !cinema && prefs.light
-    val scale = ctx.resources.configuration.fontScale * floatArrayOf(.9f,1f,1.15f,1.3f)[prefs.font]
-    private fun tint(night:Int,day:Int) = (if(light) day else night) or Color.BLACK
-    val bg = tint(0x0D1521,0xF8F5EC)
-    val panel = tint(0x192738,0xFFFFFF)
-    val surface = tint(0x243448,0xF4EDDE)
-    val edge = tint(0x536880,0xADA495)
-    val textColor = tint(0xFAFCFF,0x1B262F)
-    val muted = tint(0xCEDAE9,0x495563)
-    val accent = tint(0xFFCF69,0x8F3617)
-    val onAccent = tint(0x201A0D,0xFFFFFF)
+    val style = PhoneStyle(prefs.palette, cinema)
+    val weight = prefs.weight
+    val scale = ctx.resources.configuration.fontScale * PhoneStyle.factor(prefs.font)
+    val bg get() = style.bg
+    val panel get() = style.panel
+    val surface get() = style.surface
+    val edge get() = style.edge
+    val textColor get() = style.textColor
+    val muted get() = style.muted
+    val accent get() = style.accent
+    val onAccent get() = style.onAccent
     fun dp(n:Int) = (n * density).roundToInt()
-    fun clock(ms:Long):String {
-        val t=ms.coerceAtLeast(0)/1000
-        return if (t>=3600) String.format(Locale.ROOT,"%d:%02d:%02d",t/3600,t/60%60,t%60)
-        else String.format(Locale.ROOT,"%02d:%02d",t/60,t%60)
+    fun clock(ms:Long) = PhoneStyle.clock(ms)
+
+    /** Android's CJK fallback fonts often only have two weights. Draw a thin,
+     * rounded outline for extra bold, and reset it when previewing another weight. */
+    fun applyWeight(view: TextView, emphasis: Boolean, weight: Int = this.weight) {
+        val face = when {
+            weight > 0 -> Typeface.DEFAULT_BOLD
+            emphasis -> medium
+            else -> Typeface.SANS_SERIF
+        }
+        view.setTypeface(face, face.style)
+        view.paint.apply {
+            style = if (weight == 2) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = if (weight == 2) density * (if (emphasis) .50f else .42f) else 0f
+        }
+        view.invalidate()
     }
+
     fun shape(color:Int,radius:Int=16,stroke:Int=0)=GradientDrawable().apply {
         setColor(color); cornerRadius=dp(radius).toFloat()
-        if (stroke!=0) setStroke(dp(1).coerceAtLeast(1),stroke)
+        if (stroke!=0) setStroke(dp(2).coerceAtLeast(1),stroke)
     }
     fun label(s:String,size:Int=19,bold:Boolean=false,color:Int=textColor)=TextView(ctx).apply{
         text=s;setTextColor(color);setTextSize(TypedValue.COMPLEX_UNIT_DIP,size*scale)
         isSingleLine=false;includeFontPadding=false
         setLineSpacing(0f,1.07f)
-        if(bold) setTypeface(Typeface.DEFAULT,Typeface.BOLD)
+        applyWeight(this,bold)
     }
     fun button(s:String,icon:String="",primary:Boolean=false,size:Int=20,click:()->Unit):TextView {
         val fg=if (primary) onAccent else textColor
@@ -60,14 +73,22 @@ class PhoneUi(val ctx: Activity, val w: Int, val h: Int, prefs: PhonePrefs,
                 setCompoundDrawables(this@PhoneUi.icon(icon,size+2,fg),null,null,null)
             }
             isFocusable=true
-            accessibilityDelegate=object:android.view.View.AccessibilityDelegate(){
-                override fun onInitializeAccessibilityNodeInfo(v:android.view.View,i:android.view.accessibility.AccessibilityNodeInfo){
-                    super.onInitializeAccessibilityNodeInfo(v,i);i.className=Button::class.java.name
-                }
-            }
+            accessibilityDelegate=buttonAccessibility
             setOnClickListener{click()}
         }
     }
+    // Size only fixed-width controls. This also works before Android 8 auto-size.
+    fun fitKey(view: TextView, availableDp: Int, size: Int) {
+        view.setSingleLine(true)
+        view.setHorizontallyScrolling(false)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_DIP, (size * scale).coerceIn(16f, 25f))
+        val measured = view.paint.measureText(view.text.toString())
+        val width = dp(availableDp).toFloat()
+        if (measured > width && width > 0f) {
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, view.textSize * (width - 2) / measured)
+        }
+    }
+
     fun header(title:String,back:()->Unit,action:String="",act:()->Unit={},backLabel:String="返回"):android.view.View {
         val row=LinearLayout(ctx).apply{gravity=Gravity.CENTER_VERTICAL;isBaselineAligned=false}
         val nav=button(backLabel,"left",size=19,click=back)
@@ -118,10 +139,12 @@ class PhoneUi(val ctx: Activity, val w: Int, val h: Int, prefs: PhonePrefs,
             "back"->"M8 3L2 9L8 15M2 9H15C24 9 24 21 15 21H9"
             else->"M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z"
         }
-        val path=PathParser.createPathFromPathData(data)!!
+        // The geometry is immutable and shared by name. Each widget still gets
+        // its own paint, bounds and callback so resizing cannot leak to another icon.
+        val path=paths.getOrPut(data){PathParser.createPathFromPathData(data)!!}
         val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{
             this.color=color;strokeWidth=2f;strokeJoin=Paint.Join.ROUND;strokeCap=Paint.Cap.ROUND
-            style=if(name in setOf("play","pause","next"))Paint.Style.FILL else Paint.Style.STROKE
+            style=if(name=="play" || name=="pause" || name=="next")Paint.Style.FILL else Paint.Style.STROKE
         }
         return object:Drawable(){
             override fun getIntrinsicWidth()=n
@@ -135,5 +158,16 @@ class PhoneUi(val ctx: Activity, val w: Int, val h: Int, prefs: PhonePrefs,
             override fun setColorFilter(filter:ColorFilter?){paint.colorFilter=filter}
             @Deprecated("Legacy Android") override fun getOpacity()=PixelFormat.TRANSLUCENT
         }.apply{setBounds(0,0,n,n)}
+    }
+
+    private companion object {
+        val medium=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        // Created on the UI thread. Only the path literals above are used as keys.
+        val paths=mutableMapOf<String,Path>()
+        val buttonAccessibility=object:android.view.View.AccessibilityDelegate(){
+            override fun onInitializeAccessibilityNodeInfo(v:android.view.View,i:android.view.accessibility.AccessibilityNodeInfo){
+                super.onInitializeAccessibilityNodeInfo(v,i);i.className=Button::class.java.name
+            }
+        }
     }
 }

@@ -143,116 +143,70 @@ class Browse(ui: PhoneUi) : PhoneLayout(ui) {
 
     fun home(
         resume: WatchRecord?, pick: Series?, loading: Boolean, error: String?,
-        onPlay: (Series) -> Unit, onEpisodes: (Series) -> Unit, onDetail: (Series) -> Unit,
-        onFind: () -> Unit, onHistory: () -> Unit, onFavorites: () -> Unit,
-        onSettings: () -> Unit, onRetry: () -> Unit
+        onPlay: (Series) -> Unit, onDetail: (Series) -> Unit, onFind: () -> Unit,
+        onHistory: () -> Unit, onSettings: () -> Unit, onRetry: () -> Unit
     ): View = page().apply {
-        val brand = ui.label("红果短剧", 26, true).apply {
-            mark("logo", 34, ui.accent)
-            compoundDrawablePadding = ui.dp(9)
-        }
-        put(brand)
-        val split = ui.land && contentWidth >= 552 && contentWidth >= 480 * ui.scale
-        val mainWidth = if (split) ((contentWidth - 16) * 0.56f).toInt() else contentWidth
+        // Keep the same three positions, including while the first poster is loading.
+        put(row().apply {
+            val slot = (contentWidth - 16) / 3
+            fun nav(name: String, click: () -> Unit) {
+                val key = ui.button(name, size = 20, click = click)
+                key.setPadding(ui.dp(2), ui.dp(6), ui.dp(2), ui.dp(6))
+                ui.fitKey(key, slot - 4, 20)
+                put(key, left = if (childCount == 0) 0 else 8, weight = 1f, h = 56)
+            }
+            nav("找剧看", onFind)
+            nav("看过的", onHistory)
+            nav("设置", onSettings)
+        })
         val series = resume?.series ?: pick
         val feature = when {
-            series != null -> featured(series, resume, mainWidth, onPlay, onEpisodes, onDetail)
+            series != null -> featured(series, resume, onPlay, onDetail)
             loading -> notice("正在找推荐剧…", loading = true)
             else -> notice(error ?: "暂时没有推荐剧", retry = onRetry)
         }
-        val links = listOf(
-            Triple("找剧看", "search", onFind), Triple("看过的", "hist", onHistory),
-            Triple("我的收藏", "heart", onFavorites), Triple("设置", "cog", onSettings)
-        )
-        val linksWidth = if (split) contentWidth - mainWidth - 16 else contentWidth
-        val linksGrid = grid(links, if (linksWidth >= 218 * ui.scale) 2 else 1) { (name, icon, click) ->
-            ui.label(name, 22, true).apply {
-                action(ui.panel, ui.edge, click)
-                gravity = Gravity.CENTER
-                setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(10))
-                mark(icon, if (compact) 29 else 32, ui.accent, above = true)
-                minimumHeight = ui.dp(when {
-                    split -> ((ui.h - 102) / 2).coerceIn(92, 128)
-                    compact -> 92
-                    else -> ((ui.h - 510) / 2).coerceIn(94, 115)
-                })
-            }
-        }
-        if (split) {
-            put(row().apply {
-                gravity = Gravity.TOP
-                put(feature, w = mainWidth)
-                put(linksGrid, left = 16, weight = 1f)
-            }, top = 10)
-        } else {
-            put(feature, top = 14)
-            put(linksGrid, top = 18)
-        }
+        put(feature, top = if (compact) 12 else 18)
     }
 
     private fun featured(
-        series: Series, record: WatchRecord?, available: Int, onPlay: (Series) -> Unit,
-        onEpisodes: (Series) -> Unit, onDetail: (Series) -> Unit
-    ): View = column().apply {
-        background = ui.shape(ui.panel, 22, ui.edge)
-        val horizontal = ui.land && available >= 305
-        val inset = if (compact) 13 else 17
-        val imageWidth = (available * 0.38f).toInt().coerceAtMost(270)
-        val sideBySide = !horizontal && available - inset * 2 >= 244 * ui.scale
+        series: Series, record: WatchRecord?, onPlay: (Series) -> Unit, onDetail: (Series) -> Unit
+    ): View {
+        val across = ui.land && contentWidth >= 425
+        val box = if (across) row() else column()
+        val inset = if (compact) 12 else 16
+        val side = if (across) (contentWidth * .38f).toInt().coerceAtMost(370) else contentWidth
+        val coverHeight = if (across) (ui.h - 109).coerceIn(142, 360)
+            else minOf(side, (ui.h * .41f).toInt()).coerceIn(130, 390)
+        val cover = ui.cover(series, 18)
+        val resume = record != null && !record.finished
+        val title = title(series.title, if (compact) 25 else 29)
+        // An existing viewer can open the introduction and episode list without starting playback.
+        cover.contentDescription = "查看剧集，${series.title}"
+        cover.importantForAccessibility = if (resume) View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            else View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        cover.isFocusable = resume
+        cover.setOnClickListener { onDetail(series) }
         val meta = column().apply {
-            put(title(series.title, if (horizontal) 26 else 29))
-            if (record != null && !record.finished) {
-                val episode = ui.label("第 ${record.index + 1} 集", 20, true)
-                val time = ui.label("上次看到 ${ui.clock(record.position)}", 18, false, ui.muted)
-                if (sideBySide) put(row().apply {
-                    put(episode, weight = 1f)
-                    put(time, left = 6, w = WRAP_CONTENT)
-                }, top = 9)
-                else {
-                    put(episode, top = 7)
-                    put(time, top = 6)
-                }
-                progress(record)
+            pad(inset)
+            put(title)
+            if (resume) {
+                put(ui.label(record.caption(), 19, true, ui.muted), top = 8)
+                progress(record, 8)
             } else {
-                val badge = if (record != null) "已看完" else
-                    listOf("推荐给你", series.badge).filter { it.isNotBlank() }.joinToString("  ·  ")
-                put(ui.label(badge, 18, true, ui.muted).apply {
-                    maxLines = 2
-                    ellipsize = TextUtils.TruncateAt.END
-                }, top = 10)
+                val note = listOf("推荐给你", series.badge).filter(String::isNotBlank).joinToString("  ·  ")
+                put(ui.label(note, 18, color = ui.muted).apply {
+                    maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                }, top = 8)
             }
+            val button = if (resume) ui.button("接着看", "play", true, 23) { onPlay(series) }
+                else ui.button("查看剧集", "grid", true, 22) { onDetail(series) }
+            put(button.apply { minimumHeight = ui.dp(62) }, top = if (compact) 12 else 18)
         }
-        val picture = ui.cover(series, if (horizontal) 15 else 21)
-        if (horizontal) {
-            put(row().apply {
-                pad(inset, 0)
-                put(picture, w = imageWidth, h = (ui.h - 240).coerceIn(104, 142))
-                put(meta, left = 14, weight = 1f)
-            }, top = inset)
-        } else {
-            put(picture, h = minOf(available * 9 / 16, (ui.h * 0.27f).toInt()).coerceIn(112, 310))
-            meta.pad(inset, 0)
-            put(meta, top = 11)
+        return box.apply {
+            background = ui.shape(ui.panel, 19, ui.edge)
+            put(cover, w = side, h = coverHeight)
+            if (across) put(meta, weight = 1f) else put(meta)
         }
-        val stack = available - 2 * inset < 234 * ui.scale
-        val first = when {
-            record == null -> ui.button("看看介绍", primary = true, size = 23) { onDetail(series) }
-            record.finished -> ui.button("重新选集", "grid", true, 22) { onEpisodes(series) }
-            else -> ui.button("接着看", "play", true, 24) { onPlay(series) }
-        }.apply { minimumHeight = ui.dp(62) }
-        val second = if (record?.finished == true) ui.button("看介绍") { onDetail(series) }
-            else ui.button("选集", "grid") { onEpisodes(series) }
-        second.minimumHeight = ui.dp(62)
-        put((if (stack) column() else row()).apply {
-            pad(inset, inset)
-            if (stack) {
-                put(first)
-                put(second, top = gutter)
-            } else {
-                put(first, weight = 1.8f)
-                put(second, left = gutter, weight = 1f)
-            }
-        })
     }
 
     fun find(
@@ -264,7 +218,7 @@ class Browse(ui: PhoneUi) : PhoneLayout(ui) {
         put(ui.header("找剧看", onBack, "搜剧名", onSearch))
         if (query.isBlank()) {
             val categories = listOf("全部", "家庭", "乡村", "古装")
-            val count = if (contentWidth >= (4 * (65 * ui.scale + 6) + 3 * gutter)) 4 else 2
+            val count = if (contentWidth >= 4 * (42 * ui.scale + 6) + 3 * gutter) 4 else 2
             put(grid(categories, count) { name ->
                 val active = name == category.ifBlank { "全部" }
                 val foreground = if (active) ui.onAccent else ui.textColor
@@ -275,7 +229,7 @@ class Browse(ui: PhoneUi) : PhoneLayout(ui) {
                     setPadding(ui.dp(2), ui.dp(6), ui.dp(2), ui.dp(6))
                     gravity = Gravity.CENTER
                     isSelected = active
-                    if (active) mark("check", 18, foreground)
+                    contentDescription = "分类，$name"
                 }
             }, top = gutter)
         } else {
@@ -363,9 +317,9 @@ class Browse(ui: PhoneUi) : PhoneLayout(ui) {
     }
 
     fun details(
-        series: Series, detail: Detail?, record: WatchRecord?, favorite: Boolean, error: String?,
+        series: Series, detail: Detail?, record: WatchRecord?, error: String?,
         onBack: () -> Unit, onPlay: () -> Unit, onEpisodes: () -> Unit,
-        onFavorite: () -> Unit, onRetry: () -> Unit
+        onRetry: () -> Unit
     ): View = page().apply {
         put(ui.header("剧集详情", onBack))
         val data = detail?.series ?: series
@@ -396,28 +350,14 @@ class Browse(ui: PhoneUi) : PhoneLayout(ui) {
                         "play", true, if (wide) 22 else 24, onPlay
                     ).apply { minimumHeight = ui.dp(64) }
                     val episodes = ui.button("选集", "grid", click = onEpisodes)
-                    val save = ui.button(
-                        if (favorite) "已收藏" else "收藏",
-                        if (favorite) "check" else "heart", click = onFavorite
-                    ).apply {
-                        if (favorite) contentDescription = "已收藏，点按可取消收藏"
-                    }
-                    if (wide && textWidth >= 394 * ui.scale) {
+                    if (textWidth >= 252 * ui.scale) {
                         put(row().apply {
-                            put(play, weight = 1.28f, h = MATCH_PARENT)
+                            put(play, weight = 1.45f, h = MATCH_PARENT)
                             put(episodes, left = gutter, weight = 1f, h = MATCH_PARENT)
-                            put(save, left = gutter, weight = 1.1f, h = MATCH_PARENT)
-                        }, top = 20)
+                        }, top = 16)
                     } else {
-                        put(play, top = 20)
-                        if (textWidth >= 218 * ui.scale) put(row().apply {
-                            put(episodes, weight = 1f, h = MATCH_PARENT)
-                            put(save, left = gutter, weight = 1f, h = MATCH_PARENT)
-                        }, top = gutter)
-                        else {
-                            put(episodes, top = gutter)
-                            put(save, top = gutter)
-                        }
+                        put(play, top = 16)
+                        put(episodes, top = 10)
                     }
                 }
             }
@@ -458,53 +398,48 @@ class Browse(ui: PhoneUi) : PhoneLayout(ui) {
 
     fun collection(
         items: List<Series>, favorites: Boolean, records: Map<String, WatchRecord>,
-        onBack: () -> Unit, onDetail: (Series) -> Unit, onPlay: (Series) -> Unit
+        onBack: () -> Unit, onDetail: (Series) -> Unit, onPlay: (Series) -> Unit,
+        number: Int = 1, onPage: (Int) -> Unit = {}
     ): View = page().apply {
         put(ui.header(if (favorites) "我的收藏" else "看过的", onBack))
         if (items.isEmpty()) {
-            put(notice(if (favorites) "还没有收藏。在剧集详情里点「收藏」，以后就能在这里找到。"
+            put(notice(if (favorites) "暂无可看的旧收藏。"
                 else "还没有观看记录。看过的剧会自动记在这部手机上。"), top = 16)
-        } else if (favorites) {
-            put(posters(items, records, onDetail), top = 12)
+            return@apply
+        }
+        // Bound both view creation and cover work when the library contains many series.
+        val count = 6
+        val current = number.coerceIn(1, (items.size - 1) / count + 1)
+        val from = (current - 1) * count
+        val visible = items.subList(from, minOf(from + count, items.size))
+        if (favorites) {
+            put(posters(visible, records, onDetail), top = 12)
         } else {
-            if (!ui.land) put(ui.label("这部手机上的观看记录", 18, true, ui.muted), top = 8)
-            val columns = when {
-                ui.land && contentWidth >= 668 * ui.scale -> 3
-                ui.land && contentWidth >= 430 * ui.scale -> 2
-                else -> 1
-            }
-            put(grid(items, columns) { series ->
+            val columns = if (ui.land && contentWidth >= 546 * ui.scale) 2 else 1
+            val cardWidth = (contentWidth - gutter * (columns - 1)) / columns
+            put(grid(visible, columns) { series ->
                 val record = records[series.id]
                 val resume = record != null && !record.finished
                 val caption = record?.caption() ?: series.badge
-                val label = if (resume) "接着看" else "查看详情"
-                val bar = column().apply {
-                    put(title(series.title, 22))
-                    if (caption.isNotBlank()) put(ui.label(caption, 18, false, ui.muted), top = 7)
-                    if (record != null) progress(record)
-                }
-                column().apply {
-                    background = ui.shape(ui.panel, 18, ui.edge)
-                    val photo = ui.cover(series, 15)
-                    if (columns == 1 && contentWidth >= 258 * ui.scale) {
-                        put(row().apply {
-                            pad(13, 0)
-                            put(photo, w = minOf(contentWidth * 36 / 100, 172), h = 102)
-                            put(bar, left = gutter, weight = 1f)
-                        }, top = 13)
-                    } else {
-                        put(photo, h = if (ui.land) 100 else 140)
-                        bar.pad(13, 0)
-                        put(bar, top = 10)
-                    }
+                val label = if (resume) "接着看" else "查看剧集"
+                row().apply {
+                    action(ui.panel, ui.edge) { if (resume) onPlay(series) else onDetail(series) }
+                    contentDescription = listOf(label, series.title, caption).filter { it.isNotBlank() }.joinToString("，")
+                    pad(10)
+                    val photo = ui.cover(series, 12)
+                    put(photo, w = (cardWidth / 4).coerceIn(54, 118), h = 108)
                     put(column().apply {
-                        pad(13)
-                        put(ui.button(label, if (resume) "play" else "") {
-                            if (resume) onPlay(series) else onDetail(series)
-                        }.apply { contentDescription = "$label，${series.title}，$caption" })
-                    })
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        put(title(series.title, 21))
+                        if (caption.isNotBlank()) put(ui.label(caption, 17, color = ui.muted), top = 6)
+                        if (record != null) progress(record, 7)
+                        put(ui.label(label, 18, true, ui.accent).apply {
+                            mark(if (resume) "play" else "grid", 18, ui.accent)
+                        }, top = 8)
+                    }, left = 12, weight = 1f)
                 }
-            }, top = if (ui.land) 8 else 16)
+            }, top = 10)
         }
+        if (items.size > count) put(pager(current, from + visible.size < items.size, onPage), top = 14)
     }
 }

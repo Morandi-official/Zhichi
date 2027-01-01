@@ -30,11 +30,24 @@ class PhonePrefs(ctx: Context) {
     private val p=ctx.getSharedPreferences("phone-v1",Context.MODE_PRIVATE)
     var font:Int
         get()=p.getInt("font",1).coerceIn(0,3)
-        set(value)=p.edit().putInt("font",value).apply()
+        set(value)=p.edit().putInt("font",value.coerceIn(0,3)).apply()
+    var weight:Int
+        get()=p.getInt("weight",1).coerceIn(0,2)
+        set(value)=p.edit().putInt("weight",value.coerceIn(0,2)).apply()
+    var palette:Int
+        get()=PhoneStyle.resolvePalette(p.getInt("palette",-1),p.getBoolean("light",true))
+        set(value)=setDisplay(font,weight,value)
+
+    /** Store preview choices together only after the user confirms. */
+    fun setDisplay(font:Int, weight:Int, palette:Int) {
+        val selected=PhoneStyle.resolvePalette(palette,true)
+        p.edit().putInt("font",font.coerceIn(0,3)).putInt("weight",weight.coerceIn(0,2))
+            .putInt("palette",selected).putBoolean("light",selected!=PhoneStyle.DARK).apply()
+    }
     private fun bool(k:String,v:Boolean)=p.edit().putBoolean(k,v).apply()
     var light:Boolean
-        get()=p.getBoolean("light",false)
-        set(v)=bool("light",v)
+        get()=palette!=PhoneStyle.DARK
+        set(v){palette=if(v) PhoneStyle.WARM else PhoneStyle.DARK}
     var sticky:Boolean
         get()=p.getBoolean("sticky",true)
         set(v)=bool("sticky",v)
@@ -60,13 +73,9 @@ class PhonePrefs(ctx: Context) {
     var favorites=objects("favorites").map{Series.fromJson(it)}
         private set
     fun record(s:Series)=history.find{it.series.id==s.id}
-    fun saved(s:Series)=favorites.any{it.id==s.id}
-    fun toggle(s:Series){
-        favorites=if(saved(s))favorites.filterNot{it.id==s.id} else listOf(s)+favorites
-        p.edit().putString("favorites",JSONArray(favorites.map{it.toJson()}).toString()).apply()
-    }
     fun save(d:Detail,i:Int,pos:Long,dur:Long,ended:Boolean){
         val r=WatchRecord.saved(d,i,pos,dur,ended)
+        if(history.firstOrNull()==r)return
         history=(listOf(r)+history.filterNot{it.series.id==r.series.id}).take(100)
         p.edit().putString("history",JSONArray(history.map{it.json()}).toString()).apply()
     }

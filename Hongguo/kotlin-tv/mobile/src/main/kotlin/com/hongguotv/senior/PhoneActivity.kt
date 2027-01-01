@@ -20,8 +20,8 @@ import java.util.concurrent.Executors
 /** A single phone window. The view hierarchy can change, the playback session does not. */
 class PhoneActivity : Activity() {
     private enum class Page { HOME, FIND, HISTORY, FAVORITES, DETAIL, PICK, VIDEO, SETTINGS }
-    private enum class IntentAfterLoad { INFO, WATCH, PICK }
-    private data class Route(val page:Page,var offset:Int=0)
+    private enum class IntentAfterLoad { INFO, WATCH }
+    private data class Route(val page:Page,var offset:Int=0,var libraryPage:Int=1)
     private val stack=mutableListOf(Route(Page.HOME))
     private val page get()=stack.last().page
     private lateinit var root:FrameLayout
@@ -87,7 +87,6 @@ class PhoneActivity : Activity() {
         }
         setContentView(host)
         if(Build.VERSION.SDK_INT>=33)registerBack()
-        loadHome()
     }
     @androidx.annotation.RequiresApi(33)
     @androidx.annotation.DoNotInline
@@ -102,9 +101,11 @@ class PhoneActivity : Activity() {
     private val resize=Runnable{
         if(finished || widthPx==0)return@Runnable
         val draft=searchField?.text?.toString()
+        val display=settings?.draft?.copy()
         remember()
         draw()
         if(draft!=null && page==Page.FIND)search(draft)
+        if(display!=null && page==Page.SETTINGS)settings?.appearance(display){remember();draw()}
     }
     private fun refreshAfterResize(){ main.removeCallbacks(resize);main.post(resize) }
     override fun onResume(){super.onResume();engine.foreground()}
@@ -117,10 +118,12 @@ class PhoneActivity : Activity() {
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
+    // Android 13+ uses registerBack() in onCreate. Older versions still require this callback.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Deprecated("For Android 12 and earlier")
     override fun onBackPressed(){back()}
     private fun remember(){view?.let{stack.last().offset=it.scrollY}}
-    private fun push(p:Page){remember();stack.add(Route(p));draw()}
+    private fun push(p:Page){remember();stack.add(Route(p));if(p==Page.FIND)ensurePage() else draw()}
     private fun pop(){
         if(stack.size>1)stack.removeAt(stack.lastIndex)
         draw()
@@ -159,6 +162,16 @@ class PhoneActivity : Activity() {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         playerLayout?.update()
     }
+    @Suppress("DEPRECATION")
+    private fun updateSystemBars(light:Boolean) {
+        // Android 15+ draws our background under the system bars. Before that, pair each
+        // bar with the app colour only on versions that can also switch its icon contrast.
+        if(Build.VERSION.SDK_INT in 23..34)window.statusBarColor=ui.bg
+        if(Build.VERSION.SDK_INT in 26..34)window.navigationBarColor=ui.bg
+        val bars=WindowCompat.getInsetsController(window,window.decorView)
+        bars.isAppearanceLightStatusBars=light
+        bars.isAppearanceLightNavigationBars=light
+    }
     private fun draw(){
         if(finished || widthPx==0 || heightPx==0)return
         val video=page==Page.VIDEO
@@ -176,9 +189,7 @@ class PhoneActivity : Activity() {
         root.setBackgroundColor(ui.bg)
         val container=root.parent as View
         container.setBackgroundColor(ui.bg)
-        val bars=WindowCompat.getInsetsController(window,window.decorView)
-        bars.isAppearanceLightStatusBars=prefs.light && !video
-        bars.isAppearanceLightNavigationBars=prefs.light && !video
+        updateSystemBars(prefs.light && !video)
         if(video){
             val layout=Cinema(ui,engine,prefs,::back,{exitPlayer(true)},{
                 engine.suspendForPicker()
@@ -194,22 +205,30 @@ class PhoneActivity : Activity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val browse=Browse(ui)
         val content=when(page){
-            Page.HOME->browse.home(prefs.history.firstOrNull{!it.finished},prefs.pick,homeBusy,homeError,
-                ::resumeSeries,::chooseSeries,::info,{push(Page.FIND);ensurePage()},{push(Page.HISTORY)},
-                {push(Page.FAVORITES)},{push(Page.SETTINGS)},::loadHome)
+            Page.HOME->{
+                val resume=prefs.history.firstOrNull{!it.finished}
+                // Defer the first catalog request until there is no unfinished drama to resume.
+                if(resume==null && lastList==null && !homeBusy && homeError==null)loadHome(redraw=false)
+                browse.home(resume,if(resume==null) (lastList?.items?.firstOrNull() ?: prefs.pick) else null,homeBusy,homeError,
+                    ::resumeSeries,::info,{push(Page.FIND)},{push(Page.HISTORY)},{push(Page.SETTINGS)},{loadHome()})
+            }
             Page.FIND->{
                 val slice=catalog.slice(pageNo)
                 browse.find(slice.items,category,query,pageNo,slice.hasMore,listBusy,listError,::back,
                     {search(query)},{newList(it,"")},::info,{pageNo=it;stack.last().offset=0;ensurePage()},::ensurePage)
             }
             Page.HISTORY,Page.FAVORITES->browse.collection(if(page==Page.HISTORY)prefs.history.map{it.series} else prefs.favorites,
-                page==Page.FAVORITES,prefs.history.associateBy{it.series.id},::back,::info,::resumeSeries)
-            Page.DETAIL->browse.details(selectedSeries!!,detail,prefs.record(selectedSeries!!),prefs.saved(selectedSeries!!),detailError,
+                page==Page.FAVORITES,prefs.history.associateBy{it.series.id},::back,::info,::resumeSeries,
+                stack.last().libraryPage){number->
+                    stack.last().apply { libraryPage=number;offset=0 }
+                    draw()
+                }
+            Page.DETAIL->browse.details(selectedSeries!!,detail,prefs.record(selectedSeries!!),detailError,
                 ::back,{detail?.let{begin(it)}},{detail?.let{openPicker(it,prefs.record(it.series)?.resolve(it)?:-1)}},
-                ::favorite,{loadDetail(selectedSeries!!,detailsPending,false)})
-            Page.PICK->Episodes(ui).render(detail!!,current,chosen,group,{chosen=it;remember();draw()},
+                {loadDetail(selectedSeries!!,detailsPending,false)})
+            Page.PICK->Episodes(ui).render(detail!!,current,chosen,group,{chosen=it},
                 {group=it;chosen=-1;stack.last().offset=0;draw()},{if(chosen in detail!!.episodes.indices)begin(detail!!,chosen)},::back)
-            Page.SETTINGS->PreferencesPage(ui,prefs).also{settings=it}.render(::back){remember();draw()}
+            Page.SETTINGS->PreferencesPage(ui,prefs).also{settings=it}.render(::back,{push(Page.FAVORITES)}){remember();draw()}
             else->error("invalid page")
         }
         val offset=stack.last().offset
@@ -222,7 +241,6 @@ class PhoneActivity : Activity() {
 
     private fun info(s:Series)=loadDetail(s,IntentAfterLoad.INFO)
     private fun resumeSeries(s:Series)=loadDetail(s,IntentAfterLoad.WATCH)
-    private fun chooseSeries(s:Series)=loadDetail(s,IntentAfterLoad.PICK)
     private fun loadDetail(s:Series,intent:IntentAfterLoad,add:Boolean=true){
         detailsPending=intent
         selectedSeries=s;detail=null;detailError=null
@@ -246,7 +264,6 @@ class PhoneActivity : Activity() {
             when(intent){
                 IntentAfterLoad.INFO->draw()
                 IntentAfterLoad.WATCH->begin(loaded)
-                IntentAfterLoad.PICK->openPicker(loaded,prefs.record(s)?.resolve(loaded)?:-1)
             }
         }
     }
@@ -263,12 +280,6 @@ class PhoneActivity : Activity() {
         engine.start(d,index,pos)
         if(page!=Page.VIDEO)push(Page.VIDEO) else draw()
     }
-    private fun favorite(){
-        val s=detail?.series?:return
-        fun change(){prefs.toggle(s);remember();draw();notifyViewer(if(prefs.saved(s))"已加入我的收藏" else "已取消收藏")}
-        if(prefs.saved(s))popup("要取消收藏吗？",ui.label(s.title,20), "保留", "取消收藏",::change)
-        else change()
-    }
     private fun popup(title:String,body:View,no:String,yes:String,ok:()->Unit){
         modal?.dismiss()
         val layout=LinearLayout(this).apply{
@@ -279,9 +290,9 @@ class PhoneActivity : Activity() {
         fun add(v:View){layout.addView(v,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply{topMargin=ui.dp(14)})}
         add(body)
         val dialog=AlertDialog.Builder(this).setView(ScrollView(this).apply{addView(layout)}).create()
-        val confirm=ui.button(yes,primary=no!="保留"){dialog.dismiss();ok()}
-        val cancel=ui.button(no,primary=no=="保留"){dialog.dismiss()}
-        if(no=="保留"){add(cancel);add(confirm)}else{add(confirm);add(cancel)}
+        val confirm=ui.button(yes,primary=true){dialog.dismiss();ok()}
+        val cancel=ui.button(no){dialog.dismiss()}
+        add(confirm);add(cancel)
         modal=dialog
         dialog.setOnDismissListener{
             if(modal===dialog){
@@ -295,7 +306,9 @@ class PhoneActivity : Activity() {
     private fun search(draft:String){
         val input=EditText(this).apply{
             setSingleLine(true);setText(draft);setSelection(draft.length);setTextColor(ui.textColor)
-            hint="请输入剧名";setHintTextColor(ui.muted);minHeight=ui.dp(56);textSize=21f
+            hint="请输入剧名";setHintTextColor(ui.muted);minHeight=ui.dp(56)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,21f*ui.scale)
+            ui.applyWeight(this,false)
             imeOptions=EditorInfo.IME_ACTION_SEARCH
             filters=arrayOf(android.text.InputFilter.LengthFilter(80))
         }
@@ -310,10 +323,10 @@ class PhoneActivity : Activity() {
         input.requestFocus()
         modal?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
-    private fun loadHome(){
+    private fun loadHome(redraw:Boolean=true){
         if(homeBusy)return
         homeBusy=true;homeError=null
-        if(page==Page.HOME)draw()
+        if(redraw && page==Page.HOME)draw()
         runAsync({repo.list("全部","",1)}){result->
             homeBusy=false
             val first=result.getOrNull()
@@ -332,7 +345,7 @@ class PhoneActivity : Activity() {
         ensurePage()
     }
     private fun ensurePage(){
-        if(listBusy)return
+        if(listBusy){if(searchField==null)draw();return}
         listError=null
         if(!catalog.needs(pageNo)){draw();return}
         val token=++fetchId
@@ -344,6 +357,7 @@ class PhoneActivity : Activity() {
             val value=result.getOrNull()
             if(value==null)listError=result.exceptionOrNull().viewerMessage("剧单")
             else {
+                if(type=="全部" && term.isEmpty() && next==1)lastList=value
                 catalog.append(value)
                 if(!catalog.needs(pageNo) && catalog.slice(pageNo).items.isEmpty() && pageNo>1)pageNo--
             }
@@ -375,5 +389,10 @@ class CatalogWindow {
         more=page.hasMore && items.size>count && pages<100
     }
     fun needs(number:Int)=more && items.size < number*4
-    fun slice(number:Int)=CatalogPage(items.values.drop((number-1)*4).take(4),more || items.size>number*4)
+    // Avoid copying the rest of a long catalog just to return four cards.
+    fun slice(number:Int):CatalogPage{
+        val from=(number-1).coerceAtLeast(0)*4
+        val rows=items.values.asSequence().drop(from).take(4).toList()
+        return CatalogPage(rows,more || items.size>from+4)
+    }
 }

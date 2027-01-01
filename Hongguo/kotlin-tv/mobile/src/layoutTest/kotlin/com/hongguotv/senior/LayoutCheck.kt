@@ -49,12 +49,12 @@ class LayoutCheck {
                 val browse = Browse(ui)
                 var play = 0
                 var selected = -1
-                val home = browse.home(r,null,false,null,{ play++ },{},{},{},{},{},{},{}).fit(w)
+                val home = browse.home(r,null,false,null,{ play++ },{},{},{},{},{}).fit(w)
                 home.button("接着看").performClick()
                 check(play == 1)
                 val list = (1..4).map { Series(it.toString(), "剧名 $it") }
                 browse.find(list, "全部", "", 1, true, false, null, {},{},{},{},{},{}).fit(w)
-                browse.details(series,d,r,false,null,{},{},{},{},{}).fit(w)
+                browse.details(series,d,r,null,{},{},{},{}).fit(w)
                 browse.collection(list,false,mapOf(series.id to r),{},{},{}).fit(w)
                 browse.collection(list,true,emptyMap(),{},{},{}).fit(w)
                 PreferencesPage(ui,prefs).render({}){}.fit(w)

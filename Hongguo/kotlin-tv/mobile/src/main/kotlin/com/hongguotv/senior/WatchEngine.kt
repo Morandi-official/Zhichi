@@ -51,6 +51,7 @@ class WatchEngine(
     private val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var released = false
     private var foreground = false
+    private var listeningForNetwork = false
     @Volatile private var mediaOpen = false
     @Volatile private var allowMobile = false
     private var generation = 0
@@ -65,6 +66,10 @@ class WatchEngine(
     private var autoplayAt = 0L
     private var retryAt = 0L
     private var lastSavedAt = 0L
+    private var lastSavedEnd: Boolean? = null
+
+    // The visible controls share the playback watchdog instead of running a second clock.
+    internal var progressListener: (() -> Unit)? = null
 
     var detail: Detail? = null
         private set
@@ -98,8 +103,14 @@ class WatchEngine(
                         publish(WatchState.READY)
                     }
                     Player.STATE_BUFFERING -> if (playing) publish(WatchState.LOADING, "正在加载…")
+                    Player.STATE_IDLE -> Unit // Stop, prepare and playback errors have their own transitions.
                     Player.STATE_ENDED -> ended()
                 }
+            }
+
+            override fun onIsLoadingChanged(isLoading: Boolean) {
+                // A paused player can still be refilling its buffer.
+                if (attached && !playing) scheduleTick()
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -117,6 +128,7 @@ class WatchEngine(
     private fun publish(value: WatchState, text: String = "") {
         state = value
         message = text
+        scheduleTick()
         if (!released) onState()
     }
 
@@ -131,12 +143,9 @@ class WatchEngine(
         savedPosition = position.coerceAtLeast(0L)
         savedDuration = 0L
         finished = false
+        lastSavedEnd = null
         state = WatchState.READY
-        if (foreground) {
-            main.removeCallbacks(tick)
-            main.post(tick)
-            play()
-        } else publish(WatchState.READY)
+        if (foreground) play() else publish(WatchState.READY)
     }
 
     fun next() {
@@ -190,10 +199,16 @@ class WatchEngine(
         val current = detail ?: return
         // Failed loads must not replace a previously watched episode or blank its duration.
         if (!reachedReady && !finished) return
-        savedPosition = position
-        savedDuration = duration
-        onSave(current, index, savedPosition, savedDuration, finished)
+        val pos = position
+        val length = duration
         lastSavedAt = SystemClock.elapsedRealtime()
+        // Pausing, rotating and leaving at the same position must not rewrite
+        // the entire history. A completed episode always advances the record.
+        if (lastSavedEnd == finished && savedPosition == pos && savedDuration == length) return
+        savedPosition = pos
+        savedDuration = length
+        lastSavedEnd = finished
+        onSave(current, index, pos, length, finished)
     }
 
     /** Pause alone leaves Media3 free to refill its buffer. Close the transport as well
@@ -427,6 +442,24 @@ class WatchEngine(
         return true
     }
 
+    private fun scheduleTick() {
+        main.removeCallbacks(tick)
+        if (!foreground || released || detail == null) return
+        // Keep the network fallback when streaming, during countdown and on
+        // phones without a default-network callback. Idle screens need no poll.
+        val interval = when {
+            state == WatchState.COUNTDOWN ->
+                (autoplayAt - SystemClock.elapsedRealtime()).coerceIn(1L, 1_000L)
+            playing || (mediaOpen && !finished && (!listeningForNetwork || player.isLoading)) -> 500L
+            state == WatchState.WAITING || state == WatchState.ASK_DATA || state == WatchState.OFFLINE -> 1_000L
+            else -> Long.MAX_VALUE
+        }
+        val sleep = prefs.sleepUntil
+        val delay = if (sleep > 0) minOf(interval, (sleep - System.currentTimeMillis()).coerceAtLeast(1L))
+            else interval
+        if (delay != Long.MAX_VALUE) main.postDelayed(tick, delay)
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             if (!foreground || released || detail == null) return
@@ -444,9 +477,12 @@ class WatchEngine(
                         if (message != text) publish(WatchState.COUNTDOWN, text)
                     }
                 }
-                if (playing && attached && now - lastSavedAt >= 4_000L) save()
+                if (playing && attached) {
+                    if (state == WatchState.READY) progressListener?.invoke()
+                    if (now - lastSavedAt >= 4_000L) save()
+                }
             }
-            main.postDelayed(this, 500)
+            scheduleTick()
         }
     }
 
@@ -454,7 +490,7 @@ class WatchEngine(
         if (released || foreground) return
         foreground = true
         if (Build.VERSION.SDK_INT >= 24) {
-            runCatching { connectivity.registerDefaultNetworkCallback(networkCallback) }
+            listeningForNetwork = runCatching { connectivity.registerDefaultNetworkCallback(networkCallback) }.isSuccess
         }
         if (detail != null) main.post(tick)
     }
@@ -463,8 +499,9 @@ class WatchEngine(
         if (!foreground) return
         foreground = false
         main.removeCallbacks(tick)
-        if (Build.VERSION.SDK_INT >= 24) {
+        if (listeningForNetwork) {
             runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+            listeningForNetwork = false
         }
         interrupt()
     }
@@ -490,6 +527,7 @@ class WatchEngine(
         leave()
         background()
         released = true
+        progressListener = null
         worker.shutdownNow()
         main.removeCallbacksAndMessages(null)
         player.release()

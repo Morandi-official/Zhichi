@@ -25,6 +25,32 @@ import okhttp3.OkHttpClient
 import java.io.Closeable
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+
+/** Only share overlapping reads. A later retry must never reuse a previous response or error. */
+private class PendingReads<K : Any, V> {
+    private val requests = ConcurrentHashMap<K, FutureTask<V>>()
+
+    fun read(key: K, fetch: () -> V): V {
+        if (Thread.currentThread().isInterrupted) throw cancelled()
+        val request = FutureTask { fetch() }
+        val existing = requests.putIfAbsent(key, request)
+        if (existing == null) {
+            // Run on the current worker so RequestScope still owns the network calls.
+            try { request.run() } finally { requests.remove(key, request) }
+        }
+        try {
+            return (existing ?: request).get()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw cancelled()
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+}
 
 /** 阻塞接口，由调用方在工作线程执行。浏览和播放各自拥有独立的请求作用域。 */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -42,12 +68,14 @@ class PhoneRepository internal constructor(
     )
 
     private val browsing = RequestScope()
+    private val firstPage = PendingReads<Unit, CatalogPage>()
+    private val details = PendingReads<Series, Detail>()
     private val video = catalog.childTransport(catalog.http.videoTransport(allowed))
     private var session: EpisodeSession? = null
 
     @Volatile private var backupCatalog = false
     private fun CatalogPage.forPhone() = copy(
-        items = items.filterNot { it.isPromotion() }.map { it.withPhoneCover() }
+        items = items.mapNotNull { if (it.isPromotion()) null else it.withPhoneCover() }
     )
 
     fun list(category: String, query: String, page: Int): CatalogPage = browsing.run {
@@ -57,6 +85,11 @@ class PhoneRepository internal constructor(
         // Keep page numbers on the selected source. Search and individual categories
         // must never silently turn into another list.
         if (page > 1) return@run (if (backupCatalog) catalog.realDrama(page) else catalog.home(page)).forPhone()
+        // Opening 找剧看 while the initial recommendation is loading needs this same page.
+        firstPage.read(Unit, ::loadFirstPage)
+    }
+
+    private fun loadFirstPage(): CatalogPage {
         val first = try {
             catalog.home(1).forPhone()
         } catch (e: Exception) {
@@ -65,20 +98,24 @@ class PhoneRepository internal constructor(
         }
         if (first != null && first.items.isNotEmpty()) {
             backupCatalog = false
-            return@run first
+            return first
         }
         if (browsing.isCancelled || Thread.currentThread().isInterrupted) throw cancelled()
         val other = catalog.realDrama(1).forPhone()
         backupCatalog = true
-        other
+        return other
     }
 
     fun detail(series: Series): Detail = browsing.run {
         if (series.isPromotion()) throw IOException("这部剧暂时不能看")
         // 仅取当前剧和分集，跳过相关推荐、同名剧搜索和其他推广入口。
-        val result = catalog.detailFeed(series)
-        if (result.series.isPromotion()) throw IOException("这部剧暂时不能看")
-        result.copy(series = result.series.withPhoneCover())
+        // Match the entire card because the directory can reuse its metadata.
+        details.read(series) {
+            val result = catalog.detailFeed(series)
+            if (result.series.isPromotion()) throw IOException("这部剧暂时不能看")
+            val card = result.series.withPhoneCover()
+            if (card === result.series) result else result.copy(series = card)
+        }
     }
 
     fun media(detail: Detail, index: Int): MediaSource {
@@ -159,7 +196,10 @@ private fun String.hasPromotionLabel() = isNotBlank() &&
 private fun Series.isPromotion() = badge.hasPromotionLabel() || tags.hasPromotionLabel() ||
     cover.forMobileNetwork().toHttpUrlOrNull()?.isAd() == true
 
-private fun Series.withPhoneCover() = copy(cover = cover.forMobileNetwork())
+private fun Series.withPhoneCover(): Series {
+    val normalized = cover.forMobileNetwork()
+    return if (normalized == cover) this else copy(cover = normalized)
+}
 
 // network_security_config.xml 仅允许这三个上游域名及其子域名采用明文 CDN。
 private val legacyCdn = setOf("douyinvod.com", "byteicdn.com", "byteimg.com")

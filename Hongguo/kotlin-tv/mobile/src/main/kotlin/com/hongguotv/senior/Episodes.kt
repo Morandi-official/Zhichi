@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguotv.senior
 
+import android.content.res.ColorStateList
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -35,19 +37,49 @@ class Episodes(ui: PhoneUi) : PhoneLayout(ui) {
         val watching = if (current in detail.episodes.indices)
             ui.label("正在看第 ${current + 1} 集", 20, true, ui.accent) else null
         val count = ui.label("共 $total 集", 18, true, ui.muted)
-        val play = if (selected in visible) {
-            ui.button("播放第 ${selected + 1} 集", "play", true, if (wide) 19 else 23, onPlay)
-        } else {
-            ui.label("请先点选集数", 19, true, ui.muted).apply {
-                background = ui.shape(ui.panel, 15, ui.edge)
-                gravity = Gravity.CENTER
-            }
+        val early = compact || columns < 3 || ui.h < 724 * ui.scale
+        val hint = if (wide || early) null else ui.label("先点集数，再点下方播放", 18, false, ui.muted).apply {
+            gravity = Gravity.CENTER
         }
-        play.minimumHeight = ui.dp(62)
-        play.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-
+        var chosen = selected.takeIf { it in visible } ?: -1
+        val play = ui.button("", "play", true, if (wide) 19 else 23) {
+            if (chosen in visible) onPlay()
+        }.apply {
+            minimumHeight = ui.dp(62)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        // An unselected group starts with a non-interactive prompt. Turn the same
+        // view into the confirmation button on the first selection.
+        val playBackground = play.background
+        val playIcon = play.compoundDrawables[0]
+        fun updateConfirmation() {
+            val ready = chosen in visible
+            hint?.visibility = if (ready) View.VISIBLE else View.GONE
+            if (play.isEnabled != ready) {
+                play.isEnabled = ready
+                play.isClickable = ready
+                play.isFocusable = ready
+                play.background = if (ready) playBackground else ui.shape(ui.panel, 15, ui.edge)
+                play.setTextColor(if (ready) ui.onAccent else ui.muted)
+                play.setCompoundDrawables(if (ready) playIcon else null, null, null, null)
+            }
+            play.text = if (ready) "播放第 ${chosen + 1} 集" else "请先点选集数"
+        }
+        updateConfirmation()
+        val cards = ArrayList<EpisodeCard>(visible.count())
         val numbers = grid(visible.toList(), columns) { index ->
-            number(index, current == index, selected == index) { onSelect(index) }
+            val card = EpisodeCard(index, current == index) {
+                if (chosen != index) {
+                    if (chosen in visible) cards[chosen - start].select(false)
+                    chosen = index
+                    cards[index - start].select(true)
+                    updateConfirmation()
+                }
+                onSelect(index)
+            }
+            cards.add(card)
+            if (chosen == index) card.select(true)
+            card.view
         }
         val pages = if (last == 0) null else pager(visible, groupIndex, last, wide && space >= 374 * ui.scale, onGroup)
 
@@ -76,48 +108,61 @@ class Episodes(ui: PhoneUi) : PhoneLayout(ui) {
                 put(count, top = 8)
             }
             // Keep confirmation within reach when a larger font creates additional rows.
-            val early = compact || columns < 3 || ui.h < 724 * ui.scale
             if (early) put(play, top = 16)
             put(numbers, top = 16)
             if (pages != null) put(pages, top = 18)
             if (!early) {
-                if (selected in visible) put(ui.label("先点集数，再点下方播放", 18, false, ui.muted).apply {
-                    gravity = Gravity.CENTER
-                }, top = 20)
+                if (hint != null) put(hint, top = 20)
                 put(play, top = 14)
             }
         }
     }
 
-    private fun number(index: Int, current: Boolean, selected: Boolean, select: () -> Unit): View =
-        column().apply {
-            action(if (selected) ui.surface else ui.panel, if (selected) ui.accent else ui.edge, select)
+    private inner class EpisodeCard(index: Int, private val current: Boolean, click: () -> Unit) {
+        val view = column().apply {
+            action(ui.panel, ui.edge, click)
             minimumHeight = ui.dp(if (ui.land) 68 else 78)
             gravity = Gravity.CENTER
             pad(4, 6)
-            isSelected = selected
             val caption = "第 ${index + 1} 集"
             contentDescription = caption + if (current) "，正在看" else ""
             put(ui.label(caption, 19, true).apply {
                 gravity = Gravity.CENTER
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             })
-            if (selected || current) {
-                val color = if (selected) ui.accent else ui.muted
-                val status = ui.label(if (current) "正在看" else "已选", 16, true, color).apply {
-                    mark(if (selected) "check" else "play", 15, color)
-                    gravity = Gravity.CENTER
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }
-                put(status, top = 2, w = WRAP_CONTENT)
+        }
+        private val plain = view.background
+        private val highlighted by lazy(LazyThreadSafetyMode.NONE) {
+            val ripple = (ui.textColor and 0x00ffffff) or 0x26000000
+            RippleDrawable(ColorStateList.valueOf(ripple), ui.shape(ui.surface, 17, ui.accent), null)
+        }
+        private val status by lazy(LazyThreadSafetyMode.NONE) {
+            ui.label(if (current) "正在看" else "已选", 16, true, ui.accent).apply {
+                gravity = Gravity.CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                view.put(this, top = 2, w = WRAP_CONTENT)
             }
         }
+
+        init { if (current) select(false) }
+
+        fun select(selected: Boolean) {
+            view.isSelected = selected
+            view.background = if (selected) highlighted else plain
+            status.visibility = if (current || selected) View.VISIBLE else View.GONE
+            if (current || selected) {
+                val color = if (selected) ui.accent else ui.muted
+                status.setTextColor(color)
+                status.mark(if (selected) "check" else "play", 15, color)
+            }
+        }
+    }
 
     private fun pager(
         range: IntRange, group: Int, last: Int, inline: Boolean, onGroup: (Int) -> Unit
     ): LinearLayout {
-        val previous = ui.button("上一组", "left", size = 19) { onGroup(group - 1) }
-        val next = ui.button("下一组", "chev", size = 19) { onGroup(group + 1) }
+        val previous = ui.button("上一组", "left", size = 19) { if (group > 0) onGroup(group - 1) }
+        val next = ui.button("下一组", "chev", size = 19) { if (group < last) onGroup(group + 1) }
         // Reserve both positions at the boundaries so repeated taps cannot reverse direction.
         if (group == 0) previous.visibility = View.INVISIBLE
         if (group == last) next.visibility = View.INVISIBLE

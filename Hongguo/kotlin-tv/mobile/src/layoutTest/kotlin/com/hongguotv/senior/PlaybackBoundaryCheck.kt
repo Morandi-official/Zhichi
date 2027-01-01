@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkInfo
+import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -40,7 +41,11 @@ class PlaybackBoundaryCheck {
         val images = ArtworkLoader(ctx)
         val repo = PhoneRepository(ctx) { false }
         var sleeps = 0
-        val engine = WatchEngine(ctx, repo, prefs, {}, prefs::save, {
+        var saves = 0
+        val engine = WatchEngine(ctx, repo, prefs, {}, { d, i, pos, dur, ended ->
+            saves++
+            prefs.save(d, i, pos, dur, ended)
+        }, {
             sleeps++
             prefs.sleepUntil = 0
         })
@@ -60,22 +65,34 @@ class PlaybackBoundaryCheck {
 
         fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
 
+        fun clockQueued(): Boolean {
+            fun field(name: String): Any = WatchEngine::class.java.getDeclaredField(name).run {
+                isAccessible = true
+                get(engine)!!
+            }
+            return (field("main") as Handler).hasCallbacks(field("tick") as Runnable)
+        }
+
+        fun setPlaying() {
+            WatchEngine::class.java.getDeclaredField("playing").apply {
+                isAccessible = true
+                setBoolean(engine, true)
+            }
+        }
+
         fun end(index: Int = 0) {
             // Substitute only the final signal from Media3. The real engine handles saving,
             // countdown, interruptions, and jumping to the next episode.
             engine.start(season, index, 86_000L)
             engine.foreground()
-            WatchEngine::class.java.getDeclaredField("playing").apply {
-                isAccessible = true
-                setBoolean(engine, true)
-            }
+            setPlaying()
             WatchEngine::class.java.getDeclaredMethod("ended").apply {
                 isAccessible = true
                 invoke(engine)
             }
         }
 
-        private fun View.labels(): List<TextView> {
+        fun View.labels(): List<TextView> {
             if (visibility != View.VISIBLE) return emptyList()
             if (this is TextView) return listOf(this)
             if (this !is ViewGroup) return emptyList()
@@ -83,7 +100,10 @@ class PlaybackBoundaryCheck {
         }
 
         /** Recreate just the controls and surface, as PhoneActivity does on a size change. */
-        fun controls(w: Int, h: Int, check: (List<TextView>) -> Unit) {
+        fun controls(w: Int, h: Int, check: (List<TextView>) -> Unit) =
+            cinema(w, h) { check(it.root.labels()) }
+
+        fun cinema(w: Int, h: Int, check: (Cinema) -> Unit) {
             val original = engine.player
             val cinema = Cinema(PhoneUi(ctx, w, h, prefs, images, true), engine, prefs, {}, {}, {}, {})
             try {
@@ -92,7 +112,7 @@ class PlaybackBoundaryCheck {
                 root.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
                 root.layout(0, 0, w, h)
-                check(root.labels())
+                check(cinema)
             } finally {
                 cinema.dispose()
             }
@@ -118,6 +138,85 @@ class PlaybackBoundaryCheck {
     }
 
     private fun List<TextView>.button(text: String) = first { it.isClickable && it.text.toString() == text }
+
+    @Test fun idleClockStopsButTheSleepDeadlineStillWakesAPausedSession() = scenario {
+        engine.start(season, 0, 86_000)
+        engine.foreground()
+        advance(1)
+        assertFalse(clockQueued())
+        engine.background()
+        prefs.sleepUntil = System.currentTimeMillis() + 30_000
+        engine.foreground()
+        advance(20_000)
+        assertTrue(clockQueued())
+        // idleFor advances Handler time, not the host JVM's wall clock.
+        // Advance the independent wall deadline too, then verify that the
+        // paused session still sleeps until its single scheduled wake-up.
+        prefs.sleepUntil = System.currentTimeMillis()
+        advance(5_000)
+        assertEquals(0, sleeps)
+        advance(5_000)
+        assertEquals(1, sleeps)
+        assertFalse(clockQueued())
+        engine.background()
+        assertFalse(clockQueued())
+    }
+
+    @Test fun endingThenLeavingDoesNotWriteTheSameHistoryTwice() = scenario {
+        end()
+        assertTrue(clockQueued())
+        assertEquals(1, saves)
+        engine.stopAutoplay()
+        assertFalse(clockQueued())
+        engine.leave()
+        assertEquals(1, saves)
+        assertEquals(1, prefs.record(season.series)!!.index)
+    }
+
+    @Test fun controlsSurviveRepeatedVisibilityChangesAndSkipUnchangedClockText() = scenario {
+        engine.start(season, 0, 86_000)
+        prefs.setDisplay(3, 2, PhoneStyle.HIGH)
+        for ((w,h) in listOf(320 to 540, 540 to 320, 360 to 720, 720 to 360)) {
+            cinema(w,h) { screen ->
+                val root = screen.root
+                val key = root.labels().button("继续播放")
+                val surface = root.getChildAt(0)
+                val touch = root.getChildAt(1)
+                assertTrue(engine.progressListener == null)
+                for (text in listOf("返回", "继续播放", "选集", "下一集", if (w > h) "竖屏看" else "横屏看")) {
+                    val button = root.labels().button(text)
+                    assertTrue(text, button.width >= 48 && button.height >= 48)
+                    assertEquals(text, 1, button.lineCount)
+                    assertEquals(text, 0, button.layout.getEllipsisCount(0))
+                }
+                setPlaying()
+                screen.update()
+                assertSame(key, root.labels().button("暂停"))
+                val clock = root.labels().first { " / " in it.text }
+                val stamp = clock.text
+                repeat(120) { requireNotNull(engine.progressListener).invoke() }
+                assertSame(stamp, clock.text)
+                val before = engine.position
+                WatchEngine::class.java.getDeclaredField("savedPosition").apply {
+                    isAccessible = true
+                    setLong(engine, before + 1_000L)
+                }
+                requireNotNull(engine.progressListener).invoke()
+                assertEquals(PhoneStyle.clock(before + 1_000L) + "  /  --:--", clock.text.toString())
+                repeat(4) {
+                    assertTrue(touch.performClick())
+                    assertTrue(engine.progressListener == null)
+                    assertTrue(touch.performClick())
+                    assertSame(key, root.labels().button("暂停"))
+                    assertSame(surface, root.getChildAt(0))
+                }
+                engine.pause()
+                screen.update()
+                assertSame(key, root.labels().button("继续播放"))
+                assertTrue(engine.progressListener == null)
+            }
+        }
+    }
 
     @Test fun tenSecondCountdownAdvancesExactlyOneEpisodeAndIgnoresAnImmediateSecondTap() = scenario {
         end()

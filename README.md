@@ -375,6 +375,6 @@ node tests/browse-video.mjs
 
 ## 红果短剧
 
-[下载 Android 测试版 1.0.0-beta2](https://github.com/Morandi-official/Zhichi/releases/tag/hongguo-v1.0.0-beta2) · [手机端说明与构建步骤](Hongguo/kotlin-tv/mobile/README.md)
+[下载 Android 测试版 1.0.0-beta3](https://github.com/Morandi-official/Zhichi/releases/tag/hongguo-v1.0.0-beta3) · [手机端说明与构建步骤](Hongguo/kotlin-tv/mobile/README.md)
 
-支持横竖屏播放、自动连播、选集、收藏与观看记录。用 Android Studio 打开 `Hongguo/kotlin-tv/`，选择 `mobile` 模块。该子项目基于 [jycao2/hongguoTV](https://github.com/jycao2/hongguoTV)，沿用 [GPL-3.0](Hongguo/LICENSE) 许可。
+首页保留 4 个常用按钮，支持横竖屏播放、自动连播、选集和观看记录。「设置 → 字体与配色」可调字号、粗细和高对比度，原有收藏可在设置中查看。用 Android Studio 打开 `Hongguo/kotlin-tv/`，选择 `mobile` 模块。该子项目基于 [jycao2/hongguoTV](https://github.com/jycao2/hongguoTV)，沿用 [GPL-3.0](Hongguo/LICENSE) 许可。
