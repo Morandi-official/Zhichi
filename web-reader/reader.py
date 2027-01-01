@@ -296,13 +296,21 @@ class Library:
         if op=='import':
             return self.add_rules(uid,body)
         require(op in ('search','toc','chapter'),404)
-        self.rates.allow((op,uid),80 if op=='search' else 42,100 if op=='search' else 60)
+        if op!='search':
+            self.rates.allow((op,uid),42,60)
         source = body.get('source')
         require(type(source) is int and source>0)
         custom=catalogue(self.load(uid)) if source not in self.ids else {}
         require(source in self.ids or source in custom)
         if op=='search':
             require(source not in cross.RETIRED,410,'该书源已从默认搜索移除，原书架仍可使用')
+            # One search now automatically visits every enabled provider.
+            # Allow four complete preset sweeps and one full personal set,
+            # while retaining independent per-site and per-user limits.
+            self.rates.allow(('site',uid,source),12,20)
+            personal = source in custom
+            quota = cross.MAX_CUSTOM if personal else 4*len(self.ids-cross.RETIRED)
+            self.rates.allow((op,uid,personal),quota,quota)
             key = body.get('key')
             require(isinstance(key,str))
             arg = ' '.join(key.split())

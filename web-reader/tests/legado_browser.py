@@ -312,12 +312,23 @@ def test(browser_type,uid,origin,ca,lib,keys):
         tool(page,'书架')
         expect(old).to_contain_text('第14章 山居')
         print('  bookmark roundtrip, rotate and foreground pull',flush=True)
-        # Default recommendations must not search retired preview-only sites.
+        # A single submission should exhaust the complete enabled catalogue,
+        # including web-capable personal providers and newly allocated IDs.
+        snapshot=lib.session(uid)
+        hidden=set(snapshot['state']['settings'].get('hiddenSources',[]))
+        active={s['id'] for s in snapshot['sources'] if not s.get('retired')
+                and s.get('enabled',True) and s.get('web',True) and s['id'] not in hidden}
+        assert len(active)>18 and any(i>=1001 for i in active)
+        assert any(74<=i<=573 for i in active)
+        requests.clear()
         field=page.locator('.search-input input').first
         field.fill('浮空之城')
         field.press('Enter')
         expect(page.locator('.book').filter(has_text='浮空之城').first).to_be_visible()
-        assert requests and not set(requests).intersection(cross.RETIRED)
+        expect(page.locator('.book').filter(has_text='浮空之城')).to_have_count(len(active),timeout=25000)
+        expect(page.get_by_text('搜索更多书源',exact=True)).to_have_count(0)
+        assert sorted(requests)==sorted(active) and not active.intersection(cross.RETIRED)
+        print('  automatic search through',len(active),'enabled book providers',flush=True)
         field.fill('')
         expect(old).to_have_count(1)
         page.locator('#sources').click()
@@ -336,11 +347,12 @@ def test(browser_type,uid,origin,ca,lib,keys):
         dialog.locator('button').filter(has_text='晚风小站').click()
         expect(dialog).to_have_count(0)
         field=page.locator('.search-input input').first
+        requests.clear()
         field.fill(FOUND)
         field.press('Enter')
         result=page.locator('.book').filter(has_text=FOUND).first
         expect(result).to_be_visible()
-        assert 74<=requests[-1]<=573 and not set(requests).intersection(cross.RETIRED)
+        assert len(requests)==1 and 74<=requests[0]<=573 and requests[0] not in cross.RETIRED
         result.click()
         expect_reading(page,1)
         tool(page,'书架')

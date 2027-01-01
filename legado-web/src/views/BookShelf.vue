@@ -58,12 +58,15 @@
     <div class="shelf-wrapper" ref="shelfWrapper">
       <div v-if="isSearching" class="search-more">
         <span v-if="!searchInfo.total">当前没有启用的书源，请点「书源」选择</span>
-        <span v-else>已查 {{searchInfo.done}} / {{searchInfo.total}} 个书源</span>
-        <el-button v-if="!searchInfo.loading&&searchInfo.done<searchInfo.total" size="small" @click="runSearch(true)">搜索更多书源</el-button>
+        <span v-else aria-live="polite" role="status">
+          {{searchInfo.loading?'正在搜索':'已查'}} {{searchInfo.done}} / {{searchInfo.total}} 个书源
+          <template v-if="books.length"> · {{books.length}} 条结果</template>
+          <template v-if="searchInfo.failed"> · {{searchInfo.failed}} 个暂不可用</template>
+        </span>
         <el-button link @click="searchWord=''">返回书架</el-button>
       </div>
-      <div v-if="searchInfo.loading" class="loading-text">正在搜索…</div>
-      <el-empty v-if="!books.length && !searchInfo.loading" :description="searchWord?'没有匹配的书籍':'书架是空的，搜索书名开始阅读'" />
+      <div v-if="searchInfo.loading && !books.length" class="loading-text">正在搜索…</div>
+      <el-empty v-if="!books.length && !searchInfo.loading" :description="!searchWord?'书架是空的，搜索书名开始阅读':isSearching && searchInfo.failed && searchInfo.failed===searchInfo.total?'书源暂时无法访问，请稍后重试':'没有匹配的书籍'" />
       <book-items
         :books="books"
         @bookClick="handleBookClick" @remove="remove"
@@ -135,16 +138,17 @@ watch(()=>searchSources.value.join(','),plan=>{
   ElMessage.info('书源已更新，请重新搜索')
 })
 onBeforeUnmount(cancelSearch)
-const searchBook=()=>runSearch(false)
-function runSearch(more:boolean){
+function searchBook(){
   const key=searchWord.value.trim()
   if(!key)return
-  if(!more){books.value=[];store.clearSearchBooks()}
+  books.value=[]
+  store.clearSearchBooks()
+  if(shelfWrapper.value)shelfWrapper.value.scrollTop=0
   isSearching.value=true
   API.search(key,rows=>{
     const ready=rows.map(b=>store.shelf.find(x=>x.bookUrl===b.bookUrl)||b)
     books.value=[...books.value,...ready] as SeachBook[]
-  },()=>{},more)
+  })
 }
 async function remove(book:Book){
   const yes=await ElMessageBox.confirm('从书架中移除《'+book.name+'》及其书签？','移出书架',{confirmButtonText:'移除',cancelButtonText:'取消'}).then(()=>true,()=>false)

@@ -22,9 +22,8 @@ export const searchSources=computed(()=>{
   const active=new Set(session.value.sources.filter(enabled).map(s=>s.id))
   return [...new Set([...priority.filter(id=>active.has(id)),...active])]
 })
-export const searchInfo=ref({done:0,total:0,loading:false,plan:''})
+export const searchInfo=ref({done:0,total:0,failed:0,loading:false,plan:''})
 let current:AbortController|undefined
-let waiting:number[]=[]
 function hash(s:string){
   let n=1771
   for(let i=0;i<s.length;i++)n=(Math.imul(n,31)+s.charCodeAt(i))>>>0
@@ -60,27 +59,49 @@ export function cancelSearch(){
   current?.abort();current=undefined
   searchInfo.value.loading=false
 }
-async function search(query:string,receive:(s:SeachBook[])=>void,finish:()=>void,more=false){
+// Limit active connections, never the number of sources the user can see.
+// Keep one HTTP/1.1 connection free for opening a result while searches run.
+const parallel = 4
+function pause(ms:number,signal:AbortSignal){
+  return new Promise<void>(resolve=>{
+    const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve()}
+    const timer=setTimeout(done,ms)
+    signal.addEventListener('abort',done,{once:true})
+    if(signal.aborted)done()
+  })
+}
+async function search(query:string,receive:(s:SeachBook[])=>void){
   cancelSearch()
   const run=current=new AbortController()
-  if(!more){
-    found.clear()
-    waiting=[...searchSources.value]
-    searchInfo.value={loading:true,total:waiting.length,done:0,plan:waiting.join(',')}
+  const waiting=searchSources.value.slice()
+  const existing=new Map(session.value.state.shelf.map(b=>[b.source+':'+b.url,b.id]))
+  const count=waiting.length
+  found.clear()
+  searchInfo.value={loading:true,total:count,failed:0,done:0,plan:waiting.join(',')}
+  async function lookup(id:number,index:number){
+    for(let attempt=0;;attempt++){
+      try {
+        return await request<{results:Link[]}>('search',{key:query,source:id},run.signal)
+      } catch(e){
+        // Two readers may briefly occupy all upstream slots. Stagger retries
+        // instead of letting one busy response permanently skip the source.
+        if(run.signal.aborted||attempt>=2||(e as {status?:number})?.status!==429) throw e
+        await pause(650*(1+index)+500*attempt,run.signal)
+        if(run.signal.aborted) throw e
+      }
+    }
   }
-  searchInfo.value.loading=true
-  let budget=more?12:6
-  const worker=async()=>{
-    while(!run.signal.aborted&&waiting.length&&budget>0){
+  const worker=async(index:number)=>{
+    while(!run.signal.aborted&&waiting.length){
       const id=waiting.shift()!
-      budget--
       try{
         if(!enabled(source(id)))continue
-        const data=await request<{results:Link[]}>('search',{key:query,source:id},run.signal)
-        if(run.signal.aborted||!enabled(source(id)))return
+        const data=await lookup(id,index)
+        if(run!==current)return
+        if(!enabled(source(id)))continue
         const list:SeachBook[]=[]
         for(const item of data.results){
-          const ident=session.value.state.shelf.find(b=>b.url===item.url&&b.source===id)?.id||
+          const ident=existing.get(id+':'+item.url)||
             'b'+id+'-'+hash(item.url)+'-'+hash([...item.url].reverse().join(''))
           if(found.has(ident))continue
           const n={id:ident,name:item.name,author:item.author||'',source:id,url:item.url}
@@ -88,12 +109,15 @@ async function search(query:string,receive:(s:SeachBook[])=>void,finish:()=>void
           list.push({...entry(n),respondTime:0,time:0,chapterWordCount:0})
         }
         if(list.length)receive(list)
-      }catch(e){if(!run.signal.aborted&&searchInfo.value.total===1)ElMessage.error((e as Error).message)}
-      finally{if(run===current)searchInfo.value.done++}
+      }catch(e){
+        if(run!==current)return
+        searchInfo.value.failed++
+        if(count===1)ElMessage.error((e as Error).message)
+      }finally{if(run===current)searchInfo.value.done++}
     }
   }
-  await Promise.all([worker(),worker(),worker()])
-  if(run===current){searchInfo.value.loading=false;finish()}
+  await Promise.all(Array.from({length:Math.min(count,parallel)},(_,index)=>worker(index)))
+  if(run===current){searchInfo.value.loading=false;current=undefined}
 }
 async function getChapterList(id:string){
   try{

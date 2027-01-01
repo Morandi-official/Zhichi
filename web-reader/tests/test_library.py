@@ -48,6 +48,28 @@ class Case(unittest.TestCase):
             data['cookie']=t.split(';')[0]
         c.close()
         return data
+    def test_search_budget_is_per_catalogue_and_per_reader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class Public(Stub):
+                def search(self,source,q):
+                    return []
+            lib=reader.Library(directory,self.config,Public())
+            active=sorted(lib.ids-reader.cross.RETIRED)
+            self.assertEqual(len(active),41)
+            for user in (1,2):
+                for title in ('新书一','新书二','新书三','新书四'):
+                    for sid in active:
+                        self.assertEqual(lib.request(user,'search',dict(key=title,source=sid)),dict(results=[]))
+            # An abusive loop on one site cannot consume a whole reader's budget.
+            lib.rates=reader.Throttle()
+            for i in range(12):
+                lib.request(1,'search',dict(key=str(i),source=active[0]))
+            with self.assertRaises(reader.Error) as error:
+                lib.request(1,'search',dict(key='extra',source=active[0]))
+            self.assertEqual(error.exception.status,429)
+            lib.request(2,'search',dict(key='other',source=active[0]))
+            lib.request(1,'search',dict(key='more',source=active[1]))
+
     def test_auth(self):
         self.api('login',dict(code='bad'),status=401)
         self.api('login',dict(code=self.keys[0]),status=403,h={'Origin':'https://unrelated.invalid'})
