@@ -14,8 +14,8 @@ import java.util.List;
 import org.webrtc.EglBase;
 import org.webrtc.SurfaceTextureHelper;
 
-/** Separate test of an advertised fixed-rate preview session. No encoder,
- * network, screen preview, image conversion, retaining or writing frames. */
+/** Fixed-rate timing test with an optional in-process video consumer.
+ * Camera samples never go to the signalling fixture or any other endpoint. */
 final class LabHighSpeed {
     private final LabStats stats;
     private final Handler main;
@@ -27,6 +27,10 @@ final class LabHighSpeed {
     private Surface output;
     private volatile boolean closed,seen;
     private boolean listening;
+    private int sensor;
+    private android.view.Display display;
+    interface Receiver { void frame(org.webrtc.VideoFrame frame); }
+    Receiver receiver;
     LabHighSpeed(LabStats stats,Handler main,EglBase.Context egl,Runnable ready,Runnable error){
         this.stats=stats;this.main=main;this.egl=egl;this.ready=ready;this.error=error;
     }
@@ -42,6 +46,9 @@ final class LabHighSpeed {
                 StreamConfigurationMap map=a.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
                 if(map==null||!Arrays.asList(map.getHighSpeedVideoSizes()).contains(size)||
                     !Arrays.asList(map.getHighSpeedVideoFpsRangesFor(size)).contains(rate))continue;
+                Integer degrees=a.get(CameraCharacteristics.SENSOR_ORIENTATION);
+                sensor=degrees==null?0:degrees;
+                display=context.getWindowManager().getDefaultDisplay();
                 texture=SurfaceTextureHelper.create("LabHighSpeed",egl);
                 texture.setTextureSize(size.getWidth(),size.getHeight());
                 output=new Surface(texture.getSurfaceTexture());
@@ -79,11 +86,23 @@ final class LabHighSpeed {
             r.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,rate);
             List<CaptureRequest> batch=s.createHighSpeedRequestList(r.build());
             LabStats.line("HIGH supported=1 w="+size.getWidth()+" h="+size.getHeight()+" fps="+rate.getUpper()+" batch="+batch.size());
+            android.graphics.Matrix transform=new android.graphics.Matrix();
+            transform.preTranslate(.5f,.5f);
+            transform.preScale(-1,1);
+            transform.preRotate(-sensor);
+            transform.preTranslate(-.5f,-.5f);
             texture.startListening(frame->{
                 if(closed)return;
                 stats.texture.tick();
                 stats.textureClock.tick(frame.getTimestampNs());
                 if(!seen){seen=true;main.post(()->{if(!closed)ready.run();});}
+                if(receiver!=null){
+                    org.webrtc.VideoFrame.TextureBuffer raw=(org.webrtc.VideoFrame.TextureBuffer)frame.getBuffer();
+                    org.webrtc.VideoFrame out=new org.webrtc.VideoFrame(
+                        raw.applyTransformMatrix(transform,raw.getWidth(),raw.getHeight()),
+                        (sensor+90*display.getRotation())%360,frame.getTimestampNs());
+                    try{receiver.frame(out);}finally{out.release();}
+                }
             });
             listening=true;
             s.setRepeatingBurst(batch,new CameraCaptureSession.CaptureCallback(){

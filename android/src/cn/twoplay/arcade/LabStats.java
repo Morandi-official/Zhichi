@@ -47,6 +47,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
         bDecodeOut=new Pulse("boutdec"),bPresent=new Pulse("bpresent"),bView=new Pulse("bview");
     final Delay bAge=new Delay("bage"),bLatency=new Delay("blocal");
     int bBusy,bSkip;
+    long bBytes;
     final Pulse[] stages={sensor,texture,textureClock,source,encIn,encOut,decIn,decOut,preview,decoded,display,spare,aux,bIn,bOut,bDecodeIn,bDecodeOut,bPresent,bView};
     final Delay encode=new Delay("encode"),decode=new Delay("decode"),visible=new Delay("visible");
     final class Delay {
@@ -58,6 +59,10 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
         synchronized void enter(long key,long now){
             int i=slot++&127;
             keys[i]=key;at[i]=now;
+        }
+        synchronized void observedMs(int ms){
+            if(ms>=0&&ms<=30000&&count<samples.length)samples[count++]=ms*1000;
+            else unmatched++;
         }
         synchronized void leave(long key,long now){
             for(int j=1;j<=128;j++){
@@ -176,7 +181,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
         for(Pulse p:stages)p.end(stop-start);
         encode.end();decode.end();visible.end();bAge.end();bLatency.end();
         declared(encoderName,true);declared(decoderName,false);
-        line("END ms="+(stop-start)+" busy="+bBusy+" skip="+bSkip+" connected="+connections+" disconnect="+drops);
+        line("END ms="+(stop-start)+" busy="+bBusy+" skip="+bSkip+" bBytes="+bBytes+" connected="+connections+" disconnect="+drops);
     }
     static String impl(Object value){
         if(value==null)return "unknown";

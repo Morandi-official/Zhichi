@@ -120,6 +120,7 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
         long pts=++seq*1000000L/target;
         if(stats.timed){
             long n=System.nanoTime();
+            if(raw!=null)stats.bBytes+=raw.length;
             stats.bAge.enter(pts,n-age*1000000L);
             stats.bAge.leave(pts,n);
             stats.bLatency.enter(pts,n-age*1000000L);

@@ -13,8 +13,8 @@ import java.util.List;
 import org.webrtc.*;
 import org.webrtc.PeerConnection.*;
 
-/** Video-only local PeerConnections. Never calls a room, opens a microphone or
- * attaches a camera. All SDP and host ICE candidates stay inside this process. */
+/** Diagnostic video sessions only, with no room or audio. Camera input is
+ * restricted to two in-process peers. The USB peer takes synthetic input only. */
 final class LabCall {
     final Handler main=new Handler(Looper.getMainLooper());
     final LabStats stats;
@@ -24,6 +24,26 @@ final class LabCall {
     final VideoSink remote;
     boolean observe=true,stamp,preview=true;
     int seedKbps;
+    LabLink link;
+    boolean cameraInput;
+    private volatile CapturerObserver cameraSink;
+    private long nextNs,lastNs;
+    void onCameraFrame(VideoFrame f,boolean limit){
+        CapturerObserver input=cameraSink;
+        if(!cameraInput||input==null||closed||link!=null)return;
+        long now=f.getTimestampNs();
+        if(now<=0||now<=lastNs)return;
+        lastNs=now;
+        if(limit){
+            // Use only original sensor frames. Do not play back missed slots.
+            long step=1000000000L/hz;
+            if(now+step/8<nextNs)return;
+            if(nextNs==0||now-nextNs>=step)nextNs=now;
+            nextNs+=step;
+        }
+        stats.source.tick();
+        input.onFrameCaptured(f);
+    }
     private long readAt;
     private int lastCode=-1,invalid,repeat;
     private android.graphics.Bitmap marker;
@@ -41,11 +61,15 @@ final class LabCall {
             if(Math.abs(a-b)<115){invalid++;return;}
             if(a>b)bits|=1<<j;
         }
-        if((bits>>16)!=10){invalid++;return;}
         int code=bits&65535;
+        if((bits>>16)!=(link==null?10:LabLink.check(code))){invalid++;return;}
         if(code==lastCode){repeat++;return;}
         lastCode=code;
-        stats.visible.leave(code,now);
+        if(link!=null){
+            int delta=(link.millis(now)-code)&65535;
+            if(delta>30000){invalid++;return;}
+            stats.visible.observedMs(delta);
+        }else stats.visible.leave(code,now);
         LabStats.line("PROBE t="+stats.time()+" mono="+now+" code="+code);
     }
     final Runnable first;
@@ -68,6 +92,7 @@ final class LabCall {
         remote=window.remote();width=w;height=h;hz=fps;this.first=first;this.error=error;
     }
     void start(boolean host){
+        if(cameraInput&&(link!=null||stamp))throw new IllegalArgumentException();
         factory=PeerConnectionFactory.builder()
             .setFieldTrials("WebRTC-JitterEstimatorConfig/nack_count_timeout:8000ms/")
             .setVideoEncoderFactory(observe?LabFactories.encoder(egl,stats):new DefaultVideoEncoderFactory(egl,true,true))
@@ -77,14 +102,22 @@ final class LabCall {
         source=factory.createVideoSource(false);
         video=factory.createVideoTrack("lab-video",source);
         if(preview)video.addSink(window.local());
-        sourcePeer.open(targetPeer);targetPeer.open(sourcePeer);
+        sourcePeer.open(targetPeer);
+        if(link==null)targetPeer.open(sourcePeer);
         sender=sourcePeer.peer.addTrack(video,Collections.singletonList("lab"));
-        if(!host){
+        if(!host&&link==null){
             targetPeer.peer.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
                 new RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY));
         }
-        sourcePeer.preferAvc();targetPeer.preferAvc();
-        (host?sourcePeer:targetPeer).offer();
+        sourcePeer.preferAvc();
+        if(link==null)targetPeer.preferAvc();
+        if(host||link==null)(host?sourcePeer:targetPeer).offer();
+        if(cameraInput){
+            CapturerObserver input=source.getCapturerObserver();
+            input.onCapturerStarted(true);
+            cameraSink=input;
+            return;
+        }
         texture=SurfaceTextureHelper.create("LabSynthetic",egl);
         texture.setTextureSize(width,height);
         surface=new Surface(texture.getSurfaceTexture());
@@ -97,13 +130,19 @@ final class LabCall {
         });
         origin=SystemClock.uptimeMillis();draw.run();
     }
+    void accept(SessionDescription desc){
+        if(closed||link==null)return;
+        sourcePeer.peer.setRemoteDescription(sourcePeer.new Step(desc,true),desc);
+    }
     private final Runnable draw=new Runnable(){
         @Override public void run(){
             if(closed)return;
             try{
                 long now=SystemClock.uptimeMillis();
                 int n=Math.max(frame,(int)((now-origin)*hz/1000L));
-                if(stamp&&stats.timed)stats.visible.enter(n&65535,System.nanoTime());
+                long created=System.nanoTime();
+                int code=link==null?n&65535:link.millis(created);
+                if(stamp&&stats.timed&&link==null)stats.visible.enter(code,created);
                 Canvas c=surface.lockHardwareCanvas();
                 try{
                     c.drawColor(0xff112235);
@@ -112,7 +151,7 @@ final class LabCall {
                         int x=(j*283+n*(2+j%8))%(width+160)-160,y=j*167%height;
                         c.drawRect(x,y,x+85+j%5*15,y+30+j%8*10,paint);
                     }
-                    int markerCode=0xa0000|(n&65535);
+                    int markerCode=((link==null?10:LabLink.check(code))<<16)|code;
                     for(int j=0;j<20;j++){
                         boolean on=((markerCode>>j)&1)==1;
                         paint.setColor(on?Color.WHITE:Color.BLACK);
@@ -140,6 +179,12 @@ final class LabCall {
     }
     void sample(int n){
         if(closed)return;
+        if(link!=null){
+            sourcePeer.peer.getStats(s->{
+                if(!closed){stats.counters(s,true,n);stats.counters(s,false,n);}
+            });
+            return;
+        }
         sourcePeer.peer.getStats(s->{if(!closed)stats.counters(s,true,n);});
         targetPeer.peer.getStats(s->{if(!closed)stats.counters(s,false,n);});
     }
@@ -148,7 +193,7 @@ final class LabCall {
         Side other;
         PeerConnection peer;
         VideoTrack incoming;
-        boolean ready;
+        boolean ready,localSet,iceDone,sentDescription;
         final ArrayList<IceCandidate> pending=new ArrayList<>();
         final VideoSink sink=f->{
             if(closed)return;
@@ -159,11 +204,13 @@ final class LabCall {
         Side(boolean upstream){this.upstream=upstream;}
         void open(Side other){
             this.other=other;
-            RTCConfiguration config=new RTCConfiguration(Collections.emptyList());
+            RTCConfiguration config=new RTCConfiguration(link==null?Collections.emptyList():
+                Collections.singletonList(link.server()));
+            if(link!=null)config.iceTransportsType=IceTransportsType.RELAY;
             config.sdpSemantics=SdpSemantics.UNIFIED_PLAN;
             config.bundlePolicy=BundlePolicy.MAXBUNDLE;
             config.rtcpMuxPolicy=RtcpMuxPolicy.REQUIRE;
-            config.continualGatheringPolicy=ContinualGatheringPolicy.GATHER_CONTINUALLY;
+            if(link==null)config.continualGatheringPolicy=ContinualGatheringPolicy.GATHER_CONTINUALLY;
             peer=factory.createPeerConnection(config,this);
             if(peer==null)throw new IllegalStateException();
             peer.setAudioRecording(false);
@@ -187,13 +234,14 @@ final class LabCall {
                 main.post(()->{
                     if(closed)return;
                     if(!remote){
+                        if(link!=null){localSet=true;sendWhenReady();return;}
                         other.peer.setRemoteDescription(other.new Step(description,true),description);
                         return;
                     }
                     ready=true;
                     for(IceCandidate c:pending)peer.addIceCandidate(c);
                     pending.clear();
-                    if(!upstream&&incoming==null){
+                    if((!upstream||link!=null)&&incoming==null){
                         for(RtpReceiver receiver:peer.getReceivers()){
                             MediaStreamTrack track=receiver.track();
                             if(track instanceof VideoTrack){incoming=(VideoTrack)track;incoming.addSink(sink);break;}
@@ -208,7 +256,15 @@ final class LabCall {
             @Override public void onCreateFailure(String ignored){main.post(error);}
             @Override public void onSetFailure(String ignored){main.post(error);}
         }
+        private void sendWhenReady(){
+            if(closed||link==null||!localSet||!iceDone||sentDescription)return;
+            SessionDescription d=peer.getLocalDescription();
+            if(d==null){error.run();return;}
+            sentDescription=true;
+            link.send(d);
+        }
         @Override public void onIceCandidate(IceCandidate c){
+            if(link!=null)return;
             main.post(()->{
                 if(closed)return;
                 if(other.ready)other.peer.addIceCandidate(c);
@@ -226,7 +282,10 @@ final class LabCall {
         @Override public void onSignalingChange(SignalingState state){}
         @Override public void onIceConnectionChange(IceConnectionState state){}
         @Override public void onIceConnectionReceivingChange(boolean receiving){}
-        @Override public void onIceGatheringChange(IceGatheringState state){}
+        @Override public void onIceGatheringChange(IceGatheringState state){
+            if(link!=null&&state==IceGatheringState.COMPLETE)
+                main.post(()->{iceDone=true;sendWhenReady();});
+        }
         @Override public void onIceCandidatesRemoved(IceCandidate[] candidates){}
         @Override public void onAddStream(MediaStream stream){}
         @Override public void onRemoveStream(MediaStream stream){}
@@ -256,7 +315,8 @@ final class LabCall {
     }
     void stop(){
         if(closed)return;
-        closed=true;main.removeCallbacks(draw);
+        closed=true;cameraSink=null;main.removeCallbacks(draw);
+        if(link!=null)link.stop();
         if(stamp){
             window.remoteUpdate=null;
             if(marker!=null)marker.recycle();
