@@ -8,6 +8,7 @@ import socket
 import ssl
 import threading
 import time
+import zlib
 from urllib.parse import quote, quote_plus, unquote, urljoin, urlsplit, urlunsplit
 
 MAX_PAGE = 2_600_000
@@ -152,7 +153,7 @@ def _dial(host, deadline):
 def _request(url, body, deadline):
     u = urlsplit(url)
     target = u.path + ('?'+u.query if u.query else '')
-    headers = {'Connection':'close','Accept':'text/html,application/xhtml+xml',
+    headers = {'Connection':'close','Accept-Encoding':'gzip','Accept':'text/html,application/xhtml+xml',
                'User-Agent':'Mozilla/5.0 (compatible; ZhiChiReader/1.0)'}
     if body is not None:
         headers['Content-Type']='application/x-www-form-urlencoded'
@@ -230,8 +231,23 @@ def fetch(hosts, url, deadline, body=None, charset='utf-8'):
         if len(raw)>MAX_PAGE:
             raise SourceError('large','书源返回的页面过大')
         kind=headers.get('Content-Type','text/html')
-        if (not kind.lower().startswith(('text/html','application/xhtml+xml','text/plain'))
-                or headers.get('Content-Encoding','identity').lower() not in ('identity','')):
+        if not kind.lower().startswith(('text/html','application/xhtml+xml','text/plain')):
+            raise SourceError('type','书源页面格式不支持')
+        encoding=headers.get('Content-Encoding','identity').strip().lower()
+        if encoding in ('gzip','x-gzip'):
+            # Enforce the original size ceiling during expansion. Validate the
+            # checksum and reject incomplete, concatenated or trailing payloads.
+            try:
+                unpack=zlib.decompressobj(16+zlib.MAX_WBITS)
+                raw=unpack.decompress(raw,MAX_PAGE+1)
+            except zlib.error:
+                raise SourceError('type','书源压缩页面损坏') from None
+            if len(raw)>MAX_PAGE:
+                raise SourceError('large','书源返回的页面过大')
+            if not unpack.eof or unpack.unused_data or unpack.unconsumed_tail:
+                raise SourceError('type','书源压缩页面不完整')
+            remaining(deadline)
+        elif encoding not in ('identity',''):
             raise SourceError('type','书源页面格式不支持')
         page=decode(raw,kind,charset)
         if re.search(r'(?i)<title[^>]*>[^<]*(?:验证码|人机验证|请先登录|安全验证|Just a moment|Access denied)',page):

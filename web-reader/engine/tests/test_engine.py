@@ -1,6 +1,7 @@
 """No network, proxy, real user data or downloaded fiction required."""
 from concurrent.futures import ThreadPoolExecutor
 import io
+import gzip
 import socket
 import time
 import unittest
@@ -87,6 +88,20 @@ class TestTransport(unittest.TestCase):
             tls.assert_called_once_with(raw,server_hostname=HOST)
             self.assertIn(b'Host: m.jjwxc.net',stream.sendall.call_args[0][0])
             self.assertNotIn(b'Cookie:',stream.sendall.call_args[0][0])
+
+    def test_compressed_pages_are_bounded_and_checked(self):
+        page='<html>在线书目</html>'
+        blob=gzip.compress(page.encode())
+        def fetch(data,encoding='gzip'):
+            reply=(200,{'Content-Type':'text/html','Content-Encoding':encoding},data)
+            with patch.object(tr,'_request',return_value=reply):
+                return tr.fetch({HOST},BOOK,time.monotonic()+3)[0]
+        self.assertEqual(fetch(blob,'GZip'),page)
+        self.assertEqual(fetch(gzip.compress(b'A'*tr.MAX_PAGE)),'A'*tr.MAX_PAGE)
+        for bad in (blob[:-1],blob+b'!',blob+blob,blob[:-8]+bytes(8),b'damaged',
+                    gzip.compress(b'A'*(tr.MAX_PAGE+1)),gzip.compress('<title>请先登录</title>'.encode())):
+            self.assertRaises(engine.SourceError,fetch,bad)
+        self.assertRaises(engine.SourceError,fetch,blob,'br')
 
     def test_reject_large_binary_paywall_and_bad_loop(self):
         for reply in [(200,{},b'A'*(tr.MAX_PAGE+1)),(200,{'Content-Type':'image/jpeg'},b'image'),
