@@ -1,21 +1,22 @@
 import {remoteBlend} from '../air/remote.js'
 import {route,tracks,clamp,TAU,bridge,tunnel,marker,gateFor,conditions,level} from './race.js'
-import {paint,rect,poly,line,dot,ellipse,chip,text,light,coupe,item,gate} from './paint.js'
+import {paint,grad,rect,poly,line,dot,ellipse,chip,text,light,coupe,item,gate} from './paint.js'
 import {H,Y,R,backdrop,objects,weather} from './sky.js'
 import {fork,starTrail} from './arches.js'
+import {surfaceInk,sheen,safetyRail,verge,timingLine,panels} from './asphalt.js'
 const {PI,abs,sin,cos,max,min,floor}=Math
 const roadTones=[
- ['#342741','#372941','#ff5376','#ffd6a6','#fff1cf'],
- ['#465467','#485669','#ff577b','#fff0e4','#fff6dc'],
- ['#1d1f3d','#222542','#ff54bf','#30e7fa','#afe2ff'],
- ['#503539','#543638','#e14c23','#ffdea0','#ffd68a'],
- ['#384969','#394d6b','#5086de','#e3f9ff','#cffffa'],
- ['#294d6c','#2d526f','#ffbd4c','#f8f3ce','#efffff']
+ ['#ff5376','#ffd6a6','#fff1cf'],
+ ['#ff577b','#fff0e4','#fff6dc'],
+ ['#ff54bf','#30e7fa','#afe2ff'],
+ ['#e14c23','#ffdea0','#ffd68a'],
+ ['#5086de','#e3f9ff','#cffffa'],
+ ['#ffbd4c','#f8f3ce','#efffff']
 ]
 // Project strips on a world-anchored grid. Lane dashes travel with the track
 // at all frame rates. Batching consecutive strips also avoids bright seams in
 // low-resolution Canvas implementations at the junction of two quads.
-function road(g,id,p,seed,point,low){
+function road(g,id,p,seed,point,low,length){
  const colors=roadTones[id],sea=id===5,night=id===2,snow=id===4
  const points=[]
  let visibleL=-1e6,visibleR=1e6
@@ -71,30 +72,33 @@ function road(g,id,p,seed,point,low){
    const a=points[j],b=points[j+1]
    if(a.outside&&a.stripe)rect(g,0,b.y,1280,a.y-b.y+.3,'#260d3c0a')
  }
- ribbon(colors[1],-1.15,1.15)
+ ribbon(surfaceInk(g,id),-1.15,1.15)
  const anyTunnel=points.some(tube),anyBridge=points.some(cross)
- if(anyTunnel)ribbon('#141f40',-1.15,1.15,tube)
- ribbon('#10062717',-.94,.94,b=>b.stripe)
- if(snow){
-   ribbon('#a5d9f65e',-.94,.94,b=>b.ice)
-   ribbon('#eaffff49',-.78,.39,b=>b.ice&&b.at%16<2)
-   ribbon('#d8fcff36',-.13,.81,b=>b.ice&&b.at%16>=8&&b.at%16<10)
- }
- if(night&&!low){
-   ribbon('#f548ad22',-.93,-.62,outside);ribbon('#52dcff49',.64,.92,outside)
-   ribbon('#fe37be38',-.93,-.62,b=>b.outside&&floor(b.at/16)&1)
-   ribbon('#56cfff55',.64,.92,b=>b.outside&&floor(b.at/16)&1)
- }
+ if(anyTunnel)ribbon(surfaceInk(g,id,true),-1.15,1.15,tube)
+ ribbon('#1006270f',-.94,.94,b=>b.stripe)
+ sheen(g,id,points,ribbon,low,seed)
+ // Merge distant lane dashes to a soft line before they become too
+ // short to sample. Keep full contrast in the immediate braking area.
+ const lane=colors[2]
+ const dash=low?lane:grad(g,279,50,lane+'00',lane)
+ const distant=low?null:grad(g,279,50,lane+'85',lane+'00')
  for(const s of [-1,1]){
-   ribbon(colors[3],.991*s,1.085*s)
-   ribbon(colors[2],.991*s,1.085*s,b=>b.rumble)
-   ribbon(colors[4],.956*s,.971*s)
-   ribbon(colors[4],.325*s,.342*s,b=>b.rumble)
+   // Inset sawtooth kerb and crisp carriageway lines with a dark keyline.
+   ribbon(colors[1],.991*s,1.085*s)
+   ribbon(colors[0],.991*s,1.085*s,b=>b.rumble)
+   ribbon(colors[2],.956*s,.971*s)
    if(!low){
-     ribbon('#0f172218',.54*s,.62*s)
-     ribbon('#070d1715',.13*s,.22*s)
+     ribbon('#24142f54',1.064*s,1.086*s)
+     ribbon('#fffcec6f',.998*s,1.012*s)
+     ribbon('#2419336b',.326*s,.347*s,b=>b.rumble&&b.z<86)
+     ribbon(distant,.325*s,.342*s,b=>b.z>36)
+     ribbon('#ffffff85',.980*s,.984*s)
+     if(!night&&!snow)ribbon('#ffebda90',1.165*s,1.176*s,b=>b.outside&&b.stripe)
    }
+   ribbon(dash,.325*s,.342*s,b=>b.rumble&&(low||b.z<204))
  }
+ if(length)timingLine(g,point,p.d,length,low)
+ if(!low)verge(g,id,points,seed,ribbon)
  // Bridge and tunnel trim are above the tarmac. Draw into the distance
  // first so the inside of the next bend can disappear behind the near wall.
  if(anyTunnel){
@@ -103,15 +107,23 @@ function road(g,id,p,seed,point,low){
      ribbon(sea?'#31e8ffc8':'#d7c8ff',.54*s,.63*s,b=>b.inside&&b.stripe,488)
      ribbon(sea?'#0aa0d132':snow?'#1a4d79':'#211c43',1.178*s,1.178*s,tube,37,405)
      ribbon(sea?'#004a8e40':'#17152e',1.178*s,.88*s,tube,401,490)
+     if(!low){
+       const c=sea?'#1dd7f8':snow?'#92caff':'#c987eb'
+       ribbon(c+'38',1.178*s,1.178*s,tube,62,116)
+       ribbon(c+'78',1.178*s,1.178*s,b=>b.inside&&b.rumble,67,78)
+       ribbon(c+'50',1.178*s,.92*s,b=>b.inside&&b.rumble,384,465)
+       ribbon(c+'3f',.29*s,.38*s,tube,489)
+     }
      for(const h of [94,337])ribbon(sea?'#68faff':snow?'#bfdfff':s<0?'#f479ea':'#7beafe',
        1.178*s,1.178*s,tube,h,h+7)
    }
+   if(!low)panels(g,id,points)
  }
  if(anyTunnel||anyBridge||snow||night)for(const s of [-1,1]){
    const inner=1.083*s,outer=1.15*s
    const rail=night||snow?null:b=>b.inside||cross(b)
    ribbon(anyBridge?'#38293c':'#192037',inner,outer,rail,0,40)
-   ribbon(colors[4],inner,outer,rail,41)
+   ribbon(colors[2],inner,outer,rail,41)
    if(anyTunnel)ribbon(sea?'#8afcff':'#9677f0',inner,outer,tube,41)
    if(anyBridge){
      const cable=b=>45+b.bridge*(82+411*((b.at%128/64-1)**2))
@@ -119,19 +131,39 @@ function road(g,id,p,seed,point,low){
        const a=points[j+1],b=points[j]
        if(!cross(b))continue
        const x=a.x+a.w*1.126*s,y=b.x+b.w*1.126*s,u=a.y-a.k*cable(a),v=b.y-b.k*cable(b)
-       line(g,id===0?'#fe9d89':'#f8c37b',max(.9,6*b.k),x,u,y,v)
+       if(!low&&b.z<108){
+         line(g,'#51203e',max(1.2,9*b.k),x,u,y,v)
+         line(g,'#fffbc8',max(1,4*b.k),x,u-2*a.k,y,v-2*b.k)
+       }
+       line(g,id===0?'#fe9d89':'#f8c37b',max(.9,5*b.k),x,u,y,v)
        if(floor(a.at/8)!==floor(b.at/8))line(g,'#351d46',max(.8,b.k*3),y,v,y,b.y-40*b.k)
      }
    }
  }
+ if(!low&&(anyTunnel||anyBridge||snow||night))safetyRail(g,id,points,ribbon,cross)
 }
-function strip(g,m,point,d,ramp){
+function strip(g,m,point,d,ramp,low){
  const c=ramp?'#52dcff':'#ffb944',body=ramp?'#1854b7':'#da631f'
  const at=(t,x)=>{const p=point(m.d-d+t);return [p.x+(m.x+x)*p.w,p.y-p.k*(ramp?t*3:0)]}
- poly(g,body,...at(0,-.285),...at(0,.285),...at(11,.285),...at(11,-.285))
- for(const s of [-1,1])poly(g,c,...at(0,s*.28),...at(0,s*.25),...at(11,s*.25),...at(11,s*.28))
+ // Inlaid rails, embossed pads and reflective corner studs frame the
+ // original markings without changing the footprint of a pickup.
+ const detailed=!low&&m.d-d<85
+ const ink=detailed?grad(g,at(11,0)[1],at(0,0)[1]-at(11,0)[1],ramp?'#19b6fa':'#ffac34',body,ramp?'#193b86':'#b94126'):body
+ if(detailed)poly(g,'#100f36d0',...at(-.35,-.30),...at(-.35,.30),...at(11,.30),...at(11,-.30))
+ poly(g,ink,...at(0,-.285),...at(0,.285),...at(11,.285),...at(11,-.285))
+ for(const s of [-1,1]){
+   poly(g,c,...at(0,s*.28),...at(0,s*.25),...at(11,s*.25),...at(11,s*.28))
+   if(detailed){
+     poly(g,'#fffae1e0',...at(0,s*.253),...at(0,s*.261),...at(11,s*.261),...at(11,s*.253))
+     for(let j=0;j<4;j++){
+       const t=.4+j*3.2
+       poly(g,'#1d184b',...at(t,.278*s),...at(t,.254*s),...at(t+.37,.254*s),...at(t+.37,.278*s))
+     }
+   }
+ }
  for(let j=0;j<3;j++){
    const a=j*3+.65
+   if(detailed)poly(g,'#31173a78',...at(a-.25,-.21),...at(a+1.36,0),...at(a-.25,.21),...at(a,.21),...at(a+1.61,0),...at(a,-.21))
    poly(g,'#fffcde',...at(a,-.21),...at(a+1.61,0),...at(a,.21),
      ...at(a+1.11,.21),...at(a+2.73,0),...at(a+1.11,-.21))
  }
@@ -168,7 +200,7 @@ function vehicle(g,x,y,k,p,seat,t,id,quiet,far=false,low=false){
  }
  if(p.star>0)starTrail(g,p,t,airborne*97,quiet,low||far)
  const bump=quiet?0:(p.rough?sin(t*85)*4:cos(t*33)*min(1,p.v/40))
- coupe(g,0,-airborne*97+bump,1+airborne*.037,seat,yaw,boost,p.slide,p.impact,t,id,level(p),p.kit,far)
+ coupe(g,0,-airborne*97+bump,1+airborne*.037,seat,yaw,boost,p.slide,p.impact,t,id,level(p),p.kit,far,!low&&k>.58)
  g.restore()
 }
 // Sample the gap rather than absolute mileage: the camera is attached to
@@ -229,8 +261,8 @@ export function scene(g,s,seat,fx,p,other,rivals=[]){
    if(fx.mem.routeArt?.id!==id)fx.mem.routeArt={id}
    cache=fx.mem.routeArt
  }
- backdrop(g,id,s.seed,dx,t,d,cache)
- road(g,id,p,s.seed,point,low)
+ backdrop(g,id,s.seed,dx,t,d,cache,low)
+ road(g,id,p,s.seed,point,low,preview?0:length)
  const draw=[],markers=[],reserved=[]
  for(let n=floor(d/16);n<=(d+280)/16;n++){
    const z=n*16-d
@@ -251,7 +283,7 @@ export function scene(g,s,seat,fx,p,other,rivals=[]){
      }
      if(z<0||z>231)continue
      const b=point(z)
-     if(m.kind==='pad'||m.kind==='ramp')draw.push([z,()=>strip(g,m,point,d,m.kind==='ramp')])
+     if(m.kind==='pad'||m.kind==='ramp')draw.push([z,()=>strip(g,m,point,d,m.kind==='ramp',low)])
      else draw.push([z,()=>item(g,m.kind,b.x+b.w*m.x,b.y,b.k,t)])
    }
    if(length-d<262){

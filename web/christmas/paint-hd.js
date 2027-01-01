@@ -175,14 +175,12 @@ vec4 hook() {
    pix=vec4(center+smoothstep(1.04,1.77,magnification)*high,1.);
  }`;
 
- // Only the current scene is enhanced. The second pass works on a padded
- // window of the first texture after the gesture settles. On pan, the full
- // first pass stays available, never an enlarged screenshot of the last crop.
- window.FestivalPaint=function(canvas){
+
+ // The panorama is precomputed at 4x. Only reconstruct the final high
+ // frequency residual at deep zoom and only on capable hardware.
+ function makeLens(canvas){
   let gl,fb,net,compose,display,parallel,compiled=false,failed=false,lost=false;
-  let box,img,source,base,crop,work,raf=0,settle=0,version=0,dirty=false,deep=false;
-  const {min,max,round,ceil,floor}=Math;
-  const ready=on=>canvas.classList.toggle('ny-ready',on);
+  let source,work,raf=0,job=null;
   function makeShader(type,body){
    const s=gl.createShader(type);
    gl.shaderSource(s,body);gl.compileShader(s);return s
@@ -237,18 +235,20 @@ vec4 hook() {
    if(!work)return;
    drop(work.a);drop(work.b);work=null
   }
-  function discard(){
-   clearTimeout(settle);cancelAnimationFrame(raf);raf=0;
-   if(gl&&fb){
-    gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,null,0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+
+  function clear(release){
+   cancelAnimationFrame(raf);raf=0;job=null;
+   canvas.classList.remove('ny-ready');delete canvas.dataset.factor;
+   if(gl&&!lost){
+    if(work&&fb){
+     gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,null,0)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    cancelWindow();drop(source)
    }
-   cancelWindow();drop(base);drop(source);drop(crop);source=base=crop=null;
-   dirty=deep=false;ready(false);delete canvas.dataset.factor
-  }
-  function suspend(){
-   ++version;img=box=null;discard();canvas.width=canvas.height=1
+   work=source=null;
+   if(release&&canvas.width>1)canvas.width=canvas.height=1
   }
   function bind(o,tex,out){
    gl.bindFramebuffer(gl.FRAMEBUFFER,out?fb:null);
@@ -273,103 +273,203 @@ vec4 hook() {
    }
    const out=texture(w*2,h*2);
    bind(compose,input,out);gl.uniform2i(compose.origin,x,y);
-   gl.uniform1f(compose.gain,input===source ? .90 : .72);
+   gl.uniform1f(compose.gain,.68);
    gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,b.t);
    gl.drawArrays(gl.TRIANGLES,0,3);
    gl.bindTexture(gl.TEXTURE_2D,null);gl.activeTexture(gl.TEXTURE0);
    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,null,0);
    if(gl.getError()!==gl.NO_ERROR){drop(out);throw Error('reconstruction')}
-   if(input===source){base=out;drop(source);source=null}
-   else {out.x=x;out.y=y;crop=out}
-   cancelWindow();dirty=true
-  }
-  function viewport(){
-   const {left,top,w,h,iw,ih}=box;
-   return [-left/iw,-top/ih,w/iw,h/ih]
-  }
-  function covered(){
-   if(!crop)return false;
-   const [x,y,w,h]=viewport(),W=base.w,H=base.h;
-   return x*W>=crop.x-.01&&y*H>=crop.y-.01&&
-    (x+w)*W<=crop.x+crop.w*.5+.01&&(y+h)*H<=crop.y+crop.h*.5+.01
-  }
-  function refine(){
-   deep=false;
-   if(!base||!net.length)return;
-   if(box.iw/box.w*canvas.width<base.w*1.52){
-    if(crop){drop(crop);crop=null;show()}
-    return
-   }
-   if(covered())return;
-   const [x,y,w,h]=viewport(),W=base.w,H=base.h;
-   const l=max(0,floor(W*x)-32),r=min(W,ceil(W*(x+w))+32);
-   const t=max(0,floor(H*y)-32),b=min(H,ceil(H*(y+h))+32);
-   if(r-l>1536||b-t>1536||(r-l)*(b-t)>1620000){drop(crop);crop=null;return}
-   drop(crop);crop=null;start(base,l,t,r-l,b-t)
-  }
-  function show(){
-   const {w,h}=box;
-   const d=min(window.devicePixelRatio||1,Math.sqrt(8400000/(w*h)),4096/max(w,h));
-   const width=max(1,round(w*d)),height=max(1,round(h*d));
-   const check=canvas.width!==width||canvas.height!==height||!canvas.dataset.factor;
-   if(canvas.width!==width||canvas.height!==height){
-    canvas.width=width;canvas.height=height
-   }
-   let [x,y,u,v]=viewport(),tex=base||source;
-   if(covered()){
-    tex=crop;x=(x*base.w-crop.x)*2/tex.w;y=(y*base.h-crop.y)*2/tex.h;
-    u*=base.w*2/tex.w;v*=base.h*2/tex.h
-   }
-   bind(display,tex,null);
-   gl.uniform4f(display.rect,x,y,u,v);
-   gl.uniform1f(display.magnification,width/(u*tex.w));
+
+   cancelWindow();drop(source);source=null;
+   const {rect,w:ow,h:oh}=job;
+   canvas.width=ow;canvas.height=oh;
+   bind(display,out,null);
+   gl.uniform4fv(display.rect,rect);
+   gl.uniform1f(display.magnification,ow/(rect[2]*out.w));
    gl.drawArrays(gl.TRIANGLES,0,3);
-   if(check&&(gl.drawingBufferWidth!==width||gl.drawingBufferHeight!==height||
-     gl.getError()!==gl.NO_ERROR))throw Error('screen');
-   const factor=tex===crop?'4':base?'2':'1';
-   if(canvas.dataset.factor!==factor)canvas.dataset.factor=factor;
-   dirty=false;ready(true)
+   drop(out);job=null;
+   if(gl.drawingBufferWidth!==ow||gl.drawingBufferHeight!==oh||gl.getError()!==gl.NO_ERROR)
+    throw Error('display');
+   canvas.dataset.factor='8';canvas.classList.add('ny-ready')
   }
-  function schedule(){if(!raf&&!failed&&box)raf=requestAnimationFrame(step)}
   function step(){
    raf=0;
-   if(!img||!img.naturalWidth||!box||failed||lost)return;
+   if(failed||lost||!job)return;
    try{
     if(!gl)setup();
-    if(!linked()){schedule();return}
-    if(!source&&!base){
-     source=texture(img.naturalWidth,img.naturalHeight,false,img);
-     if(net.length)start(source,0,0,source.w,source.h)
+    if(!net.length){failed=true;clear(true);return}
+    if(linked()){
+     if(!work){
+      const {part}=job;
+      source=texture(part.width,part.height,false,part);
+      part.width=part.height=1;job.part=null;
+      start(source,0,0,source.w,source.h)
+     }
+     advance()
     }
-    if(dirty&&(base||!net.length))show();
-    if(!work&&base&&deep)refine();
-    if(work){advance();schedule()}
+    if(job)raf=requestAnimationFrame(step)
    }catch(e){
-    // An ordinary image remains in the DOM throughout, including context
-    // loss, a blocked WebGL implementation or a GPU allocation refusal.
-    failed=true;discard();canvas.width=canvas.height=1
+    // The native-density mosaic remains visible if a context is refused.
+    failed=true;clear(true)
    }
   }
-  function view(next,layout){
-   if(lost){img=next;box=layout;return}
-   if(failed)return;
-   if(next!==img){
-    discard();img=next;
-    const turn=++version;
-    if(!img.complete)img.addEventListener('load',()=>{if(turn===version)schedule()},{once:true})
-   }else if(work&&base)cancelWindow();
-   box=layout;dirty=true;deep=false;
-   clearTimeout(settle);
-   settle=setTimeout(()=>{deep=true;schedule()},165);
-   schedule()
-  }
   canvas.addEventListener('webglcontextlost',e=>{
-   e.preventDefault();++version;lost=true;failed=true;discard();compiled=false;gl=fb=net=display=compose=null
+   e.preventDefault();lost=true;clear(false);
+   compiled=false;gl=fb=net=display=compose=null
   });
-  canvas.addEventListener('webglcontextrestored',()=>{
-   lost=failed=false;
-   if(img&&box){const next=img;img=null;view(next,box)}
-  });
-  return {view,suspend}
+  canvas.addEventListener('webglcontextrestored',()=>{lost=failed=false});
+  return {clear,available:()=>!lost&&!failed,draw(part,rect,w,h){
+   clear(false);job={part,rect,w,h};raf=requestAnimationFrame(step)
+  }}
  }
+
+// Offline texture pyramid. Original previews stay in the document while a
+// new plate is decoded. The current scene alone owns an overview and an LRU
+// of padded tiles. The high detail layer is independent of WebGL support.
+window.FestivalPaint=function(canvas){
+ const ctx=canvas.getContext('2d',{alpha:false});
+ if(!ctx)return null;
+ const {max,min,ceil,floor,round}=Math;
+ const side=960,pad=8,limit=24,store=new Map();
+ const glCanvas=document.createElement('canvas');
+ glCanvas.id='ny-loupe';
+ glCanvas.setAttribute('aria-hidden','true');
+ canvas.after(glCanvas);
+ const lens=makeLens(glCanvas);
+ let panel=null,name='',box=null,overview=null,raf=0,timer=0,generation=0,still=false;
+ let plan=[],clock=0,running=0,fail=false,sharp=false;
+ function reset(){
+  ++generation;clearTimeout(timer);cancelAnimationFrame(raf);raf=0;
+  store.clear();plan=[];overview=null;fail=sharp=false;panel=box=null;
+  canvas.classList.remove('ny-ready');delete canvas.dataset.factor;
+  canvas.width=canvas.height=1;lens.clear(true)
+ }
+ function post(){
+  if(!raf&&box)raf=requestAnimationFrame(render)
+ }
+ // Decodes are limited across scene changes. An old decode must not issue
+ // draws, consume the new LRU or reveal a different scene through the glass.
+ function fetchImage(file,done){
+  const pic=new Image();
+  pic.decoding='async';
+  pic.src=file;
+  const decoded=pic.decode?pic.decode():new Promise((yes,no)=>{pic.onload=yes;pic.onerror=no});
+  decoded.then(()=>pic,()=>null).then(value=>{
+   done(value)
+  })
+ }
+ function request(tile){
+  const turn=generation;
+  running++;
+  const entry={at:++clock,pic:null};
+  store.set(tile.n,entry);
+  fetchImage(name+'-v'+tile.n+'.webp',value=>{
+   running--;
+   if(turn===generation){
+    if(!value||value.naturalWidth!==tile.w||value.naturalHeight!==tile.h){
+     store.delete(tile.n);fail=true
+    }else{
+     entry.pic=value;
+     if(complete())post()
+    }
+   }
+   pump()
+  })
+ }
+ function complete(){
+  return plan.length>0&&plan.every(tile=>store.get(tile.n)?.pic)
+ }
+ function pump(){
+  if(!still||!box||fail||!plan.length)return;
+  for(const tile of plan){
+   if(running>=2)break;
+   if(store.has(tile.n))continue;
+   if(store.size>=limit){
+    let key=null,age=Infinity;
+    for(const [id,t] of store)if(t.pic&&t.at<age&&!plan.some(p=>p.n===id)){key=id;age=t.at}
+    if(key==null)break;
+    store.delete(key)
+   }
+   request(tile)
+  }
+ }
+ function layout(){
+  const {left,top,iw,ih,w,h}=box,W=overview.naturalWidth*2,H=overview.naturalHeight*2;
+  const d=min(window.devicePixelRatio||1,Math.sqrt(8400000/(w*h)),4096/max(w,h));
+  const ow=max(1,round(w*d)),oh=max(1,round(h*d));
+  if(canvas.width!==ow||canvas.height!==oh){
+   canvas.width=ow;canvas.height=oh
+  }
+  const x=max(0,-left*W/iw),y=max(0,-top*H/ih),u=min(W,w*W/iw),v=min(H,h*H/ih);
+  const l=max(0,floor(x)-12),t=max(0,floor(y)-12),r=min(W,ceil(x+u)+12),b=min(H,ceil(y+v)+12);
+  plan=[];
+  if(!fail&&ow/u>.575){
+   const cols=ceil(W/side);
+   for(let j=floor(t/side);j<ceil(b/side);j++)for(let i=floor(l/side);i<ceil(r/side);i++){
+    const a=i*side,c=j*side,n=i+j*cols;
+    const px=max(0,a-pad),py=max(0,c-pad);
+    plan.push({n,a,c,px,py,w:min(W,a+side+pad)-px,h:min(H,c+side+pad)-py,
+               dist:(a+side/2-x-u/2)**2+(c+side/2-y-v/2)**2});
+    const e=store.get(n);if(e)e.at=++clock
+   }
+   if(plan.length>limit)plan=[];
+   else plan.sort((a,b)=>a.dist-b.dist)
+  }
+  return {ow,oh,x,y,u,v,l,t,r,b}
+ }
+ // Clamp to integer destination pixel boundaries. The source mapping of
+ // every tile is derived from the same rectangle. All eight gutter pixels
+ // can be sampled, so a subpixel pan cannot open white lines at the joins.
+ function mosaic(g,x,y,u,v,ow,oh){
+  const sx=ow/u,sy=oh/v;
+  for(const tile of plan){
+   const {a,c,px,py,n}=tile;
+   const l=max(0,round((a-x)*sx)),r=min(ow,round((a+side-x)*sx));
+   const t=max(0,round((c-y)*sy)),b=min(oh,round((c+side-y)*sy));
+   if(l>=r||t>=b)continue;
+   g.drawImage(store.get(n).pic,x+l/sx-px,y+t/sy-py,(r-l)/sx,(b-t)/sy,l,t,r-l,b-t)
+  }
+ }
+ function render(){
+  raf=0;
+  if(!overview||!box)return;
+  const {ow,oh,x,y,u,v,l,t,r,b}=layout(),full=complete();
+  ctx.imageSmoothingEnabled=true;
+  ctx.imageSmoothingQuality=still?'high':'medium';
+  if(still&&!plan.length)store.clear();
+  if(full)mosaic(ctx,x,y,u,v,ow,oh);
+  else ctx.drawImage(overview,x*.5,y*.5,u*.5,v*.5,0,0,ow,oh);
+  canvas.dataset.factor=full?'4':'2';
+  canvas.classList.add('ny-ready');
+  pump();
+  // The extra pass is only for a settled, strongly magnified viewport.
+  // Its working set is independent of the size of the full painting.
+  const w=r-l,h=b-t;
+  if(still&&full&&!sharp&&ow/u>1.26&&w<=1940&&h<=1940&&w*h<=1850000&&lens.available()){
+   sharp=true;
+   const part=document.createElement('canvas');
+   part.width=w;part.height=h;
+   const g=part.getContext('2d',{alpha:false});
+   if(!g)return;
+   g.imageSmoothingEnabled=false;
+   mosaic(g,l,t,w,h,w,h);
+   lens.draw(part,[(x-l)/w,(y-t)/h,u/w,v/h],ow,oh)
+  }
+ }
+ function view(img,next){
+  if(img!==panel){
+   reset();panel=img;name=img.getAttribute('src').split('.')[0];
+   const turn=generation;
+   fetchImage(name+'-mid.webp',pic=>{
+    if(turn!==generation||!pic||pic.naturalWidth!==(name==='river'?2804:2896)||pic.naturalHeight!==(name==='river'?2244:2172))return;
+    overview=pic;post()
+   })
+  }
+  box=next;still=sharp=false;plan=[];lens.clear(next.z<=1);
+  post();clearTimeout(timer);
+  timer=setTimeout(()=>{still=true;post()},105)
+ }
+ return {view,suspend:reset}
+};
+
 })();

@@ -14,7 +14,61 @@ const cards=n=>center(91+372*(n%3),102+234*floor(n/3),354,216)
 const within=(e,b)=>e.x>=b.x&&e.x<=b.x+b.w&&e.y>=b.y&&e.y<=b.y+b.h
 const pitBox=n=>center(91+372*n,400,354,220)
 const mode=on=>center(on?352:91,590,244,85)
-const wheelX=198,driftX=957,driftY=605,nitroX=1141,nitroY=578
+const wheelX=198,wheelY=606
+const phone={k:1,x:wheelX,y:wheelY,driftX:957,driftY:605,nitroX:1141,nitroY:578}
+const gripPref='drift.tablet.grip.v1'
+// Use the visible 16:9 playing field in CSS pixels, never the resolution of
+// the backing store. Both input and painting use these same logical centres.
+function deck(m){
+ const w=globalThis.innerWidth||0,h=globalThis.innerHeight||0,short=Math.min(w,h)
+ if(!short||short<600&&!globalThis.document?.documentElement?.classList?.contains('tablet'))return phone
+ const width=Math.min(max(w,h),short*16/9)
+ if(m.deck?.width===width)return m.deck
+ if(m.gripLevel==null){
+   m.gripLevel=.5
+   try{
+     const saved=globalThis.localStorage?.getItem(gripPref)
+     if(saved&&Number.isFinite(+saved))m.gripLevel=clamp(+saved,0,1)
+   }catch{}
+ }
+ // On a 12.1 inch tablet the old drift button was ~63 mm in from
+ // the bezel. Keep both right-hand targets within one thumb's arc.
+ const k=clamp(848/width,.52,.89)
+ const low=720-183*k,high=300+188*k
+ const y=high+(low-high)*m.gripLevel,x=208*k
+ return m.deck={width,x,y,k,high,low,driftX:1280-254*k,driftY:y+6*k,
+   nitroX:1280-124*k,nitroY:y-122*k}
+}
+function adjust(m,d,e,fx){
+ if(m.grip){
+   // Ignore a half-completed gesture after a window or device-mode change.
+   if(m.grip.width!==d.width){m.gripLevel=m.grip.initial;m.grip=m.deck=null;return true}
+   if(m.grip.id===e.id){
+     if(e.type==='up'||e.type==='cancel'){
+       if(e.type==='cancel'){m.gripLevel=m.grip.initial;m.deck=null}
+       else try{globalThis.localStorage?.setItem(gripPref,String(m.gripLevel))}catch{}
+       m.grip=null
+     }else if(e.type==='move'&&Number.isFinite(e.y)){
+       m.gripLevel=clamp(m.grip.initial+(e.y-m.grip.start)/(d.low-d.high),0,1)
+       m.deck=null
+     }
+   }
+   return true
+ }
+ if(d===phone||e.type!=='down'||!Number.isFinite(e.x+e.y)||abs(e.x-d.x)>142*d.k||abs(e.y-d.y-132*d.k)>38*d.k)return false
+ if(m.finger==null&&m.slideId==null){
+   m.grip={id:e.id,width:d.width,start:e.y,initial:m.gripLevel};fx.buzz(8)
+ }
+ return true
+}
+function boost(s,fx){
+ const m=fx.mem,p=s.p[fx.seat]
+ if(p.energy<100||p.boost){
+   m.wait=fx.now+.68;fx.sound('tick');return
+ }
+ m.boostAt=fx.now;fx.buzz(13)
+ return {k:'boost',stage:s.stage}
+}
 const pad=i=>center(i?203:31,540,161,132)
 function control(fx,s,repeat=false){
  const m=fx.mem
@@ -29,6 +83,7 @@ export function touch(s,e,fx){
  // Discard the corresponding local prediction before the first resumed frame.
  if(!m.freeze)m.freeze=on=>{
    if(!on)return
+   if(m.grip){m.gripLevel=m.grip.initial;m.grip=m.deck=null}
    m.finger=m.slideId=m.axle=null;m.steering=[];m.turn=0
    m.pressed=m.changed=-Infinity;m.boostAt=0
  }
@@ -54,6 +109,8 @@ export function touch(s,e,fx){
  }
  if(s.phase!=='race'&&s.phase!=='grid')return
  if(s.finish?.[me])return
+ const d=deck(m),{k,driftX,driftY,nitroX,nitroY}=d
+ if(adjust(m,d,e,fx))return
  const held=m.steering||(m.steering=[])
  if(e.type==='up'||e.type==='cancel'){
    if(m.slideId===e.id)m.slideId=null
@@ -70,28 +127,30 @@ export function touch(s,e,fx){
  if(!Number.isFinite(e.x)||!Number.isFinite(e.y))return
  if(e.type==='down'){
    m.stage=s.stage
-   if(e.x<469&&e.y>451){
+   if(e.x<d.x+271*k&&e.y>d.y-155*k&&(d===phone||e.y<d.y+94*k)){
      // Last press wins when a player rolls a thumb between buttons or uses
      // separate fingers. Releasing it resumes the previously held direction.
      if(held.length>=2||held.some(q=>q.id===e.id))return
      held.push({id:e.id,v:0})
      m.finger=e.id;fx.sound('tap');fx.buzz(7)
-   }else if(hypot(e.x-driftX,e.y-driftY)<94&&hypot(e.x-nitroX,e.y-nitroY)>96){
+   }else if(hypot(e.x-driftX,e.y-driftY)<94*k&&hypot(e.x-nitroX,e.y-nitroY)>96*k){
      if(m.slideId!=null)return
-     m.slideId=e.id;fx.sound('tap');fx.buzz(9)
+     m.slideId=e.id;m.swiped=false;fx.sound('tap');fx.buzz(9)
      return control(fx,s)
-   }else if(hypot(e.x-nitroX,e.y-nitroY)<122&&s.phase==='race'){
-     if(s.p[me].energy<100||s.p[me].boost){
-       m.wait=fx.now+.68;fx.sound('tick');return
-     }
-     m.boostAt=fx.now;fx.buzz(13)
-     return {k:'boost',stage:s.stage}
-   }
+   }else if(hypot(e.x-nitroX,e.y-nitroY)<122*k&&s.phase==='race')return boost(s,fx)
+ }else if(d!==phone&&m.slideId===e.id&&s.phase==='race'){
+   // Cross the inner rim intentionally; drifting continues until lift.
+   const distance=hypot(e.x-nitroX,e.y-nitroY)/k
+   if(distance>99)m.swiped=false
+   if(!m.swiped&&distance<76){m.swiped=true;return boost(s,fx)}
+   return
  }
  const hand=held.find(q=>q.id===e.id)
  if(!hand)return
- const scale=e.x-wheelX
- const v=abs(scale)<12||e.y<395?0:round(clamp(scale/79)*20)/20
+ const scale=(e.x-d.x)/k
+ let v=round(clamp(scale/79)*20)/20
+ if(e.y<d.y-211*k||abs(scale)<(d===phone?12:5))v=0
+ else if(d!==phone&&abs(v)<.15)v=scale<0?-.15:.15
  hand.v=v
  if(m.finger!==e.id||e.type==='move'&&v===m.turn)return
  m.turn=v
@@ -106,7 +165,8 @@ function thumbnail(g,fx,id){
  const m=fx.mem
  if(!m.cards)m.cards=[]
  if(m.cards[id])return m.cards[id]
- const canvas=surface(g,536,272)
+ const density=g.canvas?.width>2100?1.5:1
+ const canvas=surface(g,536*density,272*density)
  if(!canvas)return null
  const ctx=canvas.getContext('2d'),factor=canvas.width/1280
  ctx.scale(factor,factor)
@@ -183,8 +243,9 @@ export function selection(g,s,fx){
  text(g,agreed?rule:cup?'等对手选择杯赛，未配对则进行单场':s.cup[1-i]?'对手想跑杯赛，点「三站杯赛」同意':'双方都选杯赛时，连续挑战三条赛道',625,613,23,agreed?mint:white,'left')
  text(g,vote<0?'选择上面的赛道开始比赛':other<0?'你已选择「'+tracks[vote].name+'」，等待对手':vote===other?'双方都选了「'+tracks[vote].name+'」':'抽取票选赛道中…',625,655,23,'#aebdda','left')
 }
-function direction(g,s,p,i,fx){
+function direction(g,s,p,i,fx,d){
  const m=fx.mem
+ g.save();g.translate(d.x,d.y);g.scale(d.k,d.k);g.translate(-wheelX,-wheelY)
  const current=m.finger!=null?m.turn:fx.now-m.changed<.25?0:p.turn
  for(let n=0;n<2;n++){
    const {x,y,w,h}=pad(n),dir=n?1:-1
@@ -195,9 +256,21 @@ function direction(g,s,p,i,fx){
    arrow(g,x+w/2-dir*17,top+h/2,1.14,on?'#3e92a0':'#92a6cd',dir)
    arrow(g,x+w/2+dir*17,top+h/2,1.14,on?'#15314a':white,dir)
  }
+ if(d!==phone){
+   // Grip under the steering strip. The whole pill is draggable.
+   const a=m.grip?mint:'#dbecff'
+   rect(g,65,711,266,54,'#081632d4',27)
+   for(const dir of [-1,1]){
+     const x=wheelX+dir*100
+     line(g,a,3.5,x-8,732,x,724,x+8,732)
+     line(g,a,3.5,x-8,744,x,752,x+8,744)
+   }
+   text(g,m.grip?'调节中':'键位高度',wheelX,739,23,a)
+ }
  rect(g,74,690,248,5,'#b9d5fb63',2)
  const pos=wheelX+current*109
  rect(g,pos-18,685,36,13,current?mint:white,6)
+ g.restore()
 }
 function dial(g,x,y,r,f,bg,fg){
  dot(g,x,y+6,r+7,'#061126a1')
@@ -209,7 +282,9 @@ function dial(g,x,y,r,f,bg,fg){
    g.strokeStyle=k/32<f?fg:'#485570';g.lineWidth=7;g.beginPath();g.arc(x,y,r-7,a,a+.114);g.stroke()
  }
 }
-function buttons(g,p,i,fx){
+function buttons(g,p,i,fx,d){
+ g.save();g.translate(d.driftX,d.driftY);g.scale(d.k,d.k)
+ const driftX=0,driftY=0,nitroX=(d.nitroX-d.driftX)/d.k,nitroY=(d.nitroY-d.driftY)/d.k
  const m=fx.mem,ready=p.energy>=100&&!p.boost
  const on=m.slideId!=null||p.slide,active=p.bank>=READY
  const charge=p.boost?p.boost/duration(p):p.energy/100
@@ -232,6 +307,7 @@ function buttons(g,p,i,fx){
  bolt(g,nitroX,nitroY-36,.87,ready?'#fffab3':mint)
  text(g,p.boost?'喷射':'氮气',nitroX,nitroY+5,29,white)
  text(g,ready?'就绪':floor(charge*100)+'%',nitroX,nitroY+39,22,ready?'#fff4ac':mint)
+ g.restore()
 }
 const gapText=d=>abs(d)<1?'并驾齐驱':(d<0?'领先 ':'落后 ')+round(abs(d))+' m'
 function meter(g,p,me,s,fx){
@@ -358,9 +434,10 @@ export function hud(g,s,i,fx,p,o){
    return
  }
  // Reveal the outer cars before launch without moving any touch targets.
- const reveal=s.p.length===4&&s.phase==='grid'&&!fx.reduceMotion&&m.finger==null&&m.slideId==null
+ const reveal=s.p.length===4&&s.phase==='grid'&&!fx.reduceMotion&&m.finger==null&&m.slideId==null&&!m.grip
  if(reveal){g.save();g.globalAlpha*=.16+.84*clamp((1.35-s.wait)/1.05,0,1)}
- direction(g,s,p,i,fx);buttons(g,p,i,fx)
+ const d=deck(m)
+ direction(g,s,p,i,fx,d);buttons(g,p,i,fx,d)
  if(reveal)g.restore()
  meter(g,p,me,s,fx)
  if(s.phase==='grid'){

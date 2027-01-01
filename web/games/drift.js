@@ -11,7 +11,7 @@ function draw(g,s,fx){
  }
  if(s.phase==='break'){
    if(m.phase!=='break')fx.sound('bell')
-   m.phase='break';m.finger=m.slideId=null;m.steering=[];m.turn=0
+   m.phase='break';m.grip=null;m.finger=m.slideId=null;m.steering=[];m.turn=0
    intermission(g,s,fx)
    return
  }
@@ -19,7 +19,7 @@ function draw(g,s,fx){
    m.axle=null;m.lastStage=s.stage;m.phase='';m.count=Infinity
    m.items=m.hits=m.perfect=m.pads=m.bursts=m.gates=m.forkUntil=0
    m.prize=m.wait=m.boostAt=m.levelAt=0;m.full=false;m.level=level(s.p[i])
-   if(m.stage!==s.stage){m.finger=m.slideId=null;m.steering=[];m.turn=0;m.changed=-2}
+   if(m.stage!==s.stage){m.grip=null;m.finger=m.slideId=null;m.steering=[];m.turn=0;m.changed=-2}
  }
  if(s.phase==='grid'){
    const n=Math.ceil(s.wait-.05)
@@ -88,6 +88,7 @@ export default {
  rules:['双人联机加入追风、星芒两辆电脑车。双方各选一条赛道，意见不同时抽取一条。单场率先冲线获胜。',
  '赛车自动加速。点按左右箭头换道，横滑可微调。入弯按住漂移，亮起后松手加速。',
  '穿蓝门充 36 点氮气，穿金门立即加速。每过三道门触发 3.2 秒星驰，提速且撞锥不减速。漏门不扣星，每站重计。',
+ '平板可上下拖动方向键下方的「键位高度」。氮气满格后，按住漂移滑向氮气键即可喷射，松手结束漂移。',
  '闪电补充氮气，满格点喷射。最后 600 米行驶充能翻倍。漂移、拾取和里程都会升级引擎。',
  '双方同选杯赛连跑三站，站间可改装。首位玩家冲线后另一位最多还有 15 秒。累计里程更远者胜，同里程用时少者胜。'],
  hint:'蓝门充能，金门加速，集齐三星自动冲刺',
