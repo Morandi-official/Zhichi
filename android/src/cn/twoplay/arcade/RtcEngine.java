@@ -364,22 +364,26 @@ final class RtcEngine {
     // only an upper bound. Never force a minimum, bypass GCC or reseed on
     // reconnect, camera change, rotation or when a second encoder starts.
     private void seedEstimate(){
-        if (!video || busy || hot || camera.height()<720 || camera.fps()<58) return;
+        if (!video || busy || hot || camera.height()<720) return;
         try {
             android.net.ConnectivityManager manager=activity.getSystemService(android.net.ConnectivityManager.class);
-            if (manager==null) return;
-            android.net.Network active=manager.getActiveNetwork();
-            if (active==null) return;
-            android.net.NetworkCapabilities link=manager.getNetworkCapabilities(active);
-            if (link==null || !link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return;
-            boolean fixed=link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-                    (link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
-                     link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
-            int seed=RtcPace.startBps(camera.height(),link.getLinkUpstreamBandwidthKbps(),fixed);
+            int seed=estimateFor(manager,camera.height(),camera.fps());
             if (seed>0) peer.setBitrate(null,seed,null);
         } catch (RuntimeException | LinkageError unavailable) {
             // Missing capabilities and optional native APIs keep WebRTC defaults.
         }
+    }
+
+    static int estimateFor(android.net.ConnectivityManager manager,int height,int fps) {
+        if (manager==null) return 0;
+        android.net.Network active=manager.getActiveNetwork();
+        if (active==null) return 0;
+        android.net.NetworkCapabilities link=manager.getNetworkCapabilities(active);
+        if (link==null || !link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return 0;
+        boolean fixed=link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                (link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                 link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
+        return RtcPace.startBps(height,fps,link.getLinkUpstreamBandwidthKbps(),fixed);
     }
 
     private void read(JSONObject o) {

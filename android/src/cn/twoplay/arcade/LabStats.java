@@ -37,6 +37,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     }
     private final long created=SystemClock.elapsedRealtime();
     long age(){return SystemClock.elapsedRealtime()-created;}
+    final Pulse hwSensor=new Pulse("cameraenc"),hwClock=new Pulse("enctime");
     final Pulse textureClock=new Pulse("texclock");
     final Pulse sensor=new Pulse("sensor"), texture=new Pulse("texture"), source=new Pulse("submit"),
         preview=new Pulse("preview"), decoded=new Pulse("sink"), display=new Pulse("remote"),
@@ -45,10 +46,10 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
         decIn=new Pulse("decin"),decOut=new Pulse("decout");
     final Pulse bIn=new Pulse("browsein"), bOut=new Pulse("browseout"),bDecodeIn=new Pulse("bindec"),
         bDecodeOut=new Pulse("boutdec"),bPresent=new Pulse("bpresent"),bView=new Pulse("bview");
-    final Delay bAge=new Delay("bage"),bLatency=new Delay("blocal");
+    final Delay bAge=new Delay("bage"),bLatency=new Delay("blocal"),bVisible=new Delay("bvisible");
     int bBusy,bSkip;
     long bBytes;
-    final Pulse[] stages={sensor,texture,textureClock,source,encIn,encOut,decIn,decOut,preview,decoded,display,spare,aux,bIn,bOut,bDecodeIn,bDecodeOut,bPresent,bView};
+    final Pulse[] stages={sensor,hwSensor,hwClock,texture,textureClock,source,encIn,encOut,decIn,decOut,preview,decoded,display,spare,aux,bIn,bOut,bDecodeIn,bDecodeOut,bPresent,bView};
     final Delay encode=new Delay("encode"),decode=new Delay("decode"),visible=new Delay("visible");
     final class Delay {
         final String name;
@@ -69,6 +70,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
                 int i=(slot-j)&127;
                 if(keys[i]!=key||at[i]==0)continue;
                 if(now>=at[i]&&count<samples.length)samples[count++]=(int)Math.min(100000000L,(now-at[i])/1000);
+                else unmatched++;
                 at[i]=0;return;
             }
             unmatched++;
@@ -78,6 +80,9 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
             if(count==0&&unmatched==0)return;
             String s="L stage="+name+" n="+count+" unmatched="+unmatched;
             if(count>0){
+                long total=0;
+                for(int i=0;i<count;i++)total+=samples[i];
+                s+=" meanus="+total/count;
                 Arrays.sort(samples,0,count);
                 s+=" p50us="+q(50)+" p95us="+q(95)+" p99us="+q(99)+" maxus="+q(100);
             }
@@ -116,14 +121,15 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     final class Pulse {
         final String name;
         final int[] gaps=new int[90000];
-        int frames,prevCount,p,late,veryLate,worst;
-        long prior,warmPrev;
+        int frames,prevCount,p,late,veryLate,worst,repeated;
+        long prior,warmPrev,total;
         int warmFrames,warmLate,warmVery,warmWorst;
         Pulse(String n){name=n;}
         void tick(){tick(System.nanoTime());}
         synchronized void tick(long ns){
             if(!timed){
                 if(start==0){
+                    if(warmFrames==0)line("PROBE kind=first stage="+name+" age="+age());
                     if(warmPrev>0&&ns>warmPrev){
                         long d=ns-warmPrev;
                         warmWorst=Math.max(warmWorst,(int)Math.min(100000000L,d/1000));
@@ -134,10 +140,11 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
                 }
                 return;
             }
+            if(prior!=0&&ns<=prior){repeated++;return;}
             if(prior!=0&&ns>prior){
                 long value=ns-prior;
                 int us=(int)Math.min(100000000L,value/1000);
-                if(p<gaps.length)gaps[p++]=us;
+                if(p<gaps.length){gaps[p++]=us;total+=us;}
                 if(value>200000000L){
                     late++;
                     if(late<=240)line("HITCH stage="+name+" t="+time()+" gapus="+us);
@@ -155,7 +162,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
                 " gt200="+warmLate+" gt400="+warmVery);
             if(frames==0)return;
             Arrays.sort(gaps,0,p);
-            line("G stage="+name+" n="+frames+" ms="+duration+" gaps="+p+
+            line("G stage="+name+" n="+frames+" ms="+duration+" repeated="+repeated+" gaps="+p+" meanus="+(p>0?total/p:0)+
                     " p50us="+q(50)+" p95us="+q(95)+" p99us="+q(99)+
                     " maxus="+worst+" gt200="+late+" gt400="+veryLate);
         }
@@ -179,7 +186,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     void finish(){
         timed=false;stop=SystemClock.elapsedRealtime();
         for(Pulse p:stages)p.end(stop-start);
-        encode.end();decode.end();visible.end();bAge.end();bLatency.end();
+        encode.end();decode.end();visible.end();bAge.end();bLatency.end();bVisible.end();
         declared(encoderName,true);declared(decoderName,false);
         line("END ms="+(stop-start)+" busy="+bBusy+" skip="+bSkip+" bBytes="+bBytes+" connected="+connections+" disconnect="+drops);
     }

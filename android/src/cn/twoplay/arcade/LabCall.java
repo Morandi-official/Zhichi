@@ -111,6 +111,13 @@ final class LabCall {
         }
         sourcePeer.preferAvc();
         if(link==null)targetPeer.preferAvc();
+        if(seedKbps>0){
+            // Local A/B only. Set an initial estimate once, leaving both
+            // bounds unset and the regular congestion controller in charge.
+            int bps=Math.min(seedKbps*1000,height>=1080?3000000:1800000);
+            boolean ok=sourcePeer.peer.setBitrate(null,bps,null);
+            LabStats.line("SEED bps="+bps+" ok="+(ok?1:0)+" age="+stats.age());
+        }
         if(host||link==null)(host?sourcePeer:targetPeer).offer();
         if(cameraInput){
             CapturerObserver input=source.getCapturerObserver();
@@ -214,13 +221,6 @@ final class LabCall {
             peer=factory.createPeerConnection(config,this);
             if(peer==null)throw new IllegalStateException();
             peer.setAudioRecording(false);
-            if(upstream&&seedKbps>0){
-                // Local A/B only. Set an initial estimate once, leaving both
-                // bounds unset and the regular congestion controller in charge.
-                int bps=Math.min(seedKbps*1000,height>=1080?3000000:1800000);
-                boolean ok=peer.setBitrate(null,bps,null);
-                LabStats.line("SEED bps="+bps+" ok="+(ok?1:0)+" age="+stats.age());
-            }
         }
         void offer(){peer.createOffer(new Step(null,false),new MediaConstraints());}
         final class Step implements SdpObserver {

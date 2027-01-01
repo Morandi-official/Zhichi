@@ -43,7 +43,17 @@ class Check{
   Check c=new Check();NetworkCapabilities a=c.activity.link;
   c.expect(2400000);
   c.h=720;c.expect(1500000);c.h=1080;
-  c.hz=30;c.expect(0);c.hz=60;
+  c.hz=30;c.expect(1500000);
+  c.h=720;c.expect(1500000);
+  c.h=540;c.expect(0);c.h=1080;
+  a.speed=5999;c.expect(0);a.speed=6000;c.expect(1500000);
+  a.speed=80000;a.unmetered=false;c.expect(0);a.unmetered=true;
+  a.wifi=false;c.expect(0);a.wifi=true;
+  a.validated=false;c.expect(0);a.validated=true;
+  c.hot=true;c.expect(0);c.hot=false;
+  c.busy=true;c.expect(0);c.busy=false;
+  c.video=false;c.expect(0);c.video=true;
+  c.hz=24;c.expect(0);c.hz=0;c.expect(0);c.hz=45;c.expect(0);c.hz=60;
   c.hot=true;c.expect(0);c.hot=false;
   c.busy=true;c.expect(0);c.busy=false;
   c.video=false;c.expect(0);c.video=true;

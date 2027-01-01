@@ -35,11 +35,12 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
     private final int target;
     private final Runnable error;
     private final int callRate;
-    private final boolean local;
+    private final boolean local,clocked;
+    private long lastPts;
     private BtEncoder encoder;
     private volatile boolean closed;
     private boolean force=true,logged;
-    private int seq,limit;
+    private int limit;
     private Surface surface;
     private SurfaceTexture owned;
     private MediaCodec decoder;
@@ -50,9 +51,9 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
         final long pts;
         Packet(byte[] data,long pts){this.data=data;this.pts=pts;}
     }
-    LabBrowse(FrameLayout root,LabStats stats,int rate,int fps,boolean local,Runnable error){
+    LabBrowse(FrameLayout root,LabStats stats,int rate,int fps,boolean local,boolean clocked,Runnable error){
         this.root=root;this.stats=stats;this.error=error;
-        this.callRate=rate;this.target=fps;this.local=local;
+        this.callRate=rate;this.target=fps;this.local=local;this.clocked=clocked;
         thread.start();worker=new Handler(thread.getLooper());
         view=new TextureView(root.getContext());
         view.setSurfaceTextureListener(this);
@@ -74,7 +75,13 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
         if(!closed)failed();
         return s!=owned;
     }
-    @Override public void onSurfaceTextureUpdated(SurfaceTexture s){if(!closed)stats.bView.tick();}
+    @Override public void onSurfaceTextureUpdated(SurfaceTexture s){
+        if(closed)return;
+        long at=System.nanoTime();
+        stats.bView.tick(at);
+        // Match the actual updated texture by its PTS, without reading pixels.
+        if(stats.timed)stats.bVisible.leave(s.getTimestamp()/1000L,at);
+    }
     @Override public void ready(){
         if(closed)return;
         LabStats.line("BROWSE w="+encoder.width+" h="+encoder.height+" capacity="+encoder.capacity+
@@ -117,13 +124,18 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
             logged=true;
         }
         stats.bOut.tick();
-        long pts=++seq*1000000L/target;
+        long n=System.nanoTime();
+        long started=n-age*1000000L;
+        // Use one monotonic time base. A sequential synthetic PTS with zero
+        // origin is not a clock reading, even in onFrameRendered.
+        long pts=Math.max(lastPts+1,started/1000L+(clocked?65000L:0L));
+        lastPts=pts;
         if(stats.timed){
-            long n=System.nanoTime();
             if(raw!=null)stats.bBytes+=raw.length;
             stats.bAge.enter(pts,n-age*1000000L);
             stats.bAge.leave(pts,n);
-            stats.bLatency.enter(pts,n-age*1000000L);
+            stats.bLatency.enter(pts,started);
+            stats.bVisible.enter(pts,started);
         }
         if(!local)return;
         Packet packet=new Packet(raw==null?Base64.decode(text,Base64.NO_WRAP):raw,pts);
@@ -140,8 +152,9 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
                     decoder.configure(format,surface,null,0);
                     decoder.setOnFrameRenderedListener((codec,stamp,at)->{
                         if(!closed&&stats.timed){
-                            stats.bPresent.tick(at);
-                            stats.bLatency.leave(stamp,at);
+                            long delivered=System.nanoTime();
+                            stats.bPresent.tick(delivered);
+                            stats.bLatency.leave(stamp,delivered);
                         }
                     },worker);
                     decoder.start();
@@ -169,7 +182,11 @@ final class LabBrowse implements BtEncoder.Listener,Choreographer.FrameCallback,
         }
         @Override public void onOutputBufferAvailable(MediaCodec c,int i,MediaCodec.BufferInfo info){
             if(closed)return;
-            try{stats.bDecodeOut.tick();c.releaseOutputBuffer(i,true);}catch(RuntimeException e){failed();}
+            try{
+                stats.bDecodeOut.tick();
+                if(clocked)c.releaseOutputBuffer(i,info.presentationTimeUs*1000L);
+                else c.releaseOutputBuffer(i,true);
+            }catch(RuntimeException e){failed();}
         }
         @Override public void onOutputFormatChanged(MediaCodec c,MediaFormat f){}
         @Override public void onError(MediaCodec c,MediaCodec.CodecException ex){failed();}

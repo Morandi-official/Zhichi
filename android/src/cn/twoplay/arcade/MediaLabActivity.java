@@ -81,17 +81,17 @@ public final class MediaLabActivity extends Activity {
         if(MediaLabDriver.active==null){finish();return;}
         try{
             scenario=opt("mode");
-            if(!scenario.matches("camera|high|front|frontdual|speedcall|speeddual|pure|mini|share|music|flash|rotate|resume|soak|browse|sender")){
+            if(!scenario.matches("camera|high|sdr|front|frontdual|frontrotate|frontmusic|frontleave|speedcall|speeddual|pure|mini|share|music|flash|rotate|resume|soak|browse|sender")){
                 fail("mode");return;
             }
             fastCall=scenario.matches("speedcall|speeddual");
-            frontCall=fastCall||scenario.matches("front|frontdual");
-            pairedLoad=scenario.matches("frontdual|speeddual|browse|sender");
-            if((frontCall||scenario.matches("camera|high"))&&(!opt("bridge").isEmpty()||"1".equals(opt("stamp")))){
+            frontCall=fastCall||scenario.matches("front|frontdual|frontrotate|frontmusic|frontleave");
+            pairedLoad=scenario.matches("frontdual|frontleave|speeddual|browse|sender");
+            if((frontCall||scenario.matches("camera|high|sdr"))&&(!opt("bridge").isEmpty()||"1".equals(opt("stamp")))){
                 fail("private");return;
             }
             seconds=Math.max(5,Math.min(1260,Integer.parseInt(opt("seconds"))));
-            if(scenario.matches("camera|high"))seconds=Math.min(seconds,90);
+            if(scenario.matches("camera|high|sdr"))seconds=Math.min(seconds,90);
             height=opt("size").equals("720")?720:1080;
             rate=opt("rate").matches("30|60|90|120|144")?Integer.parseInt(opt("rate")):30;
             if("camera".equals(scenario)||frontCall&&!fastCall)rate=Math.min(rate,60);
@@ -114,7 +114,7 @@ public final class MediaLabActivity extends Activity {
             requestRate();
             RtcEngine.initialize(this);
             egl=EglBase.create();
-            if(frontCall||scenario.matches("camera|high")){
+            if(frontCall||scenario.matches("camera|high|sdr")){
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 title.setText(frontCall?"Front camera loopback on this device only":"Front camera timing only\nNo preview, recording or transmission");
                 if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
@@ -153,7 +153,7 @@ public final class MediaLabActivity extends Activity {
         if(paused||!hasFocus){main.postDelayed(this::openCamera,150);return;}
         try{
             main.postDelayed(guard,15000);
-            if(fastCall||"high".equals(scenario)){
+            if(fastCall||scenario.matches("high|sdr")){
                 high=new LabHighSpeed(stats,main,egl.getEglBaseContext(),()->{
                     if(fastCall)startCall();else ready();
                 },()->fail("high"));
@@ -161,7 +161,7 @@ public final class MediaLabActivity extends Activity {
                     LabCall c=call;
                     if(c!=null)c.onCameraFrame(f,rate<120);
                 };
-                high.open(this,height);
+                high.open(this,height,fastCall?"":opt("path"),"sdr".equals(scenario),rate);
                 return;
             }
             camera=new RtcCamera(this,main,egl.getEglBaseContext(),new CapturerObserver(){
@@ -188,18 +188,30 @@ public final class MediaLabActivity extends Activity {
             window.remoteUpdate=stats.display::tick;
             window.previewUpdate=stats.preview::tick;
             window.meter(true);
-            boolean small=pairedLoad||scenario.matches("mini|share|music|flash|rotate");
-            if(pairedLoad||scenario.matches("share|flash|music|rotate")){
+            boolean small=pairedLoad||scenario.matches("mini|share|music|flash|rotate|frontrotate|frontmusic");
+            if(pairedLoad||scenario.matches("share|flash|music|rotate|frontrotate|frontmusic")){
                 workload=new Motion(this);
                 root.addView(workload,new FrameLayout.LayoutParams(-1,-1));
             }
             layoutCall(small);
-            if("music".equals(scenario))playerSurface();
+            if(scenario.matches("music|frontmusic"))playerSurface();
             call=new LabCall(stats,egl.getEglBaseContext(),window,height*16/9,height,rate,
                 this::ready,()->fail("rtc"));
             call.cameraInput=frontCall;
             if(opt("seed").matches("450|650|850|900|1200|1500|1800|2400|3000"))
                 call.seedKbps=Integer.parseInt(opt("seed"));
+            if(!opt("policy").isEmpty()){
+                int seed=0;
+                try{
+                    if("device".equals(opt("policy")))
+                        seed=RtcEngine.estimateFor(getSystemService(android.net.ConnectivityManager.class),height,rate);
+                    else if("fixed".equals(opt("policy"))||"metered".equals(opt("policy")))
+                        seed=RtcPace.startBps(height,rate,12000,"fixed".equals(opt("policy")));
+                    else{fail("policy");return;}
+                }catch(RuntimeException|LinkageError unavailable){seed=0;}
+                LabStats.line("PROBE kind=policy bps="+seed);
+                call.seedKbps=seed/1000;
+            }
             call.preview=!"0".equals(opt("preview"));
             call.stamp="1".equals(opt("stamp"))&&"pure".equals(scenario);
             call.observe=!"plain".equals(opt("profile"));
@@ -267,7 +279,7 @@ public final class MediaLabActivity extends Activity {
         LabStats.line("READY ok=1 age="+stats.age());
         if(call!=null&&workload!=null)call.configure(true);
         if(pairedLoad){
-            browse=new LabBrowse(root,stats,rate,browseRate,!"sender".equals(scenario),()->fail("browse"));
+            browse=new LabBrowse(root,stats,rate,browseRate,!"sender".equals(scenario),"clocked".equals(opt("path")),()->fail("browse"));
         }
         main.postDelayed(()->{
             if(stopped)return;
@@ -276,7 +288,7 @@ public final class MediaLabActivity extends Activity {
             if(call!=null&&call.link!=null)call.link.window(seconds);
             if(call!=null)call.sample(0);
             main.postAtTime(this::sample,origin+1000);
-            if("rotate".equals(scenario)){
+            if(scenario.matches("rotate|frontrotate")){
                 int[] seq={0,8,1,0,8,1};
                 for(int k=0;k<seq.length;k++){
                     final int orientation=seq[k];
@@ -295,7 +307,7 @@ public final class MediaLabActivity extends Activity {
                     },2200);
                 },origin+seconds*1000L/3);
             }
-            if(scenario.matches("share|music|flash")){
+            if(scenario.matches("share|music|flash|frontmusic|frontleave")){
                 main.postAtTime(this::leaveShare,origin+seconds*700L);
             }
         },3000);
@@ -303,6 +315,7 @@ public final class MediaLabActivity extends Activity {
     private void leaveShare(){
         if(stopped||call==null)return;
         LabStats.line("EVENT t="+stats.time()+" kind=leave");
+        if(browse!=null){browse.stop();browse=null;}
         if(player!=null){
             window.musicSurface(null,0,0);
             root.removeView(player);
