@@ -57,7 +57,8 @@
     </div>
     <div class="shelf-wrapper" ref="shelfWrapper">
       <div v-if="isSearching" class="search-more">
-        <span>已查 {{searchInfo.done}} / {{searchInfo.total}} 个书源</span>
+        <span v-if="!searchInfo.total">当前没有启用的书源，请点「书源」选择</span>
+        <span v-else>已查 {{searchInfo.done}} / {{searchInfo.total}} 个书源</span>
         <el-button v-if="!searchInfo.loading&&searchInfo.done<searchInfo.total" size="small" @click="runSearch(true)">搜索更多书源</el-button>
         <el-button link @click="searchWord=''">返回书架</el-button>
       </div>
@@ -80,7 +81,7 @@ import { useBookStore } from '@/store'
 import { expanded } from '@/hooks/fullscreen'
 import { useLoading } from '@/hooks/loading'
 import { Search as SearchIcon } from '@element-plus/icons-vue'
-import API,{cancelSearch,searchInfo} from '@api'
+import API,{cancelSearch,searchInfo,searchSources} from '@api'
 import {session,status,shelfVersion,source,pull,leave,live} from '@/api/session'
 import type {Book,SeachBook} from '@/book'
 const store = useBookStore()
@@ -123,6 +124,16 @@ watchEffect(() => {
   })
 })
 watch(searchWord,()=>{cancelSearch();isSearching.value=false;closeLoading()})
+// Session refreshes also update provider metadata when the shelf revision
+// did not change. Discard the previous result list and pending requests,
+// without silently sending an old search term to newly imported providers.
+watch(()=>searchSources.value.join(','),plan=>{
+  if(!isSearching.value||plan===searchInfo.value.plan)return
+  cancelSearch()
+  isSearching.value=false
+  store.clearSearchBooks()
+  ElMessage.info('书源已更新，请重新搜索')
+})
 onBeforeUnmount(cancelSearch)
 const searchBook=()=>runSearch(false)
 function runSearch(more:boolean){

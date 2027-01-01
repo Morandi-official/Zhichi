@@ -52,24 +52,24 @@ class Case(unittest.TestCase):
         self.api('login',dict(code='bad'),status=401)
         self.api('login',dict(code=self.keys[0]),status=403,h={'Origin':'https://unrelated.invalid'})
         self.api('login',dict(code=self.keys[0]),status=403,h={'X-Reader':'0'})
-        self.api('search',dict(key='a',source=70),status=401)
+        self.api('search',dict(key='a',source=1),status=401)
         self.api('session',status=401)
         self.api('session',status=403,h={'Host':'untrusted.example'})
     def test_loop(self):
         code=self.keys[0].lower()
         u=self.api('login',dict(code=code[:4]+'-'+code[4:]))
-        c=u['cookie'];self.assertEqual(len(u['sources']),73)
+        c=u['cookie'];self.assertEqual(len(u['sources']),len(engine.sources()))
         c2=self.api('login',dict(code=self.keys[1]))['cookie']
         self.assertNotEqual(u['user'],self.api('session',cookie=c2)['user'])
-        self.api('toc',dict(source=70,url='https://bad.invalid'),c,400)
+        self.api('toc',dict(source=1,url='https://bad.invalid'),c,400)
         self.api('search',dict(source=True,key='A'),c,400)
-        r=self.api('search',dict(key='a',source=70),c)['results'][0]
-        b=dict(source=70,url=r['url'])
+        r=self.api('search',dict(key='a',source=1),c)['results'][0]
+        b=dict(source=1,url=r['url'])
         self.api('toc',b,c2,403)
-        self.api('toc',dict(b,source=71),c,403)
+        self.api('toc',dict(b,source=2),c,403)
         self.api('chapter',b,c,403)
         i=self.api('toc',b,c)['chapters'][0]
-        self.assertEqual(self.api('chapter',dict(source=70,url=i['url']),c)['text'],'合成正文')
+        self.assertEqual(self.api('chapter',dict(source=1,url=i['url']),c)['text'],'合成正文')
         a=dict(revision=0,state=dict(shelf=[dict(b,id='b',name='书',progress=.52)],settings={'size':22}))
         self.assertEqual(self.api('save',a,c)['revision'],1)
         self.assertEqual(self.api('save',a,c)['revision'],1)

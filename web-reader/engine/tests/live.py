@@ -39,9 +39,9 @@ def check(i,as_import=False):
         kw={}
         if as_import:
             phase='import'
-            item=engine.import_rule(engine._RULES[i-1])
+            item=engine.import_rule(engine._RULES[i])
             assert item==engine.import_rule(item['rule']) and item['web']
-            sid=10000+i
+            sid=engine.LEGACY_COUNT+1  # each probe owns an independent custom source
             kw['custom']=item['rule']
             phase='search'
         rows=engine.search(sid,query,timeout=15,**kw)

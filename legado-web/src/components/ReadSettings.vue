@@ -7,6 +7,13 @@
     <div class="settings-title">设置<el-button link type="primary" @click="store.setReadSettingsVisible(false)">完成</el-button></div>
     <div class="setting-list">
       <ul>
+        <li class="infinite-loading turn-mode">
+          <i>翻页方式</i>
+          <button class="infinite-loading-item" :aria-pressed="store.config.paged"
+            :class="{selected:store.config.paged}" @click="setPaged(true)">左右翻页</button>
+          <button class="infinite-loading-item" :aria-pressed="!store.config.paged"
+            :class="{selected:!store.config.paged}" @click="setPaged(false)">上下滚动</button>
+        </li>
         <li class="theme-list">
           <i>阅读主题</i>
           <span
@@ -146,7 +153,7 @@
             </div>
           </div>
         </li>
-        <li class="infinite-loading">
+        <li v-if="!store.config.paged" class="infinite-loading">
           <i>无限加载</i>
           <span
             class="infinite-loading-item"
@@ -208,6 +215,11 @@ import API from '@api'
 import { useDebounceFn } from '@vueuse/shared'
 
 const store = useBookStore()
+function setPaged(value:boolean) {
+  if(store.config.paged===value)return
+  store.config.paged=value
+  API.saveReadConfig(store.config)
+}
 const saveConfigDebounce = useDebounceFn(
   () => API.saveReadConfig(store.config),
   500,
@@ -610,4 +622,6 @@ const lessAutoPageSpeed = () => {
  .settings-wrapper .setting-list ul li .resize span{flex:1;min-width:0}
  .settings-wrapper .setting-list ul .font-list .font-item{margin-right:6px;max-width:54%}
 }
+.settings-wrapper .setting-list ul li.turn-mode {margin:0 0 16px}
+.turn-mode button{color:inherit;box-sizing:border-box;padding:0}
 </style>

@@ -14,7 +14,15 @@ const ok=<T>(data:T)=>({data:{data,isSuccess:true,errorMsg:''}})
 const fail=<T>(data:T,e:unknown)=>({data:{data,isSuccess:false,errorMsg:(e as Error).message||'暂时无法获取章节'}})
 const found=new Map<string,Novel>()
 const lists=new Map<string,BookChapter[]>()
-export const searchInfo=ref({done:0,total:0,loading:false})
+// A retired or missing single-source selection falls back to the enabled
+// list. Explicitly disabled sites must never be re-enabled by that fallback.
+const priority=[1,1001,44,1002,7,15,50,1003,2,8,18,27]
+export const searchSources=computed(()=>{
+  if(selected.value)return [selected.value.id]
+  const active=new Set(session.value.sources.filter(enabled).map(s=>s.id))
+  return [...new Set([...priority.filter(id=>active.has(id)),...active])]
+})
+export const searchInfo=ref({done:0,total:0,loading:false,plan:''})
 let current:AbortController|undefined
 let waiting:number[]=[]
 function hash(s:string){
@@ -57,11 +65,8 @@ async function search(query:string,receive:(s:SeachBook[])=>void,finish:()=>void
   const run=current=new AbortController()
   if(!more){
     found.clear()
-    const primary=/^[a-z]/i.test(query)?[73,47,46,55]:
-      [1,44,50,7,8,15,53,51,2,3,19,21,32,52,28,14,30,67]
-    const all=[...new Set([...primary,...session.value.sources.map(s=>s.id)])].filter(id=>enabled(source(id)))
-    waiting=selected.value?[selected.value.id]:all
-    searchInfo.value={loading:true,total:waiting.length,done:0}
+    waiting=[...searchSources.value]
+    searchInfo.value={loading:true,total:waiting.length,done:0,plan:waiting.join(',')}
   }
   searchInfo.value.loading=true
   let budget=more?12:6
@@ -72,7 +77,7 @@ async function search(query:string,receive:(s:SeachBook[])=>void,finish:()=>void
       try{
         if(!enabled(source(id)))continue
         const data=await request<{results:Link[]}>('search',{key:query,source:id},run.signal)
-        if(run.signal.aborted)return
+        if(run.signal.aborted||!enabled(source(id)))return
         const list:SeachBook[]=[]
         for(const item of data.results){
           const ident=session.value.state.shelf.find(b=>b.url===item.url&&b.source===id)?.id||

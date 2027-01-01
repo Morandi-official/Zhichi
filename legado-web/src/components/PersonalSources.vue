@@ -27,6 +27,7 @@
 <script setup lang="ts">
 import {flush,pull,enabled,request,selected,session,touch,type Entry} from '@/api/session'
 const open=ref(false),importing=ref(false),busy=ref(false),text=ref(''),error=ref(''),filter=ref('')
+watch(open,v=>{if(v)void pull()})
 const visible=computed(()=>session.value.sources.filter(s=>!s.retired).sort((a,b)=>Number(!!b.custom)-Number(!!a.custom)))
 const filtered=computed(()=>visible.value.filter(s=>(s.name+' '+s.host).toLowerCase().includes(filter.value.toLowerCase())))
 const emit=defineEmits(['change'])

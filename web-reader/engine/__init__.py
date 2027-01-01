@@ -1,4 +1,4 @@
-"""Pinned MD3 ci.179 search, book catalogue and chapter extraction.
+"""Pinned MD3 search, book catalogue and chapter extraction.
 
 The HTTP tier must sign and bind returned links to their source ID and purpose.
 User rules are untrusted and revalidated on every lookup. Include the user
@@ -18,7 +18,7 @@ from .parser import evaluate
 from .transport import SourceError, checked, fetch, remaining, search_request
 
 __all__ = ['sources','search','toc','chapter','SourceError','import_rule','validate_link']
-DIGEST = '88f35215ae850c575b7c5c5d282a109f097ae7dc9efcc8f6afc7bc2ba1485380'
+DIGEST = 'e932fcba5e61e80d80e9237f89a4c0a2aeaf1897116d8c2e487b3ba08431912d'
 
 
 def _load():
@@ -28,7 +28,14 @@ def _load():
     return json.loads(data)
 
 
-_RULES = _load()
+# 1..73 and 74..573 are part of existing signed links and can never
+# be reassigned. Only Android's on-disk ordinal is contiguous.
+LEGACY_COUNT = 73
+EXTRA_FIRST = 1001
+def preset_id(ordinal):
+    return ordinal if ordinal <= LEGACY_COUNT else EXTRA_FIRST + ordinal - LEGACY_COUNT - 1
+
+_RULES = {preset_id(i): row for i, row in enumerate(_load(), 1)}
 # No wildcard subdomains. These sites use one host for search and another for books.
 _PEERS = {2:{'www.sudugu520.com'},5:{'www.kanxiaoshuo.org'},
           22:{'wap.x36sfw.com'},28:{'z.jiugangbi.com'},36:{'www.cuoceng.org'},65:{'www.ihuaben.com'}}
@@ -36,20 +43,20 @@ _PEERS = {2:{'www.sudugu520.com'},5:{'www.kanxiaoshuo.org'},
 
 def sources():
     return [dict(id=i,name=r['bookSourceName'],host=urlsplit(r['bookSourceUrl']).hostname)
-            for i,r in enumerate(_RULES,1)]
+            for i,r in _RULES.items()]
 
 
 def _rule(sid,custom=None):
     if custom is not None:
-        if type(sid)!=int or sid<=len(_RULES):
+        if type(sid)!=int or not LEGACY_COUNT < sid <= 573:
             raise SourceError('bad_source','请选择一个可用书源')
         item=import_rule(custom)
         if not item['web']:
             raise SourceError('unsupported',item['reason'])
         return item['rule'],ScopedHosts([item['host']])
-    if type(sid)!=int or not 1<=sid<=len(_RULES):
+    if type(sid)!=int or sid not in _RULES:
         raise SourceError('bad_source','请选择一个可用书源')
-    rule = _RULES[sid-1]
+    rule = _RULES[sid]
     return rule, {urlsplit(rule['bookSourceUrl']).hostname}.union(_PEERS.get(sid,()))
 
 

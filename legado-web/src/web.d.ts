@@ -3,6 +3,7 @@ export type webReadConfig = {
   font: number
   fontSize: number
   readWidth: number
+  paged: boolean
   infiniteLoading: boolean
   customFontName: string
   jumpDuration: number

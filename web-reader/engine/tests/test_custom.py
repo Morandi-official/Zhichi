@@ -9,7 +9,7 @@ from urllib.parse import quote
 import engine
 from engine import transport as tr
 
-SID=10001
+SID=74
 HOST='https://books.example.org'
 BOOK=HOST+'/b/42'
 CHAPTER=BOOK+'/1'
@@ -56,13 +56,16 @@ class ImportTests(unittest.TestCase):
     def test_import_does_not_extend_builtins_or_override_another_source(self):
         raw=example()
         with patch.object(tr,'_request') as req:
-            for sid in [1,73,True,'10001',74.0,-1,0]:
+            for sid in [1,73,574,1000,1001,True,'74',74.0,-1,0]:
                 self.assertRaises(engine.SourceError,engine.search,sid,'春',custom=raw)
             self.assertRaises(engine.SourceError,engine.search,SID,'春')
             self.assertRaises(engine.SourceError,engine.validate_link,SID,BOOK)
             self.assertRaises(engine.SourceError,engine.validate_link,SID,BOOK,example(bookSourceUrl='https://other.example.org'))
             req.assert_not_called()
-        self.assertEqual(len(engine.sources()),73)
+        for sid in (74,573):
+            self.assertEqual(engine.validate_link(sid,BOOK,raw),BOOK)
+        self.assertTrue(all(not (74<=s['id']<=573) for s in engine.sources()))
+        self.assertGreaterEqual(len(engine.sources()),73)
 
     def test_unsupported_safe_selectors_are_never_executed_or_mirrored(self):
         for selector in ('//div[@id="content"]/text()','$.items[0].text','#body@html##删掉',

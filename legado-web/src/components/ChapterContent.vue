@@ -13,7 +13,7 @@
 <script setup lang="ts">
 import { isLegadoUrl } from '@/utils/utils'
 import type { ReaderWebParagraph } from '@api'
-import { paragraphAtPosition } from '@/utils/chapterProgress'
+import { paragraphAtPosition, scrollToOffset } from '@/utils/chapterProgress'
 import jump from '@/plugins/jump'
 import type { webReadConfig } from '@/web'
 
@@ -37,7 +37,9 @@ const scrollToReadedLength = (length: number) => {
   const paragraphIndex = paragraphAtPosition(props.contents, length)
   if (paragraphIndex === -1) return
   nextTick(() => {
-    jump(paragraphRef.value![paragraphIndex], {
+    const row=paragraphRef.value?.[paragraphIndex]
+    if(!row?.isConnected||scrollToOffset(row,length))return
+    jump(row, {
       duration: 0,
     })
   })

@@ -2,7 +2,7 @@
 The Android cursor facade delegates to Python's actual SQLite engine.
 No accounts, remote services or downloaded novel content are used.
 """
-import os
+import os, re
 import sys
 import sqlite3
 import subprocess
@@ -25,6 +25,7 @@ public class Cursor implements AutoCloseable{
  private final JSONArray rows;
  private int i=-1;
  public Cursor(JSONArray a){rows=a;}
+ public int getColumnCount(){return row().length();}
  public boolean moveToNext(){return ++i<rows.length();}
  public boolean moveToFirst(){i=0;return rows.length()!=0;}
  private JSONArray row(){return rows.optJSONArray(i);}
@@ -78,6 +79,7 @@ public class b {
 'cn.twoplay.arcade.ReaderSeeds':"""
 import java.nio.file.*;
 class ReaderSeeds{
+ static boolean retired(int n){for(int id:new int[]{RETIRED})if(n==id)return true;return false;}
  static byte[] read(String file)throws Exception{return Files.readAllBytes(Paths.get("seeds.json"));}
 }
 """,
@@ -88,24 +90,28 @@ import android.database.sqlite.SQLiteDatabase;
 public class Check{
  public static void main(String[] args)throws Exception{
   Application app=new Application();
+  ReaderLibrary.SourceGuard guard=null;
   String raw;
   while((raw=SQLiteDatabase.in.readLine())!=null){
    JSONObject cmd=new JSONObject(raw);
    boolean ok=true;
    if(cmd.has("prior")){
-    try{ReaderLibrary.merge(app,cmd.getJSONObject("prior"),cmd.getJSONObject("change"));}
+    try{ReaderLibrary.merge(app,cmd.getJSONObject("prior"),cmd.getJSONObject("change"),guard);}
     catch(ReflectiveOperationException e){
      if(!cmd.optBoolean("rollback"))throw e;
      ok=false;
     }
    }
-   System.out.println(ReaderLibrary.snapshot(app).put("ok",ok));
+   guard=new ReaderLibrary.SourceGuard();
+   System.out.println(ReaderLibrary.snapshot(app,guard).put("ok",ok));
    System.out.flush();
   }
  }
 }
 """
 }
+retired=re.search(r'RETIRED=\{([0-9,]+)\}',(a/'ReaderSeeds.java').read_text()).group(1)
+java['cn.twoplay.arcade.ReaderSeeds']=java['cn.twoplay.arcade.ReaderSeeds'].replace('RETIRED',retired)
 def bridge(d):
     src=[str(a/'ReaderLibrary.java')]
     for name,body in java.items():
@@ -125,7 +131,8 @@ def main(d):
     for row in json.loads(seeds):
         values=[row['bookSourceUrl'],row['bookSourceName'],row['customOrder'],row['searchUrl']]
         values.extend(json.dumps(row.get(k)) for k in ('ruleSearch','ruleBookInfo','ruleToc','ruleContent'))
-        db.execute('INSERT INTO book_sources(bookSourceUrl,bookSourceName,customOrder,searchUrl,ruleSearch,ruleBookInfo,ruleToc,ruleContent,bookSourceType,lastUpdateTime,respondTime,weight)VALUES(?,?,?,?,?,?,?,?,0,0,0,0)',values)
+        values.extend([row.get('bookSourceGroup'),row.get('bookSourceComment')])
+        db.execute('INSERT INTO book_sources(bookSourceUrl,bookSourceName,customOrder,searchUrl,ruleSearch,ruleBookInfo,ruleToc,ruleContent,bookSourceGroup,bookSourceComment,bookSourceType,lastUpdateTime,respondTime,weight,enabledExplore,enabledCookieJar)VALUES(?,?,?,?,?,?,?,?,?,?,0,0,0,0,0,0)',values)
     src='https://m.jjwxc.net'
     url=src+'/book2/1'
     db.execute('INSERT INTO book_groups(groupId,groupName,[order],isPrivate) VALUES(1,"hidden",1,1)')
@@ -148,6 +155,10 @@ def main(d):
     try:
         initial=rpc()
         assert initial['skipped']==0 and initial['sources']==[] and len(initial['books'])==1,initial
+        inactive=set(map(int,retired.split(',')))
+        known=[r['bookSourceUrl'] for i,r in enumerate(json.loads(seeds),1) if i not in inactive]
+        assert initial['sourceFlags']==dict.fromkeys(known,True)
+        assert src not in initial['sourceFlags']
         b=initial['books'][0]
         m=b['bookmarks'][0]
         assert b['url']==url and b['position']==52 and m['note']=='mine' and len(b['bookmarks'])==1
@@ -167,6 +178,50 @@ def main(d):
         assert db.execute('SELECT customTag FROM books WHERE bookUrl=?',(url,)).fetchone()==('mine',)
         assert db.execute('SELECT tocUrl,originName,type FROM books WHERE name="云端书"').fetchone()==('','云书源',8)
         assert s==rpc(prior=s,change=change)
+        personal=safe['bookSourceUrl']
+        preset=known[0]
+        unknown='https://unknown.example.net'
+        def flags(prior,bits):
+            return rpc(prior=prior,change=dict(books=[],sourceFlags=bits))
+        assert s['sourceFlags'][personal]
+        old=flags(s,{personal:False,preset:False,src:False,unknown:True})
+        assert not old['sourceFlags'][personal] and not old['sourceFlags'][preset]
+        assert db.execute('SELECT enabled FROM book_sources WHERE bookSourceUrl=?',(src,)).fetchone()==(1,)
+        assert not db.execute('SELECT 1 FROM book_sources WHERE bookSourceUrl=?',(unknown,)).fetchone()
+        assert rpc(prior=old,change=dict(books=[]))==old
+        assert flags(old,{preset:"true",personal:1})==old
+        # A malformed book in the same transaction rolls the flag update back.
+        bad=rpc(prior=old,change=dict(books=[1],sourceFlags={preset:True}),rollback=True)
+        assert not bad['ok'] and not bad['sourceFlags'][preset]
+        # The current DB now has a secret, or the user edited a selector in flight.
+        original,=db.execute('SELECT ruleContent FROM book_sources WHERE bookSourceUrl=?',(preset,)).fetchone()
+        db.execute('UPDATE book_sources SET loginCheckJs="private" WHERE bookSourceUrl=?',(personal,))
+        db.execute('UPDATE book_sources SET ruleContent=? WHERE bookSourceUrl=?',(json.dumps(dict(content='p@text',webJs='run')),preset))
+        edited=flags(old,{personal:True,preset:True})
+        assert personal not in edited['sourceFlags'] and preset not in edited['sourceFlags']
+        assert not db.execute('SELECT enabled FROM book_sources WHERE bookSourceUrl IN (?,?) AND enabled=1',(personal,preset)).fetchall()
+        db.execute('UPDATE book_sources SET loginCheckJs=NULL WHERE bookSourceUrl=?',(personal,))
+        db.execute('UPDATE book_sources SET ruleContent=? WHERE bookSourceUrl=?',(original,preset))
+        old=rpc()
+        db.execute('UPDATE book_sources SET enabled=1 WHERE bookSourceUrl=?',(personal,))
+        now=flags(old,{personal:False})
+        assert now['sourceFlags'][personal]
+        s=flags(now,{preset:True})
+        assert s['sourceFlags'][preset]
+        # A matching rule in the server response cannot overwrite an in-flight
+        # deletion. Trailing slash aliases are never toggled ambiguously.
+        db.execute("INSERT INTO book_sources(bookSourceUrl,bookSourceName,bookSourceType,lastUpdateTime,respondTime,weight) VALUES(?, 'alias',0,0,0,0)",(personal+'/',))
+        alias=flags(s,{personal:False})
+        assert personal not in alias['sourceFlags']
+        assert db.execute('SELECT enabled FROM book_sources WHERE bookSourceUrl=?',(personal,)).fetchone()==(1,)
+        db.execute('DELETE FROM book_sources WHERE bookSourceUrl=?',(personal+'/',))
+        s=rpc()
+        db.execute('DELETE FROM book_sources WHERE bookSourceUrl=?',(personal,))
+        missing=rpc(prior=s,change=dict(books=[],sources=[safe],sourceFlags={personal:True}))
+        assert personal not in missing['sourceFlags'] and not missing['sources']
+        s=rpc(prior=missing,change=dict(books=[],sources=[safe]))
+        assert s['sourceFlags'][personal]
+        print('PASS public preset + personal flags, unknown/retired, legacy response, late edits, credentials and rollback')
         notes=dict(books=[dict(changed,bookmarks=[dict(m,note='web')])])
         updated=rpc(prior=s,change=notes)
         assert updated['books'][0]['bookmarks'][0]['note']=='web'
@@ -187,7 +242,7 @@ def main(d):
         assert invalid['books'][0]['position']==901 and not invalid['ok']
         db.execute("UPDATE book_sources SET header='example' WHERE bookSourceUrl=?",(safe['bookSourceUrl'],))
         assert rpc()['sources']==[]
-        print('PASS native v137: 73 builtins, privacy, empty merge, new book/source, progress, marks, duplicate, concurrent write, rollback')
+        print('PASS native v137: presets, privacy, empty merge, new book/source, progress, marks, duplicate, concurrent write, rollback')
     finally:
         child.stdin.close()
         assert child.wait(timeout=6)==0

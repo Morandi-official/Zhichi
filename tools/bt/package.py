@@ -322,6 +322,11 @@ def reviewed_supplement(listing):
         'so.ihuaben.com', 'www.douhuawenxue.com', 'www.kanshuw.com',
         'www.yunshuzhai.com', 'www.quanwenyuedu.io', 'www.shijiemingzhu.com',
         'www.dushu.com', 'americanliterature.com', 'www.classicbookshelf.com',
+        'www.deqitxt.com', 'www.douyinxs.com', 'www.conglianhao.com',
+        'www.ttkan.cc', 'www.haogushi8.cc', 'www.huilingtian.com',
+        'www.qbxs.net', 'www.999shuba.com', 'm.jcxs.cc',
+        'wap.sou78.com', 'www.biquluo.la', 'wap.k798.org',
+        'm.lianzaisu.com',
     }
     fields = {'bookSourceName', 'bookSourceUrl', 'bookSourceType', 'enabledCookieJar',
               'enabledExplore', 'searchUrl', 'ruleSearch', 'ruleBookInfo', 'ruleToc', 'ruleContent'}

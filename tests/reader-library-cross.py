@@ -8,6 +8,27 @@ p='''        sys.path.insert(0,str(root/'web-reader'))
         print('Initial upload result',fromapp['revision'],fromapp['skipped'],len(fromapp['books']),len(fromapp['sources']))
         assert len(fromapp['books'])==3 and len(fromapp['sources'])==1,fromapp
         ss=lib.session(1)
+        # Android turns off a preset and a personal source, web turns
+        # both back on, then a delayed client pushes its unchanged snapshot.
+        preset=known[0]
+        presetId=next(s["id"] for s in ss["sources"] if s["host"]==preset[8:])
+        personalId=next(s["id"] for s in ss["sources"] if s["host"]=="novels.example.org")
+        assert fromapp["sourceFlags"][preset] and fromapp["sourceFlags"][personal]
+        db.execute("UPDATE book_sources SET enabled=0 WHERE bookSourceUrl IN (?,?)",(personal,preset))
+        mobile=rpc()
+        mobile["priorFlags"]=fromapp["sourceFlags"]
+        disabled=lib.mobile(1,dict(revision=fromapp["revision"],state=mobile))
+        ss=lib.session(1)
+        assert set(ss["state"]["settings"]["hiddenSources"])=={presetId,personalId}
+        ss["state"]["settings"]["hiddenSources"]=[]
+        lib.save(1,dict(revision=ss["revision"],state=ss["state"]))
+        mobile["priorFlags"]=disabled["sourceFlags"]
+        enabled=lib.mobile(1,dict(revision=disabled["revision"],state=mobile))
+        restored=rpc(prior=mobile,change=enabled)
+        assert restored["sourceFlags"][preset] and restored["sourceFlags"][personal]
+        assert not lib.session(2)["state"]["settings"].get("hiddenSources")
+        print("PASS Android toggle -> web -> stale Android -> SQLite update, including personal import + isolation")
+        ss=lib.session(1)
         assert not lib.session(2)['state']['shelf']
         novel=next(x for x in ss['state']['shelf'] if x['name']=='b1')
         assert novel['position']==901 and novel['bookmarks'][0]['note']=='local'

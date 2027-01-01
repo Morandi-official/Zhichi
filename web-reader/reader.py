@@ -122,7 +122,7 @@ class Library:
             raise ValueError('reader credentials')
         self.sources = engine.sources()
         self.ids = set(r['id'] for r in self.sources)
-        if self.ids != set(range(1,74)):
+        if self.ids != {rules.preset_id(i) for i in range(1, len(self.sources)+1)} or len(self.ids)<73:
             raise ValueError('unexpected source bundle')
         self.rates = Throttle()
         self.cache = PublicCache()
@@ -173,7 +173,7 @@ class Library:
         return v[0]
 
     def stamp(self, uid, source, purpose, url, custom=None):
-        if source>73:
+        if source not in self.ids:
             require(custom and source in custom,403)
             purpose += ":"+custom[source]["digest"]
         raw = url.encode()
@@ -195,6 +195,8 @@ class Library:
         require(isinstance(state,dict) and set(state)=={'shelf','settings'})
         items = state['shelf']
         require(isinstance(items,list) and len(items)<=1500 and isinstance(state['settings'],dict))
+        hidden=state['settings'].get('hiddenSources',[])
+        require(isinstance(hidden,list) and len(hidden)<=2000 and all(type(i) is int for i in hidden))
         seen = set()
         for book in items:
             require(isinstance(book,dict) and isinstance(book.get('id'),str) and 0<len(book['id'])<=128)
@@ -217,6 +219,7 @@ class Library:
         except FileNotFoundError:
             return dict(revision=0,state=dict(shelf=[],settings={}))
         require(type(data.get('revision')) is int and data['revision']>0, 503, '书架数据待恢复')
+        cross.migrate_flags(data)
         self.validate(uid,data['state'],catalogue(data))
         return data
 
@@ -296,10 +299,10 @@ class Library:
         self.rates.allow((op,uid),80 if op=='search' else 42,100 if op=='search' else 60)
         source = body.get('source')
         require(type(source) is int and source>0)
-        custom=catalogue(self.load(uid)) if source>73 else {}
+        custom=catalogue(self.load(uid)) if source not in self.ids else {}
         require(source in self.ids or source in custom)
         if op=='search':
-            require(source not in cross.RETIRED,410,'该书源含付费章节，已从搜索移除')
+            require(source not in cross.RETIRED,410,'该书源已从默认搜索移除，原书架仍可使用')
             key = body.get('key')
             require(isinstance(key,str))
             arg = ' '.join(key.split())

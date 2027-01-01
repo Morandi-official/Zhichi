@@ -92,6 +92,14 @@ def check(b,bt,origin,code,mode,sizes):
         old.click()
         expect_reading(page,8)
         expect(toggle).to_have_attribute('aria-pressed','true')
+        # Exercise the existing vertical anchor test in its own mode.
+        # Paged fullscreen, keyboard and turn tests live in legado_pages.py.
+        if page.locator('.leaves').count():
+            controls(page)
+            page.locator('.tool-icon').filter(has_text='设置').click()
+            page.get_by_role('button',name='上下滚动').click()
+            page.locator('.settings-title button').click()
+            expect(page.locator('.leaves')).to_have_count(0)
         page.wait_for_function('scrollY > 0')
         anchor=page.locator('.paragraph-text').nth(40)
         anchor.evaluate('el => el.scrollIntoView({block:"start"})')

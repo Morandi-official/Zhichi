@@ -79,7 +79,8 @@ def validate(data):
                     and isinstance(book.get('id'), str) and 0 < len(book['id']) <= 128
                     and book['id'] not in seen and isinstance(book.get('name'), str)
                     and book['name'].strip() and type(book.get('source')) is int
-                    and 1 <= book['source'] <= 73+len(imports) and isinstance(book.get('url'), str)
+                    and (1 <= book['source'] <= 73+len(imports)
+                         or 1001 <= book['source'] <= 1013) and isinstance(book.get('url'), str)
                     and re.fullmatch('[a-zA-Z0-9._~-]{1,4096}', book['url']), 'invalid book')
             seen.add(book['id'])
         require(0 < len(encode(item)) <= LIMIT, 'shelf too large')

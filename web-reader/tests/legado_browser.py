@@ -46,7 +46,7 @@ class Fiction:
     @staticmethod
     def search(source, key, **options):
         assert source not in cross.RETIRED
-        base = options['custom']['bookSourceUrl'] if source>73 else cross.BASE[source]
+        base = options['custom']['bookSourceUrl'] if 74<=source<=573 else cross.BASE[source]
         return [dict(name=key,author=AUTHOR,url=base+'/mock/found')]
 
     @staticmethod
@@ -254,7 +254,9 @@ def test(browser_type,uid,origin,ca,lib,keys):
             const p=[...document.querySelectorAll('[data-chapterpos]')].reverse()
                 .find(el=>Number(el.dataset.chapterpos)<=675)
             const r=p?.getBoundingClientRect()
-            return !!r && r.bottom>0 && r.top<innerHeight/2
+            // The saved paragraph must be inside the visible leaf, not
+            // a fragment of the wrapped chapter in an adjacent column.
+            return !!r && r.bottom>0 && r.top<innerHeight && r.left>=0 && r.right<=innerWidth
         }''')
         print('  native link, sync, shelf, read and character offset',flush=True)
         tool(page,'目录')
@@ -338,7 +340,7 @@ def test(browser_type,uid,origin,ca,lib,keys):
         field.press('Enter')
         result=page.locator('.book').filter(has_text=FOUND).first
         expect(result).to_be_visible()
-        assert requests[-1]>73 and not set(requests).intersection(cross.RETIRED)
+        assert 74<=requests[-1]<=573 and not set(requests).intersection(cross.RETIRED)
         result.click()
         expect_reading(page,1)
         tool(page,'书架')

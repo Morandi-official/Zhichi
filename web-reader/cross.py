@@ -7,7 +7,7 @@ import engine
 
 # Stable IDs also appear inside existing signed URLs. Never renumber or drop old
 # saved links when removing a trial-only catalogue entry from discovery.
-RETIRED = frozenset((4, *range(56, 65), 66))
+RETIRED = frozenset((4,10,11,12,13,20,22,23,24,26,31,33,35,36,37,39,40,41,42,43,45,46,47,48,49,51,54,55,56,57,58,59,60,61,62,63,64,65,66,67,69,70,71,72,73))
 BASE = {r['id']: 'https://'+r['host'] for r in engine.sources()}
 MAX_CUSTOM = 500
 LABELS = ('读者一', '读者二')
@@ -33,6 +33,17 @@ def web_id(sid, token):
 
 def source_key(url):
     return url.rstrip('/')
+
+def migrate_flags(slot):
+    # Earlier imports saved their original toggle inside the rule. Keep a
+    # single source of truth in the same field the web client already edits.
+    for sid,entry in enumerate(slot.get('rules',[]),74):
+        if entry.get('enabled') is False:
+            settings=slot['state']['settings']
+            hidden=settings.setdefault('hiddenSources',[])
+            if sid not in hidden:
+                hidden.append(sid)
+            entry['enabled']=True
 
 def catalogue(slot):
     return {74+i: engine.import_rule(entry['rule']) | {'enabled':entry.get('enabled',True)}
@@ -67,7 +78,11 @@ def append_sources(slot, custom, rows):
         if key in BASE.values() or len(custom)>=MAX_CUSTOM:
             skipped += 1
             continue
-        enabled = row.get('enabled') is not False
+        enabled = True
+        if row.get('enabled') is False:
+            hidden=slot['state']['settings'].setdefault('hiddenSources',[])
+            if 74+len(custom) not in hidden:
+                hidden.append(74+len(custom))
         slot.setdefault('rules', []).append(dict(rule=item['rule'],enabled=enabled))
         sid = 74 + len(custom)
         custom[sid] = dict(item,enabled=enabled)
@@ -128,9 +143,56 @@ def merge_marks(book, native, revisions, last, web_revision):
         if token:
             revisions[str(token)]=note_hash(cur)
 
+def source_switches(slot, custom, state, origins):
+    # Compare each switch with this device's last acknowledged value.
+    # An untouched offline copy cannot flip a newer setting on another device.
+    flags=state.get('sourceFlags')
+    if not isinstance(flags,dict) or len(flags)>1500:
+        return None
+    prior=state.get('priorFlags')
+    if not isinstance(prior,dict):
+        prior={}
+    safe={}
+    for raw in state.get('sources',[]):
+        try:
+            if not isinstance(raw,dict):
+                continue
+            item=engine.import_rule(raw)
+            if item['android'] and item['web']:
+                safe[item['url']]=item['digest']
+        except (engine.SourceError, ValueError, TypeError, KeyError):
+            continue
+    settings=slot['state']['settings']
+    hidden={i for i in settings.get('hiddenSources',[]) if type(i) is int}
+    initial=hidden.copy()
+    personal={x['url'] for x in custom.values()}
+    reply={}
+    for sid,url in origins.items():
+        if sid in RETIRED or type(flags.get(url)) is not bool:
+            continue
+        if sid in custom:
+            if safe.get(url)!=custom[sid]['digest']:
+                continue
+        elif url in personal or url in safe:
+            continue
+        here,was=flags[url],prior.get(url)
+        if type(was) is not bool:
+            if not here:
+                hidden.add(sid)
+        elif here!=was:
+            if here:
+                hidden.discard(sid)
+            else:
+                hidden.add(sid)
+        reply[url]=sid not in hidden
+    if hidden!=initial:
+        settings['hiddenSources']=sorted(hidden)
+    return reply
+
 def native_merge(lib,uid,slot,custom,state,last):
     _, errors=append_sources(slot, custom, state.get('sources',[]))
     origins=BASE | {i:r['url'] for i,r in custom.items()}
+    flags=source_switches(slot,custom,state,origins)
     indices={v:k for k,v in origins.items()}
     shelf=slot['state']['shelf']
     index={(b['source'],b['url']):b for b in shelf}
@@ -197,5 +259,8 @@ def native_merge(lib,uid,slot,custom,state,last):
     skipped=errors+number(state.get('skipped'))
     if skipped or 'nativeSkipped' in slot:
         slot['nativeSkipped']=skipped
+    hidden=slot['state']['settings'].get('hiddenSources',[])
     return dict(user=LABELS[uid-1],books=response,skipped=skipped,
-                sources=[dict(r['rule'],enabled=r['enabled']) for r in custom.values() if r['android']])
+                **({'sourceFlags':flags} if flags is not None else {}),
+                sources=[dict(r['rule'],enabled=i not in hidden)
+                         for i,r in custom.items() if r['android']])

@@ -44,7 +44,7 @@ class AndroidParity(unittest.TestCase):
                example(ruleContent={'content':'id.article@html'})]
         # Include real declarative syntax from the prior app, but route each
         # through the same untrusted-import gate as an ordinary custom source.
-        cases.extend(engine._RULES)
+        cases.extend(engine._RULES.values())
         items=[]
         for raw in cases:
             try:
@@ -110,5 +110,5 @@ class AndroidParity(unittest.TestCase):
             for alias in aliases:
                 url='https://'+alias+'/book/1'
                 self.assertEqual(engine.validate_link(sid,url),url)
-                rows.append((engine._RULES[sid-1],url))
+                rows.append((engine._RULES[sid],url))
         self.assertTrue(all(row['link'] for row in self.probe(rows)))

@@ -15,6 +15,7 @@ const default_config: webReadConfig = {
   font: 0,
   fontSize: 18,
   readWidth: 800,
+  paged: true,
   infiniteLoading: false,
   customFontName: '',
   jumpDuration: 1000,

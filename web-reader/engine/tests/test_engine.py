@@ -19,27 +19,27 @@ FREE=BOOK+'/1'
 class TestTransport(unittest.TestCase):
     def test_fixed_sources_only(self):
         src = engine.sources()
-        self.assertEqual([s['id']for s in src],list(range(1,74)))
+        self.assertEqual([s['id']for s in src],list(range(1,74))+list(range(1001,1001+len(src)-73)))
         self.assertEqual(src[55]['host'],HOST)
         for s in src:
             rule,hosts=engine._rule(s['id'])
             url,body,_=tr.search_request(rule,'春风')
             tr.checked(hosts,url)
             self.assertTrue(url.startswith('https://'))
-        for value in (-1,0,74,True,56.0,'56',None):
+        for value in (-1,0,74,573,574,1000,True,56.0,'56',None):
             self.assertRaises(engine.SourceError,engine.search,value,'春风')
 
     def test_keyword_is_data(self):
         for key in ('',None,'\t','\x00','..','春'*101):
             self.assertRaises(engine.SourceError,engine.search,56,key)
-        url,_,_=tr.search_request(engine._RULES[55],'春风')
+        url,_,_=tr.search_request(engine._RULES[56],'春风')
         self.assertEqual(url,SITE+'/search?kw=%B4%BA%B7%E7&t=1')
         text='a/b?x=1&z=2%3A#q'
-        url,_,_=tr.search_request(engine._RULES[55],text)
-        self.assertEqual(parse_qs(urlsplit(url).query),{'kw':[text],'t':['1']})
-        url,body,_=tr.search_request(engine._RULES[2],text)
-        self.assertEqual(parse_qs(body.decode()),{'s':[text],'type':['articlename']})
         url,_,_=tr.search_request(engine._RULES[56],text)
+        self.assertEqual(parse_qs(urlsplit(url).query),{'kw':[text],'t':['1']})
+        url,body,_=tr.search_request(engine._RULES[3],text)
+        self.assertEqual(parse_qs(body.decode()),{'s':[text],'type':['articlename']})
+        url,_,_=tr.search_request(engine._RULES[57],text)
         self.assertEqual(urlsplit(url).path.count('/'),2)
 
     def test_only_declared_https_hosts(self):
@@ -99,7 +99,7 @@ class TestTransport(unittest.TestCase):
 class TestParser(unittest.TestCase):
     def test_all_pinned_expressions_parse(self):
         fixture='<html><h2><span>Book</span><a href="/book">Title</a></h2><p>hello</p></html>'
-        for rule in engine._RULES:
+        for rule in engine._RULES.values():
             for action in ('search','toc_url','toc','content'):
                 with self.subTest(rule=rule['bookSourceName'],action=action):
                     parser.evaluate(rule,fixture,action,time.monotonic()+4)
@@ -136,7 +136,7 @@ class TestParser(unittest.TestCase):
             self.assertRaises(engine.SourceError,engine.chapter,56,FREE)
 
     def test_parallel_requests_and_recover_after_timeout(self):
-        rule=engine._RULES[55]
+        rule=engine._RULES[56]
         def read(i):
             text='<ul class=content_ul><li>line-'+str(i)+'</li></ul>'
             return parser.evaluate(rule,text,'content',time.monotonic()+5)['text']

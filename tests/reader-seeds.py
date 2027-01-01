@@ -36,7 +36,11 @@ prefix = json.dumps(rows[:48], ensure_ascii=False, separators=(',', ':')).encode
 assert sha256(prefix).hexdigest() == '651be86f571a8d2407824df7b45af083d9f11c4ca5529f83296556c70990f0b2'
 previous = json.dumps(rows[:55], ensure_ascii=False, separators=(',', ':')).encode()
 assert sha256(previous).hexdigest() == '45272adbff2451e72592a653aa33a9687af0e38ed3198fdaa11a496f395f612e'
-assert len(rows) >= 73
+assert len(rows) >= 86
+assert sha256(json.dumps(rows[:73], ensure_ascii=False, separators=(',', ':')).encode()).hexdigest() == '88f35215ae850c575b7c5c5d282a109f097ae7dc9efcc8f6afc7bc2ba1485380'
+assert all(len(row['samples']) >= 2 and all(len(test['characters']) >= 3
+           and min(test['characters']) >= 105 for test in row['samples'])
+           for row in listing['supplement'][34:])
 novels = {row['bookSourceUrl']: row for row in rows[55:]}
 jj = novels['https://m.jjwxc.net']
 assert 'gbk' in jj['searchUrl'].lower() and 'whole=1' in jj['ruleBookInfo']['tocUrl']
