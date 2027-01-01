@@ -67,6 +67,9 @@ public final class MediaLabActivity extends Activity {
     private boolean frontCall,pairedLoad;
     private LabBrowse browse;
     private LabPanel panel;
+    private LabDrive drive;
+    private LabRail rail;
+    private boolean railTest(){return opt("scene").matches("bt|xt");}
     private WebView web;
     private RtcWindow window;
     private FrameLayout root;
@@ -104,6 +107,18 @@ public final class MediaLabActivity extends Activity {
         if(MediaLabDriver.active==null){finish();return;}
         try{
             scenario=opt("mode");
+            if(railTest()){
+                if(!scenario.matches("frontdual|browse")||!opt("pair").isEmpty()||!opt("bridge").isEmpty()){
+                    fail("scene");return;
+                }
+                setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            }
+            if("drift".equals(opt("scene"))){
+                if(!scenario.matches("front|mini")||!opt("pair").isEmpty()||!opt("bridge").isEmpty()){
+                    fail("scene");return;
+                }
+                setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            }
             if(!scenario.matches("camera|high|front|frontdual|frontrotate|frontmusic|frontleave|pure|mini|share|music|flash|rotate|resume|soak|browse|sender|route")){
                 fail("mode");return;
             }
@@ -217,17 +232,24 @@ public final class MediaLabActivity extends Activity {
             web=new WebView(this);
             web.getSettings().setBlockNetworkLoads(true);
             web.setBackgroundColor(0xff142330);
-            root.addView(web,new FrameLayout.LayoutParams(-1,-1));
+            if(railTest())rail=new LabRail(this,root,web,"xt".equals(opt("scene")));
+            else root.addView(web,new FrameLayout.LayoutParams(-1,-1));
             window=new RtcWindow(web,egl.getEglBaseContext());
             window.remoteUpdate=stats.display::tick;
             window.previewUpdate=stats.preview::tick;
             window.meter(true);
-            boolean small=pairedLoad||scenario.matches("mini|share|music|flash|rotate|frontrotate|frontmusic");
-            if("browser".equals(opt("scene"))){
+            boolean small=pairedLoad||"drift".equals(opt("scene"))||scenario.matches("mini|share|music|flash|rotate|frontrotate|frontmusic");
+            if("drift".equals(opt("scene"))){
+                int track=opt("sweep").matches("[0-5]")?Integer.parseInt(opt("sweep")):0;
+                drive=new LabDrive(web,"1".equals(opt("host"))?0:1,track,()->fail("drive"));
+            }else if(railTest()||"browser".equals(opt("scene"))){
                 if(!pairedLoad||scenario.matches("sender|frontleave")||"share".equals(opt("view"))){
                     fail("scene");return;
                 }
-                panel=new LabPanel(web,stats,()->fail("panel"));
+                int variant=opt("sweep").matches("[0-9]")?Integer.parseInt(opt("sweep")):0;
+                if(variant>=6)variant=variant==6?0:variant==7?5:variant==8?1:2;
+                String lane=opt("wire").isEmpty()?"good":opt("wire");
+                panel=new LabPanel(web,stats,variant,lane,()->fail("panel"));
             }else if(pairedLoad||scenario.matches("share|flash|music|rotate|frontrotate|frontmusic")){
                 workload=new Motion(this);
                 root.addView(workload,new FrameLayout.LayoutParams(-1,-1));
@@ -328,7 +350,7 @@ public final class MediaLabActivity extends Activity {
         armed=true;
         main.removeCallbacks(guard);
         LabStats.line("READY ok=1 age="+stats.age());
-        if(call!=null&&(workload!=null||panel!=null))call.configure(true);
+        if(call!=null&&(workload!=null||panel!=null||drive!=null))call.configure(true);
         if(pairedLoad){
             int slot=opt("slot").matches("0|8|12|16|20|24|28|32|36|40|48|56|65")?
                 Integer.parseInt(opt("slot")):"clocked".equals(opt("path"))?65:0;
@@ -336,11 +358,22 @@ public final class MediaLabActivity extends Activity {
             if(twins&&(panel!=null||android.os.Build.VERSION.SDK_INT<33||!pairedLoad)){fail("twins");return;}
             browse=new LabBrowse(root,stats,rate,browseRate,!"sender".equals(scenario)&&panel==null,
                 slot,"share".equals(opt("view"))||twins,twins,panel,()->fail("browse"));
+            browse.followVsync=opt("sweep").matches("[6-9]");
         }
         main.postDelayed(()->{
             if(stopped)return;
             origin=SystemClock.uptimeMillis();
             if(panel!=null)panel.begin();
+            if(drive!=null)drive.start();
+            if(rail!=null){
+                int[] turns={1,0,8,1};
+                for(int i=0;i<turns.length;i++){
+                    final int turn=turns[i],round=i;
+                    long when=origin+i*seconds*250L;
+                    main.postAtTime(()->{if(!stopped)setRequestedOrientation(turn);},when);
+                    main.postAtTime(()->{if(!stopped)rail.sample(round);},when+1150);
+                }
+            }
             if(stopped)return;
             stats.begin();
             layerState();
@@ -402,6 +435,7 @@ public final class MediaLabActivity extends Activity {
         if("route".equals(scenario))state.audio(1);
         LabStats.line("PANEL t="+stats.time()+" requested="+refresh+" hz="+measureHz());
         if(call!=null)call.sample(stats.second);
+        if(drive!=null&&(stats.second%3==0||stats.time()+15>=seconds*1000L))drive.poll(stats.time(),stats.time()+15>=seconds*1000L);
         if(stats.time()+15<seconds*1000L){
             main.postAtTime(this::sample,origin+(stats.second+1)*1000L);
             return;
@@ -428,10 +462,16 @@ public final class MediaLabActivity extends Activity {
             if(high!=null)high.stop();
             if(browse!=null)browse.stop();
             if(panel!=null)panel.close();
+            if(drive!=null)drive.close();
+            if(rail!=null)rail.close();
             if(call!=null)call.stop();
             if(layer!=null){layer.release();root.removeView(layer);layer=null;}
             if(window!=null)window.dispose();
-            if(web!=null){root.removeView(web);web.destroy();}
+            if(web!=null){
+                if(web.getParent() instanceof android.view.ViewGroup)
+                    ((android.view.ViewGroup)web.getParent()).removeView(web);
+                web.destroy();
+            }
             if(egl!=null)egl.release();
             done=success;
         }catch(RuntimeException|LinkageError e){LabStats.line("FAIL code=close");}

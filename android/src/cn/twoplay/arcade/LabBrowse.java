@@ -43,6 +43,8 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
     private final int slotMs;
     private android.view.SurfaceControl child;
     private long lastPts;
+    private long lastSubmitNs;
+    boolean followVsync;
     private BtEncoder encoder;
     private volatile boolean closed;
     private boolean force=true,logged;
@@ -171,9 +173,16 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
         int fps=encoder.rate(panel!=null?Math.min(target,panel.target()):target);
         if(fps!=limit){limit=fps;LabStats.line("BUDGET t="+(stats.timed?stats.time():0)+" fps="+fps);}
         stats.vblank.tick(ns);
-        if(!cadence.ready(ns))return;
+        // Timing control only. For matched display/stream clocks use each
+        // distinct display tick, rejecting early, back-to-back callbacks.
+        boolean matched=followVsync&&fps==60&&root.getDisplay()!=null&&
+            Math.abs(root.getDisplay().getRefreshRate()-fps)<.15f;
+        if(matched){
+            if(ns-lastSubmitNs<15000000L)return;
+        }else if(!cadence.ready(ns))return;
         if(!encoder.available()){if(stats.timed)stats.bBusy++;return;}
         cadence.advance(ns,fps);
+        lastSubmitNs=ns;
         int w=encoder.width,h=encoder.height;
         long now=SystemClock.uptimeMillis();
         Picture picture=new Picture();

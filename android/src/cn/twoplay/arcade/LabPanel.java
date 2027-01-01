@@ -35,6 +35,8 @@ final class LabPanel {
         "'use strict';\n"+
         "const stage=document.querySelector(\"canvas\"),now=()=>performance.now();\n"+
         "let started=0,index=0,bytes=0,bad=0,keys=0,binary=0,extra=0,active=true;\n"+
+        "const lane='__K80WIRE__';\n"+
+        "let blackout=0,peakBytes=0,recovered=-1,delivery=0;\n"+
         "let fps=60,cut=0,request=0,raw=1,pending=0,wire=0,next=0;\n"+
         "const times={packet:[],arrival:[],decoded:[],drawn:[],raf:[],delivery:[],toDecode:[],toDraw:[],toRaf:[],jsIn:[],decodeIn:[],jsWait:[],toQueue:[],paintUs:[]};\n"+
         "const ids=new Map();\n"+
@@ -57,16 +59,27 @@ final class LabPanel {
         "  const at=now();ids.set(n,host.sent.get(n));\n"+
         "  if(ids.size>180)ids.delete(ids.keys().next().value);\n"+
         "  tick(\"packet\",at);if(started)bytes+=size;\n"+
+        "  const ageMs=started?at-started:-1;\n"+
+        "  const weak=lane==='weak'||lane==='dip'&&ageMs>=17000&&ageMs<22000;\n"+
+        "  if(lane==='resume'&&ageMs>=9000&&ageMs<14000||lane==='dip'&&ageMs>=8000&&ageMs<9250){\n"+
+        "    if(started)blackout++;return\n"+
+        "  }\n"+
+        "  const kbps=weak?2200:24000;\n"+
         "  pending+=size;\n"+
-        "  // One simulated 24 Mbps path shares its own send clock. No sockets.\n"+
-        "  wire=Math.max(at,wire)+size*8/24000;\n"+
-        "  const due=wire-at;\n"+
-        "  setTimeout(()=>pending-=size,due);\n"+
-        "  setTimeout(()=>{if(!active)return;tick(\"arrival\");latency(\"delivery\",n);guest.decode(frame.buffer)},due+18)\n"+
+        "  if(started)peakBytes=Math.max(peakBytes,pending);\n"+
+        "  wire=Math.max(at,wire)+size*8/kbps;\n"+
+        "  const jitter=lane==='dip'&&ageMs>=0?Math.round(10+10*Math.sin(n*.17)+((n%71===0)?25:0)):0;\n"+
+        "  delivery=Math.max(delivery,wire+18+jitter);\n"+
+        "  setTimeout(()=>pending-=size,wire-at);\n"+
+        "  setTimeout(()=>{if(!active)return;tick(\"arrival\");latency(\"delivery\",n);guest.decode(frame.buffer)},delivery-at)\n"+
         " }}};\n"+
         "const other={...base,host:false,canvas:stage,\n"+
         " data(kind,d){setTimeout(()=>{if(!active)return;host.accept({kind,...d});if(host.epoch!==guest.epoch)guest.generation(host.epoch)},18)},\n"+
         " countScreen(w,h,size,local,n){\n"+
+        "  if(started&&blackout&&recovered<0){\n"+
+        "   const after=now()-started-(lane==='dip'?9250:14000);\n"+
+        "   if(after>=0&&ids.get(n)>=started+(lane==='dip'?9250:14000))recovered=Math.round(after*1000)\n"+
+        "  }\n"+
         "  if(n<=index)extra++;\n"+
         "  index=n;tick(\"drawn\");latency(\"toDraw\",n);\n"+
         "  if(!next)next=requestAnimationFrame(()=>{next=0;tick(\"raf\");latency(\"toRaf\",index)})\n"+
@@ -76,6 +89,68 @@ final class LabPanel {
         "const decode=VideoDecoder.prototype.decode,draw=guest.paint;\n"+
         "VideoDecoder.prototype.decode=function(chunk){tick('decodeIn');latency('toQueue',Math.round(chunk.timestamp/10000));return decode.call(this,chunk)};\n"+
         "guest.paint=function(){const t=now();try{return draw.call(this)}finally{if(started)times.paintUs.push(now()-t)}};\n"+
+        "// Deployment uses BrowseVideo unmodified. Variants are selected only by\n"+
+        "// the private instrumentation to isolate the copy and scheduling costs.\n"+
+        "const benchmark=__K80TRIAL__;\n"+
+        "if(benchmark===1)guest.context=stage.getContext('2d',{alpha:false,desynchronized:false});\n"+
+        "if(benchmark===2||benchmark===3){\n"+
+        " guest.output=function(f){\n"+
+        "  if(!this.enabled||!this.epoch){f.close();return}\n"+
+        "  if(this.pending){this.pending.close();this.skipped++}\n"+
+        "  this.pending=f;\n"+
+        "  const t=now(),p=1000/this.hz;\n"+
+        "  if(benchmark===2&&this.drawReady&&t-(this.drawStarted??this.lastShown)>=.4*p&&t-this.lastShown>=.12*p){\n"+
+        "   if(this.frameId)cancelAnimationFrame(this.frameId);\n"+
+        "   this.paint()\n"+
+        "  }else if(!this.frameId)this.frameId=requestAnimationFrame(()=>this.paint())\n"+
+        " }\n"+
+        "}\n"+
+        "if(benchmark===4){\n"+
+        " const gl=stage.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,desynchronized:true,preserveDrawingBuffer:false});\n"+
+        " if(!gl)return -6;\n"+
+        " const program=gl.createProgram();\n"+
+        " function shader(kind,src){\n"+
+        "   const s=gl.createShader(kind);\n"+
+        "   gl.shaderSource(s,src);gl.compileShader(s);\n"+
+        "   if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error();\n"+
+        "   gl.attachShader(program,s)\n"+
+        " }\n"+
+        " shader(gl.VERTEX_SHADER,'#version 300 es\\nout vec2 uv;void main(){vec2 a=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=vec2(a.x,1.-a.y);gl_Position=vec4(a*2.-1.,0,1);}');\n"+
+        " shader(gl.FRAGMENT_SHADER,'#version 300 es\\nprecision highp float;uniform sampler2D src;in vec2 uv;out vec4 pixel;void main(){pixel=texture(src,uv);}');\n"+
+        " gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))return -7;\n"+
+        " gl.useProgram(program);\n"+
+        " const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);\n"+
+        " for(const k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR);\n"+
+        " for(const k of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);\n"+
+        " let first=true;\n"+
+        " guest.context={drawImage(f,x,y,w,h){\n"+
+        "  if(gl.isContextLost())throw Error();\n"+
+        "  gl.viewport(0,0,w,h);\n"+
+        "  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,f);\n"+
+        "  gl.drawArrays(gl.TRIANGLES,0,3);\n"+
+        "  if(first){first=false;if(gl.getError()!==gl.NO_ERROR)throw Error()}\n"+
+        " }};\n"+
+        "}\n"+
+        "if(benchmark===5){\n"+
+        " // A one-frame latest-only output. Keep the normal fast lane and use\n"+
+        " // a timer to give an early frame the remainder of its drawing period.\n"+
+        " let task=0;\n"+
+        " const clear=()=>{if(task){clearTimeout(task);task=0}};\n"+
+        " const drop=guest.discardPending;\n"+
+        " guest.discardPending=function(){clear();return drop.call(this)};\n"+
+        " const paint=guest.paint;\n"+
+        " guest.paint=function(){clear();return paint.call(this)};\n"+
+        " const put=guest.output;\n"+
+        " guest.output=function(f){\n"+
+        "  put.call(this,f);\n"+
+        "  if(task||!this.pending||!this.frameId||!this.drawReady)return;\n"+
+        "  const p=1000/this.hz,delay=Math.max(this.drawStarted+.64*p,this.lastShown+.22*p)-now();\n"+
+        "  if(delay>=0&&delay<p)task=setTimeout(()=>{\n"+
+        "   task=0;\n"+
+        "   if(this.pending&&this.frameId){cancelAnimationFrame(this.frameId);this.paint()}\n"+
+        "  },Math.ceil(delay))\n"+
+        " };\n"+
+        "}\n"+
         "const output=guest.output;\n"+
         "guest.output=function(frame){\n"+
         " tick(\"decoded\");latency(\"toDecode\",Math.round(frame.timestamp/10000));return output.call(this,frame)\n"+
@@ -92,18 +167,29 @@ final class LabPanel {
         " active=false;\n"+
         " const duration=now()-started;\n"+
         " clearInterval(pulse);if(next)cancelAnimationFrame(next);\n"+
-        " const rows=[[Math.round(duration),bytes,bad,keys,binary,extra,host.failed?1:0,guest.failed?1:0,guest.hardware?1:0,stage.width,stage.height,fps]];\n"+
+        " const rows=[[Math.round(duration),bytes,bad,keys,binary,extra,host.failed?1:0,guest.failed?1:0,guest.hardware?1:0,stage.width,stage.height,fps,blackout,peakBytes,recovered]];\n"+
         " for(const [k,v] of Object.entries(times)){\n"+
-        "  const a=([\"packet\",\"arrival\",\"decoded\",\"drawn\",\"raf\",\"jsIn\",\"decodeIn\"].includes(k)?v.slice(1).map((t,i)=>t-v[i]):v).sort((x,y)=>x-y);\n"+
+        "  const flow=[\"packet\",\"arrival\",\"decoded\",\"drawn\",\"raf\",\"jsIn\",\"decodeIn\"].includes(k);\n"+
+        "  const a=new Float64Array(flow?Math.max(0,v.length-1):v.length);\n"+
+        "  let max=0,at=-1,above=0,severe=0;\n"+
+        "  for(let i=0;i<a.length;i++){\n"+
+        "    const d=a[i]=flow?v[i+1]-v[i]:v[i];\n"+
+        "    if(d>200)above++;if(d>400)severe++;\n"+
+        "    if(d>max){max=d;if(flow)at=Math.round(v[i+1]-started)}\n"+
+        "  }\n"+
+        "  a.sort();\n"+
         "  const q=p=>Math.round((a[Math.ceil(p*a.length)-1]||0)*1000);\n"+
-        "  rows.push([v.length,a.length,Math.round(a.reduce((x,y)=>x+y,0)*1000/Math.max(1,a.length)),q(.5),q(.95),q(.99),q(1),a.filter(x=>x>200).length,a.filter(x=>x>400).length])\n"+
+        "  rows.push([v.length,a.length,Math.round(a.reduce((x,y)=>x+y,0)*1000/Math.max(1,a.length)),q(.5),q(.95),q(.99),q(1),above,severe,at])\n"+
         " }\n"+
         " host.close();guest.close();return rows\n"+
         "};\n"+
         "return 1\n"+
         "})()\n";
 
-    LabPanel(WebView view,LabStats metrics,Runnable fail){
+    LabPanel(WebView view,LabStats metrics,int variant,String lane,Runnable fail){
+        if(!lane.matches("good|weak|dip|resume"))throw new IllegalArgumentException();
+        if(variant<0||variant>5)throw new IllegalArgumentException();
+        LabStats.line("PROBE kind=experiment variant="+variant+" stage="+lane);
         web=view;error=fail;stats=metrics;
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setAllowFileAccess(false);
@@ -164,7 +250,7 @@ final class LabPanel {
                     }
                     String code=new String(source.toByteArray(),StandardCharsets.UTF_8)
                         .replace("export class ","class ");
-                    web.evaluateJavascript("(()=>{try{"+code+"\nreturn "+RUN+
+                    web.evaluateJavascript("(()=>{try{"+code+"\nreturn "+RUN.replace("__K80TRIAL__",Integer.toString(variant)).replace("__K80WIRE__",lane)+
                         "}catch(e){return e instanceof ReferenceError?-2:e instanceof TypeError?-3:-4}})()",result->{
                         if(closed)return;
                         ready="1".equals(result);
@@ -226,13 +312,14 @@ final class LabPanel {
                 LabStats.line("PROBE kind=page ms="+p.getLong(0)+" bytes="+p.getLong(1)+" bad="+p.getLong(2)+
                     " keys="+p.getLong(3)+" binary="+p.getLong(4)+" duplicate="+p.getLong(5)+
                     " txFailed="+p.getLong(6)+" rxFailed="+p.getLong(7)+" preferHw="+p.getLong(8)+
-                    " w="+p.getLong(9)+" h="+p.getLong(10)+" target="+p.getLong(11));
+                    " w="+p.getLong(9)+" h="+p.getLong(10)+" target="+p.getLong(11)+
+                    " blackout="+p.getLong(12)+" peakBytes="+p.getLong(13)+" recoveryUs="+p.getLong(14));
                 for(int i=0;i<lanes.length;i++){
                     JSONArray row=all.getJSONArray(i+1);
                     LabStats.line("PROBE kind=webstage stage="+lanes[i]+" n="+row.getLong(0)+
                         " samples="+row.getLong(1)+" meanus="+row.getLong(2)+" p50us="+row.getLong(3)+
                         " p95us="+row.getLong(4)+" p99us="+row.getLong(5)+" maxus="+row.getLong(6)+
-                        " gt200="+row.getLong(7)+" gt400="+row.getLong(8));
+                        " gt200="+row.getLong(7)+" gt400="+row.getLong(8)+" maxAt="+row.getLong(9));
                 }
             }catch(Exception e){if(!closed)error.run();}
         });

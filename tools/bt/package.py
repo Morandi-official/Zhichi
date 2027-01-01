@@ -701,6 +701,50 @@ def assemble(tmp, tv, old):
                 text = path.read_text(encoding='utf-8')
                 check(0<len(text)<128*1024 and '\0' not in text, 'Invalid lab module')
                 out.writestr('assets/.lab-media/'+name,text.encode('utf-8'),compress_type=ZIP_DEFLATED,compresslevel=6)
+            # Hardware-only test fixture. Expose no general module loader to
+            # the WebView. Each dependency below is a reviewed local file.
+            def asset(path):
+                check(path.is_file() and not path.is_symlink() and
+                      path.resolve().is_relative_to(web.parent.resolve()), 'Invalid fixture file')
+                s = path.read_text(encoding='utf8')
+                check(0 < len(s) < 192*1024 and '\0' not in s, 'Invalid fixture data')
+                return s
+            def fixture(name, data):
+                out.writestr('assets/.lab-media/'+name, data.encode('utf8'),
+                             compress_type=ZIP_DEFLATED, compresslevel=6)
+            parts = ['games/air/remote','games/drift/race','games/drift/paint','games/drift/sky',
+                     'games/drift/arches','games/drift/world','games/drift/hud','games/drift']
+            code, exports = {}, {}
+            def bind(m):
+                ids, dep = m.groups()
+                check(dep in exports and all(re.fullmatch(r'[A-Za-z_]\w*', k)
+                                             for k in ids.split(',')), 'Unknown fixture import')
+                exports[dep].update(ids.split(','))
+                return 'const {' + ids + '} = M.' + dep + ';'
+            for rel in parts:
+                base = rel.split('/')[-1]
+                src = re.sub(r"^import \{([^}]+)\} from '(?:\.\.?/)+(?:\w+/)?(\w+)\.js';?$",
+                             bind, asset(web/(rel+'.js')), flags=re.M)
+                check(not re.search('^import ', src, re.M), 'Unexpected fixture dependency')
+                code[base] = re.sub('^export default ', 'return ', re.sub(r'^export (?=const |function )','',src,flags=re.M),flags=re.M)
+                exports[base] = set()
+            chunks = ['(function(){ "use strict"; const M={};']
+            for label, src in code.items():
+                ret = 'return {' + ','.join(sorted(exports[label])) + '}' if label != 'drift' else ''
+                chunks.append('M.'+label+'=(()=>{\n'+src+'\n'+ret+'\n})();')
+            # Run the real score sheet with fixed local test identities. No
+            # player profile, cloud save, lobby, service or partner is loaded.
+            platform = asset(web/'platform.js')
+            views = asset(web/'views.js')
+            chunks.extend(['const game=M.drift,games={drift:game};',
+                           next(line[7:] for line in platform.splitlines() if line.startswith('export const esc=')),
+                           platform[platform.index('const glyphs='):platform.index('export const logo=')].replace('export function icon','function icon'),
+                           'const E=esc,I=icon;',
+                           next(line[7:] for line in views.splitlines() if line.startswith('export const button=')),
+                           views[views.index('function racingScores('):].replace('export function dialog','function dialog'),
+                           asset(web.parent/'tests/K80Drive.js'), '})();'])
+            fixture('drive.js','\n'.join(chunks))
+            fixture('drive.css',asset(web/'style.css'))
         out.write(tmp/'dex/classes.dex', 'classes.dex')
         check(len(list((tmp/'dex').glob('*.dex'))) == 1)
         for entry in tv.infolist():

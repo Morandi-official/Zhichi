@@ -15,7 +15,7 @@ public final class MediaLabDriver extends Instrumentation {
     }
     private Intent request(){
         Intent i=new Intent(getTargetContext(),MediaLabActivity.class);
-        for(String k:new String[]{"mode","size","rate","seconds","host","stamp","profile","load","refresh","path","seed","preview","bridge","policy","view","scene","pair","slot","sweep"})
+        for(String k:new String[]{"mode","size","rate","seconds","host","stamp","profile","load","refresh","path","seed","preview","bridge","policy","view","scene","pair","slot","sweep","wire"})
             i.putExtra(k,options.getString(k,""));
         return i;
     }
