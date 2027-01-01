@@ -5,9 +5,6 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import org.json.JSONObject;
@@ -17,21 +14,19 @@ import org.webrtc.SessionDescription;
 /** Test-only signalling for a separate synthetic peer over USB. Never obtains
  * room data, opens a public endpoint or passes a server-provided URL to ICE. */
 final class LabLink {
-    private final int port;
+    private final LabSocket socket;
     private final HandlerThread bg=new HandlerThread("LabUSB");
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Handler work;
     private final Runnable fail;
     private volatile boolean closed;
-    private volatile Socket active;
     private volatile long offsetUs;
     private volatile boolean calibrated;
     private IceServer turn;
     private LabCall client;
 
-    LabLink(int localPort,Runnable onFailure){
-        if(localPort<1024||localPort>65535)throw new IllegalArgumentException();
-        port=localPort;fail=onFailure;
+    LabLink(String pair,Runnable onFailure){
+        socket=new LabSocket(pair);fail=onFailure;
         bg.start();
         work=new Handler(bg.getLooper());
     }
@@ -40,20 +35,13 @@ final class LabLink {
         if(closed)throw new IllegalStateException();
         byte[] data=new JSONObject().put("op",action).put("data",value).toString().getBytes(StandardCharsets.UTF_8);
         if(data.length>49152)throw new IllegalStateException();
-        try(Socket s=new Socket()){
-            active=s;
-            if(closed)throw new IllegalStateException();
-            s.setTcpNoDelay(true);
-            s.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127,0,0,1}),port),2000);
-            s.setSoTimeout(5500);
-            DataOutputStream out=new DataOutputStream(s.getOutputStream());
-            out.writeInt(data.length);out.write(data);out.flush();
-            DataInputStream in=new DataInputStream(s.getInputStream());
-            int n=in.readInt();
-            if(n<=0||n>49152)throw new IllegalStateException();
-            byte[] result=new byte[n];in.readFully(result);
-            return new JSONObject(new String(result,StandardCharsets.UTF_8));
-        }finally{active=null;}
+        DataOutputStream out=new DataOutputStream(socket.out());
+        out.writeInt(data.length);out.write(data);out.flush();
+        DataInputStream in=new DataInputStream(socket.in());
+        int n=in.readInt();
+        if(n<=0||n>49152)throw new IllegalStateException();
+        byte[] result=new byte[n];in.readFully(result);
+        return new JSONObject(new String(result,StandardCharsets.UTF_8));
     }
     private void problem(){main.post(()->{if(!closed)fail.run();});}
     private void sync() throws Exception{
@@ -84,8 +72,9 @@ final class LabLink {
         client=call;
         work.post(()->{
             try{
+                socket.open();
                 JSONObject settings=exchange("setup","");
-                int p=settings.getInt("port");
+                int p=socket.port();
                 if(p<1024||p>65535)throw new IllegalStateException();
                 String user=settings.getString("name"),proof=settings.getString("proof");
                 if(!user.matches("[0-9a-f]{16}")||!proof.matches("[0-9a-f]{40}"))throw new IllegalStateException();
@@ -153,8 +142,7 @@ final class LabLink {
     void stop(){
         closed=true;
         work.removeCallbacksAndMessages(null);
-        Socket s=active;
-        if(s!=null)try{s.close();}catch(Exception ignored){}
+        socket.stop();
         bg.quitSafely();
     }
 }

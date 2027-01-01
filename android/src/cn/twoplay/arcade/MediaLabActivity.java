@@ -110,7 +110,7 @@ public final class MediaLabActivity extends Activity {
             fastCall=scenario.matches("speedcall|speeddual");
             frontCall=fastCall||scenario.matches("front|frontdual|frontrotate|frontmusic|frontleave");
             pairedLoad=scenario.matches("frontdual|frontleave|speeddual|browse|sender");
-            if((frontCall||scenario.matches("camera|high|sdr"))&&(!opt("bridge").isEmpty()||"1".equals(opt("stamp")))){
+            if((frontCall||scenario.matches("camera|high|sdr"))&&(!opt("bridge").isEmpty()||!opt("pair").isEmpty()||"1".equals(opt("stamp")))){
                 fail("private");return;
             }
             seconds=Math.max(5,Math.min(1260,Integer.parseInt(opt("seconds"))));
@@ -251,8 +251,9 @@ public final class MediaLabActivity extends Activity {
             call.stamp="1".equals(opt("stamp"))&&"pure".equals(scenario);
             call.observe=!"plain".equals(opt("profile"));
             boolean offer="1".equals(opt("host"));
-            if(!frontCall&&opt("bridge").matches("[1-9][0-9]{3,4}")){
-                call.link=new LabLink(Integer.parseInt(opt("bridge")),()->fail("bridge"));
+            if(!frontCall&&opt("pair").matches("[a-f0-9]{32}")){
+                if(!opt("bridge").isEmpty()||"route".equals(scenario))throw new IllegalArgumentException();
+                call.link=new LabLink(opt("pair"),()->fail("bridge"));
                 call.link.open(call,offer);
             }else call.start(offer);
         }catch(RuntimeException|LinkageError e){fail("call");}

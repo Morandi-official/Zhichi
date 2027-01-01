@@ -687,6 +687,20 @@ def assemble(tmp, tv, old):
             if entry.filename.startswith('assets/flash/ruffle/') and entry.filename.endswith('.wasm'):
                 entry.compress_type=ZIP_DEFLATED
             out.writestr(entry, data)
+        # The web build only ships a single optimized app.js. The isolated
+        # device-lab WebView cannot boot the room client or open real pages.
+        # Copy only these standalone, public JS sources into a directory
+        # LocalSite refuses to serve. Never include them in normal builds.
+        lab = ET.parse(tmp/'AndroidManifest.xml').getroot().find('instrumentation')
+        if lab is not None and lab.get('{'+NS+'}name') == PKG+'.MediaLabDriver':
+            web = Path(__file__).resolve().parents[2]/'web'
+            for name in ('browse-video.js','games/drift/paint.js','games/drift/race.js',
+                         'games/drift/sky.js','games/drift/world.js','games/drift/hud.js'):
+                path = web/name
+                check(path.resolve().is_relative_to(web.resolve()) and not path.is_symlink(), 'Invalid lab asset')
+                text = path.read_text(encoding='utf-8')
+                check(0<len(text)<128*1024 and '\0' not in text, 'Invalid lab module')
+                out.writestr('assets/.lab-media/'+name,text.encode('utf-8'),compress_type=ZIP_DEFLATED,compresslevel=6)
         out.write(tmp/'dex/classes.dex', 'classes.dex')
         check(len(list((tmp/'dex').glob('*.dex'))) == 1)
         for entry in tv.infolist():

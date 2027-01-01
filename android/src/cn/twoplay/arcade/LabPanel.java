@@ -114,7 +114,7 @@ final class LabPanel {
             }
             @Override public void onPageFinished(WebView v,String url){
                 if(ready||closed)return;
-                try(InputStream in=web.getContext().getAssets().open("browse-video.js")){
+                try(InputStream in=web.getContext().getAssets().open(".lab-media/browse-video.js")){
                     ByteArrayOutputStream source=new ByteArrayOutputStream();
                     byte[] block=new byte[4096];int n;
                     while((n=in.read(block))>=0){
@@ -129,7 +129,10 @@ final class LabPanel {
                         LabStats.line("PROBE kind=panelready ready="+(ready?1:0));
                         if(!ready)error.run();
                     });
-                }catch(Exception e){if(!closed)error.run();}
+                }catch(Exception e){
+                    LabStats.line("PROBE kind=panelasset unavailable=1");
+                    if(!closed)error.run();
+                }
             }
         });
         web.loadDataWithBaseURL(LocalSite.START,"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"+
