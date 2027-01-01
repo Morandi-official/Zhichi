@@ -34,6 +34,7 @@ import org.webrtc.VideoFrame;
 public final class MediaLabActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final LabStats stats=new LabStats();
+    private final LabState state=new LabState(this,stats);
     private int seconds,height,rate,browseRate,refresh;
     private int measureHz(){
         return Math.round(getWindowManager().getDefaultDisplay().getRefreshRate());
@@ -81,7 +82,7 @@ public final class MediaLabActivity extends Activity {
         if(MediaLabDriver.active==null){finish();return;}
         try{
             scenario=opt("mode");
-            if(!scenario.matches("camera|high|sdr|front|frontdual|frontrotate|frontmusic|frontleave|speedcall|speeddual|pure|mini|share|music|flash|rotate|resume|soak|browse|sender")){
+            if(!scenario.matches("camera|high|sdr|front|frontdual|frontrotate|frontmusic|frontleave|speedcall|speeddual|pure|mini|share|music|flash|rotate|resume|soak|browse|sender|route")){
                 fail("mode");return;
             }
             fastCall=scenario.matches("speedcall|speeddual");
@@ -112,6 +113,7 @@ public final class MediaLabActivity extends Activity {
             LabStats.line("TEST mode="+scenario+" height="+height+" rate="+rate+" seconds="+seconds+
                 " host="+(opt("host").equals("1")?1:0)+" hz="+Math.round(getWindowManager().getDefaultDisplay().getRefreshRate()));
             requestRate();
+            state.network();
             RtcEngine.initialize(this);
             egl=EglBase.create();
             if(frontCall||scenario.matches("camera|high|sdr")){
@@ -161,7 +163,9 @@ public final class MediaLabActivity extends Activity {
                     LabCall c=call;
                     if(c!=null)c.onCameraFrame(f,rate<120);
                 };
-                high.open(this,height,fastCall?"":opt("path"),"sdr".equals(scenario),rate);
+                String route=opt("path");
+                if(fastCall&&!route.matches("burst|paced"))route="";
+                high.open(this,height,route,"sdr".equals(scenario),rate);
                 return;
             }
             camera=new RtcCamera(this,main,egl.getEglBaseContext(),new CapturerObserver(){
@@ -180,6 +184,9 @@ public final class MediaLabActivity extends Activity {
         if(stopped)return;
         try{
             if(!frontCall)main.postDelayed(guard,18000);
+            if("route".equals(scenario)&&(!opt("bridge").isEmpty()||!state.start())){
+                fail("audioBusy");return;
+            }
             web=new WebView(this);
             web.getSettings().setBlockNetworkLoads(true);
             web.setBackgroundColor(0xff142330);
@@ -338,12 +345,15 @@ public final class MediaLabActivity extends Activity {
             if(b!=null&&b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,0)>=420){fail("battery");return;}
         }
         stats.sample(battery);
+        if(stats.second%4==0)state.network();
+        if("route".equals(scenario))state.audio(1);
         LabStats.line("PANEL t="+stats.time()+" requested="+refresh+" hz="+measureHz());
         if(call!=null)call.sample(stats.second);
         if(stats.time()+15<seconds*1000L){
             main.postAtTime(this::sample,origin+(stats.second+1)*1000L);
             return;
         }
+        if("route".equals(scenario))state.stop();
         stats.finish();
         main.postDelayed(()->close(true),350);
     }
@@ -358,6 +368,8 @@ public final class MediaLabActivity extends Activity {
         main.removeCallbacksAndMessages(null);
         stats.timed=false;
         try{
+            state.stop();
+            if("route".equals(scenario))state.audio(3);
             if(camera!=null)camera.stop();
             if(high!=null)high.stop();
             if(browse!=null)browse.stop();

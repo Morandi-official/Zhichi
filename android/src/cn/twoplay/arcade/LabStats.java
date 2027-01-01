@@ -37,6 +37,8 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     }
     private final long created=SystemClock.elapsedRealtime();
     long age(){return SystemClock.elapsedRealtime()-created;}
+    final Pulse fastDecoded=new Pulse("fastdec"),fastRelease=new Pulse("fastrelease"),fastPreview=new Pulse("fastpreview");
+    final Delay fastToTexture=new Delay("fasttexture");
     final Pulse hwSensor=new Pulse("cameraenc"),hwClock=new Pulse("enctime");
     final Pulse textureClock=new Pulse("texclock");
     final Pulse sensor=new Pulse("sensor"), texture=new Pulse("texture"), source=new Pulse("submit"),
@@ -49,7 +51,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     final Delay bAge=new Delay("bage"),bLatency=new Delay("blocal"),bVisible=new Delay("bvisible");
     int bBusy,bSkip;
     long bBytes;
-    final Pulse[] stages={sensor,hwSensor,hwClock,texture,textureClock,source,encIn,encOut,decIn,decOut,preview,decoded,display,spare,aux,bIn,bOut,bDecodeIn,bDecodeOut,bPresent,bView};
+    final Pulse[] stages={sensor,hwSensor,hwClock,fastPreview,fastDecoded,fastRelease,texture,textureClock,source,encIn,encOut,decIn,decOut,preview,decoded,display,spare,aux,bIn,bOut,bDecodeIn,bDecodeOut,bPresent,bView};
     final Delay encode=new Delay("encode"),decode=new Delay("decode"),visible=new Delay("visible");
     final class Delay {
         final String name;
@@ -186,7 +188,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     void finish(){
         timed=false;stop=SystemClock.elapsedRealtime();
         for(Pulse p:stages)p.end(stop-start);
-        encode.end();decode.end();visible.end();bAge.end();bLatency.end();bVisible.end();
+        encode.end();decode.end();visible.end();bAge.end();bLatency.end();bVisible.end();fastToTexture.end();
         declared(encoderName,true);declared(decoderName,false);
         line("END ms="+(stop-start)+" busy="+bBusy+" skip="+bSkip+" bBytes="+bBytes+" connected="+connections+" disconnect="+drops);
     }
@@ -205,6 +207,17 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     }
     static double val(Map<String,Object> m,String k){
         Object v=m.get(k);return v instanceof Number?((Number)v).doubleValue():-1;
+    }
+    // Candidate identity is only compared in this process. Keep addresses,
+    // ports, SDP and ICE configuration entirely out of diagnostics.
+    private Object lastPair;
+    private int switches;
+    private synchronized int changes(Object next){
+        if(next!=null){
+            if(lastPair!=null&&!lastPair.equals(next))switches++;
+            lastPair=next;
+        }
+        return switches;
     }
     void counters(RTCStatsReport report,boolean sending,int epoch){
         Map<String,RTCStats> all=report.getStatsMap();
@@ -245,6 +258,19 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
             RTCStats transport=all.get(data.get("transportId"));
             RTCStats pair=transport==null?null:all.get(transport.getMembers().get("selectedCandidatePairId"));
             if(pair!=null){
+                Map<String,Object> selected=pair.getMembers();
+                RTCStats local=all.get(selected.get("localCandidateId"));
+                RTCStats remote=all.get(selected.get("remoteCandidateId"));
+                int via=local==null||remote==null?-1:("relay".equals(local.getMembers().get("candidateType"))||
+                    "relay".equals(remote.getMembers().get("candidateType"))?1:0);
+                sb.append(" swaps=").append(changes(transport.getMembers().get("selectedCandidatePairId")))
+                  .append(" via=").append(via);
+                double rtt=val(selected,"currentRoundTripTime");
+                if(rtt>=0&&rtt<60)sb.append(" rttUs=").append(Math.round(rtt*1000000));
+                for(String k:new String[]{"packetsDiscardedOnSend","bytesDiscardedOnSend","packetsSent","packetsReceived"}){
+                    double n=val(selected,k);
+                    if(n>=0)sb.append(" pair_").append(k).append("=").append((long)n);
+                }
                 double available=val(pair.getMembers(),"availableOutgoingBitrate");
                 if(available>0)sb.append(" available=").append((long)available);
             }

@@ -45,12 +45,15 @@ final class LabHighSpeed {
     // the output meant for a video encoder. Count only distinct encoded PTS.
     // This sink never reads a buffer, writes a file or sends a packet.
     private MediaCodec sink;
+    private LabFastTexture pipe;
+    private SurfaceTextureHelper preview;
+    private Surface decodedSurface;
     private Surface recordSurface;
     private android.os.HandlerThread codecThread;
     private long previousPts=Long.MIN_VALUE;
     private volatile int nonIncreasing;
     private volatile boolean outputReady;
-    private void encoder(Size size,int fps) throws Exception {
+    private void encoder(Size size,int fps,boolean smooth) throws Exception {
         if(android.os.Build.VERSION.SDK_INT<29)throw new IllegalStateException();
         int w=size.getWidth(),h=size.getHeight();
         String mime="video/avc";
@@ -70,12 +73,19 @@ final class LabHighSpeed {
         MediaFormat format=MediaFormat.createVideoFormat(mime,w,h);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_FRAME_RATE,fps);
-        format.setInteger(MediaFormat.KEY_BIT_RATE,9000000);
+        format.setInteger(MediaFormat.KEY_BIT_RATE,decodedSurface==null?9000000:12000000);
+        if(decodedSurface!=null){
+            format.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,(float)fps);
+            format.setInteger(MediaFormat.KEY_LATENCY,0);
+        }
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,2);
         format.setInteger(MediaFormat.KEY_PRIORITY,0);
         format.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
         codecThread=new android.os.HandlerThread("BurstTiming");
         codecThread.start();
+        Handler worker=new Handler(codecThread.getLooper());
+        if(decodedSurface!=null)pipe=new LabFastTexture(worker,sink,decodedSurface,fps,smooth,stats,
+            ()->main.post(()->{if(!closed)error.run();}));
         sink.setCallback(new MediaCodec.Callback(){
             @Override public void onInputBufferAvailable(MediaCodec c,int i){}
             @Override public void onOutputBufferAvailable(MediaCodec c,int i,MediaCodec.BufferInfo info){
@@ -86,6 +96,11 @@ final class LabHighSpeed {
                             previousPts=info.presentationTimeUs;
                             stats.hwSensor.tick();
                             stats.hwClock.tick(previousPts*1000L);
+                            if(pipe!=null){
+                                if(stats.timed)stats.fastToTexture.enter(previousPts,System.nanoTime());
+                                pipe.encoded(i,info);
+                                return;
+                            }
                             if(!outputReady){
                                 outputReady=true;
                                 main.post(()->{if(!closed)ready.run();});
@@ -97,13 +112,14 @@ final class LabHighSpeed {
             }
             @Override public void onOutputFormatChanged(MediaCodec c,MediaFormat f){
                 if(closed)return;
+                if(pipe!=null)pipe.format(f);
                 LabStats.line("PROBE kind=burstformat w="+f.getInteger(MediaFormat.KEY_WIDTH,0)+
                     " h="+f.getInteger(MediaFormat.KEY_HEIGHT,0)+" fps="+f.getInteger(MediaFormat.KEY_FRAME_RATE,0));
             }
             @Override public void onError(MediaCodec c,MediaCodec.CodecException e){
                 main.post(()->{if(!closed)error.run();});
             }
-        },new Handler(codecThread.getLooper()));
+        },worker);
         sink.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
         recordSurface=sink.createInputSurface();
         sink.start();
@@ -191,14 +207,24 @@ final class LabHighSpeed {
                 Integer degrees=a.get(CameraCharacteristics.SENSOR_ORIENTATION);
                 sensor=degrees==null?0:degrees;
                 display=context.getWindowManager().getDefaultDisplay();
-                if("mixed".equals(path)||"direct".equals(path)){
-                    if(receiver!=null)throw new IllegalArgumentException();
-                    encoder(size,ordinary?targetHz:rate.getUpper());
-                }
+                boolean relay="burst".equals(path)||"paced".equals(path);
+                if(relay&&(receiver==null||ordinary||size.getHeight()!=720))throw new IllegalArgumentException();
                 if(!"direct".equals(path)){
                     texture=SurfaceTextureHelper.create("LabHighSpeed",egl);
                     texture.setTextureSize(size.getWidth(),size.getHeight());
-                    output=new Surface(texture.getSurfaceTexture());
+                    if(relay){
+                        decodedSurface=new Surface(texture.getSurfaceTexture());
+                        // Track both Camera2 outputs. Retire preview frames
+                        // immediately, without forwarding them to WebRTC.
+                        preview=SurfaceTextureHelper.create("LabFastPreview",egl);
+                        preview.setTextureSize(size.getWidth(),size.getHeight());
+                        preview.startListening(f->stats.fastPreview.tick(f.getTimestampNs()));
+                        output=new Surface(preview.getSurfaceTexture());
+                    }else output=new Surface(texture.getSurfaceTexture());
+                }
+                if(relay||"mixed".equals(path)||"direct".equals(path)){
+                    if(!relay&&receiver!=null)throw new IllegalArgumentException();
+                    encoder(size,ordinary||relay?targetHz:rate.getUpper(),"paced".equals(path));
                 }
                 service.openCamera(id,new CameraDevice.StateCallback(){
                     @Override public void onOpened(CameraDevice d){
@@ -248,7 +274,8 @@ final class LabHighSpeed {
                     if(closed)return;
                     stats.texture.tick();
                     stats.textureClock.tick(frame.getTimestampNs());
-                    if(!seen&&recordSurface==null){seen=true;main.post(()->{if(!closed)ready.run();});}
+                    if(pipe!=null&&stats.timed)stats.fastToTexture.leave(frame.getTimestampNs()/1000L,System.nanoTime());
+                    if(!seen&&(recordSurface==null||pipe!=null)){seen=true;main.post(()->{if(!closed)ready.run();});}
                     if(receiver!=null){
                         org.webrtc.VideoFrame.TextureBuffer raw=(org.webrtc.VideoFrame.TextureBuffer)frame.getBuffer();
                         org.webrtc.VideoFrame out=new org.webrtc.VideoFrame(
@@ -284,6 +311,7 @@ final class LabHighSpeed {
         closed=true;
         if(session!=null)session.close();
         if(device!=null)device.close();
+        if(pipe!=null)pipe.close();
         if(sink!=null){
             try{sink.release();}finally{
                 if(recordSurface!=null)recordSurface.release();
@@ -292,6 +320,8 @@ final class LabHighSpeed {
             LabStats.line("PROBE kind=burstdone repeated="+nonIncreasing);
         }
         if(listening)texture.stopListening();
+        if(preview!=null){preview.stopListening();preview.dispose();}
+        if(decodedSurface!=null)decodedSurface.release();
         if(output!=null)output.release();
         if(texture!=null)texture.dispose();
     }
