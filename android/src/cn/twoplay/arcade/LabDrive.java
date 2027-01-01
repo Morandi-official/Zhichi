@@ -83,7 +83,7 @@ final class LabDrive {
         web.evaluateJavascript("window.beginDrive?.()||0",s->{if(!closed&&!"1".equals(s))fail.run();});
         for(int i=0;i<9;i++)press(new int[]{101,290,957}[i%3],3000+900*i);
     }
-    void poll(int elapsed,boolean end){
+    void poll(long elapsed,boolean end){
         if(closed)return;
         web.evaluateJavascript("window.driveReport?.("+end+")",s->{
             if(closed)return;
