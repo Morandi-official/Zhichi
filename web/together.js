@@ -208,6 +208,16 @@ export class Together{
   if(!c.prepared())return c.firstVisit();
   c.command('invite')
  }
+ // A relay event only arms the New Year scene. Keep the current schedule
+ // across scene changes without opening a screen or joining a room.
+ receiveChime({server,event}){
+  if(!Number.isSafeInteger(server)||server<1e12)return;
+  if(event!==null&&(!event||typeof event.id!=='string'||!/^[a-f0-9]{32}$/.test(event.id)||
+    !Number.isSafeInteger(event.target)||event.target<1e12||event.target>Date.UTC(9999,11,31,15,59,59)))return;
+  this.chimeOffset=server-now();
+  this.chime=event;
+  this.scene?.setChime?.(event)
+ }
  openTree(){
   if(this.tree||this.busy||this.session())return;
   const r=this.room();
@@ -225,7 +235,9 @@ export class Together{
    if(!scene){this.closeTree(true);this.notice('新年场景加载失败');return}
    this.inset();
    // RoomTime uses the outer WebView's monotonic time origin.
-   scene.setClock?.(()=>this.cinema.clock.at(now()));
+   // A reconnect can deliver the event before the first clock probe.
+   scene.setClock?.(()=>this.cinema.clock.at(now())??(now()+this.chimeOffset));
+   if(this.chime!==undefined)scene.setChime?.(this.chime);
    scene.bind((op,value)=>{
     if(scene!==this.scene)return;
     if(op==='exit')this.closeTree(true);

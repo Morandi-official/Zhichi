@@ -89,7 +89,7 @@ if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then
 fi
 aapt2 link -I "$platform" -I "$tv" --rename-manifest-package "$appid" "${namespace[@]}" --manifest "$scratch/AndroidManifest.xml" --stable-ids "$scratch/stable.ids" \
     -0 ogg -0 webp -0 wasm -0 swf -0 webm -A "$assets" --java "$scratch/gen" -o "$scratch/app.apk" "$scratch/res.zip"
-mapfile -d '' sources < <(find android/src/cn/twoplay/arcade "$scratch/gen" -type f -name '*.java' -print0)
+mapfile -d '' sources < <(find android/src/cn/twoplay/arcade "$scratch/gen" -type f -name '*.java' ! -name 'Lab*.java' ! -name 'MediaLab*.java' -print0)
 classpath="$rtc_jar"
 d8opt=("$rtc_jar")
 if [[ "${DUO_SAND_NATIVE:-0}" == 1 ]];then

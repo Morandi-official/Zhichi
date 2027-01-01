@@ -8,6 +8,8 @@ root = Path(__file__).resolve().parents[1]
 camera = (root/'android/src/cn/twoplay/arcade/RtcCamera.java').read_text()
 chunk = camera[camera.index('    private static final class FastSession'):
                camera.index('    private void begin(')]
+chunk += camera[camera.index('    private CameraCaptureSession.CaptureCallback timing('):
+                camera.index('    private void listen(')].replace('android.hardware.camera2.', '')
 source = r"""
 import java.util.*;
 import java.util.concurrent.Executor;
@@ -35,12 +37,24 @@ class CameraManager {
  List<CaptureRequest.Key<?>> getAvailableSessionKeys(){return keys;}
 }
 class CameraCaptureSession {
+ abstract static class CaptureCallback {
+  public abstract void onCaptureCompleted(CameraCaptureSession s,CaptureRequest request,TotalCaptureResult result);
+ }
+ CameraDevice device;
+ CameraDevice getDevice(){return device;}
  abstract static class StateCallback {
   public abstract void onConfigured(CameraCaptureSession s);
   public abstract void onConfigureFailed(CameraCaptureSession s);
  }
  boolean closed; void close(){closed=true;}
 }
+class CaptureResult {static final int SENSOR_TIMESTAMP=1,SENSOR_FRAME_DURATION=2;}
+class TotalCaptureResult {
+ Long stamp,duration;
+ TotalCaptureResult(Long stamp,Long duration){this.stamp=stamp;this.duration=duration;}
+ Long get(int key){return key==CaptureResult.SENSOR_TIMESTAMP?stamp:duration;}
+}
+interface FrameTimes {void completed(long at,long duration);}
 class SessionConfiguration {
  static final int SESSION_REGULAR=0;
  Surface surface;int rate;
@@ -75,6 +89,7 @@ class Check {
  final Mode selected=new Mode();
  final CameraDevice device=new CameraDevice();
  CameraDevice camera;CameraCaptureSession session;
+ Object events;
  int generation=10,starts,retries;
  void begin(Mode mode,int token){assert generation==token&&selected==mode;starts++;}
  void retry(int token,boolean format){assert generation==token&&format;retries++;}
@@ -85,6 +100,25 @@ class Check {
   SessionConfiguration config=first.device.config;
   assert first.device.fast==1&&first.device.plain==0&&config.rate==60&&config.surface==first.surface;
   config.callback.onConfigured(new CameraCaptureSession());assert first.starts==1;
+  assert first.timing(first.generation)==null;
+  List<Long> sensor=new ArrayList<>();
+  first.events=(FrameTimes)(stamp,duration)->{sensor.add(stamp);sensor.add(duration);};
+  CameraCaptureSession.CaptureCallback timing=first.timing(first.generation);
+  CameraCaptureSession wrapped=new CameraCaptureSession();wrapped.device=first.device;
+  timing.onCaptureCompleted(wrapped,null,new TotalCaptureResult(15L,7L));
+  timing.onCaptureCompleted(wrapped,null,new TotalCaptureResult(null,8L));
+  timing.onCaptureCompleted(wrapped,null,new TotalCaptureResult(15L,9L));
+  timing.onCaptureCompleted(wrapped,null,new TotalCaptureResult(10L,9L));
+  timing.onCaptureCompleted(wrapped,null,new TotalCaptureResult(25L,null));
+  wrapped.device=new CameraDevice();
+  timing.onCaptureCompleted(wrapped,null,new TotalCaptureResult(26L,1L));
+  wrapped.device=first.device;
+  first.session=new CameraCaptureSession();
+  timing.onCaptureCompleted(wrapped,null,new TotalCaptureResult(27L,1L));
+  timing=first.timing(first.generation++);
+  timing.onCaptureCompleted(wrapped,null,new TotalCaptureResult(28L,1L));
+  assert sensor.equals(List.of(15L,7L,25L,0L));
+  System.out.println("PASS wrapped camera callback, missing/duplicate timestamps, stale session, device and generation");
   for(int i=0;i<4;i++){
    Check c=new Check();Build.VERSION.SDK_INT=i==0?27:35;
    if(i==1)c.selected.fps=c.selected.ae=30;

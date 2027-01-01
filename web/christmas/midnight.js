@@ -1,8 +1,9 @@
 "use strict";
-// One live performance. Times are absolute, not a chain of one-second timers.
+// One performance per administrator-issued ID. Times are absolute, not a chain of one-second timers.
 // No replay on a later New Year's Eve, and no touch data on the room channel.
 window.newYearChime=function(root,onStart,onEnd){
- const epoch=Date.UTC(2026,11,31,16),finish=8000;
+ let epoch=Date.UTC(2026,11,31,16),id='original';
+ const finish=8000;
  let active=false,watch=false,done=false,fading=false,ready=false;
  let timer,fadeTimer,node,sky,face,second,arc,pearl,clock,previous,focus;
  let width=0,height=0,lastScene=-1,lastT=-Infinity,wasReduced;
@@ -163,6 +164,14 @@ window.newYearChime=function(root,onStart,onEnd){
  return {
   frame,
   setClock(fn){clock=fn;arm()},
+  schedule(event){
+   const next=event?.id??null;
+   // Reconnects must not replay a dismissed wish. A replacement, even
+   // with the same target, owns its own animation and dismissal state.
+   if(next===id){arm();return}
+   clear();id=next;epoch=event?.target??0;done=!event;
+   arm()
+  },
   active(value){active=value;if(!value)clear();else arm()},
   visibility:arm,
   visible:()=>!!node,

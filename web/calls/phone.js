@@ -296,6 +296,7 @@ export class Phone{
   if(s.android){
    if(s.android.switching)return;
    if(flip)s.front=!s.front;
+   if(flip||!on){s.fastMotion=false;s.motionActive=false;s.motionOffered=false}
    s.camera=on;notifyCamera(s);
    s.android.configure();this.announce(s);this.draw();return
   }
@@ -349,9 +350,20 @@ export class Phone{
    case 'listen':s.quiet=!s.quiet;this.playback();break;
    case 'camera':case 'flip':if(this.ready)this.video(s,cmd==='flip'||!s.camera,cmd==='flip');return;
    default:
-    if(!/^tier[0245]$/.test(cmd))return;
+    if(!/^tier[02456]$/.test(cmd))return;
+    if(cmd==='tier6'){
+     if(!(s.android&&!s.android.switching&&s.front&&s.motionOffered&&s.camera&&this.ready))return;
+     if(this.urgent||performance.now()<s.slowUntil||s.playing&&this.link?.lanes?.G?.busy){
+      this.notice('当前负载较高，请稍后再试高速前摄');this.draw();return
+     }
+    }
     s.captureLimited=false;s.encoderPressure=s.captureStable=null;
-    s.tier=Number(cmd[4]);store('callQuality',s.tier);
+    // Extra camera surfaces are opt-in for this call only. Retain the saved
+    // normal quality for the next call and clear the opt-in on camera flip.
+    s.fastMotion=cmd==='tier6';
+    if(!s.fastMotion)s.motionActive=false;
+    s.tier=s.fastMotion?4:Number(cmd[4]);
+    if(!s.fastMotion)store('callQuality',s.tier);
     if(this.ready)this.tune(s,true)
   }
   this.draw()

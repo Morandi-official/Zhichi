@@ -376,6 +376,7 @@ function refreshSeats(previous,current){
  return true
 }
 function frame(m){
+ if(m.t==='chime'){party.receiveChime(m);return}
  if(m.t==='member'||m.t==='denied'||m.t==='recover'){membership.frame(m);return}
  if(m.t==='sandReward'){session?.fx.sand?.reward?.(m);return}
  if(m.t==='perfOk'){

@@ -65,6 +65,8 @@ final class RtcEngine {
     private RtcCamera camera;
     private boolean caller,remoteSet,negotiating,connected,voice;
     private boolean muted,hot,busy,stats,video=true,front=true;
+    private boolean motion,motionBlocked;
+    private int motionPressure;
     private double volume=1;
     private int requested,qualityEpoch,disconnects;
     private final RtcPace pace=new RtcPace();
@@ -229,7 +231,10 @@ final class RtcEngine {
                         // During startup SDP can finish before the first frame.
                         // Do not issue the same encoder configuration twice.
                         applyRate();
-                        emit("camera",object("video",true,"front",facing,"height",height,"fps",fps));
+                        if(motion&&!camera.recording())motionBlocked=true;
+                        emit("camera",object("video",true,"front",facing,"height",height,"fps",fps,
+                            "motionOffered",camera.motionOffered(),"motionRequested",motion,
+                            "motionActive",camera.recording()));
                         appliedFps=fps;
                     });
                 }
@@ -360,26 +365,37 @@ final class RtcEngine {
         if (received.incrementAndGet()==1) emit("picture",object());
     }
 
-    // Same one-shot starting estimate as the synthetic lab. Link speed is
-    // only an upper bound. Never force a minimum, bypass GCC or reseed on
+    // One starting estimate. Link speed is only an upper bound.
+    // Never force a minimum, bypass GCC or reseed on
     // reconnect, camera change, rotation or when a second encoder starts.
     private void seedEstimate(){
-        if (!video || busy || hot || camera.height()<720 || camera.fps()<58) return;
+        if (!video || busy || hot || camera.height()<720) return;
         try {
             android.net.ConnectivityManager manager=activity.getSystemService(android.net.ConnectivityManager.class);
-            if (manager==null) return;
-            android.net.Network active=manager.getActiveNetwork();
-            if (active==null) return;
-            android.net.NetworkCapabilities link=manager.getNetworkCapabilities(active);
-            if (link==null || !link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return;
-            boolean fixed=link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-                    (link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
-                     link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
-            int seed=RtcPace.startBps(camera.height(),link.getLinkUpstreamBandwidthKbps(),fixed);
+            int seed=estimateFor(manager,camera.height(),camera.fps());
             if (seed>0) peer.setBitrate(null,seed,null);
         } catch (RuntimeException | LinkageError unavailable) {
             // Missing capabilities and optional native APIs keep WebRTC defaults.
         }
+    }
+
+    static int estimateFor(android.net.ConnectivityManager manager,int height,int fps) {
+        if (manager==null) return 0;
+        android.net.Network active=manager.getActiveNetwork();
+        if (active==null) return 0;
+        android.net.NetworkCapabilities link=manager.getNetworkCapabilities(active);
+        if (link==null || !link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return 0;
+        if(link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))return 0;
+        boolean fixed=link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                (link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                 link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
+        // Do not infer cellular performance from the radio generation. Require
+        // an available, validated, non-roaming path and a conservative budget.
+        boolean cellular=link.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR);
+        if(cellular&&(android.os.Build.VERSION.SDK_INT<28 ||
+                !link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING) ||
+                !link.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)))return 0;
+        return RtcPace.startBps(height,fps,link.getLinkUpstreamBandwidthKbps(),fixed&&!cellular,cellular);
     }
 
     private void read(JSONObject o) {
@@ -393,6 +409,7 @@ final class RtcEngine {
         stats=o.optBoolean("stats",stats);
         int h=o.optInt("height",requested);
         if (h==0||h==360||h==540||h==720||h==1080) requested=h;
+        motion=video&&front&&requested==720&&o.optBoolean("motion",motion);
     }
 
     private int captureHeight(){
@@ -404,7 +421,7 @@ final class RtcEngine {
 
     void update(JSONObject o){
         post(()->{
-            boolean enabled=video,wasFront=front,wasMuted=muted,wasHot=hot;
+            boolean enabled=video,wasFront=front,wasMuted=muted,wasHot=hot,wasMotion=motion;
             int old=requested,oldHeight=captureHeight(),oldFps=captureFps();
             double previousVolume=volume;
             read(o);
@@ -417,7 +434,12 @@ final class RtcEngine {
             // Auto and 1080p can request the same sensor stream, as can
             // several tiers when hot. Keep the sensor, EGL and pace history.
             // Explicit changes after a camera failure may still retry.
-            boolean retarget=(requested!=old || wasHot!=hot) &&
+            if(!motion||motion!=wasMotion)motionBlocked=false;
+            if(hot&&motion)motionBlocked=true;
+            // An automatic fallback already started ordinary capture. The
+            // acknowledgement that clears the option must not start it again.
+            boolean changePath=motion!=wasMotion&&(motion||camera.recording());
+            boolean retarget=changePath || (requested!=old || wasHot!=hot) &&
                     (oldHeight!=captureHeight() || oldFps!=captureFps() || !camera.onPrimaryRequest());
             if (enabled!=video || video && (wasFront!=front || retarget)){
                 capture();
@@ -437,7 +459,8 @@ final class RtcEngine {
         }
         if (!allowed(Manifest.permission.CAMERA)){fail("permission");return;}
         pace.reset(SystemClock.elapsedRealtime());
-        camera.start(front,captureHeight(),captureFps());
+        motionPressure=0;
+        camera.start(front,captureHeight(),captureFps(),motion&&!motionBlocked&&!hot&&!busy);
         applyRate();
     }
 
@@ -508,6 +531,19 @@ final class RtcEngine {
         // still handles bandwidth adaptation and frame pacing.
         pace.sample(now,camera.height(),camera.fps(),meter.sourceFps,meter.txFps,
                 meter.reason,meter.implementation==RtcMeter.SOFTWARE,busy||meter.voicePressure||meter.easing(now));
+        if(camera.recording()){
+            boolean pressured=meter.voicePressure||meter.implementation==RtcMeter.SOFTWARE||
+                pace.fps(camera.fps())<=30||busy&&meter.txFps>=0&&meter.txFps<40||
+                meter.sourceFps>0&&meter.sourceFps<40;
+            motionPressure=pressured?motionPressure+1:0;
+            if(!RtcRecordSurface.cool(activity)||motionPressure>=3){
+                // Retire the additional codec pair. No automatic loop of
+                // expensive camera probes. The user may select motion again.
+                motionBlocked=true;
+                capture();
+                return;
+            }
+        }
         // No binder work for an unchanged plan. Retry a rejected parameter
         // update at the next measurement rather than leaving a stale ceiling.
         applyRate();

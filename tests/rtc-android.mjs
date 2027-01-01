@@ -118,7 +118,27 @@ emit('picture');frame();assert.equal(phone.s.picture,false);
 await receive('mode',{video:true});frame();assert.equal(last('position').remote,true);
 phone.action('tier5');assert.equal(last('configure').height,1080);
 emit('camera',{height:1080,fps:60});assert.equal(budgets.at(-1),60);
+// Only an explicit supported front-camera selection may request the
+// extra codec pair. It must never become a saved quality preference.
+const originalSettings=[...saved];
+phone.action('tier6');assert.equal(last('configure').motion,false);
+const frontCamera={video:true,front:true,height:720,motionOffered:true};
+emit('camera',frontCamera);
+phone.action('tier6');frame();
+assert.equal(last('configure').motion,true);assert.equal(last('configure').height,720);
+assert.equal(last('position').layer,false);
+emit('camera',{...frontCamera,motionRequested:true,motionActive:true});frame();
+assert.equal(last('position').layer,true);assert.match(phone.s.android.describe(),/高速前摄/);
+emit('camera',{...frontCamera,motionRequested:true,motionActive:false});frame();
+assert.equal(last('configure').motion,false);assert.equal(last('position').layer,false);
+assert.equal(phone.s.tier,4);assert.equal(phone.s.fastMotion,false);
+assert.match(notices.at(-1),/普通前摄/);
+phone.action('tier6');assert.equal(last('configure').motion,true);
+assert.deepEqual([...saved],originalSettings);
 phone.action('flip');assert.equal(last('configure').front,false);
+assert.equal(last('configure').motion,false);
+emit('camera',{...frontCamera,motionRequested:true,motionActive:true});frame();
+assert.equal(phone.s.motionOffered,false);assert.equal(last('position').layer,false);
 phone.action('camera');assert.equal(last('configure').video,false);
 phone.action('camera');assert.equal(last('configure').video,true);
 
@@ -176,6 +196,8 @@ phone.action('end');clean();assert.equal(active.at(-1),false);
 
 // A prior call's callback must not connect, emit a signal, or tear down this one.
 await start(false);
+assert.equal(last('start').options.height,1080);
+assert.equal(last('start').options.motion,false);
 const n=signals.length;
 old(id,'failure');old(id,'ice',ice);old(id,'denied');
 assert.equal(signals.length,n);assert(phone.ready);
