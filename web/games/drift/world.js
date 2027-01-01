@@ -1,7 +1,8 @@
 import {remoteBlend} from '../air/remote.js'
-import {route,tracks,clamp,TAU,bridge,tunnel,marker,conditions,level} from './race.js'
+import {route,tracks,clamp,TAU,bridge,tunnel,marker,gateFor,conditions,level} from './race.js'
 import {paint,rect,poly,line,dot,ellipse,chip,text,light,coupe,item,gate} from './paint.js'
 import {H,Y,R,backdrop,objects,weather} from './sky.js'
+import {fork,starTrail} from './arches.js'
 const {PI,abs,sin,cos,max,min,floor}=Math
 const roadTones=[
  ['#342741','#372941','#ff5376','#ffd6a6','#fff1cf'],
@@ -136,10 +137,10 @@ function strip(g,m,point,d,ramp){
  }
 }
 const lift=p=>sin(PI*clamp(p.air/1.45,0,1))
-function vehicle(g,x,y,k,p,seat,t,id,quiet,far=false){
+function vehicle(g,x,y,k,p,seat,t,id,quiet,far=false,low=false){
  const airborne=lift(p)
  const yaw=clamp(p.dx*.39+p.turn*(p.slide?.42:.17))
- const boost=p.dash||p.boost
+ const boost=p.dash||p.boost||p.star
  g.save();g.translate(x,y);g.scale(k,k)
  ellipse(g,0,0,131,24,'#070b208a')
  ellipse(g,0,-4,112,16,'#07091cb8')
@@ -165,6 +166,7 @@ function vehicle(g,x,y,k,p,seat,t,id,quiet,far=false){
  if(id===2&&!far)for(const s of [-1,1]){
    g.save();g.translate(78*s,13);g.scale(.65,1.83);light(g,0,12,67,'#ff2b777e');g.restore()
  }
+ if(p.star>0)starTrail(g,p,t,airborne*97,quiet,low||far)
  const bump=quiet?0:(p.rough?sin(t*85)*4:cos(t*33)*min(1,p.v/40))
  coupe(g,0,-airborne*97+bump,1+airborne*.037,seat,yaw,boost,p.slide,p.impact,t,id,level(p),p.kit,far)
  g.restore()
@@ -186,12 +188,18 @@ export function rivalPose(s,seat,fx,p,other,slot=1-seat,f=blend(s,fx)){
 }
 // Keep the human marker legible first. At long range AI tags become small
 // number plates. If cars line up, suppress the more distant AI tag.
-function badges(g,markers){
+function badges(g,markers,reserved){
  const used=[]
  markers.sort((a,b)=>(a.slot>1)-(b.slot>1)||a.z-b.z)
  for(const m of markers){
-   const {slot,y}=m,human=slot<2,far=!human&&m.z>46,c=paint[slot]
+   const {slot}=m,human=slot<2,far=!human&&m.z>46,c=paint[slot]
    const w=human?102:far?38:112,h=far?24:34,x=clamp(m.x,w/2+24,1256-w/2)
+   // Keep the fork glyphs readable when a rival is just beyond the gate.
+   let y=m.y
+   for(const a of reserved){
+     if(abs(a.x-x)<a.w+w/2&&y<a.y+a.h&&y+h+12>a.y-a.h)y=a.y-a.h-h-12
+   }
+   if(y<156)continue
    if(used.some(n=>abs(n.x-x)<(n.w+w)/2+6&&abs(n.y-y)<n.h+12))continue
    used.push({x,y,w,h})
    chip(g,x-w/2,y,w,h,'#0d162edf',c,far?6:9)
@@ -223,7 +231,7 @@ export function scene(g,s,seat,fx,p,other,rivals=[]){
  }
  backdrop(g,id,s.seed,dx,t,d,cache)
  road(g,id,p,s.seed,point,low)
- const draw=[],markers=[]
+ const draw=[],markers=[],reserved=[]
  for(let n=floor(d/16);n<=(d+280)/16;n++){
    const z=n*16-d
    if(z<-6)continue
@@ -231,9 +239,17 @@ export function scene(g,s,seat,fx,p,other,rivals=[]){
    draw.push([z,()=>objects(g,id,n,b,s.seed,rd.bend(n*16+7),cache)])
  }
  if(!preview){
-   for(let n=p.next;n<p.next+4;n++){
-     const m=marker(s.seed,id,n),z=m.d-d
-     if(z<0||z>231||m.d>=length-34)continue
+   // The snapshot can advance next before the interpolated axle reaches
+   // a gate. Keep the previous arch for the short pass underneath it.
+   for(let n=p.next-1;n<p.next+4;n++){
+     const m=gateFor(s,n)||(n>=p.next&&marker(s.seed,id,n))
+     if(!m||m.d>=length-34)continue
+     const z=m.d-d
+     if(m.kind==='gate'){
+       if(z>-9&&z<=231)draw.push([z,(l,r)=>fork(g,m,point,z,t,low,reserved,l,r)])
+       continue
+     }
+     if(z<0||z>231)continue
      const b=point(z)
      if(m.kind==='pad'||m.kind==='ramp')draw.push([z,()=>strip(g,m,point,d,m.kind==='ramp')])
      else draw.push([z,()=>item(g,m.kind,b.x+b.w*m.x,b.y,b.k,t)])
@@ -261,7 +277,7 @@ export function scene(g,s,seat,fx,p,other,rivals=[]){
        const separation=max((gap-1.6)/1.1,(abs(p.x-q.x)-.32)/.21)
        const opacity=min((gap+4.5)/2,(1.6-since)*2,.42+.58*clamp(separation,0,1))
        if(opacity<1){g.save();g.globalAlpha*=opacity}
-       vehicle(g,x,b.y,b.k,q,slot,t,id,quiet,far)
+       vehicle(g,x,b.y,b.k,q,slot,t,id,quiet,far,low)
        if(opacity<1)g.restore()
        if(gap< -2.5||since>1.1||x<l||x>r)return
        const offset=slot>1&&gap>46?36:46
@@ -298,8 +314,8 @@ export function scene(g,s,seat,fx,p,other,rivals=[]){
    }else render()
  }
  if(!preview){
-   vehicle(g,640+p.x*(R-258),Y,1.07,p,seat,t,id,quiet)
-   badges(g,markers)
+   vehicle(g,640+p.x*(R-258),Y,1.07,p,seat,t,id,quiet,false,low)
+   badges(g,markers,reserved)
  }
  if(!quiet)weather(g,id,env,t,p.boost||p.dash,low)
  if(p.impact>.26&&!preview)rect(g,0,0,1280,720,'#ff303029')

@@ -1,4 +1,4 @@
-import {tracks,clamp,route,conditions,LIMIT,TAU,READY,duration,level,credits,parts,has,raceLength,raceOrder} from './race.js'
+import {tracks,clamp,route,conditions,LIMIT,TAU,READY,duration,level,credits,parts,has,raceLength,raceOrder,gateFor,STAR,FINALE} from './race.js'
 import {paint,rect,text,grad,poly,line,arrow,chip,bolt,dot,light,flags,coupe,partIcon,surface} from './paint.js'
 import {scene} from './world.js'
 const {abs,sin,max,floor,ceil,round,hypot,PI}=Math
@@ -132,7 +132,7 @@ function racerBadge(g,x,y,i,me){
  text(g,i===me?'我':'对手',x+54,y+21,22,white)
 }
 function courseCard(g,s,id,fx,b,on,other){
- const tr=tracks[id],{x,y,w,h}=b,length=raceLength(id,s.p.length)
+ const tr=tracks[id],{x,y,w,h}=b,length=raceLength(id,s.p.length,s.gates)
  const pic=thumbnail(g,fx,id),themed=on?paint[fx.seat]:other?paint[1-fx.seat]:'#475778'
  rect(g,x,y+6,w,h,'#070e1f',18)
  g.save()
@@ -297,6 +297,46 @@ function duelProgress(g,s,i,p,o,length){
    text(g,'总计 '+gapText(gap+s.total[1-i]-s.total[i]),1069,107,20,white)
  }
 }
+function starMeter(g,s,p,fx){
+ const on=p.star>0,filled=on?3:p.stars%3
+ const glow=on&&!fx.reduceMotion?1+.08*sin(fx.now*9):1
+ // Under the progress lanes, well clear of the top corners used by calls.
+ chip(g,358,105,150,49,on?'#532e1ef5':'#0b162edb',on?amber:'#90afd884',14)
+ for(let j=0;j<3;j++){
+   const active=j<filled,x=388+45*j,y=129,r=16*(on?glow:1)
+   if(active&&on)light(g,x,y,24,'#ffb5277a')
+   const points=[]
+   for(let t=0;t<10;t++){
+     const a=t*PI/5,rad=r*(t%2?.50:1)
+     points.push(x+sin(a)*rad,y-Math.cos(a)*rad)
+   }
+   poly(g,active?grad(g,y-r,r*2,'#fffad4','#ffdc58','#ff8d20'):'#415679',...points)
+ }
+ if(on)rect(g,367,149,132*p.star/STAR,4,amber,2)
+ if(p.star>0)return '星驰 · 无惧路锥'
+ if(fx.mem.forkUntil>fx.now)return p.gate===1?'蓝门 · 氮气 +36':'金门 · 冲刺加速'
+ if(s.length-p.d<=FINALE)return '决胜段 · 双倍充能'
+ if(s.clock<.95)return ''
+ for(let n=p.next;n<p.next+4;n++){
+   const m=gateFor(s,n)
+   if(!m||m.d-p.d>204)continue
+   const x=520,y=105
+   chip(g,x,y,300,49,'#0a172cec','#c9dcff6e',14)
+   for(const side of [-1,1]){
+     const blue=side===m.cyan,c=blue?'#7cecff':amber
+     const u=x+150+side*74
+     if(blue)bolt(g,u-40,y+24,.62,c)
+     else{
+       g.save();g.translate(u-40,y+25);g.rotate(-PI/2)
+       arrow(g,0,0,.49,c,1);g.restore()
+     }
+     text(g,blue?'充能':'加速',u+6,y+25,24,c)
+   }
+   line(g,'#b9d5ff66',2,x+150,y+10,x+150,y+39)
+   return null
+ }
+ return ''
+}
 export function hud(g,s,i,fx,p,o){
  driving(g,fx,s.p.length===4&&!s.result)
  const tr=tracks[s.id],m=fx.mem,cup=s.series.length>1,length=s.length??tr.length
@@ -334,18 +374,21 @@ export function hud(g,s,i,fx,p,o){
    }
    chip(g,347,376,586,54,'#0a1433df','#bbc9ff4a',15)
    text(g,p.kit?'已安装  ·  '+parts.filter((part,j)=>has(p,j)).map(part=>part.name).join('  +  '):
-     '左右转向  ·  入弯按漂移，蓄满后松手提速',640,404,25,white)
+     s.gates?'蓝门充能  ·  金门加速  ·  集三星触发星驰':'左右转向  ·  入弯按漂移，蓄满后松手提速',640,404,25,white)
    return
  }
  const road=route(s.seed,s.id),w=conditions(s.id,p.d),bend=road.bend(p.d+38)
+ const tip=s.gates?starMeter(g,s,p,fx):''
+ if(tip===null)return
  let call=p.impact?'碰到路锥':p.rough>.18?'回到赛道':s.clock<.81?'出发！':p.air?'飞跃加速':
-   p.bank>=READY?'松开漂移提速':p.boost?'氮气喷射':m.wait>fx.now?'氮气未满':m.prize>fx.now?m.title:
+   p.bank>=READY?'松开漂移提速':tip|| (p.boost?'氮气喷射':m.wait>fx.now?'氮气未满':m.prize>fx.now?m.title:
    p.slip?'尾流跟车':p.turn*road.bend(p.d)>.23?'漂移蓄能':abs(w.wind)>.23?(w.wind>0?'横风向右':'横风向左'):
-   w.ice>.51?'冰面减抓地':abs(bend)>.58?(bend>0?'前方右弯':'前方左弯'):''
+   w.ice>.51?'冰面减抓地':abs(bend)>.58?(bend>0?'前方右弯':'前方左弯'):'')
  if(call){
    const warning=p.impact||p.rough>.18,clr=warning?'#ffab7b':mint
-   chip(g,520,106,240,49,'#0b162eee',clr,14)
-   text(g,call,640,131,24,clr)
+   const w=s.gates?300:240,x=520,color=call===tip&&(p.star||p.gate===2&&m.forkUntil>fx.now)?amber:clr
+   chip(g,x,106,w,49,'#0b162eee',color,14)
+   text(g,call,x+w/2,131,24,color)
  }
 }
 function pitCard(g,b,part,own,rival,fx){

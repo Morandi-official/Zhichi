@@ -1015,12 +1015,15 @@ final class BtSession implements Application.ActivityLifecycleCallbacks {
     // Only the call tile and the controls intercept touches. All remaining
     // events go to the underlying BT activity via normal Android hit testing.
     private final class Glass extends FrameLayout implements ViewTreeObserver.OnPreDrawListener {
+        private CinemaRail rail;
         float[][] regions=new float[0][];
         @Override protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            rail=CinemaRail.attach(screen);
             if (inPlayer) getViewTreeObserver().addOnPreDrawListener(this);
         }
         @Override protected void onDetachedFromWindow() {
+            if(rail!=null){rail.detach();rail=null;}
             ViewTreeObserver observer=getViewTreeObserver();
             if (observer.isAlive()) observer.removeOnPreDrawListener(this);
             super.onDetachedFromWindow();

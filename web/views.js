@@ -406,8 +406,10 @@ export function dialog(s,kind,arg,calling=false){
    const replay=resume?(won?'继续旅程':'重试本关'):'再来一局';
    const wait=r.solo?'':ready?'正在等伙伴确认':peer?'伙伴想再玩一局':'';
    const grid=g.id==='drift'&&outcome.order?.length===4&&outcome.times?.length===4;
+   const stats=g.id==='drift'&&outcome.highlights?.[own];
    if(grid)title='四车竞速 · 第 '+(outcome.winner==='draw'&&outcome.order[1]===own?1:outcome.order.indexOf(own)+1)+' 名';
    body='<div class="resultmark victory">'+I(r.solo?'star':'heart',38)+'</div><p class="verdict">'+E(outcome.text)+'</p>'+
+    (stats?'<p class="race-recap">穿门 '+E(stats.gates)+' 次　·　星驰 '+E(stats.stars)+' 次　·　漂移加速 '+E(stats.perfect)+' 次</p>':'')+
     (grid?racingScores(r,outcome):'<div class="score">'+r.players.map((p,j)=>'<div>'+portrait(p?.avatar||0,39)+'<span>'+E(j===own?'我':p?.name||'搭档')+'</span><b>'+E(score[j]??'')+'</b></div>').join('')+'</div>')+
     (prize?prizeText(prize):'')+
     (s.nextRoom?submit('table',s.nextRoom.players.every(Boolean)?'回到房间':'伙伴已离开 · 回到房间'):

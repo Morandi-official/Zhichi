@@ -493,6 +493,20 @@ function releaseHeldPad(p,m,length,now){
  p.releaseAt=now;
  return true
 }
+// Preserve the active race, including its original two seats, if a phone
+// tries to resume with an older build. Both reconnect paths use this check.
+function raceCompatible(r,p){
+ if(r?.game!=='drift'||r.data?.p?.length!==4)return true;
+ if(!p.drift4||r.data.gates===1&&!p.gates){
+   error(p,'game','请更新智齿组合后再重连四车赛');return false
+ }
+ return true
+}
+function matchSeconds(r){
+ // Three 230 s stages plus map selection, starts and two pit stops.
+ if(r.game==='drift'&&r.data?.gates===1&&r.data.p.length===4)return 780;
+ return stories.has(r.game)?43200:660
+}
 function clearKeys(r){
  if(!r.data)return;
  // Cancels sent by the clients arrive after the room has paused and are
@@ -717,7 +731,10 @@ export class Hub {
    }
    // Room slots are always the two people. CPU cars live only in the race.
    const fourCars=r.game==='drift'&&r.p.every(p=>p?.drift4);
-   if(!s||s.result)s=mod.create(randomInt(0x100000000),flash.has(r.game)?r.host:fourCars?4:undefined);
+   if(!s||s.result){
+     const seed=randomInt(0x100000000);
+     s=fourCars?mod.create(seed,4,r.p.every(p=>p.gates)):mod.create(seed,flash.has(r.game)?r.host:undefined)
+   }
    if(r.game==='blade')r.fixedHost=r.host;
    r.owner=owner;r.data=s;r.tick=0;r.round++;r.phase='count';r.paused=false;r.begin=now+this.countdown;
    r.created=now;r.emote=0;
@@ -804,6 +821,7 @@ export class Hub {
      p.watch=m.watch===1;p.flash=m.flash===1;p.call=m.call===1;p.cinema=m.cinema===1;p.xt=p.cinema&&m.xt===1;p.hg=p.cinema&&m.hg===1;p.browse=p.cinema&&m.browse===1;p.avc=p.browse&&m.avc===1;
      p.tree=p.cinema&&m.tree===1;p.follow=m.follow===1;
      p.drift4=m.drift4===1;
+     p.gates=p.drift4&&m.gates===1;
      p.chime=p.tree&&m.chime===1;
      p.musicView=p.follow&&Number.isSafeInteger(m.build)&&m.build>=165;
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;p.fastVideo=m.fastVideo===1;p.rtc60=p.call&&m.rtc60===1;
@@ -815,7 +833,10 @@ export class Hub {
      return;
    }
    if(!p.hello)return;
-   if(m.t==='bond'){this.bonds.handle(p,m,now);return}
+   if(m.t==='bond'){
+     if(m.op==='ready'&&m.on===true&&!p.room&&!raceCompatible(this.bonds.find(p)?.room,p))return;
+     this.bonds.handle(p,m,now);return
+   }
    if(this.members&&p.installed){
      if(m.t==='claim'){
        if(this.members.claim(p.member,m.id))this.notifyUser(p.member,p);
@@ -901,9 +922,7 @@ export class Hub {
        }
        if(slot>=0){
          // Don't replace a compatible player or interrupt their call on an old-client retry.
-         if(room.game==='drift'&&room.data?.p?.length===4&&!p.drift4){
-           error(p,'game','请更新智齿组合后再重连四车赛');return
-         }
+         if(!raceCompatible(room,p))return;
          closeFollow(room);clearArrival(room);
          closeCinema(room);
          closeSpectate(room);
@@ -985,7 +1004,7 @@ export class Hub {
        r.tick++;
        game.step(r.data,1/hz);
        if(r.data.result)this.finish(r);
-       else if(!flash.has(r.game)&&r.tick>=hz*(stories.has(r.game)?43200:660)){
+       else if(!flash.has(r.game)&&r.tick>=hz*matchSeconds(r)){
          r.data.result={winner:game.coop?'loss':'draw',score:[0,0],text:'本局时间已到'};this.finish(r);
        }else{
          if(fast.has(r.game)){
