@@ -43,7 +43,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     private final Surface near,far;
     private volatile org.webrtc.SurfaceViewRenderer independent;
     private volatile boolean layered;
-    private boolean layerFailed;
+    private boolean layerFailed,remoteFast;
     private long layerInvalidAt;
     private volatile long checkLayerAt;
     private JSONObject last;
@@ -228,6 +228,13 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         far.setVisibility(show&&!enable&&music==null?View.VISIBLE:View.GONE);
     }
     boolean usesLayer(){return layered;}
+    // Receive policy lasts for this window only. It cannot override a crop,
+    // an active player surface or a prior Surface creation failure.
+    void preferRemoteLayer(){
+        if(disposed||layerFailed||remoteFast||android.os.Build.VERSION.SDK_INT<31)return;
+        remoteFast=true;
+        if(!layered&&music==null)relayout();
+    }
     private void fitRemote(){
         if(boxWidth<1||boxHeight<1)return;
         int w=boxWidth,h=boxHeight,a=aspect;
@@ -348,6 +355,17 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     private static int pixel(JSONObject data,String key,int span){
         return Math.round((float)Math.max(-1,Math.min(1,data.optDouble(key,0)))*span);
     }
+    private static int tileSpan(JSONObject data,String origin,String size,String end,int start,int screen){
+        int width=pixel(data,size,screen);
+        // CSS sends each coordinate rounded to five decimals. Rounding
+        // position + extent independently can overshoot an unclipped
+        // right/bottom edge by one pixel. Shrink to that edge only when
+        // all three CSS values agree. Never enlarge the visible area.
+        int visible=pixel(data,end,screen)-start;
+        if(visible==width-1 && Math.abs(data.optDouble(origin,0)+data.optDouble(size,0)
+                -data.optDouble(end,0))<=.00001501)return visible;
+        return width;
+    }
     private static boolean matchesViewport(JSONObject data,int w,int h){
         double vw=data.optDouble("vw",0),vh=data.optDouble("vh",0);
         if(w<=1||h<=1)return false;
@@ -364,9 +382,9 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         FrameLayout host=(FrameLayout)owner.getParent();
         int w=owner.getWidth(),h=owner.getHeight();
         if(!matchesViewport(data,w,h)){previewVisible=false;if(layered)chooseLayer(false,false);box.setAlpha(0f);return;}
-        int width=pixel(data,"w",w),height=pixel(data,"h",h);
-        if(width<=1||height<=1){previewVisible=false;if(layered)chooseLayer(false,false);box.setVisibility(View.GONE);return;}
         int x=pixel(data,"x",w),y=pixel(data,"y",h);
+        int width=tileSpan(data,"x","w","right",x,w),height=tileSpan(data,"y","h","bottom",y,h);
+        if(width<=1||height<=1){previewVisible=false;if(layered)chooseLayer(false,false);box.setVisibility(View.GONE);return;}
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
         // getX/getY already include the host padding. FrameLayout adds it
         // once more to margins. Cancel it here, including after reparenting.
@@ -393,7 +411,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         box.invalidateOutline();
         near.invalidateOutline();
         boxWidth=width;boxHeight=height;compact=data.optBoolean("mini");
-        chooseLayer(data.optBoolean("layer")&&left==0&&top==0&&right==width&&bottom==height,
+        chooseLayer((remoteFast||data.optBoolean("layer"))&&left==0&&top==0&&right==width&&bottom==height,
             data.optBoolean("remote"));
         fitRemote();
         int mx=Math.max(0,pixel(data,"mx",w)),my=Math.max(0,pixel(data,"my",h));

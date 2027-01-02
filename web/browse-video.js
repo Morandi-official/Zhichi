@@ -182,6 +182,7 @@ export class BrowseVideo {
   }
   if(this.busy())this.pace.pressure(t,true);
   this.start=this.lastAck=t;this.lastSent=this.timeoutAt=this.receipts=0;
+  this.confirmedFrameAt=-Infinity;
   this.acknowledged=false;this.wakeUntil=this.probeAt=0;this.ackSeq=this.lastIdr=this.lossSeq=0;
   this.waitKey=true;this.actualCut=0;this.actual=0;this.seq=0;this.keyAt=-Infinity;
   this.c.ack=this.c.uploaded='';
@@ -285,7 +286,12 @@ export class BrowseVideo {
   const t=clock();
   // Late receipts from before a blackout must not re-open the floodgate.
   if(t-sent<=Math.max(700,Math.min(1350,this.pace.floor+470))||!this.acknowledged){
+   const refresh=this.probeAt&&this.waitKey&&d.n===this.lastIdr;
+   this.confirmedFrameAt=sent;
    this.lastAck=t;this.proven=this.acknowledged=true;this.wakeUntil=this.probeAt=0;
+   // Suppression may have skipped the very last scroll position. Rebuild
+   // that reference on proof of recovery, even if no new paint is due.
+   if(refresh)this.requestKey();
    if(++this.receipts>=8&&t-this.start>=30000)this.retries=0
   }
   this.sent.delete(d.n);
@@ -408,16 +414,20 @@ export class BrowseVideo {
   // missing delta for replay. Silence on a static page is harmless.
   const at=clock();
   const budget=Math.min(1000,Math.max(540,this.pace.floor+360));
-  // A still page refreshes at 1.1s intervals. Once its last frame was
-  // presented there is nothing left to acknowledge. Give the first new
-  // receipt a short round trip after a swipe, rather than cutting the
-  // reference chain on frame five. Never extend a pending or failed probe.
-  if(this.acknowledged&&!this.waitKey&&!this.probeAt&&this.seq===this.ackSeq&&at-this.lastSent>180)
-   this.wakeUntil=at+Math.min(budget,this.pace.floor+210);
+  // The viewer sends a receipt only while drawing. A short last swipe
+  // can finish between reports. Allow one round trip for a new receipt
+  // in this case too, without acknowledging a frame we haven't heard
+  // about. Never extend it on a second pause or during voice pressure.
+  if(this.acknowledged&&!this.waitKey&&!this.probeAt&&!this.wakeUntil&&at-this.lastSent>180){
+   const tail=this.lastSent-this.confirmedFrameAt<=180&&
+    this.seq-this.ackSeq<=Math.ceil(this.actual*.18)&&!this.busy()&&ws.bufferedAmount<=4096;
+   if(this.seq===this.ackSeq||tail)this.wakeUntil=at+Math.min(budget,this.pace.floor+210)
+  }
+  let probe=false;
   if(this.acknowledged&&at>=this.wakeUntil&&at-this.lastAck>budget&&this.seq-this.ackSeq>3){
    if(at<this.probeAt){this.waitKey=true;return}
    if(!key){this.requestKey();return}
-   this.probeAt=at+750
+   probe=true
   }
   if(!key&&this.waitKey){this.requestKey();return}
   const t=clock(),local=Math.max(0,Math.min(500,Date.now()-stamp))+age;
@@ -446,6 +456,9 @@ export class BrowseVideo {
   this.cancelRepair();this.waitKey=false;
   if(this.sent.size>=180)this.sent.delete(this.sent.keys().next().value);
   if(key)this.lastIdr=this.seq;
+  // A stale, oversize or invalid key never reached the socket. Charging it
+  // would block a usable replacement through the whole recovery interval.
+  if(probe)this.probeAt=t+750;
   this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);
   if(key&&out.length>49152&&queued<16384)
    this.tail={at:t,initial:queued+out.length,left:queued+out.length,extra:0};
@@ -475,6 +488,8 @@ export class BrowseVideo {
  }
  dropDecoder(){
   const old=this.decoder;this.decoder=null;
+  this.repairPTS=0;
+  this.directSince=null;this.directCount=this.paintHold=0;
   this.startup=null;this.decodeSince=this.outAt=null;this.decoding.clear();
   if(old&&old.state!=='closed')old.close();
   this.discardPending()
@@ -509,7 +524,18 @@ export class BrowseVideo {
       this.decoding.delete(pts)
      }
      this.decodeSince=this.decoding.values().next().value??null;
-     if(this.waitKey||f.timestamp<this.minPTS){f.close();return}
+     if(f.timestamp<this.minPTS){f.close();return}
+     if(this.waitKey){
+      // A repair fences all future deltas, but the most recent *already*
+      // submitted picture was decoded from an intact chain. Give that
+      // picture one chance to bridge the round trip. Never report it as
+      // recovery or retain it until a future compositor tick.
+      if(this.repairPTS!==f.timestamp||submitted==null||clock()-submitted>80||
+         !this.c.phone?.ready||this.busy()||!this.enabled||!this.epoch){f.close();return}
+      this.repairPTS=0;
+      this.discardPending();this.pending=f;this.paint(true);
+      return
+     }
      const t=clock();
      this.outGap=this.outAt==null?0:t-this.outAt;
      this.outDelay=submitted!=null&&t<=submitted+110?t-submitted:Infinity;
@@ -576,6 +602,13 @@ export class BrowseVideo {
   // A new IDR resets the replay list but not the queue in the driver.
   // Do not let a stream of repair IDRs sidestep the startup bound.
   if(first&&full||!key&&(first?first.bytes+buf.byteLength>524288:late)){
+   // WebCodecs may show zero queued inputs while the driver still holds
+   // several valid pictures. Keep only a timestamp, never another frame.
+   // Neither the 80 ms guard nor the key request waits for this output.
+   if(!first&&!key&&depth===0&&age<=110&&this.decoding.size<=6&&
+      this.drawReady&&this.hardware&&this.streamRate===60&&this.c.phone?.ready&&
+      !this.busy()&&t>=this.paintHold&&this.decoding.has(this.seq*10000))
+    this.repairPTS=this.seq*10000;
    this.requestKey();return
   }
   const data=b.subarray(HEADER);
@@ -595,8 +628,8 @@ export class BrowseVideo {
     // hardware session warm across a gap, but fence every old output.
     if(this.waitKey||n!==this.seq+1)this.minPTS=n*10000
    }
-   if(key)this.cancelRepair();
-   this.waitKey=false;this.seq=n;
+   if(key){this.cancelRepair();this.repairPTS=0}
+   this.waitKey=false;this.seq=n;this.streamRate=hz;
    // The pipe delivers an owned ArrayBuffer. Transfer it where supported
    // to avoid copying the access unit again on the UI thread.
    const chunk=new EncodedVideoChunk({timestamp:n*10000,type:key?'key':'delta',data,transfer:[buf]});
@@ -623,18 +656,33 @@ export class BrowseVideo {
   // Coalesce bursts, especially if the previous draw used most of a tick.
   const now=clock(),period=1000/this.hz;
   const elapsed=now-(this.drawStarted??this.lastShown);
-  if(this.drawReady&&elapsed>=.6*period&&now-this.lastShown>=.20*period){
+  // On a call the compositor may run at 60 Hz even when Android advertises
+  // a 120 Hz panel. Don't wait a second time for a fresh 60 Hz output. The
+  // automatic decoder fallback, an expensive paint and urgent voice/thermal
+  // pressure keep the usual coalescer. No extra queues or retained frames.
+  const direct=this.streamRate===60&&this.hardware&&this.outDelay<=80&&
+   this.c.phone?.ready&&!this.busy()&&now>=this.paintHold;
+  let submit=this.drawReady&&elapsed>=.6*period&&now-this.lastShown>=.20*period;
+  if(direct){
+   // A driver can drain many old buffers together after a radio stall.
+   // Bound catch-up to three submissions per period, coalesce the rest.
+   if(this.directSince==null||now-this.directSince>=1000/60){
+    this.directSince=now;this.directCount=0
+   }
+   submit=++this.directCount<=3
+  }
+  if(submit){
    // The display callback can be late behind a camera conversion. Do
    // not keep the new decoded frame waiting behind that missed callback.
    if(this.frameId)cancelAnimationFrame(this.frameId);
    this.paint()
   }else if(!this.frameId)this.frameId=requestAnimationFrame(()=>this.paint())
  }
- paint(){
+ paint(lastComplete=false){
   this.frameId=0;const f=this.pending;this.pending=null;
   if(!f)return;
   try{
-   if(!this.enabled||!this.epoch||this.waitKey||f.timestamp<this.minPTS)return;
+   if(!this.enabled||!this.epoch||(this.waitKey&&!lastComplete)||f.timestamp<this.minPTS)return;
    const c=this.c,s=c.canvas,w=f.displayWidth,h=f.displayHeight;
    if(!w||!h||w*h>2560*1440)return this.fail(false);
    if(s.width!==w||s.height!==h){s.width=w;s.height=h}
@@ -645,10 +693,13 @@ export class BrowseVideo {
    // visible. Its late onload must not hide the new generation.
    if(s.hidden||c.url){c.clearJpeg();s.hidden=false;c.spinner.hidden=true}
    const t=this.lastShown=c.lastImage=clock();
+   if(t-this.drawStarted>12)this.paintHold=t+250;
    // Don't rewrite the hidden DOM attribute every time the canvas
    // advances while video and call overlays share the compositor.
    if(c.waitSince||!c.hint?.hidden){c.waitSince=0;c.waitNote()}
-   this.drawn++;c.countScreen?.(w,h,0,null,Math.round(f.timestamp/10000));
+   c.countScreen?.(w,h,0,null,Math.round(f.timestamp/10000));
+   if(lastComplete)return;
+   this.drawn++;
    // A receipt references a complete displayed frame. Only increase its
    // frequency while the screen is changing, never while idle.
    if(t-this.lastReport>=(this.drawn>=3?95:180)){

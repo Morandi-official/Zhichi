@@ -79,7 +79,8 @@ class EglBase{
  void release(){}
 }
 class RtcWindow{
- static int layouts;
+ static int layouts,promotions;
+ void preferRemoteLayer(){promotions++;}
  RtcWindow(WebView v,Object context){}
  void musicSurface(Surface s,int w,int h){}
  void layout(JSONObject d){layouts++;}
@@ -174,6 +175,9 @@ class Check {
  }
  void panel(){
    begin();
+   RtcEngine owner=RtcEngine.latest;
+   owner.listener.event("fastRemote",null);
+   assert RtcWindow.promotions==1&&web.count("fastRemote")==0;
    Surface target=new Surface();
    room.musicSurface(target,640,360);
    for(String mode:new String[]{"off","remote","stats","stats-remote","off"}){
@@ -183,6 +187,7 @@ class Check {
      assert RtcWindow.panels==before+(mode.equals("stats-remote")?1:0);
    }
    room.end();assert !room.musicMeasuring()&&room.musicLane()==null;
+   owner.listener.event("fastRemote",null);assert RtcWindow.promotions==1;
  }
  public static void main(String[] args){
    new Check().panel();new Check().signals();

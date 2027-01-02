@@ -226,9 +226,35 @@ public class Tile {
   local.onFrame(tall);assert preview.count==2&&preview.frame==tall;
   remote.onFrame(wide);assert main.frame==wide&&main.count==before+1;
   JSONObject full=position(880,400,false).field("layer",true);
+  JSONObject receive=position(880,400,false).field("local",false);
+  // A receiver can be sending a low-rate stream or no video at all.
+  // Only the remote delivery classifier can signal this change.
+  window.layout(receive);
+  assert !window.usesLayer();
+  window.layout(receive.field("bottom",.5));
+  window.preferRemoteLayer();
+  assert !window.usesLayer()&&SurfaceViewRenderer.alive==0;
+  receive.field("bottom",.7);
   Build.VERSION.SDK_INT=30;
   window.layout(full);assert !window.usesLayer()&&SurfaceViewRenderer.alive==0;
   Build.VERSION.SDK_INT=35;
+  window.layout(receive);assert window.usesLayer()&&SurfaceViewRenderer.alive==1;
+  // A fully visible tile at fractional density. Rounding left and width
+  // separately would put its right edge at 1982 instead of 1981.
+  JSONObject fraction=position(880,400,true).field("x",.25023).field("left",.25023)
+    .field("w",.50023).field("right",.75046).field("y",.10050).field("top",.10050)
+    .field("h",.60050).field("bottom",.70100);
+  window.layout(fraction);
+  assert window.usesLayer() : "raster rounding disabled a fully visible remote surface";
+  assert box.pos.leftMargin+box.pos.width==1981 && box.pos.topMargin+box.pos.height==841;
+  window.layout(fraction.field("right",.75008));
+  assert !window.usesLayer() : "a real right clip still requires the texture";
+  window.layout(fraction.field("right",.75046).field("bottom",.70017));
+  assert !window.usesLayer() : "a real bottom clip still requires the texture";
+  window.layout(receive);assert window.usesLayer()&&SurfaceViewRenderer.alive==1;
+  window.preferRemoteLayer();
+  window.layout(receive.field("remote",false));assert !window.usesLayer();
+  window.layout(receive.field("remote",true));assert window.usesLayer();
   window.layout(full);assert window.usesLayer()&&SurfaceViewRenderer.alive==1;
   SurfaceViewRenderer layer=(SurfaceViewRenderer)box.children.get(0);
   int origin=main.count;
@@ -256,6 +282,11 @@ public class Tile {
   Target late=new Target(),active=new Target();
   window.musicSurface(active,200,400);
   window.dispose();window.dispose();window.musicSurface(late,200,400);
+  window.preferRemoteLayer();
+  RtcWindow other=new RtcWindow(web,new EglBase.Context());
+  other.layout(receive);assert !other.usesLayer();
+  other.preferRemoteLayer();assert other.usesLayer();
+  other.dispose();
   local.onFrame(wide);assert preview.count==2;
   assert active.releases==1&&late.releases==1&&EglRenderer.active==0&&SurfaceViewRenderer.alive==0;
   System.out.println("PASS covered preview suppressed, first frame after return, late frame after disposal");

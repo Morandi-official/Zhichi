@@ -116,9 +116,17 @@ async function start(d){
  return {v,h,id,scope,unlink,...await accept(v,h,id)}
 }
 if(serve){
- await fixture('closed local fixture',async({A,B,play,bind,url})=>{
+ await fixture('closed local fixture',async({A,B,play,bind,url,hub})=>{
    const v=await play(A),h=await play(B);
    await bind();await v.close();await h.close();
+   // A modern client receives an explicit null schedule at login if
+   // none is armed. Exercise the normal room handshake on this loopback
+   // server only. Do not set the system clock or use a live admin event.
+   if(process.env.TEST_PAIR_CHIME_MS){
+     const target=Number(process.env.TEST_PAIR_CHIME_MS);
+     assert(Number.isSafeInteger(target)&&target>Date.now());
+     hub.publishChime({id:token(),target});
+   }
    console.log('LISTEN',url);
    await new Promise(resolve=>{
      const end=setTimeout(resolve,15*60*1000);

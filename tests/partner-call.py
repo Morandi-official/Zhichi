@@ -19,6 +19,9 @@ ORIGIN='https://appassets.androidplatform.net/ui/'
 LOOP=None
 journal=sys.argv[2:]==['--journal']
 festival=sys.argv[2:]==['--festival']
+# Keep the historical one-shot fixture for packages without room schedules.
+scheduled=festival and 'assets/christmas/midnight.js' in APK.NameToInfo and b'schedule(event)' in APK.read('assets/christmas/midnight.js')
+chime_target=int(time.time()*1000)+3600000 if scheduled else 1798732800000
 assert journal or festival or not sys.argv[2:]
 def journal_source():
  # Only the attachment bridge is simulated. Both pages use the signed
@@ -360,10 +363,10 @@ async def main():
      step('paired countdown on current scene')
      async def seek(offset):
       for page in (a,g):
-       await page.evaluate("""offset=>{
+       await page.evaluate("""stamp=>{
         const f=document.querySelector('#christmas-scene').contentWindow;
-        f.starScene.setClock(()=>Date.UTC(2026,11,31,16)+offset)
-       }""",offset)
+        f.starScene.setClock(()=>stamp)
+       }""",chime_target+offset)
      await seek(-9540)
      for view in (owner,guest):
       await view.locator('#chime-number').get_by_text('10',exact=True).wait_for()
@@ -438,6 +441,7 @@ if __name__=='__main__':
  try:
   with tempfile.TemporaryDirectory() as temp:
    env=dict(PATH=os.environ['PATH'],HOME=temp,TMPDIR=temp,LANG='C.UTF-8')
+   if scheduled:env['TEST_PAIR_CHIME_MS']=str(chime_target)
    with subprocess.Popen(['node','--no-warnings','tests/bond-room.mjs','--serve'],cwd=SRC,stdout=subprocess.PIPE,text=True,env=env) as node:
     try:
      line=node.stdout.readline().strip()
