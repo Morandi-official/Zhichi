@@ -226,9 +226,22 @@ public class Tile {
   local.onFrame(tall);assert preview.count==2&&preview.frame==tall;
   remote.onFrame(wide);assert main.frame==wide&&main.count==before+1;
   JSONObject full=position(880,400,false).field("layer",true);
+  JSONObject receive=position(880,400,false).field("local",false);
+  // A receiver can be sending a low-rate stream or no video at all.
+  // Only the remote delivery classifier can signal this change.
+  window.layout(receive);
+  assert !window.usesLayer();
+  window.layout(receive.field("bottom",.5));
+  window.preferRemoteLayer();
+  assert !window.usesLayer()&&SurfaceViewRenderer.alive==0;
+  receive.field("bottom",.7);
   Build.VERSION.SDK_INT=30;
   window.layout(full);assert !window.usesLayer()&&SurfaceViewRenderer.alive==0;
   Build.VERSION.SDK_INT=35;
+  window.layout(receive);assert window.usesLayer()&&SurfaceViewRenderer.alive==1;
+  window.preferRemoteLayer();
+  window.layout(receive.field("remote",false));assert !window.usesLayer();
+  window.layout(receive.field("remote",true));assert window.usesLayer();
   window.layout(full);assert window.usesLayer()&&SurfaceViewRenderer.alive==1;
   SurfaceViewRenderer layer=(SurfaceViewRenderer)box.children.get(0);
   int origin=main.count;
@@ -256,6 +269,11 @@ public class Tile {
   Target late=new Target(),active=new Target();
   window.musicSurface(active,200,400);
   window.dispose();window.dispose();window.musicSurface(late,200,400);
+  window.preferRemoteLayer();
+  RtcWindow other=new RtcWindow(web,new EglBase.Context());
+  other.layout(receive);assert !other.usesLayer();
+  other.preferRemoteLayer();assert other.usesLayer();
+  other.dispose();
   local.onFrame(wide);assert preview.count==2;
   assert active.releases==1&&late.releases==1&&EglRenderer.active==0&&SurfaceViewRenderer.alive==0;
   System.out.println("PASS covered preview suppressed, first frame after return, late frame after disposal");

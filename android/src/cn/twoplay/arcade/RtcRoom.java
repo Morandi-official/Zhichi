@@ -218,6 +218,10 @@ final class RtcRoom {
         }
         @Override public void event(String type,JSONObject body){
             if(current!=this||closing)return;
+            if("fastRemote".equals(type)){
+                if(window!=null)window.preferRemoteLayer();
+                return;
+            }
             if("stats".equals(type)){
                 if(!collect||body==null)return;
                 try{

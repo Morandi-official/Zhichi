@@ -53,6 +53,7 @@ final class RtcEngine {
     private final AtomicLong received=new AtomicLong();
     private final List<IceCandidate> waiting=new ArrayList<>();
     private final RtcMeter meter=new RtcMeter();
+    private boolean remoteLayerRequested;
     private final VideoSink render=this::display;
     private JavaAudioDeviceModule audio;
     private PeerConnectionFactory factory;
@@ -504,6 +505,13 @@ final class RtcEngine {
                 if (qualityEpoch!=epoch) return;
                 long now=SystemClock.elapsedRealtime();
                 JSONObject m=meter.sample(report,now,camera.frames(),received.get(),stats);
+                // The peer may be using a fast lens while our own is 30 fps
+                // or off. Keep a healthy receiving surface for this call even
+                // if the peer later reduces cadence. No per-frame UI traffic.
+                if(!remoteLayerRequested && meter.fastRemote()){
+                    remoteLayerRequested=true;
+                    emit("fastRemote",object());
+                }
                 if (!voice&&meter.voiceArrived){voice=true;emit("voice",object());}
                 if (meter.voicePressure) emit("pressure",object());
                 // Disabling uploads must not disable local load control.

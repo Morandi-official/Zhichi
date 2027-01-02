@@ -19,6 +19,11 @@ final class RtcMeter {
     }
     private final Window transmit=new Window(),receive=new Window(),voice=new Window();
     private long lastTime,local,remote;
+    // Count delivery at the receive sink, independently of the local camera,
+    // the requested tier and the optional diagnostic upload. A single burst
+    // after an ICE/network stall must not cause a renderer switch.
+    private int fastWindows;
+    boolean fastRemote(){return fastWindows>=2;}
     final static int SOFTWARE=3;
     int reason,implementation;
     double sourceFps,txFps;
@@ -188,11 +193,15 @@ final class RtcMeter {
         RTCStats tx=null,rx=null;
         txFps=sourceFps=Double.NaN;implementation=0;reason=3;voicePressure=false;
         long elapsed=now-lastTime;
+        long arrived=received-remote;
+        boolean steady=lastTime>0 && elapsed>=750 && elapsed<=2200 &&
+                arrived*1000L>=48L*elapsed && arrived*1000L<=90L*elapsed;
+        fastWindows=steady?Math.min(2,fastWindows+1):0;
         if (lastTime>0 && elapsed>=500 && elapsed<4500) {
             sourceFps=(captured-local)*1000.0/elapsed;
             put(out,"cSrcFps",sourceFps);
             // Counts distinct remote sink deliveries, not repeated screen refreshes.
-            put(out,"cViewFps",(received-remote)*1000.0/elapsed);
+            put(out,"cViewFps",arrived*1000.0/elapsed);
         }
         lastTime=now;local=captured;remote=received;
         for (RTCStats s:all.values()) {

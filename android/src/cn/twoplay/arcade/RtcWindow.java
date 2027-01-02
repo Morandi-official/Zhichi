@@ -43,7 +43,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
     private final Surface near,far;
     private volatile org.webrtc.SurfaceViewRenderer independent;
     private volatile boolean layered;
-    private boolean layerFailed;
+    private boolean layerFailed,remoteFast;
     private long layerInvalidAt;
     private volatile long checkLayerAt;
     private JSONObject last;
@@ -228,6 +228,13 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         far.setVisibility(show&&!enable&&music==null?View.VISIBLE:View.GONE);
     }
     boolean usesLayer(){return layered;}
+    // Receive policy lasts for this window only. It cannot override a crop,
+    // an active player surface or a prior Surface creation failure.
+    void preferRemoteLayer(){
+        if(disposed||layerFailed||remoteFast||android.os.Build.VERSION.SDK_INT<31)return;
+        remoteFast=true;
+        if(!layered&&music==null)relayout();
+    }
     private void fitRemote(){
         if(boxWidth<1||boxHeight<1)return;
         int w=boxWidth,h=boxHeight,a=aspect;
@@ -393,7 +400,7 @@ final class RtcWindow implements View.OnAttachStateChangeListener, View.OnLayout
         box.invalidateOutline();
         near.invalidateOutline();
         boxWidth=width;boxHeight=height;compact=data.optBoolean("mini");
-        chooseLayer(data.optBoolean("layer")&&left==0&&top==0&&right==width&&bottom==height,
+        chooseLayer((remoteFast||data.optBoolean("layer"))&&left==0&&top==0&&right==width&&bottom==height,
             data.optBoolean("remote"));
         fitRemote();
         int mx=Math.max(0,pixel(data,"mx",w)),my=Math.max(0,pixel(data,"my",h));

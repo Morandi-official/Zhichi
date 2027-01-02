@@ -35,6 +35,19 @@ class Check {
   assert m.easing(t)==on:"delay="+delay+" t="+t;
  }
  public static void main(String[] args)throws Exception{
+  RtcMeter rx=new RtcMeter();
+  RTCStatsReport empty=new RTCStatsReport();
+  // Same delivery classification with no uploads, independent of the local lens.
+  assert rx.sample(empty,1000,0,30,false)==null;
+  rx.sample(empty,2000,60,60,false);assert !rx.fastRemote();
+  rx.sample(empty,3000,60,122,true);assert !rx.fastRemote();
+  rx.sample(empty,4000,60,150,false);assert !rx.fastRemote();
+  rx.sample(empty,5000,60,209,false);assert !rx.fastRemote();
+  rx.sample(empty,9500,60,475,false);assert !rx.fastRemote();
+  rx.sample(empty,10500,60,534,false);assert !rx.fastRemote();
+  assert rx.sample(empty,11500,60,592,false)==null&&rx.fastRemote();
+  rx.sample(empty,12500,60,590,false);assert !rx.fastRemote();
+  System.out.println("PASS receiver routing independent of logs, camera, spikes and stale samples");
   Check c=new Check();
   c.expect(400,false);
   JSONObject out=c.step(2,100,true);
