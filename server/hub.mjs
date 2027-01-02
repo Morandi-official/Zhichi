@@ -1,6 +1,7 @@
 import {Bonds} from './bond.mjs';
 import {syncVideo,closeVideo,routeVideo} from './video.mjs';
 import {SnapWriter,standardFrame} from '../web/wire.js';
+import {encodeRace} from '../web/games/drift/packet.js';
 import {randomBytes,randomInt} from 'node:crypto';
 import {offerBrowse,checkBrowse,closeBrowse} from './browse.mjs';
 import {Diagnostics} from './diagnostics.mjs';
@@ -750,7 +751,21 @@ export class Hub {
      // A slower seat can skip intermediate samples independently. Keep
      // its last delta base intact and always send the full result.
      if(!force&&fast.has(r.game)&&r.tick%2&&p.ws.bufferedAmount>4096)return;
-     const view=JSON.stringify(game.view(r.data,i));
+     // The packed lane is per seat. It shares the authenticated control
+     // socket, not the media path. Never queue stale motion on a slow seat.
+     const compact=p.raceWire&&r.game==='drift'&&!force&&r.data.phase==='race';
+     if(compact&&p.ws.bufferedAmount>768&&p.lastAck===p.ack)return;
+     const sample=game.view(r.data,i);
+     if(compact){
+       const packet=encodeRace(sample,p.stream,r.round,r.tick,p.ack);
+       if(packet){
+         p.lastSnap=r.tick;p.lastAck=p.ack;
+         p.ws.send(packet,{binary:true,compress:false});
+         this.stats.snapshots++;
+         return
+       }
+     }
+     const view=JSON.stringify(sample);
      if(!force&&p.prev===view&&p.lastAck===p.ack&&r.tick-p.lastSnap<30)return;
      if(!view||view.length>60000)throw Error('snapshot dimensions');
      p.prev=view;p.lastSnap=r.tick;p.lastAck=p.ack;
@@ -826,8 +841,9 @@ export class Hub {
      p.musicView=p.follow&&Number.isSafeInteger(m.build)&&m.build>=165;
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;p.fastVideo=m.fastVideo===1;p.rtc60=p.call&&m.rtc60===1;
      p.stream=m.delta===1?new SnapWriter():null;
+     p.raceWire=!!p.stream&&p.drift4&&m.raceWire===1;
      this.bonds.hello(p,m);
-     p.hello=true;emit(p,{t:'hello',v:2,...(p.bondCap?{bond:1}:{}),returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1}:{})});
+     p.hello=true;emit(p,{t:'hello',v:2,...(p.bondCap?{bond:1}:{}),returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1,...(p.raceWire?{perfRace:1}:{})}:{})});
      if(p.installed)this.notifyUser(p.member,p);
      this.sendChime(p);
      return;

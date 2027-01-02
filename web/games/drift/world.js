@@ -242,7 +242,7 @@ function badges(g,markers,reserved){
    poly(g,c,x-8,y+h+2,x+8,y+h+2,x,y+h+10)
  }
 }
-export function scene(g,s,seat,fx,p,other,rivals=[]){
+export function scene(g,s,seat,fx,p,other,rivals=[],sampled=false){
  const preview=rivals===true // existing course thumbnails
  const id=s.id,rd=route(s.seed,id),length=s.length??tracks[id].length,d=p.d,env=conditions(id,d)
  const low=fx.quality==='low'||preview,quiet=fx.reduceMotion||preview
@@ -292,7 +292,7 @@ export function scene(g,s,seat,fx,p,other,rivals=[]){
    }
    // Read the delivery clock only once. All three remote cars then move
    // on the same timeline even on the first packet after jitter or resume.
-   const f=blend(s,fx)
+   const f=sampled?fx.alpha:blend(s,fx)
    function queueCar(car,slot){
      // Results freeze at the line. Let the rendered car coast into the
      // run-off instead of parking several overlapping bodies at the gate.

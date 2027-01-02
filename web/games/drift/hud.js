@@ -1,6 +1,7 @@
 import {tracks,clamp,route,conditions,LIMIT,TAU,READY,duration,level,credits,parts,has,raceLength,raceOrder,gateFor,STAR,FINALE} from './race.js'
 import {paint,rect,text,grad,poly,line,arrow,chip,bolt,dot,light,flags,coupe,partIcon,surface} from './paint.js'
 import {scene} from './world.js'
+import {rememberTurn} from './motion.js'
 const {abs,sin,max,floor,ceil,round,hypot,PI}=Math
 const white='#fffdf4',mint='#71ffea',amber='#ffd277'
 const racerName=(j,me)=>j===me?'我':j<2?'对手':j===2?'追风':'星芒'
@@ -72,7 +73,10 @@ function boost(s,fx){
 const pad=i=>center(i?203:31,540,161,132)
 function control(fx,s,repeat=false){
  const m=fx.mem
- if(!repeat)m.changed=fx.now
+ if(!repeat){
+   m.changed=fx.now
+   rememberTurn(fx,s.stage,m.turn||0,m.slideId!=null)
+ }
  m.pressed=fx.now
  return {k:'turn',v:m.turn||0,slide:m.slideId!=null,stage:s.stage}
 }
@@ -85,7 +89,7 @@ export function touch(s,e,fx){
    if(!on)return
    if(m.grip){m.gripLevel=m.grip.initial;m.grip=m.deck=null}
    m.finger=m.slideId=m.axle=null;m.steering=[];m.turn=0
-   m.pressed=m.changed=-Infinity;m.boostAt=0
+   m.pressed=m.changed=-Infinity;m.boostAt=0;m.motion=m.turns=null
  }
  if(s.phase==='pick'){
    if(e.type!=='down')return
@@ -312,7 +316,8 @@ function buttons(g,p,i,fx,d){
 const gapText=d=>abs(d)<1?'并驾齐驱':(d<0?'领先 ':'落后 ')+round(abs(d))+' m'
 function meter(g,p,me,s,fx){
  const km=round(p.v*3.6),gear=[62,106,149,182,238,999].findIndex(n=>km<n)+1
- const tier=level(p),full=tier===4,n=full?6:credits(p)%6
+ const earned=fx.mem.motion?s.p[fx.seat]:p
+ const tier=level(earned),full=tier===4,n=full?6:credits(earned)%6
  const highlight=fx.mem.levelAt>fx.now
  chip(g,447,627,386,78,'#091329e8',highlight?amber:'#adcef88c',21)
  chip(g,471,637,66,55,'#293953',null,10)
@@ -455,6 +460,11 @@ export function hud(g,s,i,fx,p,o){
    return
  }
  const road=route(s.seed,s.id),w=conditions(s.id,p.d),bend=road.bend(p.d+38)
+ if(m.motion?.waiting){
+   chip(g,477,106,326,49,'#0b162eee',amber,14)
+   text(g,'网络波动，正在同步',640,131,24,amber)
+   return
+ }
  const tip=s.gates?starMeter(g,s,p,fx):''
  if(tip===null)return
  let call=p.impact?'碰到路锥':p.rough>.18?'回到赛道':s.clock<.81?'出发！':p.air?'飞跃加速':

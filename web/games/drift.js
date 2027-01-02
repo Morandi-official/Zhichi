@@ -1,10 +1,12 @@
 import {route,conditions,steering,clamp,mix,level,has,duration,create,input,step,bot,view} from './drift/race.js'
 import {touch,pulse,selection,hud,intermission} from './drift/hud.js'
 import {scene} from './drift/world.js'
+import {roadMotion} from './drift/motion.js'
 
 function draw(g,s,fx){
  const m=fx.mem,i=fx.seat
  m.environment='drift:0:idle'
+ const poses=roadMotion(s,fx)
  if(s.phase==='pick'){
    selection(g,s,fx)
    return
@@ -29,15 +31,16 @@ function draw(g,s,fx){
  }
  m.phase=s.phase
  function lerp(j){
+   if(poses)return poses[j]
+   if(s.result)return {...s.p[j]}
    const p=s.p[j],old=fx.prev?.stage===s.stage?fx.prev.p[j]??p:p,a=fx.alpha??1
    return {...p,x:mix(old.x,p.x,a),d:mix(old.d,p.d,a),dx:mix(old.dx,p.dx,a),v:mix(old.v,p.v,a)}
  }
  const p=lerp(i),o=lerp(1-i),rivals=s.p.length===4?[lerp(2),lerp(3)]:[]
- // Predict only the local axle. The opponent, pickups and race outcome remain
- // server-authoritative. Ease towards fresh snapshots without snapping back.
+ // Practice runs on this device. Retain its existing local steering feel.
  const lead=clamp((fx.rtt||0)+.028+(fx.age||0),.032,.19)
  const local=(m.finger!=null||m.slideId!=null)&&fx.now-m.pressed<.72
- if(local||fx.now-m.changed<lead+.16||m.axle){
+ if(!poses&&!s.result&&(local||fx.now-m.changed<lead+.16||m.axle)){
    if(local||fx.now-m.changed<lead+.08){
      p.turn=local?m.turn||0:0;p.slide=local&&m.slideId!=null
    }
@@ -49,11 +52,11 @@ function draw(g,s,fx){
    axle.x=clamp(mix(axle.x+axle.v*dt,target,1-Math.exp(-dt*12)),-1.18,1.18)
    if(s.phase==='race'&&!s.finish?.[i]){p.x=axle.x;p.dx=axle.v;m.axle=axle}
  }
- if(m.boostAt&&fx.now-m.boostAt<lead&&!p.boost)p.boost=duration(p)
+ if(!s.result&&!s.finish?.[i]&&m.boostAt&&fx.now-m.boostAt<lead&&!p.boost)p.boost=duration(p)
  if(s.phase==='race'&&!s.result&&!s.finish?.[i]){
    m.environment='drift:'+Math.round(p.v*3.6)+':'+(p.rough?'rough':p.slide?'slide':p.boost||p.dash||p.star?'boost':'run')
  }
- const tier=level(p)
+ const tier=level(poses?s.p[i]:p)
  if(tier>m.level){m.level=tier;m.levelAt=fx.now+1.42;fx.sound('good');fx.buzz(16)}
  if(m.items!==p.items){fx.sound('coin');m.prize=fx.now+.66;m.title=has(p,3)?'氮气 +36':'氮气 +24'}
  if(m.pads!==p.pads||m.perfect!==p.perfect){
@@ -77,9 +80,9 @@ function draw(g,s,fx){
    const roll=clamp(p.dx)*(.005+(p.slide?.007:0))*phase,hit=p.impact*5
    g.save();g.translate(640+hit*Math.sin(fx.now*74),360+hit*Math.cos(fx.now*81))
    g.rotate(roll);g.scale(1+.033*phase,1+.033*phase);g.translate(-640,-360)
-   scene(g,s,i,fx,p,o,rivals)
+   scene(g,s,i,fx,p,o,rivals,!!poses)
    g.restore()
- }else scene(g,s,i,fx,p,o,rivals)
+ }else scene(g,s,i,fx,p,o,rivals,!!poses)
  hud(g,s,i,fx,p,o)
 }
 export default {
