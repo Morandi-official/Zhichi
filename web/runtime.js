@@ -44,7 +44,7 @@ export class Session{
  perfSample(){
    const {up,downlink}=this.fx.mem;
    const stats=this.perf?.sample({canvas:this.canvas,tx:up,rx:downlink,play:true})||{};
-   return this.raceTime?Object.assign(stats,this.raceTime.report()):stats
+   return this.raceTime?Object.assign(stats,this.raceTime.report(now())):stats
  }
  start(canvas){
    this.canvas=canvas;canvas.width=this.W;canvas.height=this.H;
@@ -341,7 +341,9 @@ export class Session{
    fx.alpha=Math.min(1,fx.age/(this.span||1/this.hz));
    const ctx=this.ctx;
    ctx.save();
+   const paintStart=this.raceTime?now():0;
    try{this.g.draw(ctx,this.view,fx)}finally{ctx.restore()}
+   if(this.raceTime)this.raceTime.work(now()-paintStart);
    this.lastPaint=this.view;
    if(!this.g.flash)this.perf?.paint(time);
    this.raceTime?.paint(now(),fx.mem.motion?.waiting);

@@ -1,3 +1,4 @@
+import {RaceReserve,deliverRace,eligibleRace} from './games/drift/reserve.js';
 import {SnapReader} from './wire.js';
 import {racePacket,decodeRace} from './games/drift/packet.js';
 import {VideoLane,pictureKind} from './video-lane.js';
@@ -49,7 +50,7 @@ export class Link {
      if(sock!==this.ws)return;
      this.last=t();
      const {name,key,avatar}=this.profile;
-     this.send('hello',{v:2,...this.ev.authorize?.(),key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,hg:1,tree:1,follow:1,bond:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1,rtc60:1,drift4:1,gates:1,raceWire:1,chime:1});
+     this.send('hello',{v:2,...this.ev.authorize?.(),key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,hg:1,tree:1,follow:1,bond:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1,rtc60:1,drift4:1,gates:1,raceWire:1,raceReserve:1,chime:1});
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;
@@ -58,12 +59,20 @@ export class Link {
      if(e.data instanceof ArrayBuffer){
        if(this.scope?.game==='drift'&&racePacket(e.data)){
          const m=decodeRace(e.data,reader,()=>this.send('sync'));
-         if(m&&m.round===this.scope.round)this.ev.frame(m)
+         if(m)deliverRace(this,m)
        }else this.ev.media?.(e.data);
        return
      }
      const m=reader.read(JSON.parse(e.data),()=>this.send('sync'));
      if(!m)return;
+     if(m.t==='snap'&&this.scope?.game==='drift'){deliverRace(this,m);return}
+     if(m.t==='raceLane'){
+       if(eligibleRace(this,m)&&typeof m.ticket==='string'&&/^R[a-f0-9]{48}$/.test(m.ticket)){
+         this.reserve?.close();
+         try{this.reserve=new RaceReserve(this,m)}catch{}
+       }
+       return
+     }
      if(m.t==='iceConfig'){
        if(this.hello&&Array.isArray(m.servers)&&m.servers.length<=2)this.iceServers=m.servers;
        return
@@ -79,6 +88,7 @@ export class Link {
        const sample=t()-m.time;
        this.ev.clock?.(m.time,t(),m.server);
        this.observe(sample);
+       this.ev.raceTiming?.()?.probe(sample);
        this.history.push(sample);if(this.history.length>7)this.history.shift();
        this.ping=Math.round([...this.history].sort((a,b)=>a-b)[this.history.length>>1]);
        this.status('online');return;
@@ -180,6 +190,7 @@ export class Link {
  // synchronously, before dispatching to a new decoder. In particular,
  // round 1 in a new room has the same binary prefix as the old round 1.
  closeGame(){
+   this.reserve?.close();this.raceTick=this.raceAck=undefined;
    this.lanes?.G?.close();this.watchId=null;this.watchReady=false;
    this.watchOwner=this.watchStarted=this.watchPaused=this.pausePending=false;
    this.padHeld=false;this.padSeq=0
@@ -312,7 +323,10 @@ export class Link {
      }
      if(release)this.releaseAt=performance.now()
    }
-   s.send(packet??JSON.stringify({t,...data}));
+   packet??=JSON.stringify({t,...data});
+   s.send(packet);
+   if(t==='i'&&this.reserve)this.reserve.mirror(data,packet);
+   if(t==='returnLobby')this.reserve?.close();
    if(pad){
      const bits=data.a.k&255;
      this.padSeq=data.q;

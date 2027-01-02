@@ -1,3 +1,4 @@
+import {syncRace,closeRace,reservePose,raceQueue} from './drift-lane.mjs';
 import {Bonds} from './bond.mjs';
 import {syncVideo,closeVideo,routeVideo} from './video.mjs';
 import {SnapWriter,standardFrame} from '../web/wire.js';
@@ -536,7 +537,7 @@ export class Hub {
    this.clients=new Set();
    this.bonds=new Bonds(this,{
      stop:r=>{closeFollow(r);closeCinema(r);closeSpectate(r);clearArrival(r)},
-     drop:r=>{closeVideo(r);clearKeys(r)},
+     drop:r=>{closeRace(r);closeVideo(r);clearKeys(r)},
      left:p=>emit(p,{t:'left'})
    });
    this.limit=options.limit??16;
@@ -588,7 +589,10 @@ export class Hub {
        if(peer.room&&(m.op==='end'||m.op==='fallback'||m.op==='accept'))syncVideo(peer.room);
        return
      }
-     const now=Date.now(),dt=Math.max(0,now-peer.last);peer.last=now;
+     const now=Date.now();
+     if(m.t==='i'&&peer.raceCopies?.size&&peer.room?.game==='drift'&&m.round===peer.room.round&&
+        peer.raceCopies.delete(m.q))return;
+     const dt=Math.max(0,now-peer.last);peer.last=now;
      if(m.t==='bond'&&peer.hello&&b.length<=256&&(['stop','decline','revoke'].includes(m.op)||m.op==='ready'&&m.on===false)){
        this.bonds.handle(peer,m,now);return
      }
@@ -642,6 +646,15 @@ export class Hub {
    });
    return peer;
  }
+ // The alternate socket cannot invoke arbitrary control messages. An
+ // input accepted there spends the same allowance as a main-channel input.
+ mirrorInput(p,m,now){
+   const budget=Math.min(80,p.budget+Math.max(0,now-p.last)*.110);
+   if(budget<2)return false;
+   p.budget=budget-1;p.last=now;
+   try{this.message(p,m,now)}catch(e){this.failure(p.room,e);return false}
+   return p.ack===m.q
+ }
  failure(r,e) {
    this.stats.errors++;
    console.error('room error',r?.game||'none',String(e?.name).slice(0,42));
@@ -654,7 +667,7 @@ export class Hub {
    each(r.p,(x,i)=>emit(x,{t:'room',code:r.code,...(r.bondId?{bond:1,bondId:r.bondId}:{}),seat:i,host:r.host,game:r.game,players,phase:r.phase,round:r.round,
      paused:r.paused,tally:r.tally,wait:r.phase==='count'?Math.max(0,Math.ceil(r.begin-now)):0,
      save:r.saveLabel||null,restore:r.restore}));
-   syncVideo(r,now);
+   syncVideo(r,now);syncRace(r,now);
  }
  prepareSave(r) {
    const mod=this.games[r.game];
@@ -684,9 +697,9 @@ export class Hub {
    } catch {this.stats.errors++;this.tell(r,{t:'err',code:'save',text:'本次进度未能保存'})}
  }
  reset(r) {
-   closeSpectate(r);
+   closeRace(r);closeSpectate(r);
    r.phase='lobby';r.created=Date.now();r.paused=false;r.data=null;r.owner='';r.tick=0;
-   each(r.p,x=>{x.ready=false;x.ack=0;x.prev=''});
+   each(r.p,x=>{x.ready=false;x.raceCopies=null;x.ack=0;x.prev=''});
  }
  leave(peer,explicit=true) {
    const prior=peer.room;
@@ -698,7 +711,7 @@ export class Hub {
    closeFollow(r);clearArrival(r);
    closeCinema(r);
    closeSpectate(r);
-   closeCall(r,'left');closeVideo(r);
+   closeCall(r,'left');closeVideo(r);closeRace(r);
    clearKeys(r);
    r.p[peer.seat]=null;delete r.fixedHost;delete r.autoBondRoom;peer.room=null;peer.ready=false;peer.hidden=false;peer.goneAt=0;
    if(explicit)emit(peer,{t:'left'});
@@ -707,7 +720,7 @@ export class Hub {
    this.reset(r);r.tally=[0,0];this.prepareSave(r);this.info(r);
  }
  attach(r,peer,i,autoVideo=false) {
-   peer.room=r;peer.seat=i;peer.ack=0;peer.prev='';peer.goneAt=0;peer.hidden=false;
+   peer.room=r;peer.seat=i;peer.raceCopies=null;peer.ack=0;peer.prev='';peer.goneAt=0;peer.hidden=false;
    peer.autoVideo=!!(autoVideo&&peer.follow&&peer.call);
    r.p[i]=peer;r.diagPair=null;
  }
@@ -739,7 +752,7 @@ export class Hub {
    if(r.game==='blade')r.fixedHost=r.host;
    r.owner=owner;r.data=s;r.tick=0;r.round++;r.phase='count';r.paused=false;r.begin=now+this.countdown;
    r.created=now;r.emote=0;
-   each(r.p,x=>{x.ack=0;x.prev='';x.lastSnap=0});
+   each(r.p,x=>{x.raceCopies=null;x.ack=0;x.prev='';x.lastSnap=0});
    this.stats.started++;
    this.info(r,now);this.snapshot(r,true);
  }
@@ -747,9 +760,12 @@ export class Hub {
    const game=this.games[r.game];
    each(r.p,(p,i)=>{
      if(only&&p!==only||!markOnline(p)||!r.data)return;
+     let pose;
+     if(p.raceReserve&&r.game==='drift')reservePose(r,p,()=>pose??=game.view(r.data,i));
      const pending=p.ws.bufferedAmount;
-     if(!force&&pending>16000)return;
      const compact=p.raceWire&&r.game==='drift'&&!force&&r.data.phase==='race';
+     const flow=compact&&p.raceReserve?raceQueue(p,r,pending):null;
+     if(!force&&pending>16000){if(flow)flow.blocked++;return}
      if(compact){
        // Avoid queueing stale poses on a slow connection, but don't starve
        // the driver when a nonzero queue persists. The release ACK for a
@@ -757,10 +773,10 @@ export class Hub {
        // Ship the newest pose periodically, with priority for a new ACK.
        if(pending>768&&p.lastAck===p.ack){
          const interval=pending>8192?12:pending>4096?8:5;
-         if(r.tick-p.lastSnap<interval)return;
+         if(r.tick-p.lastSnap<interval){if(flow)flow.limited++;return}
        }
      }else if(!force&&fast.has(r.game)&&r.tick%2&&pending>4096)return;
-     const sample=game.view(r.data,i);
+     const sample=pose??game.view(r.data,i);
      if(compact){
        const packet=encodeRace(sample,p.stream,r.round,r.tick,p.ack);
        if(packet){
@@ -847,8 +863,9 @@ export class Hub {
      p.spectate=m.spectate===1;p.sand=p.spectate&&m.sand===1;p.rabbit=p.spectate&&m.rabbit===1;p.fastVideo=m.fastVideo===1;p.rtc60=p.call&&m.rtc60===1;
      p.stream=m.delta===1?new SnapWriter():null;
      p.raceWire=!!p.stream&&p.drift4&&m.raceWire===1;
+     p.raceReserve=p.raceWire&&m.raceReserve===1;
      this.bonds.hello(p,m);
-     p.hello=true;emit(p,{t:'hello',v:2,...(p.bondCap?{bond:1}:{}),returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1,...(p.raceWire?{perfRace:1}:{})}:{})});
+     p.hello=true;emit(p,{t:'hello',v:2,...(p.bondCap?{bond:1}:{}),returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1,...(p.raceWire?{perfRace:1}:{}),...(p.raceReserve?{perfReserve:1}:{})}:{})});
      if(p.installed)this.notifyUser(p.member,p);
      this.sendChime(p);
      return;
@@ -1042,7 +1059,7 @@ export class Hub {
    for(const r of this.rooms.values()){
      if(r.call&&!r.call.active&&now>=r.call.expires)closeCall(r,'timeout');
      if(r.cinema)checkBrowse(r,now);
-     syncVideo(r,now);
+     syncVideo(r,now);syncRace(r,now);
      if(r.cinema&&!r.cinema.active&&now>=r.cinema.expires)closeCinema(r);
      if(r.spectate&&!r.spectate.active&&now>=r.spectate.expires)closeSpectate(r);
      each(r.p,p=>{
@@ -1056,5 +1073,5 @@ export class Hub {
       if(now-heard>(watching?6900:p.hello?36000:8000))p.ws?.terminate();
    }
  }
- shutdown(){for(const r of this.rooms.values()){closeFollow(r);closeCinema(r);closeSpectate(r);closeCall(r,'shutdown');closeVideo(r);this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
+ shutdown(){for(const r of this.rooms.values()){closeRace(r);closeFollow(r);closeCinema(r);closeSpectate(r);closeCall(r,'shutdown');closeVideo(r);this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
 }

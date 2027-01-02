@@ -40,6 +40,9 @@ async function run(mode){
      send(packet,...args){
        if(typeof packet==='string'){
          const m=JSON.parse(packet)
+         // Exercise the one-socket protocol for older peers. The separate
+         // reserve test routes real /browse and /play connections.
+         if(m.t==='hello'){delete m.raceReserve;packet=JSON.stringify(m)}
          if(m.t==='hello'&&this.pos===1&&mode!=='both'){
            delete m.raceWire
            if(mode==='198')delete m.gates

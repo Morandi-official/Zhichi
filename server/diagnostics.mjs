@@ -1,8 +1,9 @@
+import {raceDelivery} from './drift-lane.mjs';
 import {randomBytes} from 'node:crypto';
 import {promises as fs} from 'node:fs';
 import path from 'node:path';
 
-import {metric,playbackFields,volumeFields,raceFields} from '../web/performance-fields.js';
+import {metric,playbackFields,volumeFields,raceFields,reserveFields} from '../web/performance-fields.js';
 const games=new Set(['air','blade','box','ice','drift','sand','papa','slime','rabbit']);
 const online=p=>p?.hello&&!p.hidden&&p.ws?.readyState===1;
 export function validate(p,m,now){
@@ -30,6 +31,8 @@ export function validate(p,m,now){
  let measured=false;
  for(const [k,v] of Object.entries(m.data)){
    if(!metric(k,v))return;
+   if(reserveFields.includes(k)&&(m.kind!=='game'||activity!=='drift'||!p.raceReserve||
+       (k.endsWith('N')&&!Number.isInteger(v))))return;
    if(raceFields.includes(k)&&(m.kind!=='game'||activity!=='drift'||!p.raceWire||
        (k==='gLateN'||k==='gBurstN')&&!Number.isInteger(v)))return;
    if(volumeFields.includes(k)&&(!m.call||activity!=='bt'||m.data.bMode!==3))return;
@@ -74,6 +77,7 @@ export class Diagnostics{
    if(this.pending>=64||p.nextPerf>now)return;
    const row=validate(p,m,now);
    if(!row)return;
+   if(p.raceReserve)raceDelivery(p,row,now);
    p.nextPerf=now+3500;
    const date=day(now),body=JSON.stringify(row)+'\n',ws=p.ws;
    this.pending++;

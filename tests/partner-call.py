@@ -1,5 +1,6 @@
 """Run two isolated Chromium contexts against a temporary authenticated pair.
 From the project root run python3 -IB tests/partner-call.py /path/to/signed.apk
+Append --drift to interrupt each race connection without throttling the link.
 Append --festival to exercise the New Year and Christmas scenes during the call.
 Use PORTRAIT_HOST=1 with --festival to swap the screen sizes.
 Append --journal to test mixed posts instead of calls. Requires ffmpeg.
@@ -17,12 +18,13 @@ SRC=D.parent
 APK=zipfile.ZipFile(sys.argv[1])
 ORIGIN='https://appassets.androidplatform.net/ui/'
 LOOP=None
+drift=sys.argv[2:]==['--drift']
 journal=sys.argv[2:]==['--journal']
 festival=sys.argv[2:]==['--festival']
 # Keep the historical one-shot fixture for packages without room schedules.
 scheduled=festival and 'assets/christmas/midnight.js' in APK.NameToInfo and b'schedule(event)' in APK.read('assets/christmas/midnight.js')
 chime_target=int(time.time()*1000)+3600000 if scheduled else 1798732800000
-assert journal or festival or not sys.argv[2:]
+assert drift or journal or festival or not sys.argv[2:]
 def journal_source():
  # Only the attachment bridge is simulated. Both pages use the signed
  # application code and its real API with a disposable loopback database.
@@ -131,6 +133,13 @@ async def main():
      frame=await q.get()
      if frame is None:
       await ws.close();return
+     if drift and route.url==endpoint and state.get('hold'):
+      state['upBlocked']=True
+      await state['unhold'].wait()
+     if drift and route.url.endswith('browse') and state.get('hold') and isinstance(frame,str) and frame.startswith('{'):
+      c=json.loads(frame)
+      if c.get('t')=='i':
+       state['copy'].append((c['q'],c['a']['k'],c['a'].get('v')))
      await ws.send(frame)
    writer=asyncio.create_task(out())
    try:
@@ -151,6 +160,17 @@ async def main():
        if state['phase']=='play' and state['game']=='air':state['flew']=True
       if data.get('t')=='call' and data.get('op')=='invite' and data.get('data',{}).get('arrival')==1:
        state['automatic']=True
+     if drift and isinstance(m,bytes) and m.startswith(b'DR\x01\x04'):
+      assert 140<=len(m)<=196
+      state['packed']=state.get('packed',0)+1
+      side=route.url.endswith('browse')
+      k='alt' if side else 'main'
+      state[k]=state.get(k,0)+1
+      if side and state.get('hold'):
+       state['backup'].append((int.from_bytes(m[12:16],'big'),int.from_bytes(m[16:20],'big')))
+     if drift and (route.url==endpoint and state.get('hold') or state.get('both')):
+      state['downBlocked']=True
+      await state['unhold'].wait()
      route.send(m)
    finally:
     writer.cancel()
@@ -227,6 +247,18 @@ async def main():
      }
     };
    })()""".replace('INDEX',str(i)).replace('TOKEN',token))
+   if drift:await p.add_init_script("""(() => {
+    if(self!==top)return;
+    window.signs={};window.receivedLag=[];
+    const fill=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(...args){
+     if(this.canvas.id==='board'){
+       const t=String(args[0]);if(t==='网络波动，正在同步')window.receivedLag.push(performance.now())
+       if(['追风','星芒','/4'].includes(t)||t.includes('6.22 km'))window.signs[t]='ok';
+     }
+     return fill.apply(this,args)
+    };
+   })()""")
    if journal:await p.add_init_script(stub)
    await p.route('**/*',lambda route:load(route,token))
    await p.route_web_socket('**/*',lambda route:wire(route,state))
@@ -293,9 +325,81 @@ async def main():
     step('peer decoded image and started playback '+str(i))
    assert [k for k,t in seen].count('upload')==4 and [k for k,t in seen].count('publish')==2
    if errors:raise AssertionError()
+  async def drive(a,g):
+   step('dual signed drift')
+   await click(a,'detail/drift')
+   for p in pages:
+    await p.locator('#board:visible').wait_for()
+    await wait(p,'()=>Object.keys(window.signs).some(v=>v.includes("6.22 km"))')
+   for p in pages:
+    b=await p.locator('#board').bounding_box()
+    await p.touchscreen.tap(b['x']+b['width']*.22,b['y']+b['height']*.29)
+   assert all(st.get('game')=='drift' and st.get('phase')=='play' for st in states)
+   for p in pages:
+    await wait(p,"()=>signs['追风']&&signs['星芒']&&signs['/4']")
+   step('both clients draw the extended course with four cars')
+   for p in pages:await wait(p,"()=>document.querySelector('#board').classList.contains('drift-field')")
+   until=time.monotonic()+16
+   while not all(st.get('alt',0)>6 and st.get('main',0)>18 for st in states) and time.monotonic()<until:
+    await asyncio.sleep(.14)
+   assert all(st.get('alt',0)>6 and st.get('main',0)>18 for st in states),[(st.get('main',0),st.get('alt',0)) for st in states]
+   step('both seats receive independently encoded motion streams')
+   for i,(p,st) in enumerate(zip(pages,states)):
+    await p.evaluate('()=>receivedLag.length=0')
+    st.update(hold=True,unhold=asyncio.Event(),backup=[],copy=[])
+    try:
+     rect=await p.locator('#board').bounding_box()
+     await asyncio.sleep(.11)
+     for x in [.085,.22]:
+      await p.touchscreen.tap(rect['x']+rect['width']*x,rect['y']+rect['height']*.85)
+      await asyncio.sleep(.17)
+     await asyncio.sleep(.88)
+     assert st.get('upBlocked') and st.get('downBlocked')
+     assert len(st['backup'])>=5 and all(a[0]<b[0] for a,b in zip(st['backup'],st['backup'][1:]))
+     assert len(st['copy'])>=4 and st['copy'][-1][2]==0,st['copy']
+     assert st['backup'][-1][1]>=st['copy'][-1][0]
+     assert not await p.evaluate('()=>receivedLag.length')
+     log('reserve during bidirectional pause, seat',i,'actions',len(st['copy']),'updates',len(st['backup']),'release acknowledged, no stall HUD')
+    finally:
+     st.update(hold=False)
+     st['unhold'].set()
+    await asyncio.sleep(.75)
+    assert not await p.evaluate('()=>receivedLag.length')
+   # Blocking both ordered connections must show the buffering notice.
+   # Wait for it on the affected seat only. Neither client should be
+   # permanently stuck when the original messages drain in order.
+   st=states[1]
+   st.update(both=True,unhold=asyncio.Event())
+   try:
+    await g.wait_for_function('()=>receivedLag.length>0',timeout=2500)
+   finally:
+    st['both']=False
+    st['unhold'].set()
+   await asyncio.sleep(.85)
+   await g.evaluate('()=>receivedLag.length=0')
+   for turn in range(6):
+    for i,p in enumerate(pages):
+     rect=await p.locator('#board').bounding_box()
+     await p.touchscreen.tap(rect['x']+rect['width']*(.22 if (i+turn)%2==0 else .085),rect['y']+rect['height']*.85)
+    await asyncio.sleep(.46)
+   assert not await g.evaluate('()=>receivedLag.length')
+   step('delivery resumed, driver HUD clear, finishing without checkpoint shortcuts')
+   await asyncio.gather(*[p.locator('.race-places:visible').wait_for(timeout=195000) for p in pages])
+   tables=[]
+   for i,p in enumerate(pages):
+    assert await p.locator('[data-action=again]').is_visible()
+    table=await p.locator('.race-place').evaluate_all("rows=>rows.map(el=>[el.querySelector('i').textContent,el.querySelector('small').textContent,el.querySelector('strong').textContent,el.querySelector('span').textContent.replace(/^我$/,"+("'萤火'" if i==0 else "'远星'")+")])")
+    assert len(table)==4
+    tables.append(table)
+   assert tables[0]==tables[1], tables
+   assert all(st.get('packed',0)>520 for st in states)
+   step('both finished with identical four-seat rankings, distances and times')
+   if errors:raise AssertionError()
   async def pair():
    step('signed APK, two authorized synthetic members')
-   if festival and os.getenv('PORTRAIT_HOST')=='1':
+   if drift:
+    a=await client(990,542);g=await client(812,375)
+   elif festival and os.getenv('PORTRAIT_HOST')=='1':
     a=await client(375,812);g=await client(900,636)
    else:
     a=await client(900,636);g=await client(375,812)
@@ -320,6 +424,7 @@ async def main():
     await asyncio.sleep(.1)
    assert all(s['leases'][-1]!=old for s in states)
    await mirrored()
+   if drift:return await drive(a,g)
    step('mirror profile and music studio, update favorites on host')
    await click(a,'me')
    await g.locator('#sharedSurface .profile').wait_for()
@@ -450,7 +555,8 @@ if __name__=='__main__':
      LOOP=match[1]
      asyncio.run(main())
     finally:node.terminate()
-  if journal:log('PASS APK two-way mixed posts with audio playback and image decode')
+  if drift:log('PASS APK two independent control holds, both-path warning, recovery and complete race')
+  elif journal:log('PASS APK two-way mixed posts with audio playback and image decode')
   elif festival:log('PASS APK New Year, three greetings, bursts, Christmas archive, return to lobby and independent call')
   else:log('PASS APK','bonded consent, reconnect, profile/studio/favorites, journal, shelf, storage and drive, two-way remote pictures and independent exits')
  except Exception as e:

@@ -1,3 +1,4 @@
+import {raceClient} from './drift-lane.mjs';
 import {videoClient} from './video.mjs';
 import {randomBytes} from 'node:crypto';
 
@@ -84,7 +85,10 @@ export function browseClient(hub,ws) {
  ws.on('error',()=>ws.terminate());
  ws.once('close',()=>clearTimeout(expiry));
  ws.once('message',(token,binary)=>{
-  if (!binary&&token.length===49){clearTimeout(expiry);return videoClient(hub,ws,token.toString('utf8'))}
+  if (!binary&&token.length===49){
+    clearTimeout(expiry);
+    return (token[0]===82?raceClient:videoClient)(hub,ws,token.toString('utf8'))
+  }
   if (binary||token.length!==48) return ws.close(1008);
   const ticket=token.toString('utf8');
   for (const r of hub.rooms.values()) {
