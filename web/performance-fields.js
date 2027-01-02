@@ -32,6 +32,8 @@ export const raceFields=['gSnapGap','gLateN','gBurstN','gStopMs'];
 allow('gSnapGap');allow('gStopMs',15000);allow('gLateN gBurstN',65535);
 export const reserveFields=['gMainGap','gSkipN','gAltN','gHelpN','gOldN','gPingMax','gBusyMs'];
 allow('gMainGap gPingMax gBusyMs');allow('gSkipN gAltN gHelpN gOldN',65535);
+export const udpFields=['gUdpMode','gUdpN','gUdpWinN','gUdpGap','gUdpHelpN'];
+allow('gUdpMode',4);allow('gUdpN gUdpWinN gUdpHelpN',65535);allow('gUdpGap');
 export function metric(k,v){
  const max=limits.get(k);
  return !!max&&Number.isFinite(v)&&v>=0&&v<=max&&(max>6&&!volumeFields.includes(k)||Number.isInteger(v))

@@ -50,7 +50,7 @@ export class Link {
      if(sock!==this.ws)return;
      this.last=t();
      const {name,key,avatar}=this.profile;
-     this.send('hello',{v:2,...this.ev.authorize?.(),key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,hg:1,tree:1,follow:1,bond:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1,rtc60:1,drift4:1,gates:1,raceWire:1,raceReserve:1,chime:1});
+     this.send('hello',{v:2,...this.ev.authorize?.(),key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,hg:1,tree:1,follow:1,bond:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1,rtc60:1,drift4:1,gates:1,raceWire:1,raceReserve:1,...(typeof globalThis.RTCPeerConnection==="function"?{raceUdp:1}:{}),chime:1});
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;
@@ -69,7 +69,7 @@ export class Link {
      if(m.t==='raceLane'){
        if(eligibleRace(this,m)&&typeof m.ticket==='string'&&/^R[a-f0-9]{48}$/.test(m.ticket)){
          this.reserve?.close();
-         try{this.reserve=new RaceReserve(this,m)}catch{}
+         try{this.reserve=new RaceReserve(this,m,new URL(endpoint).hostname)}catch{}
        }
        return
      }

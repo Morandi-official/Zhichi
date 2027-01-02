@@ -1,3 +1,4 @@
+import {RaceUDP} from './udp.js'
 // Secondary socket for an already authorised race. This connection must
 // never drive room state, reconnect, account identity, calls or results.
 import {SnapReader} from '../../wire.js'
@@ -22,12 +23,13 @@ export function deliverRace(link,m,alternate=false){
  const fresh=m.n>old||!alternate&&m.n===old&&(!race||m.q>link.raceAck)
  link.ev.raceTiming?.()?.packet(performance.now(),race,alternate,m.n,old,fresh)
  if(!fresh)return
+ if(alternate!=='udp')link.reserve?.udp?.observe(m,race)
  link.raceTick=m.n;link.raceAck=m.q
  link.ev.frame(m)
 }
 
 export class RaceReserve{
- constructor(owner,grant){
+ constructor(owner,grant,host){
    this.owner=owner;this.grant=grant;this.main=owner.ws
    const reader=new SnapReader()
    const w=this.socket=owner.openBrowse()
@@ -42,7 +44,16 @@ export class RaceReserve{
      if(!valid())return this.close()
      if(!this.live){
        if(data!=='ready')return this.close()
-       this.live=true;return
+       this.live=true
+       if(grant.udp===1&&host&&typeof globalThis.RTCPeerConnection==='function'){
+         this.udp=new RaceUDP({host,valid,owner,round:grant.round,
+           deliver:m=>deliverRace(owner,m,'udp'),
+           signal:data=>{
+             if(!valid()||w.readyState!==1||w.bufferedAmount>1024)return false
+             try{w.send(JSON.stringify(data));return true}catch{return false}
+           }})
+       }
+       return
      }
      let m
      try{
@@ -52,6 +63,9 @@ export class RaceReserve{
          m=decodeRace(data,reader,lost)
        }else if(typeof data==='string'&&data.length<12000){
          const x=JSON.parse(data)
+         if(this.udp&&(x.t==='udpAnswer'||x.t==='udpEnd')){
+           this.udp.answer(x);return
+         }
          if(x.t==='snap'||x.t==='d')m=reader.read(x,lost)
        }
      }catch{return this.close()}
@@ -62,14 +76,17 @@ export class RaceReserve{
  }
  mirror(data,packet){
    if(!this.live||this.main!==this.owner.ws||!eligibleRace(this.owner,this.grant)||
-      this.socket.readyState!==1||this.socket.bufferedAmount>1024||packet.length>140||
+      this.socket.readyState!==1||packet.length>140||
       data.round!==this.grant.round||!Number.isInteger(data.a?.stage)||
       !(data.a.k==='boost'||data.a.k==='turn'&&typeof data.a.slide==='boolean'))return
+   this.udp?.input(data)
+   if(this.socket.bufferedAmount>1024)return
    try{this.socket.send(packet)}catch{this.close()}
  }
  close(){
    if(this.owner.reserve===this)this.owner.reserve=null
    this.live=false
+   this.udp?.close();this.udp=null
    const w=this.socket
    w.onmessage=w.onerror=w.onclose=w.onopen=null
    try{w.close()}catch{}
