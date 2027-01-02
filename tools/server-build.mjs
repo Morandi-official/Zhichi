@@ -1,3 +1,4 @@
+import {raceWorker} from './drift-worker.mjs';
 // Only authoritative rules run on the server. The Android package contains all visuals.
 import {build} from 'esbuild';
 import fs from 'node:fs';
@@ -51,6 +52,7 @@ const plugin={name:'local-games',setup(ctx){
  ctx.onResolve({filter:/^\.\/[a-z]+\.cjs$/},({path})=>({path,external:true}));
 }};
 const define={__ZHICHI_ADMIN_FILES__:JSON.stringify(Object.fromEntries(['console.js','console.css','index.html'].map(f=>[f,fs.readFileSync('server/admin/public/'+f,'utf8')])))};
+define.__ZHICHI_DRIFT_WORKER__=await raceWorker(root);
 for(const file of ['main','verify']){
  if(!fs.existsSync('server/'+file+'.mjs'))continue;
  await build({...base,entryPoints:['server/'+file+'.mjs'],outfile:filename(file),plugins:[plugin],define});result[file]=fs.statSync(filename(file)).size

@@ -4,8 +4,18 @@ export class RaceTiming{
  constructor(){this.clear()}
  clear(){this.gap=0;this.late=0;this.bursts=0;this.stopped=0;this.samples=[];this.path=null}
  packet(now,racing,alternate,tick,previous,accepted){
-   if(!racing){this.mainAt=this.tick=undefined;return}
+   if(!racing){this.mainAt=this.tick=this.udpAt=this.tcpAt=undefined;return}
    const p=this.path??={gMainGap:0,gSkipN:0,gAltN:0,gHelpN:0,gOldN:0}
+   if(alternate==='udp'){
+     if(p.gUdpN==null)Object.assign(p,{gUdpN:0,gUdpWinN:0,gUdpHelpN:0,gUdpGap:0})
+     p.gUdpN++
+     if(accepted)p.gUdpWinN++
+     if(accepted&&this.tcpAt!=null&&now-this.tcpAt>55)p.gUdpHelpN++
+     if(this.udpAt!=null)p.gUdpGap=Math.min(60000,Math.max(p.gUdpGap,now-this.udpAt))
+     this.udpAt=now
+     return
+   }
+   this.tcpAt=now
    if(alternate){
      p.gAltN++
      if(accepted&&this.mainAt!=null&&now-this.mainAt>50)p.gHelpN++
@@ -46,6 +56,7 @@ export class RaceTiming{
    const out={gSnapGap:Math.min(60000,this.gap),gLateN:this.late,gBurstN:this.bursts,gStopMs:Math.min(15000,this.stopped)}
    if(this.path){
      if(now!=null&&this.mainAt!=null)this.path.gMainGap=Math.max(this.path.gMainGap,now-this.mainAt)
+     if(now!=null&&this.udpAt!=null)this.path.gUdpGap=Math.min(60000,Math.max(this.path.gUdpGap||0,now-this.udpAt))
      Object.assign(out,this.path)
    }
    if(n){

@@ -3,7 +3,7 @@ import {randomBytes} from 'node:crypto';
 import {promises as fs} from 'node:fs';
 import path from 'node:path';
 
-import {metric,playbackFields,volumeFields,raceFields,reserveFields} from '../web/performance-fields.js';
+import {metric,playbackFields,volumeFields,raceFields,reserveFields,udpFields} from '../web/performance-fields.js';
 const games=new Set(['air','blade','box','ice','drift','sand','papa','slime','rabbit']);
 const online=p=>p?.hello&&!p.hidden&&p.ws?.readyState===1;
 export function validate(p,m,now){
@@ -31,6 +31,8 @@ export function validate(p,m,now){
  let measured=false;
  for(const [k,v] of Object.entries(m.data)){
    if(!metric(k,v))return;
+   if(udpFields.includes(k)&&(m.kind!=='game'||activity!=='drift'||!p.raceUdp||
+       (k!=='gUdpGap'&&!Number.isInteger(v))))return;
    if(reserveFields.includes(k)&&(m.kind!=='game'||activity!=='drift'||!p.raceReserve||
        (k.endsWith('N')&&!Number.isInteger(v))))return;
    if(raceFields.includes(k)&&(m.kind!=='game'||activity!=='drift'||!p.raceWire||

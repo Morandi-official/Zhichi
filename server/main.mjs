@@ -28,6 +28,7 @@ const server=listen(catalog,{
  members:release&&state?new Members(fs.realpathSync(state)):null,
  adminOrigin:release?'https://47.100.198.217':null,
  ice:optionalIce(cred),
+ raceUDP:release?(live?'public':'loopback'):null,
  port:release?443:4316,
  dir:process.env.STATE_DIRECTORY||null,
  tls:release?{cert:fs.readFileSync(cred+'/server.pem'),key:fs.readFileSync(cred+'/server.key')}:null,

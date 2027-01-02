@@ -1,3 +1,4 @@
+import {RaceSockets} from './drift-udp.mjs';
 import {syncRace,closeRace,reservePose,raceQueue} from './drift-lane.mjs';
 import {Bonds} from './bond.mjs';
 import {syncVideo,closeVideo,routeVideo} from './video.mjs';
@@ -529,6 +530,7 @@ function clearKeys(r){
 }
 export class Hub {
  constructor(games,options={}) {
+   if(['public','loopback'].includes(options.raceUDP))this.racePool=new RaceSockets(options.raceUDP==='loopback');
    this.members=options.members;this.games=games;this.ice=options.ice;this.roomOpened=options.roomOpened;
    this.vault=new Vault(options.dir);
    this.gifts=new SandGifts(options.dir);
@@ -761,10 +763,16 @@ export class Hub {
    each(r.p,(p,i)=>{
      if(only&&p!==only||!markOnline(p)||!r.data)return;
      let pose;
-     if(p.raceReserve&&r.game==='drift')reservePose(r,p,()=>pose??=game.view(r.data,i));
      const pending=p.ws.bufferedAmount;
      const compact=p.raceWire&&r.game==='drift'&&!force&&r.data.phase==='race';
      const flow=compact&&p.raceReserve?raceQueue(p,r,pending):null;
+     const hot=p.raceReserve&&r.game==='drift'&&reservePose(r,p,()=>pose??=game.view(r.data,i),flow);
+     // Interleave short TCP anchors even during good UDP. An ACK change, a
+     // forced baseline or missing feedback immediately restores full service.
+     if(hot&&compact&&p.lastAck===p.ack&&r.tick-p.lastSnap<2){
+       if(flow)flow.udpTrim++;
+       return
+     }
      if(!force&&pending>16000){if(flow)flow.blocked++;return}
      if(compact){
        // Avoid queueing stale poses on a slow connection, but don't starve
@@ -864,8 +872,9 @@ export class Hub {
      p.stream=m.delta===1?new SnapWriter():null;
      p.raceWire=!!p.stream&&p.drift4&&m.raceWire===1;
      p.raceReserve=p.raceWire&&m.raceReserve===1;
+     p.raceUdp=!!this.racePool&&p.raceReserve&&m.raceUdp===1;
      this.bonds.hello(p,m);
-     p.hello=true;emit(p,{t:'hello',v:2,...(p.bondCap?{bond:1}:{}),returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1,...(p.raceWire?{perfRace:1}:{}),...(p.raceReserve?{perfReserve:1}:{})}:{})});
+     p.hello=true;emit(p,{t:'hello',v:2,...(p.bondCap?{bond:1}:{}),returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1,...(p.raceWire?{perfRace:1}:{}),...(p.raceReserve?{perfReserve:1}:{}),...(p.raceUdp?{perfUdp:1}:{})}:{})});
      if(p.installed)this.notifyUser(p.member,p);
      this.sendChime(p);
      return;
@@ -1073,5 +1082,5 @@ export class Hub {
       if(now-heard>(watching?6900:p.hello?36000:8000))p.ws?.terminate();
    }
  }
- shutdown(){for(const r of this.rooms.values()){closeRace(r);closeFollow(r);closeCinema(r);closeSpectate(r);closeCall(r,'shutdown');closeVideo(r);this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
+ shutdown(){this.racePool?.close();for(const r of this.rooms.values()){closeRace(r);closeFollow(r);closeCinema(r);closeSpectate(r);closeCall(r,'shutdown');closeVideo(r);this.save(r)}for(const p of this.clients)p.ws?.close(1012)}
 }
