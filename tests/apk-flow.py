@@ -41,7 +41,12 @@ assert all(x not in sand_csp for x in ('wss://','/flash/'))
 assert "frame-src 'none'" in sand_csp and "worker-src 'none'" in sand_csp
 assert "script-src "+base+"flash/ 'wasm-unsafe-eval';" in flash_csp
 assert "connect-src "+base+"flash/" in flash_csp and 'wss://' not in flash_csp and "'unsafe-eval'" not in flash_csp
-assert b'arcadeQA' not in release.read(asset['app.js']) and b'127.0.0.1' not in release.read(asset['app.js'])
+# The SDP origin identifies a session, never an ICE candidate or a socket
+# endpoint. Permit this one literal only within the complete JSEP preamble.
+def production_js(script):
+ preamble=b'"v=0","o=- 1 1 IN IP4 127.0.0.1","s=-","t=0 0","a=group:BUNDLE 0"'
+ return b'arcadeQA' not in script and b'127.0.0.1' not in script.replace(preamble,b'',1)
+assert production_js(release.read(asset['app.js']))
 verbose=os.getenv('VERBOSE')
 faults=[];sockets={};tasks=set();snapshots={};commands={};frames={};call_audio={};call_video={}
 def fault(*msg):

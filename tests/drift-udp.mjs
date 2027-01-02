@@ -24,7 +24,8 @@ class Path{
        this.lost[dir]++;return
      }
      const send=()=>{if(!this.closed)sock.send(bytes,dest,address)}
-     if(this.late?.(dir,n)){this.delayed++;setTimeout(send,78)}else send()
+     if(this.delay)setTimeout(send,this.delay(dir))
+     else if(this.late?.(dir,n)){this.delayed++;setTimeout(send,78)}else send()
    })
    return sdp.replace(' '+port+' typ host',' '+sock.address().port+' typ host')
  }
@@ -237,6 +238,62 @@ try{
    assert.equal(u.pc.route,path)
    assert(p.snap.n-start>=50)
    console.log('PASS high-capacity loopback seat',i,'UDP losses per 100 packets',dropped,'same ICE session, input restored')
+ }
+ if(process.argv.includes('--extended')){
+   // Loss is sampled without replacement. Delays are synthetic and apply
+   // only to encrypted loopback packets. No transport latency is inferred.
+   function profile(rate,seed){
+     const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed}
+     const plan=Array.from({length:1000},(_,i)=>i<rate)
+     for(let i=999;i>0;i--){
+       const n=rand()%(i+1),x=plan[n];plan[n]=plan[i];plan[i]=x
+     }
+     let pos=0,drops=0
+     return {
+       lose(){if(!plan[pos++])return false;drops++;return true},
+       delay(){return 14+rand()%19+(rand()%37===0?50:0)},
+       complete:()=>pos>=1000,report:()=>drops
+     }
+   }
+   const lanes=both.map((p,i)=>{
+     const path=p.link.reserve.udp.pc.route,rate=i?30:10
+     const test={in:profile(rate,4612+i),out:profile(rate,3005+i)}
+     path.drop=dir=>test[dir].lose()
+     path.delay=dir=>test[dir].delay()
+     return {path,test,rate,id:p.link.reserve.udp.pc}
+   })
+   const byUdp=[0,0]
+   for(let round=0;round<8;round++){
+     await until(()=>both.every(p=>p.link.reserve.udp.warm&&p.snap.q===p.q))
+     const release=both.map(p=>[stall(p.link.ws),stall(p.link.reserve.socket),
+       hold(p.link.ws,act),hold(p.link.reserve.socket,act)])
+     const start=r.tick
+     for(const [i,p] of both.entries())p.input(turn((i+round)%2?1:-1,true))
+     await until(()=>r.tick>=start+10)
+     for(const p of both)p.input(turn(0))
+     await until(()=>r.tick>=start+24)
+     for(const [i,p] of both.entries()){
+       if(p.snap.q===p.q&&p.snap.n>=start+18&&s.p[i].turn===0)byUdp[i]++
+     }
+     for(const batch of release)for(const resume of batch)resume()
+     await until(()=>both.every((p,i)=>p.snap.q===p.q&&s.p[i].turn===0&&!r.p[i].raceCopies?.size))
+     await until(()=>r.tick>=start+43)
+   }
+   for(let step=0;step<1800&&!lanes.every(({test})=>test.in.complete()&&test.out.complete());step++){
+     if(step%4===0)for(const [i,p] of both.entries())p.input(turn((step/4+i)%2?.4:-.4))
+     await wait(22)
+   }
+   for(const [i,{test,path,id,rate}] of lanes.entries()){
+     const p=both[i]
+     path.drop=path.delay=null
+     p.input(turn(0))
+     await until(()=>p.snap.q===p.q&&s.p[i].turn===0&&p.link.reserve.udp.warm)
+     assert.equal(p.link.reserve.udp.pc,id)
+     for(const dir of [test.in,test.out])assert(dir.complete()&&dir.report()===rate)
+     console.log('PASS extended encrypted loss /1000 each direction',rate,'seat',i,
+       'before TCP resumed',byUdp[i],'/ 8, original session')
+     assert(byUdp[i]>=7,'UDP did not sustain the held intervals')
+   }
  }
  // Both channels are independent per seat. Continuous healthy traffic at
  // one endpoint must never qualify a black-holed channel at the other.
