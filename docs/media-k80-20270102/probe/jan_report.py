@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parent.parent
 RUN=ROOT/'runs'
 BASE=runpy.run_path(str(ROOT/'probe/report.py'))
 D=BASE['dec'];med=BASE['med'];delta=BASE['delta'];counter=BASE['counter'];tail=BASE['tail_counter']
-CAM={'camera','high','sdr','front','frontdual','frontrotate','frontleave','frontmusic','speedcall','speeddual'}
+CAM={'camera','high','sdr','front','frontdual','frontrotate','frontleave','frontmusic','frontresume','frontswitch','speedcall','speeddual'}
 TIMING={'camera','high','sdr'}
 def val(x,scale=1):
     return x/scale if type(x) in (int,float) else None

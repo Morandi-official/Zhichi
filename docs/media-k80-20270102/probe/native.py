@@ -3,7 +3,7 @@ not logcat dumps. No permissions are granted by this runner."""
 from pathlib import Path
 import argparse,json,os,re,subprocess,sys,time,threading,shlex,queue,math,statistics
 APP='cn.twoplay.arcade.unity'
-CAMERA={'camera','high','sdr','front','frontdual','frontrotate','frontleave','frontmusic','speedcall','speeddual'}
+CAMERA={'camera','high','sdr','front','frontdual','frontrotate','frontleave','frontmusic','frontresume','frontswitch','speedcall','speeddual'}
 COMP=APP+'/cn.twoplay.arcade.MediaLabDriver'
 def adb(*args,timeout=12):
     return subprocess.check_output(['adb',*args],stderr=subprocess.DEVNULL,timeout=timeout).decode('utf-8','replace').strip()
@@ -251,6 +251,10 @@ def observe(a,tag,mode,height,rate,host,seconds,stamp,profile):
     sweep=getattr(a,'sweep',0)
     wire=getattr(a,'wire','')
     if wire and (a.build<209 or scene!='browser'):raise ValueError('WebViewRoute')
+    if a.build<219 and (mode in ('frontresume','frontswitch') or wire=='series' or sweep in (17,20,21,22) or (mode=='frontrotate' and scene=='browser')):raise ValueError('FixtureVersion')
+    if mode=='frontswitch' and (scene!='browser' or seconds<20):raise ValueError('SwitchScene')
+    if mode=='frontresume' and (scene or seconds<20):raise ValueError('ResumeScene')
+    if wire=='series' and seconds<52:raise ValueError('RecoveryWindow')
     if mode=='shareonly' and (a.build<=214 or stamp or getattr(a,'pair',None) or getattr(a,'bridge',0) or scene not in ('','browser')):raise ValueError('NoCall')
     video_layer=view in ('layer','share','native','twins','layers') and mode!='shareonly'
     if sweep and (a.build<209 or sweep>=10 and a.build<216):raise ValueError('FixtureVersion')
@@ -263,7 +267,7 @@ def observe(a,tag,mode,height,rate,host,seconds,stamp,profile):
     if slot and (a.build<208 or scene or mode not in ('frontdual','browse','shareonly')):raise ValueError('PresentationTime')
     if (view=='native' or a.path=='motion') and a.build<205:raise ValueError('MotionBuild')
     if view=='native' and stamp:raise ValueError('TextureStampOnly')
-    if a.path=='motion' and (height!=720 or rate!=60 or mode not in ('front','frontdual','frontmusic','frontleave','frontrotate')):raise ValueError('FrontMotionOnly')
+    if a.path=='motion' and (height!=720 or rate!=60 or mode not in ('front','frontdual','frontmusic','frontleave','frontrotate','frontswitch','frontresume')):raise ValueError('FrontMotionOnly')
     if view=='layer' and (stamp or mode in ('resume','music','share','frontmusic','frontleave')):raise ValueError('OverlayConflict')
     if view=='share' and mode not in ('frontdual','speeddual','browse'):raise ValueError('ShareLayer')
     policy=getattr(a,'policy','')
@@ -338,7 +342,7 @@ def observe(a,tag,mode,height,rate,host,seconds,stamp,profile):
     if mode=='shareonly' and view=='twins':surfaces=[]
     if view=='layers':surfaces.append(SurfaceSamples('second',write))
     if view=='twins':surfaces.append(SurfaceSamples('shared',write))
-    if video_layer and (scene=='browser' or mode in ('frontleave','frontmusic','resume')):surfaces.append(SurfaceSamples('app',write))
+    if video_layer and (scene=='browser' or mode in ('frontleave','frontmusic','resume','frontresume')):surfaces.append(SurfaceSamples('app',write))
     safe=False;mono=0;cancelled=False;prior={}
     failures=0;step=0;waiting=0;armedPid=0;startupAt=0
     try:
@@ -452,8 +456,8 @@ def main():
     ap.add_argument('--path',default='',choices=['','surface','canvas','off','full','small','mixed','direct','clocked','burst','paced','motion'])
     ap.add_argument('--seed',type=int,choices=[0,450,650,850,900,1200,1500,1800,2400,3000],default=0)
     ap.add_argument('--view',choices=['','panel','layer','share','native','twins','layers'],default='')
-    ap.add_argument('--sweep',type=int,default=0,choices=range(0,20))
-    ap.add_argument('--wire',default='',choices=['','good','weak','dip','resume','fifo','fifoResume'])
+    ap.add_argument('--sweep',type=int,default=0,choices=range(0,23))
+    ap.add_argument('--wire',default='',choices=['','good','weak','dip','resume','fifo','fifoResume','series'])
     ap.add_argument('--slot',type=int,default=0,choices=[0,8,12,16,20,24,28,32,36,40,48,56,65])
     ap.add_argument('--scene',choices=['','browser','bt','xt','player','drift','blade','ice'],default='')
     ap.add_argument('--policy',default='',choices=['','device','fixed','metered'])
@@ -473,7 +477,7 @@ def main():
     a=ap.parse_args()
     if not re.fullmatch(r'[a-zA-Z0-9_-]{1,50}',a.tag) or not 5<=a.seconds<=1260 or not 1<=a.rounds<=8:raise ValueError('Options')
     modes=a.modes.split(',');rates=a.rates.split(',');hosts=a.hosts.split(',')
-    if any(x not in ('camera','high','sdr','front','frontdual','frontrotate','frontleave','frontmusic','speedcall','speeddual','pure','mini','resume','rotate','music','share','soak','flash','browse','sender','route','shareonly') for x in modes):raise ValueError()
+    if any(x not in ('camera','high','sdr','front','frontdual','frontrotate','frontleave','frontmusic','frontresume','frontswitch','speedcall','speeddual','pure','mini','resume','rotate','music','share','soak','flash','browse','sender','route','shareonly') for x in modes):raise ValueError()
     if any(not re.fullmatch('(1080|720)p(30|60|90|120|144)',x) for x in rates) or not set(hosts).issubset({'0','1'}):raise ValueError()
     if any(x in CAMERA-{'high','camera'} for x in modes) and a.build<=198:raise ValueError()
     if a.build<=189 and (a.seed or not a.preview or a.refresh or a.load or a.path or any(int(x.split('p')[1])>60 for x in rates if x!='720p120') or ('720p120' in rates and 'high' not in modes)):raise ValueError()
