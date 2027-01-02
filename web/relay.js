@@ -1,4 +1,5 @@
 import {SnapReader} from './wire.js';
+import {racePacket,decodeRace} from './games/drift/packet.js';
 import {VideoLane,pictureKind} from './video-lane.js';
 // A warm control connection stays independent of picture traffic. No device
 // keys in URLs or any remote loading of code, art or audio.
@@ -48,13 +49,19 @@ export class Link {
      if(sock!==this.ws)return;
      this.last=t();
      const {name,key,avatar}=this.profile;
-     this.send('hello',{v:2,...this.ev.authorize?.(),key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,hg:1,tree:1,follow:1,bond:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1,rtc60:1,drift4:1,gates:1,chime:1});
+     this.send('hello',{v:2,...this.ev.authorize?.(),key,name,avatar,delta:1,watch:1,flash:1,call:1,cinema:1,xt:1,hg:1,tree:1,follow:1,bond:1,browse:1,avc:1,spectate:1,sand:1,rabbit:1,fastVideo:1,rtc60:1,drift4:1,gates:1,raceWire:1,chime:1});
    };
    sock.onmessage=e=>{
      if(sock!==this.ws)return;
      this.last=t();this.grace=0;
      this.serviceControl(this.last);
-     if(e.data instanceof ArrayBuffer){this.ev.media?.(e.data);return}
+     if(e.data instanceof ArrayBuffer){
+       if(this.scope?.game==='drift'&&racePacket(e.data)){
+         const m=decodeRace(e.data,reader,()=>this.send('sync'));
+         if(m&&m.round===this.scope.round)this.ev.frame(m)
+       }else this.ev.media?.(e.data);
+       return
+     }
      const m=reader.read(JSON.parse(e.data),()=>this.send('sync'));
      if(!m)return;
      if(m.t==='iceConfig'){
@@ -100,14 +107,23 @@ export class Link {
      this.ws=null;
      if(e.code===4403){this.blocked=true;if(!denied)this.ev.frame({t:'denied'})}
      if(e.code===4009){this.blocked=true;this.ev.frame({t:'replace'})}
-     this.retry()
+     this.retry(e.code!==1000)
    };
  }
- retry(){
+ retry(interrupted=false){
+   // A real transport loss during play gets one immediate reconnect. Never
+   // shorten the heartbeat cutoff, replace a healthy socket or loop offline.
+   const at=t(),quick=interrupted&&this.hello&&this.match&&!this.blocked&&!this.hidden&&
+     !this.retired&&this.scope?.game==='drift'&&this.scope.phase==='play'&&
+     globalThis.navigator?.onLine!==false&&at-(this.raceRetry??-Infinity)>10000;
    this.closeVideo();this.iceServers=[];this.hello=false;
    this.next=t()+Math.min(9340,420*2**Math.min(this.tries,5))+Math.random()*180;
    this.ping=null;this.history=[];this.resetMedia();
    this.status('offline')
+   if(quick){
+     this.raceRetry=at;
+     queueMicrotask(()=>{if(!this.ws)this.connect(true)})
+   }
  }
  // Once the account changes, neither heartbeat nor foreground events may
  // authenticate the provisional profile while the new document loads.
@@ -151,7 +167,7 @@ export class Link {
        this.grace=now+800;this.probe();return
      }
      if(now<this.grace)return;
-     const s=this.ws;this.ws=null;s.close(1000,'heartbeat');this.retry();return;
+     const s=this.ws;this.ws=null;s.close(1000,'heartbeat');this.retry(true);return;
    }
    if(this.switchPending&&this.callReady&&this.ws.bufferedAmount<=196608)
      this.send('call',{op:'fallback',id:this.callId,data:{}});

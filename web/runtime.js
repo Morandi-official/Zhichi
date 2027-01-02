@@ -1,5 +1,6 @@
 import {esc,now,native,read,store,id,key} from './platform.js';
 import {GameStats} from './games/flash/media.js';
+import {RaceTiming} from './games/drift/timing.js';
 const story=g=>typeof g.save==='function';
 const clone=value=>JSON.parse(JSON.stringify(value));
 export const slotKey=id=>'slot_'+id;
@@ -37,11 +38,13 @@ export class Session{
    const enabled=!!value&&!this.solo&&this.active;
    if(enabled===this.perfActive)return;
    this.perf=enabled?new GameStats():null;
+   this.raceTime=enabled&&this.g.id==='drift'?new RaceTiming():null;
    if(this.fx.net)this.fx.net.perf=this.perf
  }
  perfSample(){
    const {up,downlink}=this.fx.mem;
-   return this.perf?.sample({canvas:this.canvas,tx:up,rx:downlink,play:true})||{}
+   const stats=this.perf?.sample({canvas:this.canvas,tx:up,rx:downlink,play:true})||{};
+   return this.raceTime?Object.assign(stats,this.raceTime.report()):stats
  }
  start(canvas){
    this.canvas=canvas;canvas.width=this.W;canvas.height=this.H;
@@ -139,6 +142,10 @@ export class Session{
      if(kind==='up'||kind==='cancel'||evt.type==='lostpointercapture')this.pointers.delete(a.id);
      this.fx.now=time*.001;
      const input=this.g.touch(this.view,{...a,type:evt.type==='lostpointercapture'?'cancel':kind},this.fx);
+     if(this.raceTime&&this.view?.phase==='race'&&(input?.k==='turn'||input?.k==='boost')){
+       const stamp=evt.timeStamp;
+       this.raceTime.touch??=stamp>0&&stamp<=time&&time-stamp<60000?stamp:time
+     }
      if(this.g.id==='drift'&&kind==='move'&&input?.k==='boost'){
        // A tablet thumb can slide from drift to nitro while the other
        // steers. Never coalesce this one-shot press with an axis update.
@@ -161,6 +168,10 @@ export class Session{
      const a=this.g.touch(this.view,{...event,type:'cancel'},this.fx);if(a!=null)this.action(a);
    }
    this.pointers.clear();
+   if(this.g.id==='drift'){
+     this.fx.mem.freeze?.(true);this.fx.mem.motion=null;
+     if(this.raceTime)this.raceTime.touch=undefined
+   }
  }
  freezeMovie(){
    this.fx.mem.freeze?.(!!(this.hidden||this.solo&&this.overlay||this.room.paused||this.opt.frozen()||this.room.phase!=='play'))
@@ -177,6 +188,10 @@ export class Session{
    this.perf?.snapshot(m.q,time);
    if(m.n>this.lastTick)this.span=Math.max(1,Math.min(this.hz/10,m.n-this.lastTick))/this.hz;
    this.lastTick=m.n;this.snapAt=time;
+   if(this.g.id==='drift'){
+     this.fx.arrival=time*.001;
+     this.raceTime?.receive(time,this.view?.phase==='race'&&!this.view.result)
+   }
    if(this.view?.result){
       this.finished=true;
       this.room.outcome=this.view.result;
@@ -258,7 +273,10 @@ export class Session{
    const target=tier==='low'?1:race?raceScale:iceScale?1100/720:tier==='high'?1.5:devicePixelRatio>=1.8?1.25:1;
    let scale=switching?target:this.scale;
    if(!switching&&tier==='auto'&&dt>0){
-     const slow=dt>(hold?.054:.041),fast=dt<(hold?.039:.024);
+     // Only an overloaded online race in Auto should shed pixels. A
+     // delayed packet at a healthy render cadence does not reduce detail.
+     const live=race&&!this.solo&&this.view?.phase==='race'&&!this.finished;
+     const slow=dt>(hold?.054:live?.022:.041),fast=dt<(hold?.039:live?.0195:.024);
      this.jank=Math.max(0,this.jank+(slow?3:-1));
      this.smooth=!fast?0:this.smooth+1;
      if(time-this.scaledAt>3800&&this.jank>=28&&scale>1)scale=race?Math.max(1,scale-(scale>2?.5:.25)):scale>1.5?1.25:Math.max(1,scale-.25);
@@ -326,6 +344,7 @@ export class Session{
    try{this.g.draw(ctx,this.view,fx)}finally{ctx.restore()}
    this.lastPaint=this.view;
    if(!this.g.flash)this.perf?.paint(time);
+   this.raceTime?.paint(now(),fx.mem.motion?.waiting);
    if(this.caster){
      // Encoding is optional. A failing graphics driver must not end the game.
      try{this.caster.afterDraw(time)}catch{this.opt.castError?.()}

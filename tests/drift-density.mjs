@@ -38,3 +38,23 @@ assert.equal(x.canvas.height,801)
 assert.equal(check(1500,1060,2,'auto','air').scale,1.25)
 assert.equal(check(1500,1060,2,'auto','ice').scale,1100/720)
 console.log('PASS drift density, rotation, tier limits, step-down and recovery')
+{
+ const live=check(1500,1060,2,'auto'),full=live.canvas.width
+ live.view={phase:'race'}
+ for(let j=0;j<80;j++)Session.prototype.resolveQuality.call(live,5000+j*8,1/120)
+ assert.equal(live.canvas.width,full)
+ for(let j=0;j<16;j++)Session.prototype.resolveQuality.call(live,6000+j*28,.028)
+ assert(live.canvas.width<full)
+ const lean=live.canvas.width
+ for(let j=0;j<200;j++)Session.prototype.resolveQuality.call(live,18100+j*21,.021)
+ assert.equal(live.canvas.width,lean)
+ for(let j=0;j<170;j++)Session.prototype.resolveQuality.call(live,23000+j*16,.016)
+ assert(live.canvas.width>lean)
+ for(const [quality,solo] of [['auto',true],['high',false]]){
+   const stable=check(1500,1060,2,quality)
+   stable.view={phase:'race'};stable.solo=solo
+   for(let j=0;j<18;j++)Session.prototype.resolveQuality.call(stable,5000+j*28,.028)
+   assert.equal(stable.canvas.width,full)
+ }
+ console.log('PASS online Auto only, delayed packets independent, fixed high quality and practice unchanged')
+}
