@@ -384,7 +384,7 @@ function frame(m){
    const meter=id('perfCount');if(meter)meter.textContent=String(s.perfCount);
    return
  }
- if(m.t==='hello'){diagnostics.ready=m.perf===1;diagnostics.playback=m.perfBT===1;diagnostics.levels=m.perfLevels===1;diagnostics.rtc=m.perfRTC===1;diagnostics.race=m.perfRace===1;s.returnLobby=m.returnLobby===1}
+ if(m.t==='hello'){diagnostics.ready=m.perf===1;diagnostics.playback=m.perfBT===1;diagnostics.levels=m.perfLevels===1;diagnostics.rtc=m.perfRTC===1;diagnostics.race=m.perfRace===1;diagnostics.reserve=m.perfReserve===1;s.returnLobby=m.returnLobby===1}
  if(m.t==='snap'||m.t==='pad')return dispatchFrame(m);
  try{return dispatchFrame(m)}
  finally{if(['room','left','replace','spectate','call','cinema'].includes(m.t)&&m.op!=='data')diagnostics.check()}
@@ -506,6 +506,7 @@ function dispatchFrame(m){
 const link=new Link(self,{frame,signal,authorize:()=>membership.auth(),clock:(...args)=>cinema.clock.probe(...args),
  broadcast:()=>live.active,
  gameStream:()=>!!session&&!session.solo,
+ raceTiming:()=>session?.raceTime,
  media:b=>{
  if(new Uint8Array(b)[0]===77)party.musicRoom?.frame(b);
  else if(new Uint8Array(b)[0]===87)cinema.frame(b);
