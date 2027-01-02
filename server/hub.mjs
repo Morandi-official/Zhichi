@@ -563,8 +563,11 @@ export class Hub {
    }catch{this.stats.errors++}
  }
  videoPacket(p,b){return b[0]===67?callMedia(p,b):media(p,b)}
- connect(ws,ip='') {
+ connect(ws,ip='',localAddress) {
    const peer=newPeer(ws);
+   // Only the kernel's end of this TLS socket can select a racing bind
+   // address. Never trust the client's SDP, HTTP headers or remote address.
+   if(this.racePool)peer.raceBind=this.racePool.address(localAddress);
    this.clients.add(peer);
    ws.on('message',(b,isBinary)=>{
      if(ws!==peer.ws||peer.revoked)return;
@@ -872,7 +875,7 @@ export class Hub {
      p.stream=m.delta===1?new SnapWriter():null;
      p.raceWire=!!p.stream&&p.drift4&&m.raceWire===1;
      p.raceReserve=p.raceWire&&m.raceReserve===1;
-     p.raceUdp=!!this.racePool&&p.raceReserve&&m.raceUdp===1;
+     p.raceUdp=!!p.raceBind&&p.raceReserve&&m.raceUdp===1;
      this.bonds.hello(p,m);
      p.hello=true;emit(p,{t:'hello',v:2,...(p.bondCap?{bond:1}:{}),returnLobby:1,delta:p.stream?1:0,...(this.diag?{perf:1,perfBT:1,perfLevels:1,perfRTC:1,...(p.raceWire?{perfRace:1}:{}),...(p.raceReserve?{perfReserve:1}:{}),...(p.raceUdp?{perfUdp:1}:{})}:{})});
      if(p.installed)this.notifyUser(p.member,p);

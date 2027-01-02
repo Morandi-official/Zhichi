@@ -1,13 +1,14 @@
 // The worker contains only network and encryption code. Queue credit, expiry
 // and feedback are per driver. A worker or NAT failure cannot pause the race.
 import {Worker} from 'node:worker_threads'
+import {isIPv4} from 'node:net'
 import {validIce,inputCopies} from '../web/games/drift/datagram.js'
 import {encodeDatagram} from '../web/games/drift/packet.js'
 
-function worker(local){
+function worker(){
  const packaged=typeof __ZHICHI_DRIFT_WORKER__==='string'
  const source=packaged?__ZHICHI_DRIFT_WORKER__:new URL('./drift-worker.mjs',import.meta.url)
- return new Worker(source,{eval:packaged,workerData:{local},
+ return new Worker(source,{eval:packaged,
    resourceLimits:{maxOldGenerationSizeMb:48,maxYoungGenerationSizeMb:8},
    // No inherited credentials, application data paths or diagnostic logging.
    env:{},execArgv:[]})
@@ -19,11 +20,18 @@ export class RaceSockets{
    this.lanes=new Map()
    this.next=0
  }
- open(offer,notify){
-   if(!validIce(offer)||this.lanes.size>=2)return
+ // Production forbids interface enumeration. The authenticated TCP
+ // connection already supplies the correct destination address behind NAT.
+ address(ip){
+   if(this.local)return '127.0.0.1'
+   if(isIPv4(ip)&&ip!=='0.0.0.0'&&!ip.startsWith('127.'))return ip
+ }
+ open(offer,notify,localAddress){
+   const bind=this.address(localAddress)
+   if(!bind||!validIce(offer)||this.lanes.size>=2)return
    clearTimeout(this.idle)
    if(!this.worker){
-     const w=this.worker=worker(this.local)
+     const w=this.worker=worker()
      const fail=()=>{if(this.worker===w)this.close()}
      w.on('error',fail)
      w.on('exit',fail)
@@ -48,7 +56,7 @@ export class RaceSockets{
        if(!this.lanes.size)this.idle=setTimeout(()=>this.close(),6000).unref()
      }}
    this.lanes.set(id,lane)
-   w.postMessage({id,type:'offer',data:offer})
+   w.postMessage({id,type:'offer',data:offer,bind})
    return lane
  }
  close(){
@@ -69,7 +77,8 @@ function notifyLane(lane,type,data){
 // The server never infers UDP health from a successful handshake. A client
 // must keep returning recent *decoded* tick numbers, with continuity checks.
 export class DriverUDP{
- constructor(pool,valid,reply,apply,r){
+ constructor(pool,valid,reply,apply,r,bind){
+   this.bind=bind
    this.pool=pool;this.valid=valid;this.reply=reply;this.apply=apply;this.room=r
    this.attempt=0;this.next=0
  }
@@ -90,7 +99,7 @@ export class DriverUDP{
        if(type==='credit'&&!data)this.cold()
        if(type==='packet'&&this.ready)this.read(data.text)
        if(type==='end'){this.close();this.reply({t:'udpEnd',id})}
-     })
+     },this.bind)
    }catch{}
    if(!this.lane)this.reply({t:'udpEnd',id})
  }

@@ -136,7 +136,7 @@ export function raceClient(hub,ws,ticket){
    }
    if(p.raceUdp)l.udp=new DriverUDP(hub.racePool,
      ()=>valid(l)&&ready(ws)&&Date.now()<=l.until,
-     data=>{if(ready(ws)&&ws.bufferedAmount<4096)ws.send(JSON.stringify(data))},apply,r)
+     data=>{if(ready(ws)&&ws.bufferedAmount<4096)ws.send(JSON.stringify(data))},apply,r,p.raceBind)
    ws.on('message',(b,bin)=>{
      const time=Date.now()
      tokens=Math.min(45,tokens+Math.max(0,time-since)*.082)-1;since=time

@@ -51,6 +51,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import WebSocket from 'ws'
 import {Link} from '../web/relay.js'
+import {RaceSockets} from '../server/drift-udp.mjs'
 import {RaceTiming} from '../web/games/drift/timing.js'
 import {listen} from '../server/network.mjs'
 import {catalog} from '../web/catalog.js'
@@ -60,6 +61,12 @@ async function until(check){
  for(let i=0;i<1500;i++){if(check())return;await wait(8)}
  assert.fail('timeout '+String(check).slice(0,160))
 }
+// Use the kernel's destination, never the peer address or a default
+// interface guess. Production may forbid getifaddrs entirely.
+const publicPool=new RaceSockets(false)
+for(const bad of [undefined,'','127.0.0.1','0.0.0.0','::1','bad'])
+ assert.equal(publicPool.address(bad),undefined)
+assert.equal(publicPool.address('192.0.2.4'),'192.0.2.4')
 const key=()=>randomBytes(16).toString('hex')
 function hold(w,match){
  const send=w.send,waiting=[]
@@ -252,6 +259,33 @@ try{
  await until(()=>u.warm&&a.snap.q===a.q)
  assert.equal(a.link.ws,main)
  console.log('PASS full TCP during UDP outage, other driver stays qualified, recovery without rejoining')
+ // Compare the same pause on both reliable paths with a total path outage.
+ // Swap the affected seat. A shared route can stall every transport at once.
+ for(const [index,offline] of both.entries()){
+   const online=both[1-index],blocked=offline.link.reserve.udp.pc.route
+   await until(()=>both.every(p=>p.link.reserve.udp.warm&&p.snap.q===p.q))
+   const resume=both.map(p=>[stall(p.link.ws),stall(p.link.reserve.socket),
+       hold(p.link.ws,act),hold(p.link.reserve.socket,act)])
+   const before=app.hub.stats.input,prior=offline.snap.q,start=r.tick
+   blocked.drop=()=>true
+   for(const p of both)p.input(turn(-1,true))
+   await until(()=>online.snap.q===online.q&&online.snap.n>=start+8)
+   assert.equal(s.p[1-index].turn,-1)
+   for(const p of both)p.input(turn(0))
+   await until(()=>online.snap.q===online.q&&online.snap.n>=start+18)
+   assert.equal(s.p[1-index].turn,0)
+   assert.equal(offline.snap.q,prior)
+   assert.equal(r.p[index].ack,prior)
+   assert.equal(app.hub.stats.input-before,2)
+   // Restore UDP before TCP and allow both stale and fresh copies to arrive.
+   blocked.drop=null
+   for(const fns of resume)for(const f of fns)assert(f()>0)
+   await until(()=>both.every((p,j)=>p.snap.q===p.q&&p.link.reserve.udp.warm&&
+     s.p[j].turn===0&&!s.p[j].slide&&!r.p[j].raceCopies?.size))
+   assert.equal(app.hub.stats.input-before,4)
+   assert.equal(offline.link.reserve.udp.pc.route,blocked)
+   console.log('PASS shared outage seat',index,'no false ACK, other seat steers on UDP, both recover with exactly one release')
+ }
  // Simulate losing the optional worker. Only the optional channels restart.
  await app.hub.racePool.worker.terminate()
  await until(()=>both.every(p=>!p.link.reserve?.udp?.dc))

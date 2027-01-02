@@ -1,14 +1,11 @@
 // One short-lived worker owns the optional WebRTC transports. It has no
 // room or account data. Only an authenticated race can ask it to bind UDP.
 // ICE-Lite never dials a client-supplied address or a public STUN/TURN URL.
-import {parentPort,workerData} from 'node:worker_threads'
-import {networkInterfaces} from 'node:os'
+import {parentPort} from 'node:worker_threads'
 import {RTCPeerConnection} from 'werift'
 import {channelOptions,ports,credentials,description} from '../web/games/drift/datagram.js'
 
 const sessions=new Map()
-const bind=workerData.local?'127.0.0.1':
- Object.values(networkInterfaces()).flat().find(x=>!x.internal&&x.family==='IPv4')?.address
 function event(s,type,data){
  if(sessions.get(s.id)===s)parentPort.postMessage({id:s.id,type,data})
 }
@@ -19,7 +16,7 @@ function stop(s){
  clearTimeout(s.timer)
  s.pc.close().catch(()=>{})
 }
-async function accept(id,offer){
+async function accept(id,offer,bind){
  if(!bind||sessions.has(id)||sessions.size>=2)throw Error('No race slot')
  const pc=new RTCPeerConnection({
    iceServers:[],iceLite:true,iceUseDefaultStunServer:false,
@@ -57,9 +54,9 @@ async function accept(id,offer){
  event(s,'answer',{...credentials(sdp),port})
 }
 
-parentPort.on('message',({id,type,data,at})=>{
+parentPort.on('message',({id,type,data,at,bind})=>{
  if(type==='offer'){
-   accept(id,data).catch(()=>{
+   accept(id,data,bind).catch(()=>{
      const s=sessions.get(id)
      if(s)stop(s)
      else parentPort.postMessage({id,type:'end'})
