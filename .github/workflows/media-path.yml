@@ -10,6 +10,14 @@ on:
         description: Base64 of res/raw/duo_ca.pem from the signed client (public certificate)
         type: string
         required: true
+      drift_revision:
+        description: 'Optional full commit SHA for Drift transport tests instead of the media-only check'
+        type: string
+        required: false
+      drift_reach:
+        description: 'Also test the four reserved UDP ports during an owner-started maintenance probe'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -26,6 +34,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: ci
       - name: Test public STUN and two ephemeral TURN clients
+        if: inputs.drift_revision == ''
         env:
           DUO_IP: ${{ inputs.server }}
           DUO_CA: ${{ inputs.public_ca }}
@@ -37,3 +46,40 @@ jobs:
           echo "9a6ca59288a39dcf65382792c69df4b997f26339e397a3834cbebfec362ecd3d  $ca"|sha256sum -c --quiet -
           unset DUO_CA
           NODE_EXTRA_CA_CERTS="$ca" node ci/media-path.mjs
+      - name: Require an immutable race test revision
+        if: inputs.drift_revision != ''
+        env:
+          SOURCE: ${{ inputs.drift_revision }}
+        run: |
+          set -eu
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+      - name: Verify the owner's UDP reachability window
+        if: inputs.drift_revision != '' && inputs.drift_reach
+        env:
+          DUO_IP: ${{ inputs.server }}
+        run: node ci/drift-reach.mjs
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: inputs.drift_revision != ''
+        with:
+          ref: ${{ inputs.drift_revision }}
+          persist-credentials: false
+          path: race
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /web/*.js
+            /web/**/*.js
+            /server/
+            /tests/drift-*.mjs
+            /package.json
+            /package-lock.json
+      - name: Browser and socket checks on private loopback
+        if: inputs.drift_revision != ''
+        working-directory: race
+        env:
+          SOURCE: ${{ inputs.drift_revision }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          npm ci --no-audit --ignore-scripts --no-fund
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 node tests/drift-browser.mjs
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 node tests/drift-udp.mjs
