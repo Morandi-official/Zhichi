@@ -37,6 +37,9 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     }
     private final long created=SystemClock.elapsedRealtime();
     long age(){return SystemClock.elapsedRealtime()-created;}
+    final Pulse fastDecoded=new Pulse("fastdec"),fastRelease=new Pulse("fastrelease"),fastPreview=new Pulse("fastpreview");
+    final Delay fastToTexture=new Delay("fasttexture");
+    final Pulse hwSensor=new Pulse("cameraenc"),hwClock=new Pulse("enctime");
     final Pulse textureClock=new Pulse("texclock");
     final Pulse sensor=new Pulse("sensor"), texture=new Pulse("texture"), source=new Pulse("submit"),
         preview=new Pulse("preview"), decoded=new Pulse("sink"), display=new Pulse("remote"),
@@ -45,9 +48,14 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
         decIn=new Pulse("decin"),decOut=new Pulse("decout");
     final Pulse bIn=new Pulse("browsein"), bOut=new Pulse("browseout"),bDecodeIn=new Pulse("bindec"),
         bDecodeOut=new Pulse("boutdec"),bPresent=new Pulse("bpresent"),bView=new Pulse("bview");
-    final Delay bAge=new Delay("bage"),bLatency=new Delay("blocal");
+    final Delay bAge=new Delay("bage"),bLatency=new Delay("blocal"),bVisible=new Delay("bvisible");
+    final Pulse gpu=new Pulse("bgpu"), compressed=new Pulse("bavc"), bridgeIn=new Pulse("tojs"),
+        bridgeOut=new Pulse("fromjs"),renderStamp=new Pulse("brenderstamp"),vblank=new Pulse("bvsync");
+    final Delay bridge=new Delay("bridge"),compression=new Delay("bcompress"),dispatch=new Delay("bdispatch"),
+        toRender=new Delay("brender");
     int bBusy,bSkip;
-    final Pulse[] stages={sensor,texture,textureClock,source,encIn,encOut,decIn,decOut,preview,decoded,display,spare,aux,bIn,bOut,bDecodeIn,bDecodeOut,bPresent,bView};
+    long bBytes;
+    final Pulse[] stages={sensor,hwSensor,hwClock,fastPreview,fastDecoded,fastRelease,texture,textureClock,source,encIn,encOut,decIn,decOut,preview,decoded,display,spare,aux,bIn,bOut,bDecodeIn,bDecodeOut,bPresent,bView,gpu,compressed,bridgeIn,bridgeOut,renderStamp,vblank};
     final Delay encode=new Delay("encode"),decode=new Delay("decode"),visible=new Delay("visible");
     final class Delay {
         final String name;
@@ -59,11 +67,16 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
             int i=slot++&127;
             keys[i]=key;at[i]=now;
         }
+        synchronized void observedMs(int ms){
+            if(ms>=0&&ms<=30000&&count<samples.length)samples[count++]=ms*1000;
+            else unmatched++;
+        }
         synchronized void leave(long key,long now){
             for(int j=1;j<=128;j++){
                 int i=(slot-j)&127;
                 if(keys[i]!=key||at[i]==0)continue;
                 if(now>=at[i]&&count<samples.length)samples[count++]=(int)Math.min(100000000L,(now-at[i])/1000);
+                else unmatched++;
                 at[i]=0;return;
             }
             unmatched++;
@@ -73,6 +86,14 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
             if(count==0&&unmatched==0)return;
             String s="L stage="+name+" n="+count+" unmatched="+unmatched;
             if(count>0){
+                long total=0;
+                int late=0,veryLate=0;
+                for(int i=0;i<count;i++){
+                    total+=samples[i];
+                    if(samples[i]>200000)late++;
+                    if(samples[i]>400000)veryLate++;
+                }
+                s+=" meanus="+total/count+" gt200="+late+" gt400="+veryLate;
                 Arrays.sort(samples,0,count);
                 s+=" p50us="+q(50)+" p95us="+q(95)+" p99us="+q(99)+" maxus="+q(100);
             }
@@ -110,15 +131,17 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     long time(){return Math.max(0,SystemClock.elapsedRealtime()-start);}
     final class Pulse {
         final String name;
-        final int[] gaps=new int[90000];
-        int frames,prevCount,p,late,veryLate,worst;
-        long prior,warmPrev;
-        int warmFrames,warmLate,warmVery,warmWorst;
-        Pulse(String n){name=n;}
+        final int[] gaps;
+        int frames,prevCount,p,late,veryLate,worst,repeated;
+        long prior,warmPrev,total,worstAt;
+        int warmFrames,warmLate,warmVery,warmWorst,split;
+        long firstTimed=-1;
+        Pulse(String n){name=n;gaps=new int[n.equals("sensor")?156000:90000];}
         void tick(){tick(System.nanoTime());}
         synchronized void tick(long ns){
             if(!timed){
                 if(start==0){
+                    if(warmFrames==0)line("PROBE kind=first stage="+name+" age="+age());
                     if(warmPrev>0&&ns>warmPrev){
                         long d=ns-warmPrev;
                         warmWorst=Math.max(warmWorst,(int)Math.min(100000000L,d/1000));
@@ -129,30 +152,48 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
                 }
                 return;
             }
+            if(firstTimed<0)firstTimed=time();
+            if(prior!=0&&ns<=prior){repeated++;return;}
             if(prior!=0&&ns>prior){
                 long value=ns-prior;
                 int us=(int)Math.min(100000000L,value/1000);
-                if(p<gaps.length)gaps[p++]=us;
+                if(p<gaps.length){gaps[p++]=us;total+=us;if(time()<10000)split=p;}
                 if(value>200000000L){
                     late++;
                     if(late<=240)line("HITCH stage="+name+" t="+time()+" gapus="+us);
                 }
                 if(value>400000000L)veryLate++;
-                worst=Math.max(worst,us);
+                if(us>worst){worst=us;worstAt=time();}
             }
             frames++;
             prior=ns;
         }
         synchronized int delta(){int n=frames-prevCount;prevCount=frames;return n;}
         int q(int n){return p==0?0:gaps[(p*n+99)/100-1];}
+        private void segment(int from,int until,int phase){
+            int n=until-from;
+            if(n<=0)return;
+            Arrays.sort(gaps,from,until);
+            int g200=0,g400=0;
+            long sum=0;
+            for(int i=from;i<until;i++){
+                sum+=gaps[i];if(gaps[i]>200000)g200++;if(gaps[i]>400000)g400++;
+            }
+            line("PROBE kind=segment stage="+name+" phase="+phase+" n="+n+
+                " meanus="+sum/n+" p50us="+gaps[from+(n*50+99)/100-1]+
+                " p95us="+gaps[from+(n*95+99)/100-1]+" p99us="+gaps[from+(n*99+99)/100-1]+
+                " maxus="+gaps[until-1]+" gt200="+g200+" gt400="+g400);
+        }
         synchronized void end(long duration){
             if(warmFrames>0)line("COLD stage="+name+" n="+warmFrames+" maxus="+warmWorst+
                 " gt200="+warmLate+" gt400="+warmVery);
             if(frames==0)return;
+            segment(0,split,1);
+            segment(split,p,2);
             Arrays.sort(gaps,0,p);
-            line("G stage="+name+" n="+frames+" ms="+duration+" gaps="+p+
+            line("G stage="+name+" n="+frames+" ms="+duration+" firstMs="+firstTimed+" repeated="+repeated+" gaps="+p+" meanus="+(p>0?total/p:0)+
                     " p50us="+q(50)+" p95us="+q(95)+" p99us="+q(99)+
-                    " maxus="+worst+" gt200="+late+" gt400="+veryLate);
+                    " maxus="+worst+" maxAt="+worstAt+" gt200="+late+" gt400="+veryLate);
         }
     }
     void begin(){
@@ -174,9 +215,10 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     void finish(){
         timed=false;stop=SystemClock.elapsedRealtime();
         for(Pulse p:stages)p.end(stop-start);
-        encode.end();decode.end();visible.end();bAge.end();bLatency.end();
+        bridge.end();compression.end();dispatch.end();toRender.end();
+        encode.end();decode.end();visible.end();bAge.end();bLatency.end();bVisible.end();fastToTexture.end();
         declared(encoderName,true);declared(decoderName,false);
-        line("END ms="+(stop-start)+" busy="+bBusy+" skip="+bSkip+" connected="+connections+" disconnect="+drops);
+        line("END ms="+(stop-start)+" busy="+bBusy+" skip="+bSkip+" bBytes="+bBytes+" connected="+connections+" disconnect="+drops);
     }
     static String impl(Object value){
         if(value==null)return "unknown";
@@ -193,6 +235,17 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     }
     static double val(Map<String,Object> m,String k){
         Object v=m.get(k);return v instanceof Number?((Number)v).doubleValue():-1;
+    }
+    // Candidate identity is only compared in this process. Keep addresses,
+    // ports, SDP and ICE configuration entirely out of diagnostics.
+    private Object lastPair;
+    private int switches;
+    private synchronized int changes(Object next){
+        if(next!=null){
+            if(lastPair!=null&&!lastPair.equals(next))switches++;
+            lastPair=next;
+        }
+        return switches;
     }
     void counters(RTCStatsReport report,boolean sending,int epoch){
         Map<String,RTCStats> all=report.getStatsMap();
@@ -233,6 +286,19 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
             RTCStats transport=all.get(data.get("transportId"));
             RTCStats pair=transport==null?null:all.get(transport.getMembers().get("selectedCandidatePairId"));
             if(pair!=null){
+                Map<String,Object> selected=pair.getMembers();
+                RTCStats local=all.get(selected.get("localCandidateId"));
+                RTCStats remote=all.get(selected.get("remoteCandidateId"));
+                int via=local==null||remote==null?-1:("relay".equals(local.getMembers().get("candidateType"))||
+                    "relay".equals(remote.getMembers().get("candidateType"))?1:0);
+                sb.append(" swaps=").append(changes(transport.getMembers().get("selectedCandidatePairId")))
+                  .append(" via=").append(via);
+                double rtt=val(selected,"currentRoundTripTime");
+                if(rtt>=0&&rtt<60)sb.append(" rttUs=").append(Math.round(rtt*1000000));
+                for(String k:new String[]{"packetsDiscardedOnSend","bytesDiscardedOnSend","packetsSent","packetsReceived"}){
+                    double n=val(selected,k);
+                    if(n>=0)sb.append(" pair_").append(k).append("=").append((long)n);
+                }
                 double available=val(pair.getMembers(),"availableOutgoingBitrate");
                 if(available>0)sb.append(" available=").append((long)available);
             }
