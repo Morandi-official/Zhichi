@@ -488,6 +488,7 @@ export class BrowseVideo {
  }
  dropDecoder(){
   const old=this.decoder;this.decoder=null;
+  this.repairPTS=0;
   this.directSince=null;this.directCount=this.paintHold=0;
   this.startup=null;this.decodeSince=this.outAt=null;this.decoding.clear();
   if(old&&old.state!=='closed')old.close();
@@ -523,7 +524,18 @@ export class BrowseVideo {
       this.decoding.delete(pts)
      }
      this.decodeSince=this.decoding.values().next().value??null;
-     if(this.waitKey||f.timestamp<this.minPTS){f.close();return}
+     if(f.timestamp<this.minPTS){f.close();return}
+     if(this.waitKey){
+      // A repair fences all future deltas, but the most recent *already*
+      // submitted picture was decoded from an intact chain. Give that
+      // picture one chance to bridge the round trip. Never report it as
+      // recovery or retain it until a future compositor tick.
+      if(this.repairPTS!==f.timestamp||submitted==null||clock()-submitted>80||
+         !this.c.phone?.ready||this.busy()||!this.enabled||!this.epoch){f.close();return}
+      this.repairPTS=0;
+      this.discardPending();this.pending=f;this.paint(true);
+      return
+     }
      const t=clock();
      this.outGap=this.outAt==null?0:t-this.outAt;
      this.outDelay=submitted!=null&&t<=submitted+110?t-submitted:Infinity;
@@ -590,6 +602,13 @@ export class BrowseVideo {
   // A new IDR resets the replay list but not the queue in the driver.
   // Do not let a stream of repair IDRs sidestep the startup bound.
   if(first&&full||!key&&(first?first.bytes+buf.byteLength>524288:late)){
+   // WebCodecs may show zero queued inputs while the driver still holds
+   // several valid pictures. Keep only a timestamp, never another frame.
+   // Neither the 80 ms guard nor the key request waits for this output.
+   if(!first&&!key&&depth===0&&age<=110&&this.decoding.size<=6&&
+      this.drawReady&&this.hardware&&this.streamRate===60&&this.c.phone?.ready&&
+      !this.busy()&&t>=this.paintHold&&this.decoding.has(this.seq*10000))
+    this.repairPTS=this.seq*10000;
    this.requestKey();return
   }
   const data=b.subarray(HEADER);
@@ -609,7 +628,7 @@ export class BrowseVideo {
     // hardware session warm across a gap, but fence every old output.
     if(this.waitKey||n!==this.seq+1)this.minPTS=n*10000
    }
-   if(key)this.cancelRepair();
+   if(key){this.cancelRepair();this.repairPTS=0}
    this.waitKey=false;this.seq=n;this.streamRate=hz;
    // The pipe delivers an owned ArrayBuffer. Transfer it where supported
    // to avoid copying the access unit again on the UI thread.
@@ -659,11 +678,11 @@ export class BrowseVideo {
    this.paint()
   }else if(!this.frameId)this.frameId=requestAnimationFrame(()=>this.paint())
  }
- paint(){
+ paint(lastComplete=false){
   this.frameId=0;const f=this.pending;this.pending=null;
   if(!f)return;
   try{
-   if(!this.enabled||!this.epoch||this.waitKey||f.timestamp<this.minPTS)return;
+   if(!this.enabled||!this.epoch||(this.waitKey&&!lastComplete)||f.timestamp<this.minPTS)return;
    const c=this.c,s=c.canvas,w=f.displayWidth,h=f.displayHeight;
    if(!w||!h||w*h>2560*1440)return this.fail(false);
    if(s.width!==w||s.height!==h){s.width=w;s.height=h}
@@ -678,7 +697,9 @@ export class BrowseVideo {
    // Don't rewrite the hidden DOM attribute every time the canvas
    // advances while video and call overlays share the compositor.
    if(c.waitSince||!c.hint?.hidden){c.waitSince=0;c.waitNote()}
-   this.drawn++;c.countScreen?.(w,h,0,null,Math.round(f.timestamp/10000));
+   c.countScreen?.(w,h,0,null,Math.round(f.timestamp/10000));
+   if(lastComplete)return;
+   this.drawn++;
    // A receipt references a complete displayed frame. Only increase its
    // frequency while the screen is changing, never while idle.
    if(t-this.lastReport>=(this.drawn>=3?95:180)){
