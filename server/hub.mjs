@@ -747,14 +747,19 @@ export class Hub {
    const game=this.games[r.game];
    each(r.p,(p,i)=>{
      if(only&&p!==only||!markOnline(p)||!r.data)return;
-     if(!force&&p.ws.bufferedAmount>16000)return;
-     // A slower seat can skip intermediate samples independently. Keep
-     // its last delta base intact and always send the full result.
-     if(!force&&fast.has(r.game)&&r.tick%2&&p.ws.bufferedAmount>4096)return;
-     // The packed lane is per seat. It shares the authenticated control
-     // socket, not the media path. Never queue stale motion on a slow seat.
+     const pending=p.ws.bufferedAmount;
+     if(!force&&pending>16000)return;
      const compact=p.raceWire&&r.game==='drift'&&!force&&r.data.phase==='race';
-     if(compact&&p.ws.bufferedAmount>768&&p.lastAck===p.ack)return;
+     if(compact){
+       // Avoid queueing stale poses on a slow connection, but don't starve
+       // the driver when a nonzero queue persists. The release ACK for a
+       // short tap can precede the server resetting the steering angle.
+       // Ship the newest pose periodically, with priority for a new ACK.
+       if(pending>768&&p.lastAck===p.ack){
+         const interval=pending>8192?12:pending>4096?8:5;
+         if(r.tick-p.lastSnap<interval)return;
+       }
+     }else if(!force&&fast.has(r.game)&&r.tick%2&&pending>4096)return;
      const sample=game.view(r.data,i);
      if(compact){
        const packet=encodeRace(sample,p.stream,r.round,r.tick,p.ack);

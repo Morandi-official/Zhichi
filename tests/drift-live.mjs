@@ -13,13 +13,13 @@ import {listen} from '../server/network.mjs'
 import {catalog} from '../web/catalog.js'
 import {racePacket} from '../web/games/drift/packet.js'
 import {validate} from '../server/diagnostics.mjs'
-globalThis.window=new EventTarget()
 async function until(f){
  for(let i=0;i<400;i++){if(f())return;await wait(8)}
  assert.fail('timeout '+f)
 }
 const key=()=>randomBytes(16).toString('hex')
 async function run(mode){
+ globalThis.window=new EventTarget()
  const dir=await mkdtemp(join(tmpdir(),'drift-wire-'))
  const app=listen(catalog,{dir,countdown:1,grace:15000})
  const links=[],wsList=[]
@@ -91,6 +91,42 @@ async function run(mode){
    await until(()=>[h,g].every(c=>c.snap.q===2&&c.snap.s.p[0].turn===1&&c.snap.s.p[1].turn===-1))
    for(const c of [h,g])c.link.send('i',{a:{k:'turn',v:0,slide:false,stage:0},q:3,round})
    await until(()=>[h,g].every(c=>c.snap.q===3&&!c.snap.s.p[0].turn&&!c.snap.s.p[1].turn))
+
+   if(mode==='both'){
+     for(const [me,other,slot] of [[h,g,0],[g,h,1]]){
+       // At 1.5 kB the compact transport should send new ACKs but avoid
+       // adding out-of-date racing poses. Other seat must stay responsive.
+       const w=r.p[slot].ws
+       const lag=n=>Object.defineProperty(w,'bufferedAmount',{configurable:true,get:()=>n})
+       lag(1500)
+       try{
+         const mine=me.link.ws.raceN,theirs=other.link.ws.raceN
+         await until(()=>other.link.ws.raceN>=theirs+16)
+         // A slow seat still receives fresh poses with no input and has
+         // a lower delivery rate than its uncongested partner.
+         assert(me.link.ws.raceN>mine && me.link.ws.raceN-mine<other.link.ws.raceN-theirs)
+         me.link.send('i',{a:{k:'turn',v:1,slide:true,stage:0},q:4,round})
+         await until(()=>me.snap.q===4 && me.snap.s.p[slot].turn===1)
+         me.link.send('i',{a:{k:'turn',v:0,slide:false,stage:0},q:5,round})
+         // A server-side short tap can still be active on the ACK tick.
+         await until(()=>me.snap.q===5 && me.snap.s.p[slot].turn===0)
+         for(const pressure of [4800,9100]){
+           lag(pressure)
+           const at=me.snap.n
+           await until(()=>me.snap.n>=at+8)
+           assert(me.snap.n-at<30)
+         }
+         lag(20000)
+         const a=me.snap.n,b=other.snap.n
+         await until(()=>other.snap.n>b+14)
+         assert.equal(me.snap.n,a)
+         me.link.send('sync')
+         await until(()=>me.snap.n>a+9)
+       }finally{delete w.bufferedAmount}
+       await until(()=>me.snap.n+1>=other.snap.n && r.p[slot].lastAck===5)
+       console.log('PASS pressure, current input, forced refresh and recovery seat',slot)
+     }
+   }
    const metrics={span:5000,gSnapGap:52,gLateN:1,gBurstN:4,gStopMs:0}
    const perf={v:1,kind:'game',build:214,call:null,ref:round,data:metrics}
    for(const [i,p] of r.p.entries()){
@@ -116,10 +152,13 @@ async function run(mode){
    back.link.send('join',{resume:true,code})
    await until(()=>back.room?.phase==='play'&&back.snap?.n>before&&back.link.ws.raceN>0)
    assert.equal(back.room.seat,1)
-   back.link.send('i',{a:{k:'turn',v:1,stage:0},q:4,round})
-   await until(()=>h.snap.s.p[1].turn===1&&back.snap.q===4)
+   back.link.send('i',{a:{k:'turn',v:1,stage:0},q:6,round})
+   await until(()=>h.snap.s.p[1].turn===1&&back.snap.q===6)
+   // A final result must never be dropped, even at the hard backlog cap.
+   Object.defineProperty(r.p[0].ws,'bufferedAmount',{configurable:true,get:()=>20000})
    for(const [i,p] of data.p.entries())Object.assign(p,{v:60,d:data.length-.04-i*.08,next:999})
    await until(()=>[h,back].every(c=>c.snap.s.result&&c.room.phase==='end'))
+   delete r.p[0].ws.bufferedAmount
    assert.deepEqual(h.snap.s.result,back.snap.s.result)
    assert.equal(h.snap.s.result.winner,0)
    assert.equal(app.hub.stats.errors,0)
