@@ -3,7 +3,8 @@ at a time. This checks the actual output pixels, including the last frame after
 a rotation and generation change. It does not sample FPS or evaluate hardware.
 
 Run python3 -IB tests/browse-pixels.py [path-to-reviewed.apk].
-Requires Chromium, FFmpeg with libx264 and Python Playwright.
+Requires Chromium, FFmpeg with libx264 and Python Playwright. For a bundled
+APK, also use Node.js and Acorn to locate the media declarations.
 """
 from playwright.sync_api import sync_playwright
 from pathlib import Path
@@ -16,8 +17,34 @@ data=[picture('96x160','red'),picture('160x96','blue'),picture('96x160','lime')]
 files={name:(src/name).read_bytes() for name in ['browse-video.js','car-video.js']}
 if len(sys.argv)>1:
  with zipfile.ZipFile(sys.argv[1]) as apk:
-  for name,buf in files.items():
-   assert apk.read('assets/'+name)==buf,name
+  if 'assets/browse-video.js' in apk.namelist():
+   for name in files:files[name]=apk.read('assets/'+name)
+  else:
+   # Release builds bundle and rename symbols. Parse the IIFE without
+   # executing the app or any of its network, account or storage code.
+   # Extract only the original definitions. Neither decoder is mocked.
+   extract=r"""
+const code=require('fs').readFileSync(0,'utf8');
+const body=require('acorn').parse(code,{ecmaVersion:'latest'}).body[0].expression.callee.body.body;
+const source=n=>code.slice(n.start,n.end);
+const first=body.findIndex(n=>n.type==='VariableDeclaration'&&source(n).includes('[24,30,45,60,90,120]'));
+const block=body.slice(first,first+6);
+const check=require('node:assert/strict');
+check(first>=0&&block.length===6&&block.slice(1,4).every(n=>n.type==='FunctionDeclaration'));
+check(source(block[3]).includes('setFromBase64'));
+const cls=(decl,needle)=>{
+ const matches=decl.declarations.filter(n=>n.init?.type==='ClassExpression'&&source(n).includes(needle));
+ check.equal(matches.length,1);
+ return matches[0].id.name;
+};
+const browse=cls(block[4],'this.nextOffer='),car=cls(block[5],'this.adapter=');
+check.equal(block[4].declarations.length,2);
+check.equal(block[5].declarations.length,1);
+console.log(block.map(source).join('\n')+'\nexport {'+browse+' as BrowseVideo,'+car+' as CarVideo};');
+"""
+   files['browse-video.js']=subprocess.check_output(['node','-e',extract],cwd=src.parent,
+        input=apk.read('assets/app.js'))
+   files['car-video.js']=b"export {CarVideo} from './browse-video.js';"
 root='https://appassets.androidplatform.net/ui/'
 with sync_playwright() as pl:
  browser=pl.chromium.launch(executable_path=shutil.which('chromium'),args=['--no-sandbox','--mute-audio','--disable-dev-shm-usage','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND'])
