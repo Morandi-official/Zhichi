@@ -159,6 +159,64 @@ for(const hz of [60,90,120]){
  afterReading(hz,120,true)
 }
 
+// Receiver reports on paint only. A swipe ending before the next 95 ms
+// report can leave a handful of *already painted* frames unacknowledged.
+// Exercise the wire state, no wall-clock throughput or device measurement.
+function shortTail({missing=false,urgent=false,backlog=false,stale=false}={}){
+ let requests=0;
+ const phone={ready:true,urgent:false};
+ const h=new BrowseVideo({...context,host:true,phone,bytes:new Uint8Array(16),
+  pipe:{readyState:1,bufferedAmount:0,send(){}},
+  call(k){if(k==='keyFrame')requests++}},60);
+ h.accept({kind:'ready',avc:1,hz:60});
+ const send=(key=false,age=3)=>h.send(['AAAAAWdCwDIAAAABZQA=',key,880,1920,60,age,Date.now()]);
+ const ack=n=>h.accept({v:h.epoch,n,fps:60});
+ time+=100;send(true);
+ for(let n=0;n<5;n++){time+=16;send()}
+ time+=5;ack(1);
+ assert.equal(h.seq,6);assert.equal(h.ackSeq,1);
+ if(backlog)for(let n=0;n<15;n++){time+=17;send()}
+ time+=750;phone.urgent=urgent;
+ const start=h.seq;
+ send();
+ if(urgent||backlog){
+  assert.equal(h.seq,start);assert.equal(requests,1);
+ }else{
+  assert.equal(h.seq,start+1,'one short unreported tail must not force a keyframe on resume');
+  time+=140;send();
+  assert.equal(requests,0);
+  if(!missing){
+   ack(h.seq);time+=160;send();
+   assert(!h.waitKey&&requests===0);
+  }else{
+   // A second pause cannot renew the allowance without a receipt.
+   time+=310;send();
+   assert(h.waitKey&&requests===1);
+   if(stale){
+    time+=20;
+    send(true,195);
+    assert.equal(h.probeAt,0,'discarded IDR must not consume a recovery attempt');
+    time+=230;
+   }
+   send(true);
+   assert(h.probeAt>time&&!h.waitKey);
+   const after=h.seq;
+   time+=120;send(true);
+   assert.equal(h.seq,after,'no unbounded speculation');
+   const prior=requests;
+   time+=155;ack(after);
+   // During the hold one reference was skipped. Resume with a fresh IDR
+   // even if the page is now still. Do not splice a delta onto the probe.
+   assert(h.waitKey&&!h.probeAt&&requests===prior+1);
+   time+=17;send(true);
+   assert.equal(h.seq,after+1);
+  }
+ }
+ h.close()
+}
+for(const options of [{},{urgent:true},{backlog:true},{missing:true},{missing:true,stale:true}])shortTail(options);
+console.log('PASS short swipe tails, single wake window, expired keyframes and real congestion');
+
 // Concurrent 1080p60 can become encoder or network-limited even with a
 // healthy screen path. Either endpoint must be able to reserve camera
 // bandwidth before it needs an emergency drop in picture rate.

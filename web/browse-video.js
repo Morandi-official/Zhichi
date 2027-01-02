@@ -182,6 +182,7 @@ export class BrowseVideo {
   }
   if(this.busy())this.pace.pressure(t,true);
   this.start=this.lastAck=t;this.lastSent=this.timeoutAt=this.receipts=0;
+  this.confirmedFrameAt=-Infinity;
   this.acknowledged=false;this.wakeUntil=this.probeAt=0;this.ackSeq=this.lastIdr=this.lossSeq=0;
   this.waitKey=true;this.actualCut=0;this.actual=0;this.seq=0;this.keyAt=-Infinity;
   this.c.ack=this.c.uploaded='';
@@ -285,7 +286,12 @@ export class BrowseVideo {
   const t=clock();
   // Late receipts from before a blackout must not re-open the floodgate.
   if(t-sent<=Math.max(700,Math.min(1350,this.pace.floor+470))||!this.acknowledged){
+   const refresh=this.probeAt&&this.waitKey&&d.n===this.lastIdr;
+   this.confirmedFrameAt=sent;
    this.lastAck=t;this.proven=this.acknowledged=true;this.wakeUntil=this.probeAt=0;
+   // Suppression may have skipped the very last scroll position. Rebuild
+   // that reference on proof of recovery, even if no new paint is due.
+   if(refresh)this.requestKey();
    if(++this.receipts>=8&&t-this.start>=30000)this.retries=0
   }
   this.sent.delete(d.n);
@@ -408,16 +414,20 @@ export class BrowseVideo {
   // missing delta for replay. Silence on a static page is harmless.
   const at=clock();
   const budget=Math.min(1000,Math.max(540,this.pace.floor+360));
-  // A still page refreshes at 1.1s intervals. Once its last frame was
-  // presented there is nothing left to acknowledge. Give the first new
-  // receipt a short round trip after a swipe, rather than cutting the
-  // reference chain on frame five. Never extend a pending or failed probe.
-  if(this.acknowledged&&!this.waitKey&&!this.probeAt&&this.seq===this.ackSeq&&at-this.lastSent>180)
-   this.wakeUntil=at+Math.min(budget,this.pace.floor+210);
+  // The viewer sends a receipt only while drawing. A short last swipe
+  // can finish between reports. Allow one round trip for a new receipt
+  // in this case too, without acknowledging a frame we haven't heard
+  // about. Never extend it on a second pause or during voice pressure.
+  if(this.acknowledged&&!this.waitKey&&!this.probeAt&&!this.wakeUntil&&at-this.lastSent>180){
+   const tail=this.lastSent-this.confirmedFrameAt<=180&&
+    this.seq-this.ackSeq<=Math.ceil(this.actual*.18)&&!this.busy()&&ws.bufferedAmount<=4096;
+   if(this.seq===this.ackSeq||tail)this.wakeUntil=at+Math.min(budget,this.pace.floor+210)
+  }
+  let probe=false;
   if(this.acknowledged&&at>=this.wakeUntil&&at-this.lastAck>budget&&this.seq-this.ackSeq>3){
    if(at<this.probeAt){this.waitKey=true;return}
    if(!key){this.requestKey();return}
-   this.probeAt=at+750
+   probe=true
   }
   if(!key&&this.waitKey){this.requestKey();return}
   const t=clock(),local=Math.max(0,Math.min(500,Date.now()-stamp))+age;
@@ -446,6 +456,9 @@ export class BrowseVideo {
   this.cancelRepair();this.waitKey=false;
   if(this.sent.size>=180)this.sent.delete(this.sent.keys().next().value);
   if(key)this.lastIdr=this.seq;
+  // A stale, oversize or invalid key never reached the socket. Charging it
+  // would block a usable replacement through the whole recovery interval.
+  if(probe)this.probeAt=t+750;
   this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);
   if(key&&out.length>49152&&queued<16384)
    this.tail={at:t,initial:queued+out.length,left:queued+out.length,extra:0};
