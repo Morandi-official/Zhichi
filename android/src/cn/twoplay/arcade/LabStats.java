@@ -135,6 +135,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
         long number=-1,stamp=-1,advance;
         int count,ones,twos,fours,other,regress,invalid,repeated;
         int reqLo=-1,reqHi=-1,aeLo=-1,aeHi=-1,changes;
+        synchronized void restart(){number=-1;stamp=-1;}
         synchronized void observe(android.hardware.camera2.CaptureRequest request,
                 android.hardware.camera2.TotalCaptureResult result) {
             if(!timed)return;

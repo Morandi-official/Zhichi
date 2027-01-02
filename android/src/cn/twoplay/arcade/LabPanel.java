@@ -34,9 +34,28 @@ final class LabPanel {
         "(()=>{\n"+
         "'use strict';\n"+
         "const stage=document.querySelector(\"canvas\"),now=()=>performance.now();\n"+
-        "let started=0,index=0,bytes=0,bad=0,keys=0,binary=0,extra=0,active=true;\n"+
-        "const linkKind='__K80WIRE__',ordered=linkKind.startsWith('fifo');\n"+
+        "let started=0,index=0,bytes=0,bad=0,keys=0,binary=0,extra=0,active=true,suspended=false;\n"+
+        "const linkKind='__K80WIRE__';\n"+
         "const lane=linkKind==='fifo'?'dip':linkKind==='fifoResume'?'resume':linkKind;\n"+
+        "// Only the synthetic stream is faulted. Preserve the ordered data\n"+
+        "// contract of the picture socket, including on timer clamping.\n"+
+        "const outages=lane==='series'?[[4000,5250],[12500,15250],[22500,27700],[34000,35900],[43000,47250]]:\n"+
+        " lane==='dip'?[[8000,9250]]:lane==='resume'?[[9000,14000]]:[];\n"+
+        "const repairs=outages.map(([a,b])=>[a,b,0,-1,-1,-1]);\n"+
+        "function recordFirst(n){\n"+
+        " if(!started)return;\n"+
+        " const at=now()-started;\n"+
+        " for(let i=0;i<repairs.length;i++){\n"+
+        "  const r=repairs[i],until=repairs[i+1]?.[0]??Infinity;\n"+
+        "  if(at<r[1]||at>=until||!r[2])continue;\n"+
+        "  const dt=Math.round((at-r[1])*1000);\n"+
+        "  if(r[3]===-1)r[3]=dt;\n"+
+        "  if(r[4]===-1&&ids.get(n)>=started+r[1]){\n"+
+        "   recovered=r[4]=dt\n"+
+        "  }\n"+
+        "  if(r[5]===-1&&dt>r[3])r[5]=dt\n"+
+        " }\n"+
+        "}\n"+
         "let blackout=0,peakBytes=0,recovered=-1,delivery=0;\n"+
         "let fps=60,cut=0,request=0,raw=1,pending=0,wire=0,next=0;\n"+
         "const times={packet:[],arrival:[],decoded:[],drawn:[],raf:[],delivery:[],toDecode:[],toDraw:[],toRaf:[],jsIn:[],decodeIn:[],jsWait:[],toQueue:[],paintUs:[],sink:[]};\n"+
@@ -65,9 +84,7 @@ final class LabPanel {
         "  }\n"+
         "  const ageMs=started?at-started:-1;\n"+
         "  const weak=lane==='weak'||lane==='dip'&&ageMs>=17000&&ageMs<22000;\n"+
-        "  if(lane==='resume'&&ageMs>=9000&&ageMs<14000||lane==='dip'&&ageMs>=8000&&ageMs<9250){\n"+
-        "    if(started)blackout++;return\n"+
-        "  }\n"+
+        "  if(started)for(const r of repairs){if(ageMs>=r[0]&&ageMs<r[1]){blackout++;r[2]++;return}}\n"+
         "  const kbps=weak?2200:24000;\n"+
         "  pending+=size;\n"+
         "  if(started)peakBytes=Math.max(peakBytes,pending);\n"+
@@ -78,12 +95,9 @@ final class LabPanel {
         "  enqueue(n,frame,delivery-at)\n"+
         " }}};\n"+
         "const other={...base,host:false,canvas:stage,\n"+
-        " data(kind,d){setTimeout(()=>{if(!active)return;host.accept({kind,...d});if(host.epoch!==guest.epoch)guest.generation(host.epoch)},18)},\n"+
+        " data(kind,d){setTimeout(()=>{if(!active||suspended)return;host.accept({kind,...d});if(host.epoch!==guest.epoch)guest.generation(host.epoch)},18)},\n"+
         " countScreen(w,h,size,local,n){\n"+
-        "  if(started&&blackout&&recovered<0){\n"+
-        "   const after=now()-started-(lane==='dip'?9250:14000);\n"+
-        "   if(after>=0&&ids.get(n)>=started+(lane==='dip'?9250:14000))recovered=Math.round(after*1000)\n"+
-        "  }\n"+
+        "  recordFirst(n);\n"+
         "  if(lastDrawTime>0&&now()-lastDrawTime>195)mark('stopped',n);\n"+
         "  lastDrawTime=now();\n"+
         "  if(n<=index)extra++;\n"+
@@ -107,13 +121,13 @@ final class LabPanel {
         "}\n"+
         "function receive(n,frame){\n"+
         " if(!active)return;\n"+
+        " if(suspended||new DataView(frame.buffer).getUint32(17)!==guest.epoch)return;\n"+
         " if(arrivalSeq&&n<=arrivalSeq)mark('reverse',n);\n"+
         " else if(arrivalSeq&&n>arrivalSeq+1)mark('hole',n);\n"+
         " arrivalSeq=n;tick('arrival');latency('delivery',n);\n"+
         " guest.decode(frame.buffer)\n"+
         "}\n"+
         "function enqueue(n,frame,delay){\n"+
-        " if(!ordered){setTimeout(()=>receive(n,frame),delay);return}\n"+
         " const item={n,frame,arrived:false};\n"+
         " inTransit.push(item);\n"+
         " setTimeout(()=>{\n"+
@@ -242,12 +256,24 @@ final class LabPanel {
         "guest.output=function(frame){\n"+
         " tick(\"decoded\");latency(\"toDecode\",Math.round(frame.timestamp/10000));return output.call(this,frame)\n"+
         "};\n"+
-        "const pulse=setInterval(()=>{const t=now();host.pulse(t);guest.pulse(t)},180);\n"+
+        "const pulse=setInterval(()=>{if(!active||suspended)return;const t=now();host.pulse(t);guest.pulse(t)},180);\n"+
         "window.advance=(data,key,w,h,hz,age,stamp,bin)=>{\n"+
-        " if(!active)return [];\n"+
+        " if(!active||suspended)return [];\n"+
         " tick('jsIn');if(started){let dt=Date.now()-stamp;if(dt>=0&&dt<=5000)times.jsWait.push(dt)}\n"+
         " try{if(host.epoch)host.ingest([data,key,w,h,hz,age,stamp],bin===1)}catch{bad++}\n"+
         " const out=[request,fps,cut,raw];request=0;return out\n"+
+        "};\n"+
+        "window.switchShare=on=>{\n"+
+        " if(!active)return 0;\n"+
+        " if(on){\n"+
+        "  suspended=false;host.resume();guest.generation(host.epoch);\n"+
+        "  index=arrivalSeq=lastDrawTime=0;ids.clear();\n"+
+        "  return +(host.epoch!==0&&host.epoch===guest.epoch)\n"+
+        " }\n"+
+        " suspended=true;\n"+
+        " if(next)cancelAnimationFrame(next);next=0;\n"+
+        " host.pause();guest.generation(0);ids.clear();\n"+
+        " return +(host.epoch===0&&guest.epoch===0)\n"+
         "};\n"+
         "window.enter=()=>{started=now();bytes=bad=binary=keys=extra=0;return true};\n"+
         "window.report=()=>{\n"+
@@ -282,15 +308,15 @@ final class LabPanel {
         " }\n"+
         " rows.push(sections,marks,[probeN,probeBytes,reasons.hole||0,reasons.reverse||0,\n"+
         "    reasons.earlytimer||0,reasons.repairgap||0,reasons.repairlate||0,\n"+
-        "    reasons.queue||0,reasons.configure||0,reasons.stopped||0]);\n"+
+        "    reasons.queue||0,reasons.configure||0,reasons.stopped||0],repairs);\n"+
         " disposeVideo();host.close();guest.close();return rows\n"+
         "};\n"+
         "return 1\n"+
         "})()\n";
 
     LabPanel(WebView view,LabStats metrics,int variant,String lane,boolean hasCall,Runnable fail){
-        if(!lane.matches("good|weak|dip|resume|fifo|fifoResume"))throw new IllegalArgumentException();
-        if(variant<0||variant>16)throw new IllegalArgumentException();
+        if(!lane.matches("good|weak|dip|resume|fifo|fifoResume|series"))throw new IllegalArgumentException();
+        if(variant<0||variant>22)throw new IllegalArgumentException();
         LabStats.line("PROBE kind=experiment variant="+variant+" stage="+lane);
         web=view;error=fail;stats=metrics;
         web.getSettings().setAllowContentAccess(false);
@@ -360,6 +386,29 @@ final class LabPanel {
                         code=code.replace("   this.probeAt=at+750\n  }","   probe=true\n  }");
                         code=code.replace("  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);","  // Charge only an actual key packet. Rejected, stale or malformed\n  // frames never reached the link and must not consume a probe slot.\n  if(probe)this.probeAt=t+this.recovery.interval(t,out.length,\n   !this.busy()&&!c.phone?.congested&&queued<=4096&&this.pace.floor<=170&&this.pace.excess<80);\n  this.recovery.sent(this.seq,out.length);\n  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);");
                     }
+                    if(variant==17){
+                        code=code.replace("  if(!this.c.host){this.outAt=null;if(this.pending)this.discardPending()}\n  this.waitKey=true;","  if(!this.c.host){this.outAt=null;this.catchupMs=0;if(this.pending)this.discardPending()}\n  this.waitKey=true;");
+                        code=code.replace("  if(this.frameId)cancelAnimationFrame(this.frameId);\n  this.frameId=0;this.pending?.close();this.pending=null\n }","  this.catchupMs=0;\n  if(this.frameId)cancelAnimationFrame(this.frameId);\n  this.frameId=0;this.pending?.close();this.pending=null\n }");
+                        code=code.replace("  if(this.drawReady&&elapsed>=.6*period&&now-this.lastShown>=.20*period){\n   // The display callback can be late behind a camera conversion. Do","  // Two outputs can finish together after a late display tick. Recover\n  // at most one missed 60 Hz slot if the previous conversion was cheap.\n  // A busy call, queue growth or slow conversion keeps normal coalescing.\n  const due=elapsed>=.6*period&&now-this.lastShown>=.20*period;\n  const catchup=!due&&this.hz===60&&this.c.phone?.ready&&!this.waitKey&&\n   !this.c.phone.congested&&!this.busy()&&this.outAt!=null&&this.outDelay<=80&&\n   this.outDepth<=2&&this.decoder?.decodeQueueSize<=1&&\n   this.lastShown-this.drawStarted<=.40*period&&this.catchupMs>0&&\n   this.catchupMs+elapsed>=.80*period;\n  if(this.drawReady&&(due||catchup)){\n   // The display callback can be late behind a camera conversion. Do");
+                        code=code.replace("   this.drawStarted=clock();\n   context.drawImage(f,0,0,w,h);this.proven=this.drawReady=true;","   const begin=clock(),p=1000/this.hz,step=begin-(this.drawStarted??begin);\n   this.catchupMs=this.drawReady&&this.hz===60&&step<3*p?\n    Math.min(p,Math.max(0,(this.catchupMs||0)+step-p)):0;\n   this.drawStarted=begin;\n   context.drawImage(f,0,0,w,h);this.proven=this.drawReady=true;");
+                    }
+                    if(variant==20){
+                        code=code.replace("  if(!this.c.host){this.outAt=null;if(this.pending)this.discardPending()}\n  this.waitKey=true;","  if(!this.c.host){this.outAt=null;this.catchupMs=0;if(this.pending)this.discardPending()}\n  this.waitKey=true;");
+                        code=code.replace("  if(this.frameId)cancelAnimationFrame(this.frameId);\n  this.frameId=0;this.pending?.close();this.pending=null\n }","  this.catchupMs=0;this.earlyAt=-Infinity;\n  if(this.frameId)cancelAnimationFrame(this.frameId);\n  this.frameId=0;this.pending?.close();this.pending=null\n }");
+                        code=code.replace("  if(this.drawReady&&elapsed>=.6*period&&now-this.lastShown>=.20*period){\n   // The display callback can be late behind a camera conversion. Do","  // Two outputs can finish together after a late display tick. Recover\n  // at most one missed 60 Hz slot if the previous conversion was cheap.\n  // A busy call, queue growth or slow conversion keeps normal coalescing.\n  const due=elapsed>=.6*period&&now-this.lastShown>=.20*period;\n  const catchup=!due&&this.hz===60&&this.c.phone?.ready&&!this.waitKey&&\n   !this.c.phone.congested&&!this.busy()&&this.outAt!=null&&this.outDelay<=80&&\n   this.outDepth<=2&&this.decoder?.decodeQueueSize<=1&&\n   this.lastShown-this.drawStarted<=.40*period&&now-(this.earlyAt??-Infinity)>=1.7*period&&\n   (this.catchupMs+elapsed>=.5*period||elapsed>=.26*period);\n  if(catchup)this.earlyAt=now;\n  if(this.drawReady&&(due||catchup)){\n   // The display callback can be late behind a camera conversion. Do");
+                        code=code.replace("   this.drawStarted=clock();\n   context.drawImage(f,0,0,w,h);this.proven=this.drawReady=true;","   const begin=clock(),p=1000/this.hz,step=begin-(this.drawStarted??begin);\n   this.catchupMs=this.drawReady&&this.hz===60&&step<3*p?\n    Math.min(p,Math.max(0,(this.catchupMs||0)+step-p)):0;\n   this.drawStarted=begin;\n   context.drawImage(f,0,0,w,h);this.proven=this.drawReady=true;");
+                    }
+                    if(variant==21){
+                        code=code.replace("   this.requestKey();return\n  }","   // This frame is already rejected. Ask the WebCodecs implementation\n   // to drain its pending work while the next independent IDR is in flight.\n   // Preserve the output fence, request throttle and retry state.\n   const drain=!key&&!first&&!this.waitKey&&expired&&depth===0&&\n    this.decoding.size>=3&&this.decoder?.state==='configured'&&\n    t-(this.drainedAt??-Infinity)>1500;\n   this.requestKey();\n   if(drain){\n    this.drainedAt=t;\n    try{this.decoder.flush().catch(()=>{})}catch{}\n   }\n   return\n  }");
+                    }
+                    if(variant==22){
+                        code=code.replace("class BrowseVideo {","// Price a short recovery attempt from bytes that the guest has already\n// acknowledged. Do not estimate uplink capacity from an empty socket.\nclass RepairClock{\n constructor(now){\n  this.since=now;this.bytes=0;this.seq=0;this.rate=0;this.proved=-Infinity\n }\n sent(seq,bytes){\n  this.seq=seq;this.bytes+=bytes\n }\n receipt(now,ack){\n  // Close the byte interval at a sequence boundary. Only a future\n  // acknowledgement that covers that boundary can validate its bytes.\n  if(this.endSeq&&ack>=this.endSeq){\n   const age=now-this.since;\n   this.rate=age>0&&age<=2500?Math.min(64*1024,this.endBytes*250/age):0;\n   this.proved=now;this.bytes=0;this.endSeq=0;this.since=now\n  }else if(!this.endSeq&&now-this.since>=700){\n   this.endSeq=this.seq;this.endBytes=this.bytes\n  }\n }\n interval(now,bytes,healthy){\n  // Keep sparse IDRs on unproven, slow or persistently blocked paths.\n  // For a short interruption, spend at most a quarter of the last\n  // confirmed byte rate (64 KiB/s cap) on a quicker recovery attempt.\n  if(!healthy||!this.rate||now-this.proved>7000)return 750;\n  return Math.min(750,Math.max(250,Math.ceil(bytes*1000/this.rate)))\n }\n}\nclass BrowseVideo {");
+                        code=code.replace("  // Keep the tablet's resolution and frame clock, but probe in bytes","  this.recovery=new RepairClock(t);\n  // Keep the tablet's resolution and frame clock, but probe in bytes");
+                        code=code.replace("   this.lastAck=t;this.proven=this.acknowledged=true;this.wakeUntil=this.probeAt=0;","   this.recovery.receipt(t,d.n);\n   this.lastAck=t;this.proven=this.acknowledged=true;this.wakeUntil=this.probeAt=0;");
+                        code=code.replace("  if(this.acknowledged&&at>=this.wakeUntil&&at-this.lastAck>budget&&this.seq-this.ackSeq>3){","  let probe=false;\n  if(this.acknowledged&&at>=this.wakeUntil&&at-this.lastAck>budget&&this.seq-this.ackSeq>3){");
+                        code=code.replace("   this.probeAt=at+750\n  }","   probe=true\n  }");
+                        code=code.replace("  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);","  // Charge only an actual key packet. Rejected, stale or malformed\n  // frames never reached the link and must not consume a probe slot.\n  if(probe)this.probeAt=t+this.recovery.interval(t,out.length,\n   !this.busy()&&!c.phone?.congested&&queued<=4096&&this.pace.floor<=170&&this.pace.excess<80);\n  this.recovery.sent(this.seq,out.length);\n  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);");
+                    }
                     web.evaluateJavascript("(()=>{try{"+code+"\nreturn "+RUN.replace("__K80TRIAL__",Integer.toString(variant)).replace("__K80WIRE__",lane).replace("__K80CALL__",Boolean.toString(hasCall))+
                         "}catch(e){return e instanceof ReferenceError?-2:e instanceof TypeError?-3:-4}})()",result->{
                         if(closed)return;
@@ -412,6 +461,14 @@ final class LabPanel {
         if(!ready){error.run();return;}
         web.evaluateJavascript("enter()",null);
     }
+    void sharing(boolean on,Runnable done){
+        if(closed||!ready){error.run();return;}
+        web.evaluateJavascript("switchShare("+on+")",r->{
+            if(closed)return;
+            if(!"1".equals(r)){error.run();return;}
+            done.run();
+        });
+    }
     void finish(){
         if(closed||!ready)return;
         LabStats.line("PROBE kind=panelqueue pendingMax="+maxPending+" lost="+missed);
@@ -424,6 +481,13 @@ final class LabPanel {
                     " txFailed="+p.getLong(6)+" rxFailed="+p.getLong(7)+" preferHw="+p.getLong(8)+
                     " w="+p.getLong(9)+" h="+p.getLong(10)+" target="+p.getLong(11)+
                     " blackout="+p.getLong(12)+" peakBytes="+p.getLong(13)+" recoveryUs="+p.getLong(14)+" writerDrops="+p.getLong(15));
+                JSONArray outages=all.getJSONArray(lanes.length+4);
+                for(int i=0;i<outages.length()&&i<6;i++){
+                    JSONArray a=outages.getJSONArray(i);
+                    LabStats.line("PROBE kind=outage from="+a.getLong(0)+" until="+a.getLong(1)+
+                        " dropped="+a.getLong(2)+" firstUs="+a.getLong(3)+" freshUs="+a.getLong(4)+
+                        " secondUs="+a.getLong(5));
+                }
                 JSONArray marks=all.getJSONArray(lanes.length+2);
                 JSONArray counts=all.getJSONArray(lanes.length+3);
                 LabStats.line("PROBE kind=netdiag probes="+counts.getLong(0)+" probeBytes="+counts.getLong(1)+

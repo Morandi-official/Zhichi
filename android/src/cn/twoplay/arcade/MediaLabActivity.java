@@ -118,11 +118,13 @@ public final class MediaLabActivity extends Activity {
                     "1".equals(opt("stamp"))||!opt("scene").matches("|browser"))){
                 fail("isolated");return;
             }
-            if(!scenario.matches("camera|high|front|frontdual|frontrotate|frontmusic|frontleave|pure|mini|share|music|flash|rotate|resume|soak|browse|shareonly|sender|route")){
+            if(!scenario.matches("camera|high|front|frontdual|frontrotate|frontmusic|frontleave|frontresume|frontswitch|pure|mini|share|music|flash|rotate|resume|soak|browse|shareonly|sender|route")){
                 fail("mode");return;
             }
-            frontCall=scenario.matches("front|frontdual|frontrotate|frontmusic|frontleave");
-            pairedLoad=scenario.matches("frontdual|frontleave|browse|shareonly|sender");
+            frontCall=scenario.matches("front|frontdual|frontrotate|frontmusic|frontleave|frontresume|frontswitch");
+            pairedLoad=scenario.matches("frontdual|frontleave|frontswitch|browse|shareonly|sender")||
+                ("frontrotate".equals(scenario)&&"browser".equals(opt("scene")));
+            if(("frontswitch".equals(scenario)&&!"browser".equals(opt("scene")))||("frontresume".equals(scenario)&&!opt("scene").isEmpty())){fail("scene");return;}
             if((frontCall||scenario.matches("camera|high"))&&(!opt("bridge").isEmpty()||!opt("pair").isEmpty()||"1".equals(opt("stamp")))){
                 fail("private");return;
             }
@@ -138,6 +140,17 @@ public final class MediaLabActivity extends Activity {
             root=new FrameLayout(this);
             root.setBackgroundColor(0xff182536);
             setContentView(root);
+            if("frontrotate".equals(scenario)&&pairedLoad){
+                root.addOnLayoutChangeListener((v,l,t,r,b,x,y,z,w)->{
+                    if(stopped||!stats.timed||panel==null||browse==null||r<=l||b<=t)return;
+                    root.postOnAnimation(()->{
+                        if(stopped||!stats.timed||browse==null)return;
+                        if(root.getWidth()==shareW&&root.getHeight()==shareH)return;
+                        browse.stop();browse=null;
+                        layoutCall(true);openShare();
+                    });
+                });
+            }
             title=new TextView(this);
             title.setTextColor(Color.WHITE);
             title.setGravity(Gravity.CENTER);
@@ -187,6 +200,12 @@ public final class MediaLabActivity extends Activity {
             LabStats.line("PROBE kind=motion offered="+(camera.motionOffered()?1:0)+" active="+(camera.recording()?1:0));
             if(!front){fail("lens");return;}
             if(frontCall){
+                if(reopening&&"frontresume".equals(scenario)&&call!=null){
+                    if(paused||!hasFocus||h!=height||fps!=rate){fail("resume");return;}
+                    reopening=false;
+                    LabStats.line("EVENT kind=reopened t="+stats.time());
+                    return;
+                }
                 if(call!=null){fail("reopen");return;}
                 height=h;rate=fps;
                 startCall();
@@ -248,7 +267,7 @@ public final class MediaLabActivity extends Activity {
                 if(!pairedLoad||scenario.matches("sender|frontleave")||"share".equals(opt("view"))){
                     fail("scene");return;
                 }
-                int variant=opt("sweep").matches("[0-9]|1[0-6]")?Integer.parseInt(opt("sweep")):0;
+                int variant=opt("sweep").matches("[0-9]|1[0-7]|2[0-2]")?Integer.parseInt(opt("sweep")):0;
                 if(variant>=6&&variant<10)variant=variant==6?0:variant==7?5:variant==8?1:2;
                 String lane=opt("wire").isEmpty()?"good":opt("wire");
                 panel=new LabPanel(web,stats,variant,lane,!shareOnly,()->fail("panel"));
@@ -353,25 +372,51 @@ public final class MediaLabActivity extends Activity {
         seenLayer=actual;
         LabStats.line("PROBE kind=actualLayer t="+stats.time()+" active="+actual);
     }
+    private boolean goingBack,restartCamera,reopening;
+    private int shareW,shareH;
+    private void openShare(){
+        if(stopped||browse!=null)return;
+        shareW=root.getWidth();shareH=root.getHeight();
+        int slot=opt("slot").matches("0|8|12|16|20|24|28|32|36|40|48|56|65")?
+            Integer.parseInt(opt("slot")):"clocked".equals(opt("path"))?65:0;
+        boolean twins="twins".equals(opt("view"));
+        boolean separate="layers".equals(opt("view"));
+        int phase=opt("sweep").matches("18|19")?Integer.parseInt(opt("sweep")):0;
+        if(separate&&(panel!=null||shareOnly||!pairedLoad)){fail("layers");return;}
+        if(twins&&(panel!=null||android.os.Build.VERSION.SDK_INT<33||!pairedLoad)){fail("twins");return;}
+        browse=new LabBrowse(root,stats,shareOnly?0:rate,browseRate,!"sender".equals(scenario)&&panel==null,
+            slot,"share".equals(opt("view"))||twins||separate,twins,separate,phase,panel,()->fail("browse"));
+        browse.followVsync=opt("sweep").matches("[6-9]|15");
+        browse.priority="15".equals(opt("sweep"));
+        if(stats.timed)LabStats.line("PROBE kind=newshare t="+stats.time()+" w="+shareW+" h="+shareH);
+    }
+    private void shareSwitch(boolean on){
+        if(stopped||call==null||panel==null)return;
+        if(!on&&browse!=null){browse.stop();browse=null;}
+        panel.sharing(on,()->{
+            if(stopped)return;
+            LabStats.line("EVENT kind=change t="+stats.time()+" active="+(on?1:0));
+            layoutCall(on);
+            call.configure(on);
+            if(on)openShare();
+        });
+    }
+    private void restartIfFocused(){
+        if(!restartCamera||paused||!hasFocus||stopped||!stats.timed)return;
+        android.app.KeyguardManager lock=getSystemService(android.app.KeyguardManager.class);
+        if(lock==null||lock.isKeyguardLocked()){fail("locked");return;}
+        if(camera==null||call==null||!"frontresume".equals(scenario)){fail("resume");return;}
+        restartCamera=false;reopening=true;
+        LabStats.line("EVENT kind=reopening t="+stats.time());
+        camera.start(true,height,rate,"motion".equals(opt("path")));
+    }
     private void ready(){
         if(armed||stopped)return;
         armed=true;
         main.removeCallbacks(guard);
         LabStats.line("READY ok=1 age="+stats.age());
         if(call!=null&&(workload!=null||panel!=null))call.configure(true);
-        if(pairedLoad){
-            int slot=opt("slot").matches("0|8|12|16|20|24|28|32|36|40|48|56|65")?
-                Integer.parseInt(opt("slot")):"clocked".equals(opt("path"))?65:0;
-            boolean twins="twins".equals(opt("view"));
-            boolean separate="layers".equals(opt("view"));
-            int phase=opt("sweep").matches("18|19")?Integer.parseInt(opt("sweep")):0;
-            if(separate&&(panel!=null||shareOnly||!pairedLoad)){fail("layers");return;}
-            if(twins&&(panel!=null||android.os.Build.VERSION.SDK_INT<33||!pairedLoad)){fail("twins");return;}
-            browse=new LabBrowse(root,stats,shareOnly?0:rate,browseRate,!"sender".equals(scenario)&&panel==null,
-                slot,"share".equals(opt("view"))||twins||separate,twins,separate,phase,panel,()->fail("browse"));
-            browse.followVsync=opt("sweep").matches("[6-9]|15");
-            browse.priority="15".equals(opt("sweep"));
-        }
+        if(pairedLoad)openShare();
         main.postDelayed(()->{
             if(stopped)return;
             origin=SystemClock.uptimeMillis();
@@ -400,10 +445,17 @@ public final class MediaLabActivity extends Activity {
                     },origin+(k+1)*seconds*1000L/7);
                 }
             }
-            if("resume".equals(scenario)){
+            if("frontswitch".equals(scenario)){
+                for(int k=1;k<=4;k++){
+                    final boolean on=(k%2)==0;
+                    main.postAtTime(()->shareSwitch(on),origin+k*seconds*200L);
+                }
+            }
+            if(scenario.matches("resume|frontresume")){
                 main.postAtTime(()->{
                     if(stopped)return;
-                    moveTaskToBack(true);
+                    goingBack="frontresume".equals(scenario);
+                    if(!moveTaskToBack(true)){goingBack=false;fail("background");return;}
                     main.postDelayed(()->{
                         if(!stopped)startActivity(new Intent(this,MediaLabActivity.class)
                             .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
@@ -450,6 +502,7 @@ public final class MediaLabActivity extends Activity {
             main.postAtTime(this::sample,origin+(stats.second+1)*1000L);
             return;
         }
+        if("frontresume".equals(scenario)&&(restartCamera||reopening||goingBack)){fail("resume");return;}
         if("route".equals(scenario))state.stop();
         if(panel!=null)panel.finish();
         stats.finish();
@@ -494,9 +547,11 @@ public final class MediaLabActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);hasFocus=focus;
+        if(focus)restartIfFocused();
     }
     @Override protected void onResume(){
         super.onResume();paused=false;
+        restartIfFocused();
         if(stats.timed)LabStats.line("EVENT t="+stats.time()+" kind=resume");
     }
     @Override public boolean onKeyDown(int key,android.view.KeyEvent e){
@@ -506,7 +561,13 @@ public final class MediaLabActivity extends Activity {
     @Override protected void onPause(){
         paused=true;
         if(stats.timed)LabStats.line("EVENT t="+stats.time()+" kind=pause");
-        if((camera!=null||high!=null)&&!stopped)fail("background");
+        if(goingBack&&"frontresume".equals(scenario)&&camera!=null&&stats.timed&&!stopped){
+            // Close every camera resource before allowing the isolated task
+            // to leave the foreground. No background camera permission.
+            goingBack=false;camera.stop();stats.sensorMeta.restart();
+            restartCamera=true;hasFocus=false;
+            LabStats.line("EVENT kind=released t="+stats.time());
+        }else if((camera!=null||high!=null)&&!stopped)fail("background");
         super.onPause();
     }
     @Override protected void onDestroy(){
