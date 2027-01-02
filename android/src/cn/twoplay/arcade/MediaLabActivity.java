@@ -248,7 +248,7 @@ public final class MediaLabActivity extends Activity {
                 if(!pairedLoad||scenario.matches("sender|frontleave")||"share".equals(opt("view"))){
                     fail("scene");return;
                 }
-                int variant=opt("sweep").matches("[0-9]|1[0-5]")?Integer.parseInt(opt("sweep")):0;
+                int variant=opt("sweep").matches("[0-9]|1[0-6]")?Integer.parseInt(opt("sweep")):0;
                 if(variant>=6&&variant<10)variant=variant==6?0:variant==7?5:variant==8?1:2;
                 String lane=opt("wire").isEmpty()?"good":opt("wire");
                 panel=new LabPanel(web,stats,variant,lane,!shareOnly,()->fail("panel"));
@@ -299,7 +299,7 @@ public final class MediaLabActivity extends Activity {
             data.put("remote",true).put("local",!small).put("mirror",true).put("mini",small);
             data.put("x",small?.63:0).put("y",small?.03:0).put("w",small?.34:1).put("h",small?.25:1);
             data.put("right",1).put("bottom",1).put("mx",.69).put("my",.025).put("mw",.28).put("mh",.22);
-            if(opt("view").matches("native|twins"))data.put("layer",true);
+            if(opt("view").matches("native|twins|layers"))data.put("layer",true);
             window.layout(data);
 
         }catch(Exception e){fail("layout");}
@@ -347,7 +347,7 @@ public final class MediaLabActivity extends Activity {
     }
     private int seenLayer=-1;
     private void layerState(){
-        if(shareOnly||window==null||!opt("view").matches("native|twins"))return;
+        if(shareOnly||window==null||!opt("view").matches("native|twins|layers"))return;
         int actual=window.usesLayer()?1:0;
         if(actual==seenLayer)return;
         seenLayer=actual;
@@ -363,9 +363,12 @@ public final class MediaLabActivity extends Activity {
             int slot=opt("slot").matches("0|8|12|16|20|24|28|32|36|40|48|56|65")?
                 Integer.parseInt(opt("slot")):"clocked".equals(opt("path"))?65:0;
             boolean twins="twins".equals(opt("view"));
+            boolean separate="layers".equals(opt("view"));
+            int phase=opt("sweep").matches("18|19")?Integer.parseInt(opt("sweep")):0;
+            if(separate&&(panel!=null||shareOnly||!pairedLoad)){fail("layers");return;}
             if(twins&&(panel!=null||android.os.Build.VERSION.SDK_INT<33||!pairedLoad)){fail("twins");return;}
             browse=new LabBrowse(root,stats,shareOnly?0:rate,browseRate,!"sender".equals(scenario)&&panel==null,
-                slot,"share".equals(opt("view"))||twins,twins,panel,()->fail("browse"));
+                slot,"share".equals(opt("view"))||twins||separate,twins,separate,phase,panel,()->fail("browse"));
             browse.followVsync=opt("sweep").matches("[6-9]|15");
             browse.priority="15".equals(opt("sweep"));
         }

@@ -41,11 +41,47 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
     private final int callRate;
     private final boolean local,clocked,twins;
     private final int slotMs;
+    private android.view.WindowManager secondary;
+    private FrameLayout subWindow;
     private android.view.SurfaceControl child;
     private long lastPts;
     private long lastSubmitNs;
     boolean followVsync,priority;
     private int full,blocked,sparse;
+    // Compare immediate release with hardware display timestamps. No decoded
+    // image is retained here. All samples are arrival deltas in nanoseconds.
+    private final long[] lag=new long[48],sorted=new long[48];
+    private int cursor,count;
+    private volatile int early,late,steps;
+    private long offset,anchor,period=16666667L;
+    private int schedule;
+    private long due(long sourceNs){
+        long now=System.nanoTime(),age=now-sourceNs;
+        if(age<0||age>110000000L){
+            offset=anchor=0;cursor=count=0;late++;
+            return now;
+        }
+        lag[cursor++%lag.length]=age;
+        count=Math.min(lag.length,count+1);
+        if(count<12)return now;
+        if(offset==0||cursor%16==0){
+            System.arraycopy(lag,0,sorted,0,count);
+            java.util.Arrays.sort(sorted,0,count);
+            // Align the high end of observed hardware delay to a display
+            // tick. Limit advance to the current or next two display ticks.
+            long p90=sorted[((count*9+9)/10)-1];
+            int next=(int)Math.max(1,Math.min(5,(p90+period-1)/period));
+            if(next!=steps||offset==0){steps=next;offset=steps*period;anchor=0;}
+        }
+        long release=sourceNs+offset;
+        if(schedule==19&&anchor>0){
+            long error=release-(anchor+period);
+            if(Math.abs(error)<period/2)release=anchor+period+error/8;
+        }
+        if(release<=now){anchor=0;late++;return now;}
+        early++;anchor=Math.min(release,now+period*2);
+        return anchor;
+    }
     private BtEncoder encoder;
     private volatile boolean closed;
     private boolean force=true,logged;
@@ -60,11 +96,16 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
         final long pts;
         Packet(byte[] data,long pts){this.data=data;this.pts=pts;}
     }
-    LabBrowse(FrameLayout root,LabStats stats,int rate,int fps,boolean local,int slot,boolean independent,boolean twins,LabPanel panel,Runnable error){
+    LabBrowse(FrameLayout root,LabStats stats,int rate,int fps,boolean local,int slot,boolean independent,boolean twins,boolean separate,int phase,LabPanel panel,Runnable error){
         this.root=root;this.stats=stats;this.error=error;
         this.callRate=rate;this.target=fps;this.local=local;this.slotMs=slot;this.clocked=slot>0;this.twins=twins;
         thread.start();worker=new Handler(thread.getLooper());
         this.panel=panel;
+        if(separate&&slot==0&&(phase==18||phase==19)){
+            schedule=phase;
+            float hz=root.getDisplay().getRefreshRate();
+            if(hz>=55&&hz<=125)period=Math.round(1000000000.0/hz);
+        }
         this.independent=independent;
         if(panel!=null){
             view=null;
@@ -97,7 +138,25 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
             view=target;
         }
         int w=Math.max(240,root.getWidth()*3/4),h=Math.max(320,root.getHeight()/2);
-        root.addView(view,new FrameLayout.LayoutParams(w,h,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+        if(separate){
+            // Give the *real* BLAST SurfaceView an unambiguous name. The
+            // noninteractive panel is attached to this activity's token
+            // and is torn down with it. It cannot outlive the test window.
+            android.view.WindowManager.LayoutParams params=new android.view.WindowManager.LayoutParams(
+                w,h,android.view.WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|
+                android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.graphics.PixelFormat.OPAQUE);
+            params.token=root.getWindowToken();
+            params.gravity=Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL;
+            params.setTitle("ZhichiLabShareStage");
+            subWindow=new FrameLayout(root.getContext());
+            subWindow.addView(view,new FrameLayout.LayoutParams(-1,-1));
+            secondary=root.getContext().getSystemService(android.view.WindowManager.class);
+            try{secondary.addView(subWindow,params);}
+            catch(RuntimeException e){secondary=null;failed();}
+        }else root.addView(view,new FrameLayout.LayoutParams(w,h,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
     }
     @Override public void onSurfaceTextureAvailable(SurfaceTexture s,int width,int height){
         if(closed)return;
@@ -286,7 +345,8 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
             if(closed)return;
             try{
                 stats.bDecodeOut.tick();
-                if(clocked)c.releaseOutputBuffer(i,info.presentationTimeUs*1000L);
+                if(schedule!=0)c.releaseOutputBuffer(i,due(info.presentationTimeUs*1000L));
+                else if(clocked)c.releaseOutputBuffer(i,info.presentationTimeUs*1000L);
                 else c.releaseOutputBuffer(i,true);
             }catch(RuntimeException e){failed();}
         }
@@ -296,11 +356,15 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
     void stop(){
         if(closed)return;
         closed=true;
+        if(schedule!=0)LabStats.line("PROBE kind=releaseclock mode="+schedule+" steps="+steps+" early="+early+" late="+late);
         LabStats.line("PROBE kind=btbusy full="+full+" drawing="+blocked+" notDue="+sparse);
         choreographer.removeFrameCallback(this);
         if(encoder!=null)encoder.close();
         BtEncoder.setCallActive(false);
-        if(view!=null)root.removeView(view);
+        if(secondary!=null){
+            try{secondary.removeViewImmediate(subWindow);}catch(IllegalArgumentException ignored){}
+            secondary=null;subWindow=null;
+        }else if(view!=null)root.removeView(view);
         worker.post(()->{
             try{if(decoder!=null)decoder.release();}
             finally{

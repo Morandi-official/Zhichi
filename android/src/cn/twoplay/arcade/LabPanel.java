@@ -35,7 +35,8 @@ final class LabPanel {
         "'use strict';\n"+
         "const stage=document.querySelector(\"canvas\"),now=()=>performance.now();\n"+
         "let started=0,index=0,bytes=0,bad=0,keys=0,binary=0,extra=0,active=true;\n"+
-        "const lane='__K80WIRE__';\n"+
+        "const linkKind='__K80WIRE__',ordered=linkKind.startsWith('fifo');\n"+
+        "const lane=linkKind==='fifo'?'dip':linkKind==='fifoResume'?'resume':linkKind;\n"+
         "let blackout=0,peakBytes=0,recovered=-1,delivery=0;\n"+
         "let fps=60,cut=0,request=0,raw=1,pending=0,wire=0,next=0;\n"+
         "const times={packet:[],arrival:[],decoded:[],drawn:[],raf:[],delivery:[],toDecode:[],toDraw:[],toRaf:[],jsIn:[],decodeIn:[],jsWait:[],toQueue:[],paintUs:[],sink:[]};\n"+
@@ -59,6 +60,9 @@ final class LabPanel {
         "  const at=now();ids.set(n,host.sent.get(n));\n"+
         "  if(ids.size>180)ids.delete(ids.keys().next().value);\n"+
         "  tick(\"packet\",at);if(started)bytes+=size;\n"+
+        "  if(started&&frame[25]===1&&host.probeAt>at){\n"+
+        "    probeN++;probeBytes+=size;mark('probe',n)\n"+
+        "  }\n"+
         "  const ageMs=started?at-started:-1;\n"+
         "  const weak=lane==='weak'||lane==='dip'&&ageMs>=17000&&ageMs<22000;\n"+
         "  if(lane==='resume'&&ageMs>=9000&&ageMs<14000||lane==='dip'&&ageMs>=8000&&ageMs<9250){\n"+
@@ -71,7 +75,7 @@ final class LabPanel {
         "  const jitter=lane==='dip'&&ageMs>=0?Math.round(10+10*Math.sin(n*.17)+((n%71===0)?25:0)):0;\n"+
         "  delivery=Math.max(delivery,wire+18+jitter);\n"+
         "  setTimeout(()=>pending-=size,wire-at);\n"+
-        "  setTimeout(()=>{if(!active)return;tick(\"arrival\");latency(\"delivery\",n);guest.decode(frame.buffer)},delivery-at)\n"+
+        "  enqueue(n,frame,delivery-at)\n"+
         " }}};\n"+
         "const other={...base,host:false,canvas:stage,\n"+
         " data(kind,d){setTimeout(()=>{if(!active)return;host.accept({kind,...d});if(host.epoch!==guest.epoch)guest.generation(host.epoch)},18)},\n"+
@@ -80,12 +84,62 @@ final class LabPanel {
         "   const after=now()-started-(lane==='dip'?9250:14000);\n"+
         "   if(after>=0&&ids.get(n)>=started+(lane==='dip'?9250:14000))recovered=Math.round(after*1000)\n"+
         "  }\n"+
+        "  if(lastDrawTime>0&&now()-lastDrawTime>195)mark('stopped',n);\n"+
+        "  lastDrawTime=now();\n"+
         "  if(n<=index)extra++;\n"+
         "  index=n;tick(\"drawn\");latency(\"toDraw\",n);\n"+
         "  if(!next)next=requestAnimationFrame(()=>{next=0;tick(\"raf\");latency(\"toRaf\",index)})\n"+
         " }};\n"+
         "const host=new BrowseVideo(local,60),guest=new BrowseVideo(other,60);\n"+
         "if(!guest.capable)return -1;\n"+
+        "// Synthetic access units only. The test clock and sequence counters below\n"+
+        "// are local to this playback. No bytes or frame contents are exported.\n"+
+        "const marks=[],inTransit=[],reasons=Object.create(null);\n"+
+        "let arrivalSeq=0,lastDrawTime=0,probeN=0,probeBytes=0;\n"+
+        "function mark(reason,n=0){\n"+
+        " if(!active)return;\n"+
+        " if(started)reasons[reason]=(reasons[reason]||0)+1;\n"+
+        " if(marks.length>=96)return;\n"+
+        " const t=now(),ago=v=>Math.round(v&&Number.isFinite(v)?t-v:-1);\n"+
+        " marks.push([reason,started?Math.round(t-started):-Math.max(1,Math.round(t-init)),n,guest.seq,guest.decoder?.decodeQueueSize||0,\n"+
+        "    guest.decoding.size,ago(guest.decodeSince),ago(guest.outAt),ago(lastDrawTime),\n"+
+        "    ago(host.lastAck),Math.round(Math.max(0,host.probeAt-t)),pending,host.pace?.fps||0,host.pace?.cut||0])\n"+
+        "}\n"+
+        "function receive(n,frame){\n"+
+        " if(!active)return;\n"+
+        " if(arrivalSeq&&n<=arrivalSeq)mark('reverse',n);\n"+
+        " else if(arrivalSeq&&n>arrivalSeq+1)mark('hole',n);\n"+
+        " arrivalSeq=n;tick('arrival');latency('delivery',n);\n"+
+        " guest.decode(frame.buffer)\n"+
+        "}\n"+
+        "function enqueue(n,frame,delay){\n"+
+        " if(!ordered){setTimeout(()=>receive(n,frame),delay);return}\n"+
+        " const item={n,frame,arrived:false};\n"+
+        " inTransit.push(item);\n"+
+        " setTimeout(()=>{\n"+
+        "  if(!active)return;\n"+
+        "  item.arrived=true;\n"+
+        "  if(item!==inTransit[0])mark('earlytimer',n);\n"+
+        "  while(inTransit.length&&inTransit[0].arrived){\n"+
+        "   const it=inTransit.shift();receive(it.n,it.frame)\n"+
+        "  }\n"+
+        " },delay)\n"+
+        "}\n"+
+        "const requestHost=host.requestKey,requestGuest=guest.requestKey;\n"+
+        "guest.requestKey=function(n){\n"+
+        " if(!this.waitKey)mark(n?'repairgap':'repairlate',n||0);\n"+
+        " return requestGuest.call(this,n)\n"+
+        "};\n"+
+        "host.requestKey=function(n){\n"+
+        " const key=this.keyAt;\n"+
+        " const res=requestHost.call(this,n);\n"+
+        " if(this.keyAt!==key)mark('requesttx',this.seq);\n"+
+        " return res\n"+
+        "};\n"+
+        "const sendLag=host.lag;\n"+
+        "host.lag=function(){mark('queue',this.seq);return sendLag.call(this)};\n"+
+        "const open=guest.openDecoder;\n"+
+        "guest.openDecoder=function(config,chunks){mark('configure',this.seq);return open.call(this,config,chunks)};\n"+
         "const decode=VideoDecoder.prototype.decode,draw=guest.paint;\n"+
         "VideoDecoder.prototype.decode=function(chunk){tick('decodeIn');latency('toQueue',Math.round(chunk.timestamp/10000));return decode.call(this,chunk)};\n"+
         "guest.paint=function(){const t=now();try{return draw.call(this)}finally{if(started)times.paintUs.push(now()-t)}};\n"+
@@ -226,15 +280,17 @@ final class LabPanel {
         "   sections.push([k,p,q.length,Math.round(sum*1000/q.length),quant(.5),quant(.95),quant(.99),quant(1),late,big]);\n"+
         "  }\n"+
         " }\n"+
-        " rows.push(sections);\n"+
+        " rows.push(sections,marks,[probeN,probeBytes,reasons.hole||0,reasons.reverse||0,\n"+
+        "    reasons.earlytimer||0,reasons.repairgap||0,reasons.repairlate||0,\n"+
+        "    reasons.queue||0,reasons.configure||0,reasons.stopped||0]);\n"+
         " disposeVideo();host.close();guest.close();return rows\n"+
         "};\n"+
         "return 1\n"+
         "})()\n";
 
     LabPanel(WebView view,LabStats metrics,int variant,String lane,boolean hasCall,Runnable fail){
-        if(!lane.matches("good|weak|dip|resume"))throw new IllegalArgumentException();
-        if(variant<0||variant>15)throw new IllegalArgumentException();
+        if(!lane.matches("good|weak|dip|resume|fifo|fifoResume"))throw new IllegalArgumentException();
+        if(variant<0||variant>16)throw new IllegalArgumentException();
         LabStats.line("PROBE kind=experiment variant="+variant+" stage="+lane);
         web=view;error=fail;stats=metrics;
         web.getSettings().setAllowContentAccess(false);
@@ -296,6 +352,14 @@ final class LabPanel {
                     }
                     String code=new String(source.toByteArray(),StandardCharsets.UTF_8)
                         .replace("export class ","class ");
+                    if(variant==16){
+                        code=code.replace("class BrowseVideo {","// Price a short recovery attempt from bytes that the guest has already\n// acknowledged. Do not estimate uplink capacity from an empty socket.\nclass RepairClock{\n constructor(now){\n  this.since=now;this.bytes=0;this.seq=0;this.rate=0;this.proved=-Infinity\n }\n sent(seq,bytes){\n  this.seq=seq;this.bytes+=bytes\n }\n receipt(now,ack){\n  // Close the byte interval at a sequence boundary. Only a future\n  // acknowledgement that covers that boundary can validate its bytes.\n  if(this.endSeq&&ack>=this.endSeq){\n   const age=now-this.since;\n   this.rate=age>0&&age<=2500?Math.min(96*1024,this.endBytes*250/age):0;\n   this.proved=now;this.bytes=0;this.endSeq=0;this.since=now\n  }else if(!this.endSeq&&now-this.since>=700){\n   this.endSeq=this.seq;this.endBytes=this.bytes\n  }\n }\n interval(now,bytes,healthy){\n  // Keep sparse IDRs on unproven, slow or persistently blocked paths.\n  // For a short interruption, spend at most a quarter of the last\n  // confirmed byte rate (96 KiB/s cap) on a quicker recovery attempt.\n  if(!healthy||!this.rate||now-this.proved>7000)return 750;\n  return Math.min(750,Math.max(250,Math.ceil(bytes*1000/this.rate)))\n }\n}\nclass BrowseVideo {");
+                        code=code.replace("  // Keep the tablet's resolution and frame clock, but probe in bytes","  this.recovery=new RepairClock(t);\n  // Keep the tablet's resolution and frame clock, but probe in bytes");
+                        code=code.replace("   this.lastAck=t;this.proven=this.acknowledged=true;this.wakeUntil=this.probeAt=0;","   this.recovery.receipt(t,d.n);\n   this.lastAck=t;this.proven=this.acknowledged=true;this.wakeUntil=this.probeAt=0;");
+                        code=code.replace("  if(this.acknowledged&&at>=this.wakeUntil&&at-this.lastAck>budget&&this.seq-this.ackSeq>3){","  let probe=false;\n  if(this.acknowledged&&at>=this.wakeUntil&&at-this.lastAck>budget&&this.seq-this.ackSeq>3){");
+                        code=code.replace("   this.probeAt=at+750\n  }","   probe=true\n  }");
+                        code=code.replace("  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);","  // Charge only an actual key packet. Rejected, stale or malformed\n  // frames never reached the link and must not consume a probe slot.\n  if(probe)this.probeAt=t+this.recovery.interval(t,out.length,\n   !this.busy()&&!c.phone?.congested&&queued<=4096&&this.pace.floor<=170&&this.pace.excess<80);\n  this.recovery.sent(this.seq,out.length);\n  this.sent.set(this.seq,t-local);this.lastSent=t;ws.send(out);");
+                    }
                     web.evaluateJavascript("(()=>{try{"+code+"\nreturn "+RUN.replace("__K80TRIAL__",Integer.toString(variant)).replace("__K80WIRE__",lane).replace("__K80CALL__",Boolean.toString(hasCall))+
                         "}catch(e){return e instanceof ReferenceError?-2:e instanceof TypeError?-3:-4}})()",result->{
                         if(closed)return;
@@ -360,6 +424,22 @@ final class LabPanel {
                     " txFailed="+p.getLong(6)+" rxFailed="+p.getLong(7)+" preferHw="+p.getLong(8)+
                     " w="+p.getLong(9)+" h="+p.getLong(10)+" target="+p.getLong(11)+
                     " blackout="+p.getLong(12)+" peakBytes="+p.getLong(13)+" recoveryUs="+p.getLong(14)+" writerDrops="+p.getLong(15));
+                JSONArray marks=all.getJSONArray(lanes.length+2);
+                JSONArray counts=all.getJSONArray(lanes.length+3);
+                LabStats.line("PROBE kind=netdiag probes="+counts.getLong(0)+" probeBytes="+counts.getLong(1)+
+                    " holes="+counts.getLong(2)+" reverse="+counts.getLong(3)+" early="+counts.getLong(4)+
+                    " repairGap="+counts.getLong(5)+" repairLate="+counts.getLong(6)+" pressure="+counts.getLong(7)+
+                    " open="+counts.getLong(8)+" gaps="+counts.getLong(9));
+                for(int i=0;i<marks.length()&&i<96;i++){
+                    JSONArray a=marks.getJSONArray(i);
+                    String kind=a.getString(0);
+                    if(!kind.matches("probe|requesttx|repairgap|repairlate|earlytimer|reverse|hole|stopped|configure|queue"))continue;
+                    LabStats.line("PROBE kind=webmark code="+kind+" t="+a.getLong(1)+
+                        " n="+a.getLong(2)+" seq="+a.getLong(3)+" depth="+a.getLong(4)+
+                        " outstanding="+a.getLong(5)+" oldest="+a.getLong(6)+" outputAgo="+a.getLong(7)+
+                        " drawAgo="+a.getLong(8)+" ackAgo="+a.getLong(9)+" wait="+a.getLong(10)+
+                        " pending="+a.getLong(11)+" fps="+a.getLong(12)+" cut="+a.getLong(13));
+                }
                 JSONArray sections=all.getJSONArray(lanes.length+1);
                 for(int i=0;i<sections.length();i++){
                     JSONArray row=sections.getJSONArray(i);
