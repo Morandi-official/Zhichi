@@ -475,6 +475,7 @@ export class BrowseVideo {
  }
  dropDecoder(){
   const old=this.decoder;this.decoder=null;
+  this.directSince=null;this.directCount=this.paintHold=0;
   this.startup=null;this.decodeSince=this.outAt=null;this.decoding.clear();
   if(old&&old.state!=='closed')old.close();
   this.discardPending()
@@ -596,7 +597,7 @@ export class BrowseVideo {
     if(this.waitKey||n!==this.seq+1)this.minPTS=n*10000
    }
    if(key)this.cancelRepair();
-   this.waitKey=false;this.seq=n;
+   this.waitKey=false;this.seq=n;this.streamRate=hz;
    // The pipe delivers an owned ArrayBuffer. Transfer it where supported
    // to avoid copying the access unit again on the UI thread.
    const chunk=new EncodedVideoChunk({timestamp:n*10000,type:key?'key':'delta',data,transfer:[buf]});
@@ -623,7 +624,22 @@ export class BrowseVideo {
   // Coalesce bursts, especially if the previous draw used most of a tick.
   const now=clock(),period=1000/this.hz;
   const elapsed=now-(this.drawStarted??this.lastShown);
-  if(this.drawReady&&elapsed>=.6*period&&now-this.lastShown>=.20*period){
+  // On a call the compositor may run at 60 Hz even when Android advertises
+  // a 120 Hz panel. Don't wait a second time for a fresh 60 Hz output. The
+  // automatic decoder fallback, an expensive paint and urgent voice/thermal
+  // pressure keep the usual coalescer. No extra queues or retained frames.
+  const direct=this.streamRate===60&&this.hardware&&this.outDelay<=80&&
+   this.c.phone?.ready&&!this.busy()&&now>=this.paintHold;
+  let submit=this.drawReady&&elapsed>=.6*period&&now-this.lastShown>=.20*period;
+  if(direct){
+   // A driver can drain many old buffers together after a radio stall.
+   // Bound catch-up to three submissions per period, coalesce the rest.
+   if(this.directSince==null||now-this.directSince>=1000/60){
+    this.directSince=now;this.directCount=0
+   }
+   submit=++this.directCount<=3
+  }
+  if(submit){
    // The display callback can be late behind a camera conversion. Do
    // not keep the new decoded frame waiting behind that missed callback.
    if(this.frameId)cancelAnimationFrame(this.frameId);
@@ -645,6 +661,7 @@ export class BrowseVideo {
    // visible. Its late onload must not hide the new generation.
    if(s.hidden||c.url){c.clearJpeg();s.hidden=false;c.spinner.hidden=true}
    const t=this.lastShown=c.lastImage=clock();
+   if(t-this.drawStarted>12)this.paintHold=t+250;
    // Don't rewrite the hidden DOM attribute every time the canvas
    // advances while video and call overlays share the compositor.
    if(c.waitSince||!c.hint?.hidden){c.waitSince=0;c.waitNote()}

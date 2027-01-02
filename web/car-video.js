@@ -11,6 +11,7 @@ export class CarVideo {
   const bytes=new Uint8Array(room.sid.match(/../g).map(x=>parseInt(x,16)));
   this.adapter={
    active:true,host:false,detail:true,mode:'browse',bytes,canvas:this.canvas,
+   get phone(){return room.party?.phone},
    call(){},clearJpeg(){},spinner:{hidden:true},hint:{hidden:true},
    countScreen:()=>{
     if(!this.valid())return;
