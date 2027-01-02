@@ -628,6 +628,16 @@ def prepare(tmp, old):
     app.set(a+'name', PKG+'.CinemaApplication')
     check(len(app.findall('activity')) == 1 and app.find('activity').get(a+'name') == '.MainActivity')
     check(app.get(a+'usesCleartextTraffic') == 'false')
+    # Device lab branch only. No additional exported activity or permission.
+    if (os.environ.get('DUO_SAND_NATIVE') == '1' and
+            re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-ci\.[0-9]+', manifest.get(a+'versionName',''))):
+        ET.SubElement(manifest, 'instrumentation', {
+            a+'name': PKG+'.MediaLabDriver', a+'targetPackage': APPLICATION_ID})
+        ET.SubElement(app, 'activity', {
+            a+'name': PKG+'.MediaLabActivity', a+'exported': 'false',
+            a+'launchMode': 'singleTask', a+'excludeFromRecents': 'true',
+            a+'taskAffinity': APPLICATION_ID+'.media_lab',
+            a+'configChanges': 'orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|uiMode|density|navigation|colorMode'})
     for permission in ('ACCESS_NETWORK_STATE', 'WAKE_LOCK'):
         manifest.insert(1, ET.Element('uses-permission', {a+'name': 'android.permission.'+permission}))
     # Retain only in-app TV entry points. There are no extra launchers,
@@ -682,6 +692,65 @@ def assemble(tmp, tv, old):
             if entry.filename.startswith('assets/flash/ruffle/') and entry.filename.endswith('.wasm'):
                 entry.compress_type=ZIP_DEFLATED
             out.writestr(entry, data)
+        # The web build only ships a single optimized app.js. The isolated
+        # device-lab WebView cannot boot the room client or open real pages.
+        # Copy only these standalone, public JS sources into a directory
+        # LocalSite refuses to serve. Never include them in normal builds.
+        lab = ET.parse(tmp/'AndroidManifest.xml').getroot().find('instrumentation')
+        if lab is not None and lab.get('{'+NS+'}name') == PKG+'.MediaLabDriver':
+            web = Path(__file__).resolve().parents[2]/'web'
+            for name in ('browse-video.js','games/drift/paint.js','games/drift/race.js',
+                         'games/drift/sky.js','games/drift/world.js','games/drift/hud.js'):
+                path = web/name
+                check(path.resolve().is_relative_to(web.resolve()) and not path.is_symlink(), 'Invalid lab asset')
+                text = path.read_text(encoding='utf-8')
+                check(0<len(text)<128*1024 and '\0' not in text, 'Invalid lab module')
+                out.writestr('assets/.lab-media/'+name,text.encode('utf-8'),compress_type=ZIP_DEFLATED,compresslevel=6)
+            # Hardware-only test fixture. Expose no general module loader to
+            # the WebView. Each dependency below is a reviewed local file.
+            def asset(path):
+                check(path.is_file() and not path.is_symlink() and
+                      path.resolve().is_relative_to(web.parent.resolve()), 'Invalid fixture file')
+                s = path.read_text(encoding='utf8')
+                check(0 < len(s) < 192*1024 and '\0' not in s, 'Invalid fixture data')
+                return s
+            def fixture(name, data):
+                out.writestr('assets/.lab-media/'+name, data.encode('utf8'),
+                             compress_type=ZIP_DEFLATED, compresslevel=6)
+            parts = ['games/air/remote','games/drift/race','games/drift/paint',
+                     'games/drift/asphalt','games/drift/vista','games/drift/sky',
+                     'games/drift/arches','games/drift/world','games/drift/hud','games/drift']
+            code, exports = {}, {}
+            def bind(m):
+                ids, dep = m.groups()
+                check(dep in exports and all(re.fullmatch(r'[A-Za-z_]\w*', k)
+                                             for k in ids.split(',')), 'Unknown fixture import')
+                exports[dep].update(ids.split(','))
+                return 'const {' + ids + '} = M.' + dep + ';'
+            for rel in parts:
+                base = rel.split('/')[-1]
+                src = re.sub(r"^import \{([^}]+)\} from '(?:\.\.?/)+(?:\w+/)?(\w+)\.js';?$",
+                             bind, asset(web/(rel+'.js')), flags=re.M)
+                check(not re.search('^import ', src, re.M), 'Unexpected fixture dependency')
+                code[base] = re.sub('^export default ', 'return ', re.sub(r'^export (?=const |function )','',src,flags=re.M),flags=re.M)
+                exports[base] = set()
+            chunks = ['(function(){ "use strict"; const M={};']
+            for label, src in code.items():
+                ret = 'return {' + ','.join(sorted(exports[label])) + '}' if label != 'drift' else ''
+                chunks.append('M.'+label+'=(()=>{\n'+src+'\n'+ret+'\n})();')
+            # Run the real score sheet with fixed local test identities. No
+            # player profile, cloud save, lobby, service or partner is loaded.
+            platform = asset(web/'platform.js')
+            views = asset(web/'views.js')
+            chunks.extend(['const game=M.drift,games={drift:game};',
+                           next(line[7:] for line in platform.splitlines() if line.startswith('export const esc=')),
+                           platform[platform.index('const glyphs='):platform.index('export const logo=')].replace('export function icon','function icon'),
+                           'const E=esc,I=icon;',
+                           next(line[7:] for line in views.splitlines() if line.startswith('export const button=')),
+                           views[views.index('function racingScores('):].replace('export function dialog','function dialog'),
+                           asset(web.parent/'tests/K80Drive.js'), '})();'])
+            fixture('drive.js','\n'.join(chunks))
+            fixture('drive.css',asset(web/'style.css'))
         out.write(tmp/'dex/classes.dex', 'classes.dex')
         check(len(list((tmp/'dex').glob('*.dex'))) == 1)
         for entry in tv.infolist():

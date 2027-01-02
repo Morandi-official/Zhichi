@@ -208,6 +208,7 @@ final class RtcCamera {
             opening=android.os.SystemClock.elapsedRealtime();
             if(use){
                 recording=new RtcRecordSurface(()->owner.post(()->retry(token)));
+                if(events instanceof RtcRecordSurface.Trace)recording.trace=(RtcRecordSurface.Trace)events;
                 recording.open(surface);
             }
             service.openCamera(mode.id,new CameraDevice.StateCallback(){
