@@ -44,7 +44,8 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
     private android.view.SurfaceControl child;
     private long lastPts;
     private long lastSubmitNs;
-    boolean followVsync;
+    boolean followVsync,priority;
+    private int full,blocked,sparse;
     private BtEncoder encoder;
     private volatile boolean closed;
     private boolean force=true,logged;
@@ -107,7 +108,7 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
     @Override public void submitted(long start){
         long t=System.nanoTime();
         stats.gpu.tick(t);
-        if(stats.timed)stats.compression.enter(start,t);
+        if(stats.timed){stats.compression.enter(start,t);stats.recordTime.leave(start,t);}
     }
     @Override public void encoded(long start){
         long t=System.nanoTime();
@@ -138,6 +139,7 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
         int hz=Math.round(root.getDisplay().getRefreshRate());
         encoder=new BtEncoder(root.getWidth(),root.getHeight(),Math.min(target,hz),hz,this);
         encoder.binary(true);
+        if(priority)encoder.measurePriority();
     }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){}
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s){
@@ -179,12 +181,20 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
             Math.abs(root.getDisplay().getRefreshRate()-fps)<.15f;
         if(matched){
             if(ns-lastSubmitNs<15000000L)return;
-        }else if(!cadence.ready(ns))return;
-        if(!encoder.available()){if(stats.timed)stats.bBusy++;return;}
+        }else if(!cadence.ready(ns)){if(stats.timed)sparse++;return;}
+        if(!encoder.available()){
+            if(stats.timed){
+                stats.bBusy++;
+                if(encoder.atCapacity())full++;
+                if(encoder.inDraw())blocked++;
+            }
+            return;
+        }
         cadence.advance(ns,fps);
         lastSubmitNs=ns;
         int w=encoder.width,h=encoder.height;
         long now=SystemClock.uptimeMillis();
+        if(stats.timed)stats.recordTime.enter(now,System.nanoTime());
         Picture picture=new Picture();
         Canvas c=picture.beginRecording(w,h);
         try{
@@ -286,6 +296,7 @@ final class LabBrowse implements BtEncoder.Listener,BtEncoder.FrameClock,Choreog
     void stop(){
         if(closed)return;
         closed=true;
+        LabStats.line("PROBE kind=btbusy full="+full+" drawing="+blocked+" notDue="+sparse);
         choreographer.removeFrameCallback(this);
         if(encoder!=null)encoder.close();
         BtEncoder.setCallActive(false);

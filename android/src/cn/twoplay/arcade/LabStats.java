@@ -51,6 +51,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     final Delay bAge=new Delay("bage"),bLatency=new Delay("blocal"),bVisible=new Delay("bvisible");
     final Pulse gpu=new Pulse("bgpu"), compressed=new Pulse("bavc"), bridgeIn=new Pulse("tojs"),
         bridgeOut=new Pulse("fromjs"),renderStamp=new Pulse("brenderstamp"),vblank=new Pulse("bvsync");
+    final Delay recordTime=new Delay("recordtime");
     final Delay bridge=new Delay("bridge"),compression=new Delay("bcompress"),dispatch=new Delay("bdispatch"),
         toRender=new Delay("brender");
     int bBusy,bSkip;
@@ -126,6 +127,48 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     volatile long start,stop;
     volatile int connections,drops;
     volatile long frameNs;
+    // Diagnostics only. Camera2 can report one metadata result for a batch.
+    // Keep differences and aggregate ranges, never pixels, absolute timestamps
+    // or identifiers. Count bad clock readings before RtcCamera filters them.
+    final SensorMeta sensorMeta=new SensorMeta();
+    final class SensorMeta {
+        long number=-1,stamp=-1,advance;
+        int count,ones,twos,fours,other,regress,invalid,repeated;
+        int reqLo=-1,reqHi=-1,aeLo=-1,aeHi=-1,changes;
+        synchronized void observe(android.hardware.camera2.CaptureRequest request,
+                android.hardware.camera2.TotalCaptureResult result) {
+            if(!timed)return;
+            long next=result.getFrameNumber();
+            if(number>=0){
+                long d=next-number;
+                if(d<=0)regress++;
+                else{
+                    advance+=d;
+                    if(d==1)ones++;else if(d==2)twos++;else if(d==4)fours++;else other++;
+                }
+            }
+            number=next;
+            Long ns=result.get(android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP);
+            if(ns==null||ns<=0)invalid++;
+            else if(ns<=stamp)repeated++;
+            else stamp=ns;
+            android.util.Range<Integer> req=request.get(
+                android.hardware.camera2.CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE);
+            android.util.Range<Integer> got=result.get(
+                android.hardware.camera2.CaptureResult.CONTROL_AE_TARGET_FPS_RANGE);
+            int lo=got==null?-1:got.getLower(),hi=got==null?-1:got.getUpper();
+            if(count>0&&(lo!=aeLo||hi!=aeHi))changes++;
+            aeLo=lo;aeHi=hi;
+            if(req!=null){reqLo=req.getLower();reqHi=req.getUpper();}
+            count++;
+        }
+        synchronized void end(){
+            if(count!=0)line("PROBE kind=sensorbatch n="+count+" advance="+advance+
+                " one="+ones+" two="+twos+" four="+fours+" other="+other+" regress="+regress+
+                " invalid="+invalid+" repeated="+repeated+" reqLo="+reqLo+" reqHi="+reqHi+
+                " aeLo="+aeLo+" aeHi="+aeHi+" changes="+changes);
+        }
+    }
     volatile boolean timed;
     int second;
     long time(){return Math.max(0,SystemClock.elapsedRealtime()-start);}
@@ -214,6 +257,7 @@ final class LabStats implements org.webrtc.LabFactories.Timing {
     }
     void finish(){
         timed=false;stop=SystemClock.elapsedRealtime();
+        sensorMeta.end();recordTime.end();
         for(Pulse p:stages)p.end(stop-start);
         bridge.end();compression.end();dispatch.end();toRender.end();
         encode.end();decode.end();visible.end();bAge.end();bLatency.end();bVisible.end();fastToTexture.end();

@@ -29,7 +29,7 @@ final class LabPanel {
         "<body style='margin:0;background:#142330'><canvas style='width:100vw;height:100vh;object-fit:contain'></canvas>";
     private int fps=60,cut;
     private boolean binary=true;
-    private static final String[] lanes={"packet","arrival","decoded","drawn","raf","delivery","toDecode","toDraw","toRaf","jsIn","decodeIn","jsWait","toQueue","paintUs"};
+    private static final String[] lanes={"packet","arrival","decoded","drawn","raf","delivery","toDecode","toDraw","toRaf","jsIn","decodeIn","jsWait","toQueue","paintUs","sink"};
     private static final String RUN=
         "(()=>{\n"+
         "'use strict';\n"+
@@ -38,7 +38,7 @@ final class LabPanel {
         "const lane='__K80WIRE__';\n"+
         "let blackout=0,peakBytes=0,recovered=-1,delivery=0;\n"+
         "let fps=60,cut=0,request=0,raw=1,pending=0,wire=0,next=0;\n"+
-        "const times={packet:[],arrival:[],decoded:[],drawn:[],raf:[],delivery:[],toDecode:[],toDraw:[],toRaf:[],jsIn:[],decodeIn:[],jsWait:[],toQueue:[],paintUs:[]};\n"+
+        "const times={packet:[],arrival:[],decoded:[],drawn:[],raf:[],delivery:[],toDecode:[],toDraw:[],toRaf:[],jsIn:[],decodeIn:[],jsWait:[],toQueue:[],paintUs:[],sink:[]};\n"+
         "const ids=new Map(),cold={},init=now();\n"+
         "function tick(k,t=now()){if(started)times[k].push(t);else{const c=cold[k]??=[t-init,t,0,0,0,0];const gap=t-c[1];c[1]=t;c[2]++;c[3]=Math.max(c[3],gap);if(gap>200)c[4]++;if(gap>400)c[5]++}}\n"+
         "function latency(k,n){const since=ids.get(n),t=now();if(started&&since>=started&&t>=since&&t-since<30000)times[k].push(t-since)}\n"+
@@ -105,7 +105,7 @@ final class LabPanel {
         "  }else if(!this.frameId)this.frameId=requestAnimationFrame(()=>this.paint())\n"+
         " }\n"+
         "}\n"+
-        "if(benchmark===4){\n"+
+        "if(benchmark===4||benchmark===13){\n"+
         " const gl=stage.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,desynchronized:true,preserveDrawingBuffer:false});\n"+
         " if(!gl)return -6;\n"+
         " const program=gl.createProgram();\n"+
@@ -151,6 +151,39 @@ final class LabPanel {
         "  },Math.ceil(delay))\n"+
         " };\n"+
         "}\n"+
+        "let disposeVideo=()=>{},backpressure=0;\n"+
+        "if(benchmark===11||benchmark===14){\n"+
+        " if(!stage.transferControlToOffscreen)return -8;\n"+
+        " other.canvas=stage.transferControlToOffscreen()\n"+
+        "}\n"+
+        "if(benchmark===12){\n"+
+        " // A synthetic-only video sink. Count compositor callbacks separately\n"+
+        " // from write acceptance and rAF. Never open the camera or microphone here.\n"+
+        " if(typeof MediaStreamTrackGenerator!=='function')return -9;\n"+
+        " const v=document.createElement('video');\n"+
+        " if(typeof v.requestVideoFrameCallback!=='function')return -10;\n"+
+        " const track=new MediaStreamTrackGenerator({kind:'video'}),writer=track.writable.getWriter();\n"+
+        " v.muted=true;v.playsInline=true;v.autoplay=true;v.style.cssText=stage.style.cssText;\n"+
+        " stage.after(v);stage.style.display='none';v.srcObject=new MediaStream([track]);\n"+
+        " v.play().catch(()=>{if(active)bad++});\n"+
+        " const count=()=>{if(active){tick('sink');v.requestVideoFrameCallback(count)}};\n"+
+        " v.requestVideoFrameCallback(count);\n"+
+        " guest.context={drawImage(f){\n"+
+        "   const copy=new VideoFrame(f,{timestamp:Math.round(now()*1000)});\n"+
+        "   try{writer.write(copy).then(()=>copy.close(),()=>{copy.close();if(active)bad++})}\n"+
+        "   catch(e){copy.close();throw e}\n"+
+        " }};\n"+
+        " disposeVideo=()=>{v.pause();v.srcObject=null;track.stop();writer.close().catch(()=>{});v.remove()};\n"+
+        " guest.canWrite=()=>writer.desiredSize>0\n"+
+        "}\n"+
+        "if([10,11,12,13].includes(benchmark)){\n"+
+        " guest.output=function(f){\n"+
+        "   if(!this.enabled||!this.epoch){f.close();return}\n"+
+        "   if(this.canWrite&&!this.canWrite()){this.skipped++;backpressure++;f.close();return}\n"+
+        "   if(this.pending){this.pending.close();this.skipped++}\n"+
+        "   this.pending=f;this.paint()\n"+
+        " }\n"+
+        "}\n"+
         "const output=guest.output;\n"+
         "guest.output=function(frame){\n"+
         " tick(\"decoded\");latency(\"toDecode\",Math.round(frame.timestamp/10000));return output.call(this,frame)\n"+
@@ -167,9 +200,9 @@ final class LabPanel {
         " active=false;\n"+
         " const duration=now()-started;\n"+
         " clearInterval(pulse);if(next)cancelAnimationFrame(next);\n"+
-        " const rows=[[Math.round(duration),bytes,bad,keys,binary,extra,host.failed?1:0,guest.failed?1:0,guest.hardware?1:0,stage.width,stage.height,fps,blackout,peakBytes,recovered]];\n"+
+        " const rows=[[Math.round(duration),bytes,bad,keys,binary,extra,host.failed?1:0,guest.failed?1:0,guest.hardware?1:0,other.canvas.width,other.canvas.height,fps,blackout,peakBytes,recovered,backpressure]];\n"+
         " for(const [k,v] of Object.entries(times)){\n"+
-        "  const flow=[\"packet\",\"arrival\",\"decoded\",\"drawn\",\"raf\",\"jsIn\",\"decodeIn\"].includes(k);\n"+
+        "  const flow=[\"packet\",\"arrival\",\"decoded\",\"drawn\",\"raf\",\"jsIn\",\"decodeIn\",\"sink\"].includes(k);\n"+
         "  const a=new Float64Array(flow?Math.max(0,v.length-1):v.length);\n"+
         "  let max=0,at=-1,above=0,severe=0;\n"+
         "  for(let i=0;i<a.length;i++){\n"+
@@ -182,7 +215,7 @@ final class LabPanel {
         "  rows.push([v.length,a.length,Math.round(a.reduce((x,y)=>x+y,0)*1000/Math.max(1,a.length)),q(.5),q(.95),q(.99),q(1),above,severe,at])\n"+
         " }\n"+
         " const sections=[];\n"+
-        " for(const k of ['packet','arrival','jsIn','decodeIn','decoded','drawn','raf']){\n"+
+        " for(const k of ['packet','arrival','jsIn','decodeIn','decoded','drawn','raf','sink']){\n"+
         "  if(cold[k]){const c=cold[k];sections.push([k,0,c[2],Math.round(c[0]*1000),0,0,0,Math.round(c[3]*1000),c[4],c[5]])}\n"+
         "  const a=times[k];for(let p=1;p<=2;p++){\n"+
         "   const q=[];let sum=0,late=0,big=0;\n"+
@@ -194,14 +227,14 @@ final class LabPanel {
         "  }\n"+
         " }\n"+
         " rows.push(sections);\n"+
-        " host.close();guest.close();return rows\n"+
+        " disposeVideo();host.close();guest.close();return rows\n"+
         "};\n"+
         "return 1\n"+
         "})()\n";
 
     LabPanel(WebView view,LabStats metrics,int variant,String lane,boolean hasCall,Runnable fail){
         if(!lane.matches("good|weak|dip|resume"))throw new IllegalArgumentException();
-        if(variant<0||variant>5)throw new IllegalArgumentException();
+        if(variant<0||variant>15)throw new IllegalArgumentException();
         LabStats.line("PROBE kind=experiment variant="+variant+" stage="+lane);
         web=view;error=fail;stats=metrics;
         web.getSettings().setAllowContentAccess(false);
@@ -326,12 +359,12 @@ final class LabPanel {
                     " keys="+p.getLong(3)+" binary="+p.getLong(4)+" duplicate="+p.getLong(5)+
                     " txFailed="+p.getLong(6)+" rxFailed="+p.getLong(7)+" preferHw="+p.getLong(8)+
                     " w="+p.getLong(9)+" h="+p.getLong(10)+" target="+p.getLong(11)+
-                    " blackout="+p.getLong(12)+" peakBytes="+p.getLong(13)+" recoveryUs="+p.getLong(14));
+                    " blackout="+p.getLong(12)+" peakBytes="+p.getLong(13)+" recoveryUs="+p.getLong(14)+" writerDrops="+p.getLong(15));
                 JSONArray sections=all.getJSONArray(lanes.length+1);
                 for(int i=0;i<sections.length();i++){
                     JSONArray row=sections.getJSONArray(i);
                     String stage=row.getString(0);
-                    if(!stage.matches("packet|arrival|jsIn|decodeIn|decoded|drawn|raf"))continue;
+                    if(!stage.matches("packet|arrival|jsIn|decodeIn|decoded|drawn|raf|sink"))continue;
                     int phase=row.getInt(1);
                     LabStats.line("PROBE kind=segment stage=web_"+stage+" phase="+phase+
                         " n="+row.getLong(2)+(phase==0?" firstus=":" meanus=")+row.getLong(3)+

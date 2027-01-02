@@ -193,6 +193,10 @@ public final class MediaLabActivity extends Activity {
             }else ready();
         }
         @Override public void failed(){fail("camera");}
+        @Override public void metadata(android.hardware.camera2.CaptureRequest request,
+                android.hardware.camera2.TotalCaptureResult result){
+            stats.sensorMeta.observe(request,result);
+        }
         @Override public void completed(long sensorNs,long duration){
             stats.sensor.tick(sensorNs);
             stats.frameNs=duration;
@@ -244,8 +248,8 @@ public final class MediaLabActivity extends Activity {
                 if(!pairedLoad||scenario.matches("sender|frontleave")||"share".equals(opt("view"))){
                     fail("scene");return;
                 }
-                int variant=opt("sweep").matches("[0-9]")?Integer.parseInt(opt("sweep")):0;
-                if(variant>=6)variant=variant==6?0:variant==7?5:variant==8?1:2;
+                int variant=opt("sweep").matches("[0-9]|1[0-5]")?Integer.parseInt(opt("sweep")):0;
+                if(variant>=6&&variant<10)variant=variant==6?0:variant==7?5:variant==8?1:2;
                 String lane=opt("wire").isEmpty()?"good":opt("wire");
                 panel=new LabPanel(web,stats,variant,lane,!shareOnly,()->fail("panel"));
             }else if(pairedLoad||scenario.matches("share|flash|music|rotate|frontrotate|frontmusic")){
@@ -362,7 +366,8 @@ public final class MediaLabActivity extends Activity {
             if(twins&&(panel!=null||android.os.Build.VERSION.SDK_INT<33||!pairedLoad)){fail("twins");return;}
             browse=new LabBrowse(root,stats,shareOnly?0:rate,browseRate,!"sender".equals(scenario)&&panel==null,
                 slot,"share".equals(opt("view"))||twins,twins,panel,()->fail("browse"));
-            browse.followVsync=opt("sweep").matches("[6-9]");
+            browse.followVsync=opt("sweep").matches("[6-9]|15");
+            browse.priority="15".equals(opt("sweep"));
         }
         main.postDelayed(()->{
             if(stopped)return;

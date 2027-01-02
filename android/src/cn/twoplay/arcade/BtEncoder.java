@@ -104,6 +104,14 @@ final class BtEncoder {
 
     // Called before drawing. Skip redundant pre-draw callbacks rather than
     // queueing Pictures behind a busy surface or stale codec output.
+    boolean inDraw() { return drawing; }
+    boolean atCapacity() { return pending >= 4; }
+    void measurePriority() {
+        worker.post(() -> {
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY); }
+            catch (IllegalArgumentException | SecurityException ignored) {}
+        });
+    }
     boolean available() {
         return !closed && capacity > 0 && !drawing && pending < 4;
     }

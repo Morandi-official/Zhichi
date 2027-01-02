@@ -89,6 +89,7 @@ final class LabHighSpeed {
             s.setRepeatingBurst(batch,new CameraCaptureSession.CaptureCallback(){
                 @Override public void onCaptureCompleted(CameraCaptureSession s,CaptureRequest r,TotalCaptureResult result){
                     if(closed)return;
+                    stats.sensorMeta.observe(r,result);
                     Long time=result.get(CaptureResult.SENSOR_TIMESTAMP),duration=result.get(CaptureResult.SENSOR_FRAME_DURATION);
                     if(time!=null)stats.sensor.tick(time);
                     if(duration!=null)stats.frameNs=duration;

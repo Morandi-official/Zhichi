@@ -35,6 +35,7 @@ import org.webrtc.VideoFrame;
 final class RtcCamera {
     interface FrameTimes {
         void completed(long timestamp,long duration);
+        void metadata(CaptureRequest request,android.hardware.camera2.TotalCaptureResult result);
     }
     interface Events {
         void started(boolean front,int height,int fps,int fastHeight);
@@ -326,6 +327,7 @@ final class RtcCamera {
                 // A constrained session can dispatch with its wrapped session.
                 // Fence on the registered lifetime and device, not wrapper identity.
                 if(token!=generation||active!=session||opened!=camera||s.getDevice()!=opened)return;
+                ((FrameTimes)events).metadata(request,result);
                 Long at=result.get(android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP);
                 if(at==null||at<=last)return;
                 last=at;
