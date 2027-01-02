@@ -3,6 +3,8 @@ import base64, collections, hashlib, hmac, json, os, re, secrets, tempfile, thre
 from pathlib import Path
 from copy import deepcopy
 import cross
+import unicodedata
+from search_pool import SearchPool, MAX_SEARCH, MAX_BATCH
 from cross import LABELS, catalogue
 import engine as rules
 
@@ -66,7 +68,7 @@ class PublicCache:
         self.inflight = {}
         self.used = 0
         self.work = threading.BoundedSemaphore(5)
-        self.searches = threading.BoundedSemaphore(4)
+        self.searches = threading.BoundedSemaphore(MAX_SEARCH)
     def get(self, key, load):
         with self.lock:
             val = self.values.get(key)
@@ -77,7 +79,7 @@ class PublicCache:
             if not event:
                 mine = self.inflight[key] = threading.Event()
         if event:
-            event.wait(24)
+            event.wait(10 if key[0]=='search' else 24)
             with self.lock:
                 val = self.values.get(key)
                 if val and val[0] > time.monotonic():
@@ -85,17 +87,14 @@ class PublicCache:
             raise Error(503, '书源暂未响应，请重新尝试')
         try:
             search = key[0] == 'search'
-            if search:
-                require(self.searches.acquire(timeout=2), 429, '正在搜书，请稍后再试')
+            # Search fan-out must not occupy the slots for reading and TOCs.
+            gate = self.searches if search else self.work
+            require(gate.acquire(timeout=2 if search else 3),
+                    429 if search else 503, '书源繁忙，请稍后重试')
             try:
-                require(self.work.acquire(timeout=3), 503, '书源繁忙，请稍后重试')
-                try:
-                    data = load()
-                finally:
-                    self.work.release()
+                data = load()
             finally:
-                if search:
-                    self.searches.release()
+                gate.release()
             size = len(pack(data))
             require(size < 6*1024*1024, 413, '目录或章节过大')
             with self.lock:
@@ -126,6 +125,8 @@ class Library:
             raise ValueError('unexpected source bundle')
         self.rates = Throttle()
         self.cache = PublicCache()
+        self.search_pool = SearchPool()
+        self.stream_slots = threading.BoundedSemaphore(4)
         self.sessions = self.root/'sessions.json'
         self.lock = threading.RLock()
         self.tokens = json.loads(self.sessions.read_bytes()) if self.sessions.exists() else {}
@@ -288,7 +289,32 @@ class Library:
                 self.commit(uid,updated)
             return dict(revision=updated['revision'],**result)
 
-    def request(self, uid, op, body):
+    @staticmethod
+    def keyword(key):
+        require(isinstance(key,str))
+        arg = ' '.join(key.split())
+        require(0<len(arg)<=80 and not re.search(r'[\x00-\x1f\x7f]',arg))
+        return arg
+
+    def search_batch(self, uid, body, disconnected):
+        ids = body.get('sources')
+        require('source' not in body and type(ids) is list and 1 <= len(ids) <= MAX_BATCH)
+        require(all(type(i) is int and i>0 for i in ids) and len(set(ids))==len(ids))
+        term = self.keyword(body.get('key'))
+        # Parse the reader's custom catalogue only once. A new request for an
+        # older page may include a removed ID, which must fail in isolation.
+        personal = catalogue(self.load(uid)) if not self.ids.issuperset(ids) else {}
+        def lookup(sid):
+            try:
+                return dict(source=sid, **self.request(uid,'search',
+                            dict(source=sid,key=term), imported=personal))
+            except Error as exc:
+                return dict(source=sid,status=exc.status,error=exc.payload['error'])
+            except Exception:
+                return dict(source=sid,status=503,error='该书源暂时不可用')
+        return self.search_pool.stream(ids, lookup, disconnected)
+
+    def request(self, uid, op, body, *, imported=None):
         if op=='session':
             return self.session(uid)
         if op=='save':
@@ -300,7 +326,9 @@ class Library:
             self.rates.allow((op,uid),42,60)
         source = body.get('source')
         require(type(source) is int and source>0)
-        custom=catalogue(self.load(uid)) if source not in self.ids else {}
+        custom = {}
+        if source not in self.ids:
+            custom = imported if imported is not None else catalogue(self.load(uid))
         require(source in self.ids or source in custom)
         if op=='search':
             require(source not in cross.RETIRED,410,'该书源已从默认搜索移除，原书架仍可使用')
@@ -311,10 +339,7 @@ class Library:
             personal = source in custom
             quota = cross.MAX_CUSTOM if personal else 4*len(self.ids-cross.RETIRED)
             self.rates.allow((op,uid,personal),quota,quota)
-            key = body.get('key')
-            require(isinstance(key,str))
-            arg = ' '.join(key.split())
-            require(0<len(arg)<=80 and not re.search(r'[\x00-\x1f\x7f]',arg))
+            arg = self.keyword(body.get('key'))
         else:
             arg = self.unpack(uid, source, 'book' if op=='toc' else 'chapter',body.get('url'),custom)
         options={}
@@ -334,7 +359,14 @@ class Library:
                 value['author']=(row.get('author') or '')[:160]
             return value
         if op=='search':
-            return dict(results=[record(row,'book') for row in raw[:25]])
+            # Keep exact titles even when a source puts them after its first
+            # 25 suggestions. Never change the shared cache in place.
+            def title(value):
+                text = unicodedata.normalize('NFKC', value).casefold()
+                return ''.join(text.split()).strip('《》〈〉')
+            key = title(arg)
+            ranked = sorted(raw, key=lambda row: title(row['name']) != key)
+            return dict(results=[record(row,'book') for row in ranked[:25]])
         if op=='toc':
             return dict(chapters=[record(row,'chapter') for row in raw])
         return dict(text=raw)

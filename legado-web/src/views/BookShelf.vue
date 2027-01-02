@@ -69,6 +69,7 @@
       <el-empty v-if="!books.length && !searchInfo.loading" :description="!searchWord?'书架是空的，搜索书名开始阅读':isSearching && searchInfo.failed && searchInfo.failed===searchInfo.total?'书源暂时无法访问，请稍后重试':'没有匹配的书籍'" />
       <book-items
         :books="books"
+        @pointerdown.capture="holdList"
         @bookClick="handleBookClick" @remove="remove"
         :isSearch="isSearching"
       ></book-items>
@@ -80,6 +81,8 @@
 import '@/assets/bookshelf.css'
 import '@/assets/fonts/shelffont.css'
 import { useBookStore } from '@/store'
+import { useEventListener } from '@vueuse/core'
+import { titleQuery, titleRank } from '@/utils/titleRank'
 
 import { expanded } from '@/hooks/fullscreen'
 import { useLoading } from '@/hooks/loading'
@@ -107,7 +110,7 @@ const { closeLoading, loadingWrapper } = useLoading(
 )
 
 // 书架书籍和在线书籍搜索
-const books = shallowRef<Book[] | SeachBook[]>([])
+const books = shallowRef<Array<Book | SeachBook>>([])
 const shelf = computed(() => store.shelf)
 const searchWord = ref('')
 const isSearching = ref(false)
@@ -126,28 +129,81 @@ watchEffect(() => {
     )
   })
 })
-watch(searchWord,()=>{cancelSearch();isSearching.value=false;closeLoading()})
+// BookItems owns the scroll container. Keep the first visible card anchored
+// when a later exact result moves above it, including browsers without native
+// scroll anchoring. At the top, let new exact matches appear immediately.
+const resultList = () => shelfWrapper.value?.querySelector<HTMLElement>('.books-wrapper')
+let pressing = false
+let pending: (() => Array<Book | SeachBook>) | undefined
+let frame = 0
+function holdList(event: PointerEvent) {
+  if (isSearching.value && event.isPrimary) pressing = true
+}
+function scheduleList() {
+  if (pressing || frame || !pending) return
+  frame = requestAnimationFrame(() => {
+    frame = 0
+    if (pressing || !pending) return
+    const list = resultList()
+    let anchor: HTMLElement | undefined
+    if (list && list.scrollTop > 0) {
+      const top = list.getBoundingClientRect().top
+      anchor = Array.from(list.querySelectorAll<HTMLElement>('.book'))
+        .find(card => card.getBoundingClientRect().bottom > top)
+    }
+    const before = anchor?.getBoundingClientRect().top
+    books.value = pending()
+    pending = undefined
+    if (list && anchor && before !== undefined) {
+      const card = anchor
+      nextTick(() => {
+        if (card.isConnected) list.scrollTop += card.getBoundingClientRect().top - before
+      })
+    }
+  })
+}
+// Avoid moving a title between pointerdown and the corresponding click.
+useEventListener(window, ['pointerup', 'pointercancel', 'blur'], () => {
+  pressing = false
+  scheduleList()
+}, {capture:true})
+function stopSearch(){
+  cancelSearch()
+  pending = undefined
+  if (frame) cancelAnimationFrame(frame)
+  frame = 0
+}
+watch(searchWord,()=>{stopSearch();isSearching.value=false;closeLoading()},{flush:'sync'})
 // Session refreshes also update provider metadata when the shelf revision
 // did not change. Discard the previous result list and pending requests,
 // without silently sending an old search term to newly imported providers.
 watch(()=>searchSources.value.join(','),plan=>{
   if(!isSearching.value||plan===searchInfo.value.plan)return
-  cancelSearch()
+  stopSearch()
   isSearching.value=false
   store.clearSearchBooks()
   ElMessage.info('书源已更新，请重新搜索')
 })
-onBeforeUnmount(cancelSearch)
+onBeforeUnmount(stopSearch)
 function searchBook(){
-  const key=searchWord.value.trim()
+  const key=titleQuery(searchWord.value)
   if(!key)return
+  stopSearch()
   books.value=[]
   store.clearSearchBooks()
-  if(shelfWrapper.value)shelfWrapper.value.scrollTop=0
+  const list=resultList()
+  if(list)list.scrollTop=0
   isSearching.value=true
+  const ranked=titleRank<Book | SeachBook>(key)
+  const saved=new Map(store.shelf.map(book=>[book.bookUrl,book]))
   API.search(key,rows=>{
-    const ready=rows.map(b=>store.shelf.find(x=>x.bookUrl===b.bookUrl)||b)
-    books.value=[...books.value,...ready] as SeachBook[]
+    ranked.append(rows.map(b=>saved.get(b.bookUrl)||b))
+    if (!books.value.length && !pressing) {
+      books.value=ranked.snapshot()
+      return
+    }
+    pending=ranked.snapshot
+    scheduleList()
   })
 }
 async function remove(book:Book){

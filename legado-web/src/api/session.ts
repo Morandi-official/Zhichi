@@ -58,12 +58,35 @@ function end(){
 class Failure extends Error {
   constructor(message:string, public status:number, public response:Session){super(message)}
 }
-export async function request<T>(path:string, data?:unknown, signal?:AbortSignal):Promise<T>{
+// One JSON object per completed source. UTF-8 characters and lines may
+// straddle arbitrary HTTPS chunks, including on iOS Safari.
+async function readLines(body:ReadableStream<Uint8Array>, consume:(line:unknown)=>void) {
+  const reader=body.getReader()
+  const decoder=new TextDecoder()
+  let text=''
+  try {
+    for(;;){
+      const {value,done}=await reader.read()
+      text+=decoder.decode(value,{stream:!done})
+      const lines=text.split('\n')
+      text=lines.pop()!
+      if(text.length>256*1024)throw Error('书源响应过大')
+      for(const line of lines)if(line.trim())consume(JSON.parse(line))
+      if(done){
+        if(text.trim())consume(JSON.parse(text))
+        return
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+export async function request<T>(path:string, data?:unknown, signal?:AbortSignal, consume?:(line:unknown)=>void):Promise<T>{
   const controller=new AbortController()
   const abort=()=>controller.abort()
   if(signal?.aborted)abort()
   signal?.addEventListener('abort',abort,{once:true})
-  const timeout=window.setTimeout(abort,path==='search'?16000:36000)
+  const timeout=window.setTimeout(abort,consume?31000:path==='search'?16000:36000)
   try{
     const body=data===undefined?undefined:JSON.stringify(data)
     const r=await fetch('./api/'+path,{
@@ -72,6 +95,13 @@ export async function request<T>(path:string, data?:unknown, signal?:AbortSignal
       keepalive:path==='save' && !!body && body.length<14000,
       signal:controller.signal, body
     })
+    if(r.ok && consume){
+      if(!r.body||!r.headers.get('content-type')?.startsWith('application/x-ndjson')){
+        throw Error('当前连接无法使用流式搜索')
+      }
+      await readLines(r.body,consume)
+      return undefined as T
+    }
     const d=await r.json()
     if(!r.ok){
       if(r.status===401 && session.value.user)end()
@@ -81,7 +111,11 @@ export async function request<T>(path:string, data?:unknown, signal?:AbortSignal
   }catch(e){
     if(e instanceof Failure||signal?.aborted)throw e
     throw Error(controller.signal.aborted?'加载超时，请稍后重试':'无法连接阅读服务，请检查网络')
-  }finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort)}
+  }finally{
+    clearTimeout(timeout)
+    signal?.removeEventListener('abort',abort)
+    if(consume)controller.abort()
+  }
 }
 export async function enter(code?:string){
   const d=await request<Session>(code?'login':'session',code?{code}:undefined)

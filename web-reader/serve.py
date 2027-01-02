@@ -1,4 +1,6 @@
 """Loopback-only service behind the trusted HTTPS front end. No access logs."""
+import select
+import time
 import gzip, json, mimetypes, os, sys, threading, re, hashlib
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -117,7 +119,52 @@ class Handler(BaseHTTPRequestHandler):
             lib.auth(token,close=True)
             return self.reply(200,{},cookie='')
         uid = lib.auth(token)
+        if op=='search' and 'sources' in payload:
+            return self.search_stream(lib,uid,payload)
         return self.reply(200,lib.request(uid,op,payload))
+
+    def search_stream(self,lib,uid,payload):
+        # The gateway closes the upstream connection when a query is
+        # cancelled. Stop dispatching work even while all sites are slow.
+        last_write = time.monotonic()
+        def disconnected():
+            nonlocal last_write
+            if select.select([self.connection],[],[],0)[0]:
+                return True
+            # WebKit can buffer the final bytes of an open response. A blank
+            # line flushes the last result while we wait on a slow provider.
+            if time.monotonic()-last_write >= .26:
+                self.wfile.write(b' ' * 256 + b'\n')
+                last_write = time.monotonic()
+            return False
+        require(lib.stream_slots.acquire(blocking=False),429,'正在搜书，请稍后再试')
+        try:
+            rows=lib.search_batch(uid,payload,disconnected)
+            # The loopback service speaks HTTP/1.0. EOF terminates the body,
+            # and the HTTPS gateway forwards each line as it becomes available.
+            self.close_connection=True
+            self.send_response(200)
+            self.send_header('Content-Type','application/x-ndjson; charset=utf-8')
+            self.send_header('Cache-Control','no-store, no-transform')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Cross-Origin-Resource-Policy','same-origin')
+            self.send_header('Content-Security-Policy',CSP)
+            self.send_header('Connection','close')
+            self.end_headers()
+            try:
+                self.wfile.write(b'\n')
+                for row in rows:
+                    self.wfile.write(pack(row)+b'\n')
+                    last_write = time.monotonic()
+            except (ConnectionError,TimeoutError):
+                pass
+            except Exception as exc:
+                # Never send a second status line or expose partial book data.
+                print('reader stream stopped:',type(exc).__name__,file=sys.stderr,flush=True)
+            finally:
+                rows.close()
+        finally:
+            lib.stream_slots.release()
 
     def do_GET(self):
         try:

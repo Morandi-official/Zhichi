@@ -16,7 +16,9 @@ const found=new Map<string,Novel>()
 const lists=new Map<string,BookChapter[]>()
 // A retired or missing single-source selection falls back to the enabled
 // list. Explicitly disabled sites must never be re-enabled by that fallback.
-const priority=[1,1001,44,1002,7,15,50,1003,2,8,18,27]
+// Start quick exact-match providers together with the slower catalogues,
+// so a slow site is less likely to hold up the very end of a search.
+const priority=[16,15,1001,1003,1006,1,44,14,1012,18,9,5,6,68,3,1009,29,34,50,1013,27,38,2,1004]
 export const searchSources=computed(()=>{
   if(selected.value)return [selected.value.id]
   const active=new Set(session.value.sources.filter(enabled).map(s=>s.id))
@@ -59,9 +61,9 @@ export function cancelSearch(){
   current?.abort();current=undefined
   searchInfo.value.loading=false
 }
-// Limit active connections, never the number of sources the user can see.
-// Keep one HTTP/1.1 connection free for opening a result while searches run.
-const parallel = 4
+// This limit only applies to older clients without a readable response body.
+const fallbackConnections = 4
+const maxBatch = 64
 function pause(ms:number,signal:AbortSignal){
   return new Promise<void>(resolve=>{
     const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve()}
@@ -73,11 +75,12 @@ function pause(ms:number,signal:AbortSignal){
 async function search(query:string,receive:(s:SeachBook[])=>void){
   cancelSearch()
   const run=current=new AbortController()
-  const waiting=searchSources.value.slice()
+  const plan=searchSources.value.slice()
+  const remaining=new Set(plan)
   const existing=new Map(session.value.state.shelf.map(b=>[b.source+':'+b.url,b.id]))
-  const count=waiting.length
+  const count=plan.length
   found.clear()
-  searchInfo.value={loading:true,total:count,failed:0,done:0,plan:waiting.join(',')}
+  searchInfo.value={loading:true,total:count,failed:0,done:0,plan:plan.join(',')}
   async function lookup(id:number,index:number){
     for(let attempt=0;;attempt++){
       try {
@@ -91,32 +94,62 @@ async function search(query:string,receive:(s:SeachBook[])=>void){
       }
     }
   }
-  const worker=async(index:number)=>{
-    while(!run.signal.aborted&&waiting.length){
-      const id=waiting.shift()!
-      try{
-        if(!enabled(source(id)))continue
-        const data=await lookup(id,index)
-        if(run!==current)return
-        if(!enabled(source(id)))continue
-        const list:SeachBook[]=[]
-        for(const item of data.results){
-          const ident=existing.get(id+':'+item.url)||
-            'b'+id+'-'+hash(item.url)+'-'+hash([...item.url].reverse().join(''))
-          if(found.has(ident))continue
-          const n={id:ident,name:item.name,author:item.author||'',source:id,url:item.url}
-          found.set(ident,n)
-          list.push({...entry(n),respondTime:0,time:0,chapterWordCount:0})
-        }
-        if(list.length)receive(list)
-      }catch(e){
-        if(run!==current)return
-        searchInfo.value.failed++
-        if(count===1)ElMessage.error((e as Error).message)
-      }finally{if(run===current)searchInfo.value.done++}
+  function apply(id:number,items?:Link[]){
+    if(current!==run||!remaining.delete(id))return
+    searchInfo.value.done++
+    if(!enabled(source(id)))return
+    if(!items){searchInfo.value.failed++;return}
+    const list:SeachBook[]=[]
+    for(const item of items){
+      const ident=existing.get(id+':'+item.url)||
+        'b'+id+'-'+hash(item.url)+'-'+hash([...item.url].reverse().join(''))
+      if(found.has(ident))continue
+      const n={id:ident,name:item.name,author:item.author||'',source:id,url:item.url}
+      found.set(ident,n)
+      list.push({...entry(n),respondTime:0,time:0,chapterWordCount:0})
+    }
+    if(list.length)receive(list)
+  }
+
+  // A single request streams the entire default catalogue. Large personal
+  // sets and searches paused under load resume with unvisited sources only.
+  if(count>1 && typeof ReadableStream!=='undefined' && typeof TextDecoder!=='undefined'){
+    try {
+      while(remaining.size && run===current){
+        const batch=[...remaining].slice(0,maxBatch)
+        let resume=false
+        await request<void>('search',{key:query,sources:batch},run.signal,raw=>{
+          if(current!==run||!raw||typeof raw!=='object')return
+          const row=raw as {source:number,results?:Link[],status?:number,resume?:boolean}
+          if(row.resume){resume=true;return}
+          if(!batch.includes(row.source)||row.status===429)return
+          apply(row.source,Array.isArray(row.results)?row.results:undefined)
+        })
+        const unfinished=batch.filter(id=>remaining.has(id))
+        if(unfinished.length && (!resume || unfinished.length===batch.length))break
+      }
+    } catch(e){
+      // On disconnect, preserve delivered results. A rejected login must
+      // never turn into a burst of unauthenticated retries.
+      if(run!==current||(e as {status?:number})?.status===401)return
     }
   }
-  await Promise.all(Array.from({length:Math.min(count,parallel)},(_,index)=>worker(index)))
+  if(run!==current)return
+  const waiting=[...remaining]
+  async function worker(index:number){
+    while(run===current && waiting.length){
+      const id=waiting.shift()!
+      try{
+        const data=await lookup(id,index)
+        apply(id,data.results)
+      }catch(e){
+        if(run!==current)return
+        apply(id)
+        if(count===1)ElMessage.error((e as Error).message)
+      }
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(waiting.length,fallbackConnections)},(_,i)=>worker(i)))
   if(run===current){searchInfo.value.loading=false;current=undefined}
 }
 async function getChapterList(id:string){

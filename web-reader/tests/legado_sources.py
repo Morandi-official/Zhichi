@@ -1,9 +1,10 @@
-"""Check automatic multi-source search against deterministic synthetic providers.
+"""Synthetic search regression for the bundled Legado Web reader.
 
-Only loopback TLS is used. A delayed response is released by the test, never
-by a wall-clock performance threshold. The real search UI and JS are unmodified.
+The test uses only loopback TLS. Route fixtures control the order of NDJSON
+records and delay an obsolete request until the replacement has completed.
 """
 from collections import defaultdict
+import json
 import re
 
 from playwright.sync_api import Error, sync_playwright, expect
@@ -17,32 +18,60 @@ def run(bt,origin):
     settings=dict(source=4,hiddenSources=[1,1002,573])
     session=dict(user='synthetic',revision=1,sources=entries,
                  state=dict(shelf=[],settings=settings))
-    by_key=defaultdict(list)
-    held=defaultdict(list)
+    batches=defaultdict(list)
+    singles=defaultdict(list)
+    held=[]
     errors=[]
     first='雨中月'
     old='旧关键词'
     replacement='新关键词'
     expected=set(ids)-{4,1,1002,573,74,75}
     assert len(expected)>18
-    def result(keyword):
-        # All providers return the same title, author and opaque ticket.
-        # Keys must still be distinct per provider.
-        return dict(results=[dict(name=keyword,author='作者',url='mock')])
-    def search(r):
-        data=r.request.post_data_json
-        sid,keyword=data['source'],data['key']
-        by_key[keyword].append(sid)
-        if (keyword==first and sid==1001) or keyword==old:
-            held[keyword].append(r)
+    exact=(1003,76,1001)
+
+    def result(keyword,author='作者'):
+        # Identical opaque tickets from different providers must not collapse.
+        return dict(results=[dict(name=keyword,author=author,url='mock')])
+
+    def stream(route):
+        data=route.request.post_data_json
+        keyword=data['key']
+        sources=data['sources']
+        rows=[]
+        if keyword==first:
+            # Partial titles arrive first, one provider fails and the three
+            # exact-title matches (including two editions) arrive last.
+            for sid in sources:
+                if sid==44:
+                    rows.append(dict(source=sid,status=503,error='此站暂时不可用'))
+                elif sid not in exact:
+                    rows.append(dict(source=sid,**result(keyword+'外传')))
+            for sid in exact:
+                if sid in sources:
+                    writer='另一作者' if sid==76 else '作者'
+                    rows.append(dict(source=sid,**result(keyword,writer)))
+        else:
+            rows=[dict(source=sid,**result(keyword)) for sid in sources]
+        # A heartbeat must neither count as a provider nor terminate a stream.
+        body='\n'+'\n\n'.join(json.dumps(r,ensure_ascii=False) for r in rows)+'\n'
+        route.fulfill(content_type='application/x-ndjson; charset=utf-8',body=body.encode())
+
+    def search(route):
+        data=route.request.post_data_json
+        keyword=data['key']
+        if 'sources' in data:
+            batches[keyword].append(data['sources'])
+            if keyword==old:
+                held.append(route)
+                return
+            stream(route)
             return
-        if keyword=='只搜一家' and len(by_key[keyword])<=2:
-            r.fulfill(status=429,json={'error':'暂忙'})
+        singles[keyword].append(data['source'])
+        if keyword=='只搜一家' and len(singles[keyword])<=2:
+            route.fulfill(status=429,json={'error':'暂忙'})
             return
-        if keyword==first and sid==44:
-            r.fulfill(status=503,json={'error':'此站暂时不可用'})
-            return
-        r.fulfill(json=result(keyword))
+        route.fulfill(json=result(keyword))
+
     with browser(bt) as b:
         c=b.new_context(ignore_https_errors=True,service_workers='block')
         p=c.new_page()
@@ -53,70 +82,80 @@ def run(bt,origin):
         p.goto(origin+'/read/')
         key=p.locator('.search-input input')
         books=p.locator('.book')
+
         def submit(value):
             key.fill(value)
             key.press('Enter')
-        def done(keyword,sources,missing=0,retries=()):
+
+        def done(keyword,sources,missing=0):
             n=len(sources)
             expect(p.locator('.search-more')).to_contain_text(
                 re.compile(rf'\b{n}\s*/\s*{n}\b'),timeout=14000)
             expect(books).to_have_count(n-missing)
             expect(books.filter(has_text=keyword)).to_have_count(n-missing)
-            assert sorted(by_key[keyword])==sorted([*sources,*retries]),by_key[keyword]
+            if n>1:
+                assert len(batches[keyword])==1 and not singles[keyword],(batches,singles)
+                assert sorted(batches[keyword][0])==sorted(sources),batches[keyword]
             expect(p.get_by_text('搜索更多书源',exact=True)).to_have_count(0)
+
         def refresh():
             p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(books).to_have_count(0)
-        # Retired single-site selection falls back to enabled sources.
-        # One quick result should be visible before the slow site responds.
-        submit(first)
-        expect(books.first).to_be_visible()
-        assert len(held[first])==1 and 44 in by_key[first]
-        held[first].pop().fulfill(json=result(first))
+
+        # Retired single-site selection falls back to all enabled providers.
+        submit('《'+first+'》')
         done(first,expected,missing=1)
         expect(p.locator('.search-more')).to_contain_text('1 个暂不可用')
-        assert len(set(books.locator('.last-chapter').all_text_contents()))==len(expected)-1
-        # Discovery metadata can change without any shelf revision change.
+        titles=books.locator('.name').all_text_contents()
+        assert titles==[first]*len(exact)+[first+'外传']*(len(expected)-1-len(exact)),titles
+        origins=books.locator('.last-chapter').all_text_contents()
+        assert len(set(origins))==len(expected)-1
+        assert origins[:len(exact)]==['书源'+str(sid) for sid in exact],origins
+        assert sorted(a.strip() for a in books.locator('.author').all_text_contents()[:3])==sorted(['作者','作者','另一作者'])
+
+        # Discovery metadata can change without a shelf revision change.
         next(i for i in entries if i['id']==1001)['retired']=True
         expected.remove(1001)
         refresh()
-        assert len(by_key[first])==len(expected)+1
-        # Block the whole first wave. Changing the query must release those
-        # worker slots immediately and discard any late results or progress.
+        assert len(batches[first])==1
+
+        # An outstanding request must not block a replacement. No results,
+        # errors, retries or progress from the previous search should leak in.
         with p.expect_request(lambda r:r.url.endswith('/api/search') and r.post_data_json['key']==old):
             submit(old)
-        for _ in range(40):
-            if len(held[old])>=4:break
-            p.wait_for_timeout(50)
-        p.wait_for_timeout(100)
-        assert len(held[old])==4,len(held[old])
+        # The request event may precede the routing callback in WebKit.
+        for _ in range(80):
+            if held:break
+            p.wait_for_timeout(25)
+        assert len(held)==1 and not singles[old] and sorted(batches[old][0])==sorted(expected)
         submit(replacement)
-        expect(books.filter(has_text=replacement).first).to_be_visible()
-        old_seen=list(by_key[old])
-        for route in held.pop(old):
-            try:
-                route.fulfill(json=result(old))
-            except Error as e:
-                if 'abort' not in str(e).lower() and 'cancel' not in str(e).lower():
-                    raise
         done(replacement,expected)
-        assert by_key[old]==old_seen
+        try:
+            stream(held.pop())
+        except Error as e:
+            if 'abort' not in str(e).lower() and 'cancel' not in str(e).lower():
+                raise
+        p.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+        assert len(batches[old])==1 and not singles[old]
         expect(books.filter(has_text=old)).to_have_count(0)
-        # An explicit personal source still has single-provider semantics.
+        done(replacement,expected)
+
+        # Explicit personal selection preserves single-provider 429 retries.
         session['revision']=2
         settings['source']=76
         refresh()
         expect(p.locator('#sources')).to_contain_text('书源76')
         submit('只搜一家')
-        done('只搜一家',{76},retries=(76,76))
+        done('只搜一家',{76})
+        assert not batches['只搜一家'] and singles['只搜一家']==[76,76,76]
         session['revision']=3
         settings['hiddenSources']=ids
         refresh()
         submit('全部关停')
         expect(p.get_by_text('当前没有启用的书源',exact=False)).to_be_visible()
-        assert not by_key['全部关停'] and not errors,(by_key['全部关停'],errors)
-        print('PASS',bt.name,'automatic full search, slow/failing providers, same titles,',
-              'retired/disabled rules, refresh, cancellation, single provider and empty fallback')
+        assert not batches['全部关停'] and not singles['全部关停'] and not errors,errors
+        print('PASS',bt.name,'one batch, heartbeat, provider failure, late exact matches,',
+              'same names, disabled and retired filters, cancellation, single source retries, empty list')
 
 
 if __name__=='__main__':

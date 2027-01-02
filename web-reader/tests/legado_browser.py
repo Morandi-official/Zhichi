@@ -236,7 +236,8 @@ def test(browser_type,uid,origin,ca,lib,keys):
                 errors.append((r.status,urlsplit(r.url).path))
         def request(r):
             if r.url.endswith('/api/search'):
-                requests.append(r.post_data_json['source'])
+                data=r.post_data_json
+                requests.extend(data['sources'] if 'sources' in data else [data['source']])
         page.on('pageerror',lambda e: errors.append(str(e)))
         page.on('request',request)
         page.on('response',response)
